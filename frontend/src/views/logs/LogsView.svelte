@@ -1,6 +1,36 @@
-<!-- Placeholder: the Log viewer view agent replaces this file. -->
+<!--
+  Log viewer: a single-well multi-track log plot, or several wells side by side for
+  correlating the zonation (flattened on a datum or in TVDSS).
+-->
 <script lang="ts">
-  import Placeholder from '../Placeholder.svelte';
+  import Segmented from '$lib/ui/Segmented.svelte';
+  import SingleWell from './SingleWell.svelte';
+  import Correlation from './Correlation.svelte';
+  import { logs } from './store.svelte';
 </script>
 
-<Placeholder icon="logs" title="Log viewer" description="Log tracks for one or more wells, with zone bands, tops and the active cutoffs." />
+{#snippet modeSwitch()}
+  <Segmented
+    label="Log viewer mode"
+    bind:value={logs.mode}
+    options={[
+      { value: 'single', label: 'Single well' },
+      { value: 'correlation', label: 'Correlation' },
+    ]}
+  />
+{/snippet}
+
+<div class="logs-view">
+  {#if logs.mode === 'single'}
+    <SingleWell {modeSwitch} />
+  {:else}
+    <Correlation {modeSwitch} />
+  {/if}
+</div>
+
+<style>
+  .logs-view {
+    height: 100%;
+    min-height: 0;
+  }
+</style>
