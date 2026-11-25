@@ -6,7 +6,7 @@
 <script lang="ts">
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import { createQuery } from '$lib/api/query.svelte';
-  import type { SimRole, SimreadyCheck, SimreadyCheckItem, SimreadyExport } from '$lib/api/types.simready';
+  import type { SimRole, SimreadyCheck, SimreadyCheckItem, SimreadyExport, SwatinitMode } from '$lib/api/types.simready';
   import { fmt } from '$lib/charts/fmt';
   import { project } from '$lib/state/project.svelte';
   import Button from '$lib/ui/Button.svelte';
@@ -15,6 +15,7 @@
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
+  import NumberField from '$lib/ui/NumberField.svelte';
   import Select from '$lib/ui/Select.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
   import { sr, STEPS, type StepId } from './store.svelte';
@@ -35,8 +36,15 @@
   }
 
   // ---------------------------------------------------------------- checklist
+  /** how the export writes SWATINIT; the checklist looks at the same array */
+  let swatinitMode = $state<SwatinitMode>('conserve');
+  const MODE_TEXT: Record<SwatinitMode, string> = {
+    conserve: 'Default. The simulator honours SWATINIT at cell centres and ignores it where the centre is at or below the FWL; the hydrocarbon of those cells is moved into the cell above, so the simulator starts with the volumes of step 5.',
+    cellAverage: 'The Sw property unchanged. A cell-average Sw then loses the hydrocarbon of FWL-cut cells whose centre is below the FWL in the simulator.',
+    centre: 'Sw re-evaluated at the cell centres (needs an Sw applied in step 3). The simulator reproduces it exactly, i.e. the cell-centre volumes, not those of step 5.',
+  };
   const check = createQuery<SimreadyCheck>(() =>
-    sr.defaults ? { method: 'simready_check', params: { properties: { ...sr.roles }, contacts: sr.contacts } } : null,
+    sr.defaults ? { method: 'simready_check', params: { properties: { ...sr.roles }, contacts: sr.contacts, swatinitMode } } : null,
     { debounceMs: 300 },
   );
   refetchOnRev(check);
@@ -54,7 +62,12 @@
   function valueText(v: Record<string, unknown> | null): string {
     if (!v) return '';
     return Object.entries(v)
-      .map(([k, x]) => `${k} ${typeof x === 'number' ? fmt.num(x) : Array.isArray(x) ? x.join(', ') : String(x)}`)
+      .filter(([, x]) => !(Array.isArray(x) && x.some((e) => typeof e === 'object')))
+      .map(([k, x]) =>
+        x != null && typeof x === 'object' && !Array.isArray(x)
+          ? `${k}: ${valueText(x as Record<string, unknown>)}`
+          : `${k} ${typeof x === 'number' ? fmt.num(x) : Array.isArray(x) ? x.join(', ') : String(x)}`,
+      )
       .join(' · ');
   }
   let showPass = $state(false);
@@ -66,6 +79,8 @@
   let roff = $state(true);
   let geometry = $state(true);
   let force = $state(false);
+  let datumDepth = $state<number | null>(null);
+  let datumPressure = $state<number | null>(null);
   let include = $state<Record<string, boolean>>({});
   const assigned = $derived(roles.filter((r) => sr.roles[r.role] != null && sr.roles[r.role] !== ''));
   let exporting = $state(false);
@@ -86,7 +101,10 @@
       const properties: Record<string, unknown> = {};
       for (const r of assigned) if (include[r.role] !== false) properties[r.role] = sr.roles[r.role];
       const formats = [...(grdecl ? ['grdecl'] : []), ...(roff ? ['roff'] : [])];
-      result = await call<SimreadyExport>('simready_export', { folder, properties, formats, geometry, force, contacts: sr.contacts });
+      const equilDatum: Record<string, number> = {};
+      if (datumDepth != null) equilDatum.depth = datumDepth;
+      if (datumPressure != null) equilDatum.pressure = datumPressure;
+      result = await call<SimreadyExport>('simready_export', { folder, properties, formats, geometry, force, contacts: sr.contacts, swatinitMode, equilDatum });
     } catch (e) {
       exportError = toApiError(e, 'simready_export');
     } finally {
@@ -95,31 +113,8 @@
     }
   }
   const failing = $derived(check.data?.counts.fail ?? 0);
-  const indexText = $derived.by(() => {
-    const r = result;
-    if (!r) return '';
-    const lines: string[] = [];
-    for (const sec of ['GRID', 'PROPS', 'REGIONS'] as const) {
-      const fs = r.files.filter((f) => f.format === 'grdecl' && f.section === sec);
-      if (!fs.length) continue;
-      lines.push(`-- ${sec}`);
-      for (const f of fs) lines.push(`INCLUDE\n  '${f.file}' /     -- ${f.keywords.join(' ')} from ${f.source}`);
-      lines.push('');
-    }
-    if (r.equil.length) {
-      lines.push('-- EQUIL (one record per EQLNUM; datum = contact = FWL, Pc = 0 there)');
-      for (const e of r.equil) lines.push(`${e.record ?? '--'}   -- EQLNUM ${e.eqlnum} ${e.region}${e.note ? ': ' + e.note : ''}`);
-      lines.push('');
-    }
-    if (r.jFunction) {
-      lines.push(r.jFunction.keyword);
-      for (const t of r.jFunction.tables) {
-        lines.push(`-- SATNUM ${t.satnum} ${t.label}${t.note ? ': ' + t.note : ''}`);
-        if (t.rows) lines.push(...t.rows.map(([sw, j]) => `   ${sw.toFixed(4)}  ${j.toPrecision(5)}`), '/');
-      }
-    }
-    return lines.join('\n');
-  });
+  /** the index file and the small text files (EQUIL.inc, JFUNC.inc, JTABLES.txt) exactly as written */
+  const texts = $derived<[string, string | null][]>(result ? [['INCLUDES.txt', result.indexText], ...Object.entries(result.texts ?? {})] : []);
 </script>
 
 <div class="view-page">
@@ -191,6 +186,18 @@
       <Toggle label="Grid geometry (SPECGRID, COORD, ZCORN, ACTNUM)" bind:checked={geometry} />
       {#if failing > 0}<Toggle label="Export despite {failing} failing checks" bind:checked={force} />{/if}
     </div>
+    <div class="row">
+      <Select
+        label="SWATINIT written as"
+        value={swatinitMode}
+        options={(sr.defaults?.swatinitModes ?? ['conserve', 'cellAverage', 'centre']).map((m) => ({ value: m, label: m === 'conserve' ? 'conserve (simulator = step 5 volumes)' : m === 'cellAverage' ? 'cell average, unchanged' : 'cell-centre Sw' }))}
+        onchange={(x) => (swatinitMode = x as SwatinitMode)}
+        width="280px"
+      />
+      <NumberField label="EQUIL datum depth" bind:value={datumDepth} unit="m" width="100px" />
+      <NumberField label="Datum pressure" bind:value={datumPressure} unit="bar" width="100px" />
+    </div>
+    <p class="small">{MODE_TEXT[swatinitMode]} {datumDepth == null || datumPressure == null ? 'Without a datum depth and pressure EQUIL is written as a template with <DATUM_DEPTH> / <DATUM_PRESSURE> placeholders.' : ''}</p>
     {#if geometry && grdecl}<p class="small">The GRDECL geometry of this grid is large (about {fmt.int((grid.nCells * 150) / 1e6)} MB) and takes several seconds.</p>{/if}
     <div class="kws">
       <span class="small">Keywords:</span>
@@ -227,8 +234,14 @@
             { key: 'note', label: 'Note' },
           ]}
         />
-        <h4>Index content (include statements, EQUIL records, J tables)</h4>
-        <pre>{indexText}</pre>
+        {#if result.swatinit?.simulator}
+          {@const t = result.swatinit.simulator.total}
+          <p class="small">SWATINIT ({result.swatinit.mode}): simulator-equivalent HCPV {fmt.num(t.hcpvSimulator)} rm3 against {fmt.num(t.hcpvTool)} rm3 in LogAtlas{t.relative != null ? ` (${(t.relative * 100).toFixed(3)} %)` : ''}. {result.swatinit.note}</p>
+        {/if}
+        {#each texts as [name, text] (name)}
+          <h4>{name}</h4>
+          <pre>{text ?? ''}</pre>
+        {/each}
       </div>
     {/if}
   </Card>

@@ -302,16 +302,46 @@ def derive(grid: GridModel, op: str, params: dict | None, contacts=None, saturat
 
 
 # -------------------------------------------------------- log-based helpers
+POROPERM_MIN_R2 = 0.3  # below this r2 a per-group transform is not used (pooled fit instead)
+
+
 def poroperm_from_logs(project, porosity_curve: str, perm_curve: str, flt, by: str = "all", curve: str | None = None,
-                       method: str = "rma", min_samples: int = 10) -> dict:
+                       method: str = "linear", min_samples: int = 10, min_r2: float = POROPERM_MIN_R2) -> dict:
     """Porosity-permeability transforms ``log10 K = a + b phi`` from the logs, one per group.
 
     ``by``: ``"all"``, ``"zone"`` (keys are zone names) or ``"curve"`` (keys are
-    the codes of the discrete log ``curve``, e.g. facies). ``method``: ``"rma"``
-    (reduced major axis; both variables carry error - reproduces the spread of
-    permeability better) or ``"linear"`` (least squares of log K on porosity -
-    the best predictor of log K, biased low at high porosity). Samples are
-    weighted by the filter's weighting.
+    the codes of the discrete log ``curve``, e.g. facies).
+
+    ``method``:
+
+    * ``"linear"`` (default) - ordinary least squares of log10 K on porosity.
+      The transform is used to *predict* permeability from a modelled
+      porosity, and OLS is the unbiased estimate of E[log K | phi]. Its slope
+      is ``r sy / sx``: with a weak correlation it flattens toward the mean
+      log K, which is the right prediction when porosity says little.
+    * ``"rma"`` - reduced major axis, slope ``sign(r) sy / sx`` whatever |r|
+      is. It reproduces the spread of log K, but it is not a predictor: with
+      a weak correlation its magnitude is arbitrary and its sign is decided by
+      noise.
+
+    Guard against meaningless correlations (threshold ``min_r2``, default 0.3):
+
+    * an OLS fit with ``r2 < min_r2`` and a positive slope is kept, with a
+      note: it predicts close to the group's mean log K, which is what the
+      data support (borrowing the steeper pooled slope would invent a
+      within-group trend the group does not show);
+    * an RMA fit with ``r2 < min_r2`` is not used (its slope is arbitrary
+      there): the group's own OLS fit replaces it (``fallback = "ols"``) when
+      that has a positive slope;
+    * a fit whose slope is not positive (permeability falling with porosity)
+      is never used: the group carries the pooled fit over all samples
+      instead (``fallback = "pooled"``).
+
+    The group's own coefficients stay visible as ``fitA`` / ``fitB``. When
+    the pooled fit fails the guard too, ``default`` is None, those rows have
+    no coefficients (``fallback = "none"``) and ``warnings`` asks for
+    coefficients to be entered.
+    Samples are weighted by the filter's weighting.
     """
     from ..analysis.stats import fit_line
 
@@ -330,25 +360,68 @@ def poroperm_from_logs(project, porosity_curve: str, perm_curve: str, flt, by: s
     else:
         key = np.zeros(len(s), dtype=np.int64)
         names = {0: "All"}
+    mode = "rma" if method == "rma" else "linear"
+
+    def meaningful(f) -> tuple[bool, str]:
+        """(usable, note). An OLS fit with a weak correlation is usable with a note; see the docstring."""
+        if f is None or not np.isfinite(f["slope"]):
+            return False, "too few samples or no spread"
+        if f["slope"] <= 0:
+            return False, f"permeability does not increase with porosity (slope {f['slope']:.3g})"
+        if f["r2"] < min_r2:
+            weak = f"weak correlation (r2 = {f['r2']:.2f} < {min_r2:g})"
+            if mode == "rma":
+                return False, weak + ", where the RMA slope is arbitrary"
+            return True, weak + ": the transform stays close to the mean log K of the group"
+        return True, ""
+
+    f_all = fit_line(phi[ok], np.log10(k[ok]), w[ok], mode) if ok.sum() >= 3 else None
+    pooled_ok, pooled_why = meaningful(f_all)
+    warnings = []
+    if pooled_ok and pooled_why:
+        warnings.append(f"Pooled transform: {pooled_why}.")
+    if not pooled_ok:
+        warnings.append(f"The pooled transform over all samples is not meaningful ({pooled_why}); enter the "
+                        "coefficients by hand, or use a modelled permeability instead of a transform.")
     rows = []
     for code in sorted(set(int(c) for c in np.unique(key[ok]))):
         m = ok & (key == code)
         if by == "zone" and code < 0:
             continue
-        f = fit_line(phi[m], np.log10(k[m]), w[m], "rma" if method == "rma" else "linear") if m.sum() >= min_samples else None
-        usable = f is not None and np.isfinite(f["slope"])
-        rows.append({
+        f = fit_line(phi[m], np.log10(k[m]), w[m], mode) if m.sum() >= min_samples else None
+        good, why = meaningful(f)
+        if f is None:
+            why = f"fewer than {min_samples} samples"
+        row = {
             "key": names.get(code, str(code)) if by == "zone" else code,
             "label": names.get(code, str(code)),
             "n": int(m.sum()),
-            "a": f["intercept"] if usable else None,
-            "b": f["slope"] if usable else None,
-            "r2": f["r2"] if usable else None,
-        })
-    f_all = fit_line(phi[ok], np.log10(k[ok]), w[ok], "rma" if method == "rma" else "linear") if ok.sum() >= 3 else None
+            "a": f["intercept"] if good else None,
+            "b": f["slope"] if good else None,
+            "r2": f["r2"] if f is not None and np.isfinite(f["r2"]) else None,
+            "fitA": f["intercept"] if f is not None and np.isfinite(f["slope"]) else None,
+            "fitB": f["slope"] if f is not None and np.isfinite(f["slope"]) else None,
+            "fallback": None,
+            "note": why if good else "",
+        }
+        if not good and mode == "rma" and f is not None and np.isfinite(f["slope"]) and f["slope"] > 0:
+            ols = fit_line(phi[m], np.log10(k[m]), w[m], "linear")
+            row.update(a=ols["intercept"], b=ols["slope"], fallback="ols",
+                       note=f"{why}: the group's least-squares (OLS) transform is used")
+        elif not good:
+            if pooled_ok:
+                row.update(a=f_all["intercept"], b=f_all["slope"], fallback="pooled",
+                           note=f"{why}: the pooled transform is used")
+            else:
+                row.update(fallback="none", note=f"{why}: no usable transform, enter coefficients")
+        rows.append(row)
     return {
-        "porosityCurve": porosity_curve, "permeabilityCurve": perm_curve, "by": by, "curve": curve, "method": method,
+        "porosityCurve": porosity_curve, "permeabilityCurve": perm_curve, "by": by, "curve": curve, "method": mode,
+        "minR2": float(min_r2),
         "n": int(ok.sum()),
         "table": rows,
-        "default": {"a": f_all["intercept"], "b": f_all["slope"], "r2": f_all["r2"]} if f_all and np.isfinite(f_all["slope"]) else None,
+        "default": {"a": f_all["intercept"], "b": f_all["slope"], "r2": f_all["r2"]} if pooled_ok else None,
+        "pooled": ({"a": f_all["intercept"], "b": f_all["slope"], "r2": f_all["r2"]}
+                   if f_all is not None and np.isfinite(f_all["slope"]) else None),
+        "warnings": warnings,
     }

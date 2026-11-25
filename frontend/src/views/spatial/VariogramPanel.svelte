@@ -244,11 +244,11 @@
     <div class="editor" aria-label="Variogram model">
       <div class="ed-head">
         <Select label="Model" options={typeOptions} value={typeValue} onchange={setType} width="184px" />
-        <span class="badge" class:manual={ed.manual} title={ed.manual ? 'Parameters edited by hand' : 'Least-squares fit (weights = pairs / h²)'}>
+        <span class="badge" class:manual={ed.manual} title={ed.manual ? 'Parameters edited by hand' : 'Least-squares fit weighted by the pairs per lag'}>
           {ed.manual ? 'Manual' : 'Fitted'}
         </span>
         <span class="quality num">
-          {#if quality}R² {fmt.fixed(quality.r2, 2)} · RMSE {sig(quality.rmse)} · {quality.nLagsUsed} lags{:else if ed.manual && mq.loading}evaluating…{:else if !model}no model could be fitted{/if}
+          {#if quality}<span title="pair-weighted R²; in brackets every lag counted equally">R² {fmt.fixed(quality.r2, 2)} ({fmt.fixed(quality.r2Unweighted, 2)} unweighted)</span> · RMSE {sig(quality.rmse)} · {quality.nLagsUsed} lags{:else if ed.manual && mq.loading}evaluating…{:else if !model}no model could be fitted{/if}
         </span>
         <span class="grow"></span>
         <Button size="sm" icon="refresh" disabled={!ed.manual} onclick={autofit}>Auto-fit</Button>

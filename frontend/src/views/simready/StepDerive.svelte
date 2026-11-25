@@ -39,7 +39,7 @@
   const initCurves = sr.setup?.defaults.curves;
   let ppBy = $state<'all' | 'zone' | 'curve'>(initCurves?.discreteCurves.length ? 'curve' : 'all');
   let ppCurve = $state(initCurves?.discreteCurves[0] ?? '');
-  let ppMethod = $state<'rma' | 'linear'>('rma');
+  let ppMethod = $state<'rma' | 'linear'>('linear');
   let ppName = $state('PERMX');
   let ppMax = $state<number | null>(20000);
   const ppProperty = $derived(disc.find((p) => p.curve === ppCurve)?.name ?? disc[0]?.name ?? null);
@@ -155,13 +155,14 @@
   <div class="view-grid">
     <Card title="Permeability from porosity" subtitle="log10 K[mD] = a + b · φ, fitted to the logs and applied to the grid porosity ({sr.gridPorosity ?? 'none chosen'})" stale={pp.stale} class="span-7">
       {#snippet actions()}
-        <Segmented label="Regression" size="sm" bind:value={ppMethod} options={[{ value: 'rma', label: 'RMA' }, { value: 'linear', label: 'Least squares' }]} />
+        <Segmented label="Regression" size="sm" bind:value={ppMethod} options={[{ value: 'linear', label: 'Least squares' }, { value: 'rma', label: 'RMA' }]} />
       {/snippet}
       <p class="what">
         A deterministic transform: every cell gets the permeability its porosity predicts, without scatter, so it understates
         permeability heterogeneity compared with a simulated permeability. {ppMethod === 'rma'
-          ? 'Reduced major axis keeps the spread of log K.'
-          : 'Least squares of log K on porosity is the best predictor of log K but flatter.'}
+          ? 'Reduced major axis keeps the spread of log K but is not a predictor: with a weak correlation its slope is arbitrary.'
+          : 'Least squares of log K on porosity is the unbiased predictor of log K for a given porosity (the default).'}
+        Groups with r² below {pp.data?.minR2 ?? 0.3} or a slope ≤ 0 are guarded: see the notes in the table.
         {#if grid.properties.some((p) => p.curve === curves?.permeability)}The grid already has a permeability property.{/if}
       </p>
       <div class="row">
@@ -178,7 +179,7 @@
       {#if pp.data}
         <DataTable
           dense
-          rows={[...pp.data.table, ...(pp.data.default ? [{ key: '*', label: 'All samples (default)', n: pp.data.n, ...pp.data.default }] : [])]}
+          rows={[...pp.data.table, ...(pp.data.default ? [{ key: '*', label: 'All samples (default)', n: pp.data.n, ...pp.data.default, fitA: pp.data.default.a, fitB: pp.data.default.b, fallback: null, note: '' }] : [])]}
           rowKey={(r) => String(r.key)}
           exportName="poroperm-transform"
           columns={[
@@ -188,8 +189,11 @@
             { key: 'b', label: 'b', format: (v) => pnum(v as number) },
             { key: 'r2', label: 'r²', format: (v) => (v == null ? '–' : (v as number).toFixed(2)) },
             { key: 'k20', label: 'K at φ 0.20', unit: 'mD', format: (_v, r) => (r.a == null || r.b == null ? 'no transform' : fmt.num(10 ** (r.a + r.b * 0.2))) },
+            { key: 'fitB', label: 'own fit b', format: (v) => (v == null ? '–' : pnum(v as number)) },
+            { key: 'note', label: 'Guard', format: (v, r) => (r.fallback ? `${r.fallback === 'ols' ? 'OLS used' : r.fallback === 'pooled' ? 'pooled used' : 'no transform'}: ${v}` : ((v as string) ?? '')) },
           ]}
         />
+        {#each pp.data.warnings ?? [] as w (w)}<p class="small warn">{w}</p>{/each}
         <p class="small">{fmt.int(pp.data.n)} samples with porosity and permeability > 0 ({pp.data.porosityCurve}, {pp.data.permeabilityCurve}). Groups without a transform use the default.</p>
       {/if}
     </Card>
@@ -309,6 +313,9 @@
     color: var(--ink-2);
     margin: 6px 0 0;
     line-height: 1.4;
+  }
+  .small.warn {
+    color: var(--status-warning);
   }
   .txt {
     display: flex;

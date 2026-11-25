@@ -24,7 +24,13 @@ import type { Filter, Cutoff } from './types';
 export type ModelType = 'spherical' | 'exponential' | 'gaussian';
 export type Transform = 'none' | 'nscore' | 'log';
 
-/** Variogram model. Units of nugget/sill are those of gamma (standardised when `standardize`). */
+/** Units of a variogram model: of the data it was fitted to. */
+export type ModelUnits = 'raw' | 'standardized' | 'nscore' | 'log';
+
+/** Variogram model. Units of nugget/sill are those of gamma (standardised when `standardize`).
+ *  GAUSSIAN models: fits never return a nugget below 1 % of the sill, and kriging raises a smaller
+ *  nugget to 1 % (a gaussian without nugget makes the kriging system near-singular: weights of
+ *  200+ and estimates far outside the data range). */
 export interface VariogramModelSpec {
   type: ModelType;
   nugget: number;
@@ -36,6 +42,13 @@ export interface VariogramModelSpec {
   azimuth?: number;
   /** interpolate_map only: minor range / major range, (0, 1]. Default 1 (isotropic). */
   ratio?: number;
+  /** units of the data the model was fitted to (set on models returned by `variogram`).
+   *  interpolate_map maps raw per-well ZONE values: a model in other units, or fitted on log samples /
+   *  pseudo-blocks (a different SUPPORT: point or thin-layer instead of zone average) has the wrong
+   *  sill. Kriging weights are unaffected by a common scale, the kriging std and the nugget-to-sill
+   *  ratio are not; interpolate_map warns when units != 'raw' or the sill is outside 0.5-2x the
+   *  variance of the mapped values. */
+  units?: ModelUnits;
 }
 
 /** Experimental variogram, one entry per lag class [edges[k], edges[k+1]). */
@@ -47,13 +60,18 @@ export interface LagValues {
   nPairs: number[];
 }
 
+/** Model fitting is weighted least squares with weights = nPairs of each lag (gstat fit.method 1).
+ *  (Formerly nPairs / h^2, which gave the first vertical lag 72-95 % of the weight and ignored the
+ *  long lags.) */
 export interface FitQuality {
-  /** weighted SSE / sum of weights; weights = nPairs / h^2 */
+  /** weighted SSE / sum of weights; weights = nPairs */
   wsse: number | null;
   /** unweighted RMS misfit over the lags used */
   rmse: number | null;
-  /** weighted R^2 of model vs experimental gamma */
+  /** pair-weighted R^2 of model vs experimental gamma */
   r2: number | null;
+  /** R^2 with every lag counted equally - shows a misfit at long, less populated lags */
+  r2Unweighted: number | null;
   nLagsUsed: number;
 }
 
@@ -70,8 +88,11 @@ export interface VariogramParams {
   direction?: 'vertical' | 'horizontal';
   zone?: string | null;
   filter?: Filter;
-  /** applied to the pooled filtered samples before blocking. 'nscore' = DMD-weighted normal score;
-   *  'log' = log10 (non-positive values dropped, with a warning). Default 'none'. */
+  /** 'log' = log10 of the samples (non-positive values dropped, with a warning).
+   *  'nscore' = normal-score transform of the ANALYSED data - the resampled nodes (vertical) or the
+   *  pseudo-blocks (horizontal), each counted once as in the variogram - so they are N(0, 1) and the
+   *  sill is ~1, as needed for SGS. Ties are broken at random (fixed seed), not in depth order.
+   *  Default 'none'. */
   transform?: Transform;
   /** divide gamma by the variance of the analysed (blocked) data so the sill is ~1. Default false. */
   standardize?: boolean;
@@ -136,9 +157,14 @@ interface VariogramCommon {
   variance: number;
   /** level to draw as the theoretical sill: 1 when standardised, else `variance` */
   theoreticalSill: number;
-  /** fitted or given model; null when fit = 'none' or the fit was impossible */
+  /** fitted or given model (with `units`); null when fit = 'none' or the fit was impossible */
   model: VariogramModelSpec | null;
   modelSource: 'fitted' | 'given' | null;
+  /** false when the experimental variogram is still rising at the last lags (pair-weighted mean of
+   *  the last third of the lags > 1.1 x that of the middle third): no sill within the analysed
+   *  distance, so the model's sill and range only describe the part seen (a warning says so).
+   *  null with fewer than 6 usable lags. */
+  sillReached: boolean | null;
   fitQuality: FitQuality | null;
   /** every model type tried (modelType 'best' -> three), with its quality; [] when not fitted */
   candidates: (VariogramModelSpec & FitQuality)[];
@@ -150,7 +176,10 @@ interface VariogramCommon {
   /** wells contributing pairs, and their names */
   nWells: number;
   wells: string[];
-  /** e.g. "fewer than 30 pairs in 4 of 12 lags", "fitted range ran into its upper limit..." */
+  /** e.g. "fewer than 30 pairs in 4 of 12 lags; 2 of 12 lags are empty", "fitted range ran into its
+   *  upper limit...", "the experimental variogram is still rising...", "the model is 25 % below the
+   *  experimental variogram over the last third of the lags", "well X provides 79 % of the analysed
+   *  blocks..." */
   warnings: string[];
 }
 
@@ -158,7 +187,12 @@ interface VariogramCommon {
  *  with coordinate 'tvdss'). Each run is first block-averaged (DMD-weighted) to nodes `step` apart
  *  along the vertical coordinate; pairs are formed by shifted differences of those nodes.
  *  Automatic lag: a fine pilot variogram finds the separation where gamma first reaches 90 % of
- *  the variance; max lag = 3x that (capped at half the typical run length), lag = maxLag / nLags. */
+ *  the variance; max lag = 3x that (capped at half the typical run length), then shrunk to the last
+ *  lag class that has pairs; lag = maxLag / nLags.
+ *  Deviated wells: a pair h apart in TVD along a well inclined at theta is h*tan(theta) apart
+ *  laterally; pairs beyond `bandwidth` are dropped (GSLIB gamv). A 30-degree well with the default
+ *  5 m bandwidth therefore contributes only up to ~8.7 m, so the set of wells behind each lag
+ *  changes with the lag. The 'stratigraphic' coordinate is closer to layer-wise (grid k) variograms. */
 export interface VerticalVariogramResult extends VariogramCommon {
   direction: 'vertical';
   coordinate: 'tvdss' | 'stratigraphic';
@@ -171,7 +205,11 @@ export interface VerticalVariogramResult extends VariogramCommon {
  *  `horizontalStep` chunk of lateral travel) at the mean X,Y of its samples. Pairs only between
  *  blocks of the SAME zone and layer. Automatic lag: (half the maximum pair separation) / nLags.
  *  High-angle runs take their layer position from zone top/base interpolated from the steep
- *  complete wells (inverse distance), so horizontal wells are layered sensibly. */
+ *  complete wells (inverse distance). This is an approximation whose error grows with the distance
+ *  from the steep wells and mixes supports (vertical-well blocks = one layer at one X,Y; horizontal
+ *  blocks = `horizontalStep` m of lateral travel). Samples falling outside the interpolated top/base
+ *  are put in the top/bottom layer and COUNTED in a warning (Drogon Valysar: 43 % of the samples,
+ *  Volve Hugin: 55 %). */
 export interface HorizontalVariogramResult extends VariogramCommon {
   direction: 'horizontal';
   nLayers: number;
@@ -336,11 +374,23 @@ export interface GridSpec {
 export interface MoranResult {
   /** global Moran's I */
   i: number;
-  /** E[I] under no spatial structure = -1/(n-1) */
+  /** E[I] under no spatial structure. Raw values: -1/(n-1). Trend residuals (null =
+   *  'regression residuals'): (n/S0) tr(MW)/(n-p) with M = I - X(X'X)^-1 X' (Cliff & Ord 1981) -
+   *  clearly below -1/(n-1) because OLS residuals are negatively correlated by construction
+   *  (9 wells, plane: -0.21 vs -0.125). */
   expected: number;
-  /** one-sided permutation p-value for positive autocorrelation: (1 + #{I_perm >= I}) / (1 + nPermutations) */
+  /** Var[I] under the null (Cliff & Ord, normal errors); null for raw values (permutation test) */
+  variance: number | null;
+  /** one-sided p-value for positive autocorrelation, (1 + #{I_null >= I}) / (1 + nPermutations).
+   *  Raw values: permutation null. Residuals: Monte Carlo draws of the exact null (iid normal errors
+   *  -> residuals of the same trend design -> I); a permutation null would be centred too high and
+   *  reject almost never (0 % at 5 % with 9 wells). Size verified ~5 % by simulation. With 7-9 wells
+   *  the test still has little power (~0.1-0.3 for a 3 km range in 5 km): "not significant" is not
+   *  evidence of no structure. */
   pValue: number;
+  /** number of permutations (raw values) or Monte Carlo draws (residuals) */
   nPermutations: number;
+  null: 'permutation' | 'regression residuals';
   /** 'idw' = 1/distance (floored at 1 % of the median separation); 'knn' = binary k nearest, symmetrised */
   weights: 'idw' | 'knn';
   k: number | null;
@@ -383,7 +433,16 @@ export interface LateralTrendResult {
   r2Adjusted: number | null;
   /** overall F-test of the trend vs a constant */
   fStatistic: number | null;
+  /** p-value of that F-test. It ASSUMES INDEPENDENT RESIDUALS; spatially correlated residuals make
+   *  it anti-conservative. Simulated with 9 random wells in 5 km and NO trend (stationary spherical
+   *  field), p < 0.05 occurs in 7 % / 22 % / 40 % of realisations for ranges 1 / 3 / 6 km (nominal
+   *  5 %). Show it with `pValueNote`, and as indicative when `pValueIndicative`. */
   pValue: number | null;
+  /** true with fewer than 30 wells (residual correlation cannot be ruled out) or when the residual
+   *  Moran's I is significant */
+  pValueIndicative: boolean;
+  /** one sentence to show next to the p-value (assumption + what to do instead) */
+  pValueNote: string;
   residualStd: number | null;
   /** order 1 only: direction of steepest INCREASE (deg from north, [0, 360)) and its magnitude
    *  in value units per km; dzdx/dzdy per metre */
@@ -394,7 +453,8 @@ export interface LateralTrendResult {
   wells: { well: string; x: number; y: number; value: number; fitted: number; residual: number }[];
   /** null with fewer than 4 wells or constant values */
   moranValues: MoranResult | null;
-  /** "is there spatial structure left after the trend?" */
+  /** "is there spatial structure left after the trend?" - tested against the null distribution of
+   *  regression residuals (see MoranResult); low power with few wells */
   moranResiduals: MoranResult | null;
   warnings: string[];
 }
@@ -431,6 +491,13 @@ export interface InterpolateMapParams {
   mergeDistance?: number | null;
   /** see LateralTrendParams.requireComplete */
   requireComplete?: boolean;
+  /** truncate the estimate to the variable's physical limits (`InterpolateMapResult.bounds`).
+   *  Default false: values outside are only counted and reported in `warnings`. */
+  clip?: boolean;
+  /** kriging: multiply the model's nugget and sill by the cross-validation MSSE, so the kriging std
+   *  scales by sqrt(MSSE) and matches the leave-one-out errors (MSSE = 1). The estimate does not
+   *  change. Explicit option, never automatic. Default false. */
+  calibrateStd?: boolean;
 }
 
 export interface CrossValidationPoint {
@@ -457,8 +524,12 @@ export interface CrossValidationSummary {
   mae: number | null;
   /** correlation observed vs predicted */
   r: number | null;
-  /** mean squared standardised error (kriging only; ~1 when the kriging variance is honest) */
+  /** mean squared standardised error (kriging only; ~1 when the kriging variance is honest).
+   *  The kriging std is off by a factor of about sqrt(MSSE): MSSE 5.5 = std about 2.3x too small.
+   *  Outside 0.5-2 a warning spells this out. */
   msse: number | null;
+  /** sqrt(msse): how many times too small (> 1) or too large (< 1) the kriging std is */
+  stdRatio: number | null;
 }
 
 export interface InterpolateMapResult {
@@ -469,7 +540,8 @@ export interface InterpolateMapResult {
   grid: GridSpec;
   /** shape [ny, nx]; NaN where masked */
   estimate: Float32Array;
-  /** kriging standard deviation, shape [ny, nx] (null for other algorithms). 0 at wells. */
+  /** kriging standard deviation, shape [ny, nx] (null for other algorithms). 0 at wells. Only as good
+   *  as the variogram model: see `stdCalibrated` / `stdNote`. */
   std: Float32Array | null;
   /** the per-well input values (before merging coincident wells); n = valid samples behind each */
   points: { well: string; x: number; y: number; value: number; n: number }[];
@@ -479,14 +551,32 @@ export interface InterpolateMapResult {
   nLocations: number;
   merged: { wells: string[]; x: number; y: number; value: number; values: number[] }[];
   mergeDistance: number;
-  /** kriging: model actually used (azimuth 0 / ratio 1 when isotropic) */
-  model: Required<VariogramModelSpec> | null;
+  /** kriging: model actually used (azimuth 0 / ratio 1 when isotropic; gaussian nugget >= 1 % of the
+   *  sill; nugget and sill x MSSE with calibrateStd) */
+  model: Omit<Required<VariogramModelSpec>, 'units'> | null;
   /** 'given' = supplied by the caller; 'fitted' = auto-fitted to the per-well values (to the trend
-   *  residuals with trendOrder > 0); 'fallback' = too few wells / unreliable fit -> spherical,
-   *  nugget 0, sill = data variance, range = half the maximum well separation */
+   *  residuals with trendOrder > 0; flagged as poorly constrained below 20 wells); 'fallback' = too
+   *  few wells (< 8) / unreliable fit -> an ASSUMED model, not a result: spherical, nugget 0,
+   *  sill = unbiased variance of the values (ddof 1) or of the trend residuals (ddof = number of trend
+   *  terms), range = half the maximum well separation. A fallback always adds a warning. */
   modelSource: 'given' | 'fitted' | 'fallback' | null;
   /** human-readable explanation of the model choice */
   modelNote: string | null;
+  /** kriging: whether the std can be read as an uncertainty. false for an assumed (fallback) model
+   *  or when the cross-validation MSSE is outside 0.5-2; true when MSSE is within it or the std was
+   *  rescaled with calibrateStd. null for other algorithms. */
+  stdCalibrated: boolean | null;
+  /** kriging: one line on how far the std can be trusted (label for the std map); null otherwise */
+  stdNote: string | null;
+  /** calibrateStd applied: MSSE before rescaling and the factor applied to the std */
+  calibration: { msseBefore: number; stdFactor: number } | null;
+  /** kriging: condition number of the kriging matrix (covariance as correlation; > 1e10 is refused
+   *  as numerically singular) and the largest |weight| on the map (> 3 adds a warning) */
+  krigingDiagnostics: { condition: number; maxAbsWeight: number } | null;
+  /** physical limits of the variable (thickness, std >= 0; ntg and fraction curves such as porosity,
+   *  Sw, Vsh in [0, 1]; permeability, resistivity, GR >= 0), the number of unmasked cells outside
+   *  them and whether they were clipped; null when unbounded (depths, other curves) */
+  bounds: { min: number | null; max: number | null; nOutside: number; clipped: boolean } | null;
   trendOrder: number;
   power: number | null;
   neighbours: number | null;
@@ -504,6 +594,12 @@ export interface DeclusteringParams {
   filter?: Filter;
   /** square cell sizes to test, metres. Default 25 sizes from extent/40 to extent. */
   cellSizes?: number[];
+  /** 'spacing' (default): cell size = nominal spacing of the sparsely sampled area = 90th percentile
+   *  of the distance from each location to the nearest location of another well. Stable: it does
+   *  not depend on the noisy declustered-mean curve. 'extreme': the classic minimum (high values
+   *  clustered) / maximum of the curve - use only when preferential sampling is evident; with few
+   *  wells it chases noise. With exactly one cellSizes entry, that size is used. */
+  cellChoice?: 'spacing' | 'extreme';
   /** 'well' = one zone mean per well (needs zone; default when zone given);
    *  'sample' = log samples, DMD-weighted (default without zone) */
   level?: 'well' | 'sample';
@@ -527,10 +623,14 @@ export interface DeclusteringResult {
   /** declustered mean for each cell size (the classic curve; plot against cellSizes with the naive mean as a line) */
   declusteredMeans: number[];
   nOffsets: number;
-  /** heuristic: data clustered in HIGH values (mean declustered < naive) -> cell size of the MINIMUM
-   *  declustered mean; clustered in low values -> MAXIMUM */
-  choice: 'min' | 'max';
+  /** how the cell size was chosen: 'spacing' (default rule, see cellChoice), 'min' / 'max'
+   *  (cellChoice 'extreme': high values clustered -> minimum of the curve, else maximum), 'given'
+   *  (one cell size supplied) */
+  choice: 'spacing' | 'min' | 'max' | 'given';
   chosenCellSize: number;
+  /** smallest and largest declustered mean over cellSizes: with few locations (< 20, warned) the
+   *  difference from the naive mean is often within this spread */
+  meanSpread: { min: number; max: number };
   /** naive = equal weights per well ('well') or DMD (thickness) weights ('sample') */
   naive: { mean: number; std: number };
   declustered: { mean: number; std: number };

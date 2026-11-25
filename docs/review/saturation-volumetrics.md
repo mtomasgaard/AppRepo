@@ -287,3 +287,92 @@ they are not compared.
 - Realisation statistics (read only; the percentile labelling is correct).
 - ROFF export round trip (relied on the code's own verification).
 - Frontend rendering of these results.
+
+## Resolution
+
+Fixed on branch `worktree-agent-ab20a56ea09bc5396`. Every number below was reproduced with the reviewer's
+scripts or the new tests (`tests/test_simready_simulator.py` and the updated saturation / simready tests).
+
+- **F1 - fixed** (8c75671, 34621ab).
+  - New `logatlas/simready/simulator.py` models the OPM / ECLIPSE rule: SWATINIT is honoured at the cell
+    centre above the FWL and raised to SWL; it is ignored (Sw = 1) where the centre is at or below the FWL.
+  - `simready_volumetrics` reports `hcpvSimulator` / `stoiipSimulator` / `giipSimulator` and a per-region
+    comparison next to the tool's numbers. It reproduces the review: Drogon -0.66 %; box with 10 m layers
+    -1.68 % (cell average) and -1.35 % (centre).
+  - Export `swatinitMode`:
+    - `conserve` (default): moves the hydrocarbon of centre-below-FWL cells into the cell(s) above, so the
+      simulator's HCPV equals the tool's. Box 0.00 %; Drogon -0.66 % becomes -0.05 %, with the unplaceable
+      rest reported.
+    - `cellAverage`: the property unchanged.
+    - `centre`: Sw re-evaluated at the cell centre.
+    - Why the default differs from the lead's two options: neither of them reproduces the tool's
+      cell-average volumes (both lose 1.4-1.7 % at 10 m layers). The index file states the mode and why it
+      is the default.
+  - Checks:
+    - `hc-below-fwl` now counts cells by their *centre*; it cannot pass while such cells hold hydrocarbon.
+    - New `simulator-hcpv`, `swatinit-export` and `swatinit-provenance`.
+    - The "should be a cell average" advice is replaced by the trade-off.
+- **F2 - fixed** (8c75671).
+  - EQUIL records: `<depth> <pressure> FWL 0.0 GOC 0.0 1* 1* 0 /`, written to `eclipse/EQUIL.inc`.
+  - Datum depth and pressure come from `equilDatum`; otherwise they are `<DATUM_DEPTH>` /
+    `<DATUM_PRESSURE>` placeholders that fail loudly (`complete: false`).
+  - No gas cap: the GOC is written explicitly 10 m above the model.
+  - Item 9 = 0, explained in the file, the index and the methods note.
+  - "paste-ready" removed from the wire docs.
+- **F3 - fixed** (e26d37b).
+  - The default is `oilWater`; `gasWater` stays as an option.
+  - `gas_cap_notes` warns about the Sw jump (reviewer's example reproduced in a test: 0.216 -> 0.273) and
+    about height-based models without a gas-leg function used where there is a gas cap.
+- **F4 - fixed** (75a2517).
+  - A fitted Swirr is always estimated by the non-linear fit and held fixed for log-log lines. A P1
+    search bound alone was tried and did not help: the r2 profile prefers 0 under any noise.
+  - Bound hits are reported.
+  - Bias directions are documented in the types and docs: `sw_on_x` +0.6 / +1.7 %, `x_on_sw` -1.3 / -5.7 %,
+    `rma` -0.3 / -1.7 %, non-linear < 0.1 %.
+  - The STATUS claim is gone with the file; docs/saturation.md restricts it to the non-linear fit.
+- **F5 - fixed** (8c75671).
+  - J tables start at Swirr (J at Sw* = 0.001 as a finite first value).
+  - New check `sw-below-table-swl` against the table's Swirr when no SWL property is given.
+  - The grid endpoints warn when Sw < 0.05 with Swirr = 0.
+  - Deferred: the default fixed Swirr stays 0, because changing the default fit is a modelling choice
+    for the user. It is flagged instead.
+- **F6 - fixed** (c519500).
+  - OLS is the default; RMA is an option.
+  - Guard, r2 threshold 0.3:
+    - a slope <= 0 takes the pooled fit;
+    - a weak RMA fit takes the group's OLS fit;
+    - a weak OLS fit is kept with a note.
+    - The lead's "pooled fallback" is not used for weak groups: on Drogon it would give Channel the pooled
+      slope 32 instead of its own 2.7.
+  - r2, the group's own fit and a note appear on every row; `warnings` asks for input when the pooled fit
+    fails the guard too.
+- **F7 - fixed** (5a70056).
+  - The default porosity follows the Sw curve's basis, read from names and descriptions. Volve with its
+    grid now defaults to SW + PHIT.
+  - Basis mismatch warnings in `sat_fit`, `sat_setup` and the grid endpoints (also for the grid PHIF).
+  - Caveats added to `data/volve/NOTICE.md`.
+- **F8 - fixed** (8c75671).
+  - `sw_provenance` decides the Sw kind from the record, else from the values. A metadata-less copy of
+    Drogon's cell-average Sw is now read as one (HCPV identical instead of -0.94 %).
+  - Stale detection: `sat_set_contacts` / `sat_set_model` mark `meta.stale`; it shows in
+    `sat_setup.gridSaturation`, the `swatinit-provenance` check and the volumetrics notes.
+- **F9 - fixed** (8c75671).
+  - The index has a RUNSPEC section with ENDSCALE (and EQLDIMS / TABDIMS sizes).
+  - `eclipse/JFUNC.inc` is a real include.
+  - The J tables go to `eclipse/JTABLES.txt` as data, not an include, with the reason stated: SWOF / SWFN
+    need relperm columns the model does not have.
+  - Gas-leg groups that are not written are listed.
+- **F10 - partly fixed** (c38d2ac).
+  - The docstring about kinks is corrected, and the vertical-pillar approximation and the gas *volume*
+    share are documented in the methods notes.
+  - Deferred: exact geometry in diverging-pillar cells (the effect is confined to contact-cut cells and was
+    quantified by the reviewer).
+- **F11 - partly fixed.**
+  - The STATUS note is removed; the methods notes replace it.
+  - The `lab_to_reservoir_pc` limitation, the `swGrid` vs log-volume difference and the DMD vs TVT weighting
+    of `hcpvRatio` are documented as limitations.
+  - Deferred, `hcpvRatio` weighting: changing it to TVT would change the meaning of the published
+    `hcLog` / `hcPredicted`.
+  - Deferred, OPM deck-parse test: still skipped (`opm` could not be installed).
+  - The Volve caveats went into NOTICE.md (see F7).
+- **Not reviewed** items are unchanged; docs/simulation-ready.md section 7 lists them.

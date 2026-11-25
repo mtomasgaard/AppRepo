@@ -36,12 +36,15 @@
   }
   const parts = $derived.by<Part[]>(() => {
     const out: Part[] = [];
-    out.push({ label: 'Vertical range', value: vm ? fmt.unit(vm.range, 'm') : '–', note: vm ? `${vm.type}${sv.vertical.manual ? ', manual' : ''}` : 'no model' });
+    // "no sill": the experimental variogram is still rising at the last lag - the range is a lower bound
+    const noSillV = sv.vResult?.sillReached === false ? ', no sill' : '';
+    const noSillH = sv.hResult?.sillReached === false ? ', no sill' : '';
+    out.push({ label: 'Vertical range', value: vm ? fmt.unit(vm.range, 'm') : '–', note: vm ? `${vm.type}${sv.vertical.manual ? ', manual' : ''}${noSillV}` : 'no model' });
     const hDir = sv.hResult?.azimuth == null ? 'omni' : `az ${sv.hResult.azimuth}°`;
     out.push({
       label: 'Horizontal range',
       value: hm ? fmt.unit(Math.round(hm.range), 'm') : '–',
-      note: hm ? `${hDir}, ${hm.type}${sv.horizontal.manual ? ', manual' : ''}${weakH ? ', weak' : ''}` : 'no model',
+      note: hm ? `${hDir}, ${hm.type}${sv.horizontal.manual ? ', manual' : ''}${weakH ? ', weak' : ''}${noSillH}` : 'no model',
     });
     out.push({
       label: 'Nugget',
