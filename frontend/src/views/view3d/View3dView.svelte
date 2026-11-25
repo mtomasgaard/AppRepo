@@ -1,6 +1,1193 @@
-<!-- Placeholder: the 3D view view agent replaces this file. -->
+<!--
+  3D view: well trajectories (plain / by zone / by a log curve), zone-top markers,
+  optional "wells only" pick surfaces and the reservoir grid shell, in a box with
+  easting / northing / TVDSS ticks. Rendered with three.js on demand.
+
+  Scene layers are rebuilt from Svelte $effects (one per layer); the overlay (well
+  names, tick labels, gizmo) is recomputed after every rendered frame.
+-->
 <script lang="ts">
-  import Placeholder from '../Placeholder.svelte';
+  import * as THREE from 'three';
+  import { untrack } from 'svelte';
+  import { call, toApiError, type ApiCallError } from '$lib/api/client';
+  import { createQuery } from '$lib/api/query.svelte';
+  import type { Trajectories, WellsCurve } from '$lib/api/types';
+  import type { GridMesh, GridMeshParams, GridSummary } from '$lib/api/types.grid';
+  import {
+    categorical,
+    chartTheme,
+    codeColor,
+    colouredZones,
+    sequential,
+    zoneColorByCode,
+    type Interpolator,
+  } from '$lib/charts/colors';
+  import { fmt } from '$lib/charts/fmt';
+  import { resize } from '$lib/charts/resize';
+  import { project } from '$lib/state/project.svelte';
+  import { filter } from '$lib/state/filter.svelte';
+  import { ui } from '$lib/state/ui.svelte';
+  import Colorbar from '$lib/ui/Colorbar.svelte';
+  import EmptyState from '$lib/ui/EmptyState.svelte';
+  import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
+  import IconButton from '$lib/ui/IconButton.svelte';
+  import Legend from '$lib/ui/Legend.svelte';
+  import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
+  import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
+  import { Scene3D, type CameraPreset } from './scene';
+  import { clipPath, linearLUT, linearRGB, sx, sy, sz, tvdssOf, type Frame } from './geometry';
+  import {
+    buildFrame,
+    buildGrid,
+    buildMarkers,
+    buildSurfaces,
+    buildWells,
+    logRuns,
+    zoneEntries,
+    type LogRun,
+    type Tick,
+    type WellGeom,
+    type ZoneEntry,
+  } from './builders';
+  import {
+    gizmoAxes,
+    placeAxisLabels,
+    placeWellLabels,
+    type Box,
+    type GizmoAxis,
+    type PlacedLabel,
+    type Rect,
+    type WellAnchor,
+  } from './overlay';
+  import { prefs } from './prefs.svelte';
+  import Panel from './Panel.svelte';
+
+  // ------------------------------------------------------------ project reset
+  if (prefs.generation !== project.generation) prefs.resetForProject(project.generation);
+  const summary = $derived(project.summary!);
+  const theme = $derived(chartTheme());
+
+  // ------------------------------------------------------------------ queries
+  const traj = createQuery<Trajectories>(() => ({ method: 'trajectories', params: {} }));
+
+  const curveOptions = $derived(
+    summary.curves.filter((c) => c.nSamples > 0).map((c) => ({ value: c.name, label: c.unit ? `${c.name} (${c.unit})` : c.name })),
+  );
+  const defaultCurve = $derived(
+    summary.curves.find((c) => c.family === 'porosity' && c.nSamples > 0)?.name ?? curveOptions[0]?.value ?? '',
+  );
+  const curveName = $derived(prefs.curve && project.curve(prefs.curve) ? prefs.curve : defaultCurve);
+  const curveInfo = $derived(project.curve(curveName));
+  const curveMode = $derived(prefs.colorMode === 'curve' && !!curveName);
+  const logQ = createQuery<WellsCurve>(() =>
+    curveMode ? { method: 'wells_curve', params: { curve: curveName, filter: filter.value, maxPointsPerWell: 2000 } } : null,
+  );
+
+  const gridCapable = $derived(project.info?.capabilities.grid ?? false);
+  const gridSumQ = createQuery<GridSummary | null>(() => (gridCapable ? { method: 'grid_summary', params: {} } : null));
+  let gridLoaded = $state.raw<GridSummary | null>(null);
+  let gridLoading = $state(false);
+  let gridLoadError = $state.raw<ApiCallError | null>(null);
+  const grid = $derived(gridLoaded ?? gridSumQ.data ?? summary.grid ?? null);
+  const gridProp = $derived.by(() => {
+    if (!grid || prefs.gridProperty === '') return null;
+    if (prefs.gridProperty) return grid.properties.find((p) => p.name === prefs.gridProperty) ?? null;
+    // automatic: the property linked to the colouring curve, else the first one
+    return grid.properties.find((p) => p.curve && p.curve === curveName) ?? grid.properties[0] ?? null;
+  });
+  const showGrid = $derived(!!grid && prefs.gridShow);
+
+  const meshParams = $derived.by<GridMeshParams>(() => {
+    const p: GridMeshParams = {};
+    if (gridProp) p.property = gridProp.name;
+    if (prefs.gridZone && !prefs.gridZone.startsWith('#')) p.zone = prefs.gridZone;
+    else if (prefs.kRange) p.kRange = [...prefs.kRange];
+    if (prefs.iRange) p.iRange = [...prefs.iRange];
+    if (prefs.jRange) p.jRange = [...prefs.jRange];
+    if (gridProp?.kind === 'continuous' && (prefs.gridMin !== null || prefs.gridMax !== null))
+      p.valueRange = [prefs.gridMin, prefs.gridMax];
+    if (gridProp?.kind === 'discrete' && prefs.gridCodes) p.codes = prefs.gridCodes.map(Number);
+    return p;
+  });
+  const meshQ = createQuery<GridMesh>(() => (showGrid ? { method: 'grid_mesh', params: meshParams } : null), {
+    debounceMs: 250,
+  });
+
+  async function loadGrid() {
+    gridLoading = true;
+    gridLoadError = null;
+    try {
+      const g = await call<GridSummary>('grid_load');
+      gridLoaded = g;
+      prefs.gridShow = true;
+      // let the other views see the loaded grid without reopening the project
+      if (project.summary) project.summary = { ...project.summary, grid: g };
+    } catch (e) {
+      gridLoadError = toApiError(e, 'grid_load');
+    } finally {
+      gridLoading = false;
+    }
+  }
+
+  // a project opened while this view is visible: drop project-specific state and refetch
+  let seenGeneration = project.generation;
+  $effect(() => {
+    const g = project.generation;
+    if (g === seenGeneration) return;
+    seenGeneration = g;
+    untrack(() => {
+      prefs.resetForProject(g);
+      gridLoaded = null;
+      traj.refetch();
+      logQ.refetch();
+      gridSumQ.refetch();
+    });
+  });
+
+  // -------------------------------------------------------- zones and colours
+  const zoneCode = $derived(new Map(summary.zones.map((z) => [z.name, z.code])));
+  const zoneName = $derived(new Map(summary.zones.map((z) => [z.code, z.name])));
+  const activeCodes = $derived(new Set(filter.activeZones.map((z) => zoneCode.get(z)!)));
+  /** zone colour, gray for zones outside the filter / without a colour slot / none */
+  function zoneCss(code: number): string {
+    return activeCodes.has(code) ? zoneColorByCode(code) : theme.other;
+  }
+
+  /** linear colour scale over a domain; log when the curve displays on a log scale */
+  function scaleT(domain: [number, number], log: boolean): (v: number) => number {
+    const [a, b] = domain;
+    if (log && a > 0 && b > 0) {
+      const la = Math.log10(a), lb = Math.log10(b);
+      return (v) => (v > 0 ? (Math.log10(v) - la) / (lb - la || 1) : 0);
+    }
+    return (v) => (v - a) / (b - a || 1);
+  }
+
+  const curveLog = $derived(curveInfo?.scale === 'log');
+  /**
+   * Colour range of the log curve: 2nd-98th percentile of the samples on screen, so one
+   * spike (GR 1,000 API) does not wash out the scale; values outside clamp to the ends.
+   * Percentiles in log space for log-scaled curves (permeability).
+   */
+  const curveDomain = $derived.by<[number, number] | null>(() => {
+    const d = logQ.data;
+    if (!curveMode || !d || d.min === null || d.max === null || curveInfo?.kind !== 'continuous') return null;
+    const vals: number[] = [];
+    for (const w of d.wells) for (const v of w.value) if (Number.isFinite(v) && (!curveLog || v > 0)) vals.push(curveLog ? Math.log10(v) : v);
+    if (vals.length < 2) return null;
+    vals.sort((a, b) => a - b);
+    const q = (p: number) => vals[Math.min(vals.length - 1, Math.round(p * (vals.length - 1)))];
+    let lo = q(0.02), hi = q(0.98);
+    if (hi <= lo) [lo, hi] = [vals[0], vals[vals.length - 1]];
+    if (hi <= lo) hi = lo + (curveLog ? 1 : Math.abs(lo) * 0.1 || 1);
+    return curveLog ? [10 ** lo, 10 ** hi] : [lo, hi];
+  });
+  /** grid property linked to the colouring curve: share one scale so colours compare */
+  const sharedScale = $derived(
+    curveMode && showGrid && !!gridProp && gridProp.kind === 'continuous' && curveInfo?.kind === 'continuous' &&
+      gridProp.curve === curveName && !!curveDomain && gridProp.min !== null && gridProp.max !== null,
+  );
+  const logDomain = $derived.by<[number, number] | null>(() => {
+    if (!curveDomain) return null;
+    if (!sharedScale || !gridProp) return curveDomain;
+    // shared with the grid: widen to the grid's P10-P90 so both read on one scale
+    const lo = Math.min(curveDomain[0], gridProp.p10 ?? gridProp.min!);
+    const hi = Math.max(curveDomain[1], gridProp.p90 ?? gridProp.max!);
+    return [curveLog ? Math.max(lo, curveDomain[0] / 10) : lo, hi];
+  });
+  const gridLog = $derived(
+    !!gridProp && (gridProp.curve ? project.curve(gridProp.curve)?.scale === 'log' : /^k|perm/i.test(gridProp.name)),
+  );
+  const gridDomain = $derived.by<[number, number] | null>(() => {
+    if (!gridProp || gridProp.kind !== 'continuous' || gridProp.min === null || gridProp.max === null) return null;
+    if (sharedScale && logDomain) return logDomain;
+    let lo = gridProp.min;
+    if (gridLog) lo = Math.max(lo, gridProp.max / 1e5);
+    return [lo, gridProp.max];
+  });
+  /**
+   * Sequential ramps without their palest end: thin tubes in the lightest step vanish
+   * against the background. The Colorbar gets the same interpolator, so they agree.
+   */
+  const trimmed = (f: Interpolator): Interpolator => (t) => f(0.15 + 0.85 * t);
+  const logInterp = $derived<Interpolator>(trimmed(sequential('blue')));
+  // a second, independent magnitude scale on screen gets the orange ramp
+  const gridInterp = $derived<Interpolator>(
+    trimmed(curveMode && curveInfo?.kind === 'continuous' && !sharedScale ? sequential('orange') : sequential('blue')),
+  );
+
+  function gridCodeCss(code: number): string {
+    if (!gridProp) return theme.other;
+    const linked = gridProp.curve ? project.curve(gridProp.curve) : undefined;
+    if (linked?.kind === 'discrete' && linked.codes.some((c) => c.code === code)) return codeColor(linked.name, code);
+    return categorical(gridProp.codes.findIndex((c) => c.code === code));
+  }
+
+  // ------------------------------------------------------------- geometry data
+  const shownWells = $derived(new Set(filter.activeWells));
+  const trajWells = $derived((traj.data?.wells ?? []).filter((w) => shownWells.has(w.name) && w.md.length >= 2));
+  const nNoPath = $derived(filter.activeWells.length - trajWells.length);
+
+  /** depth window: the zones in scope +- a margin (or the whole paths) */
+  const depthWindow = $derived.by(() => {
+    let top = Infinity, base = -Infinity, zTop = Infinity, zBase = -Infinity;
+    for (const w of trajWells) {
+      for (let i = 0; i < w.tvdss.length; i++) {
+        const z = w.tvdss[i];
+        if (!Number.isFinite(z)) continue;
+        top = Math.min(top, z);
+        base = Math.max(base, z);
+        if (activeCodes.has(w.zone[i])) {
+          zTop = Math.min(zTop, z);
+          zBase = Math.max(zBase, z);
+        }
+      }
+    }
+    if (showGrid && grid) {
+      zTop = Math.min(zTop, grid.bounds.zmin);
+      zBase = Math.max(zBase, grid.bounds.zmax);
+      top = Math.min(top, grid.bounds.zmin);
+      base = Math.max(base, grid.bounds.zmax);
+    }
+    if (!Number.isFinite(top)) return null;
+    if (prefs.fullPaths || !Number.isFinite(zTop)) return { top, base, zoned: false };
+    const margin = Math.max(0.1 * (zBase - zTop), 15);
+    return { top: Math.max(top, zTop - margin), base: Math.min(base, zBase + margin), zoned: true };
+  });
+
+  const runsByWell = $derived.by(() => {
+    const m = new Map<string, LogRun[]>();
+    const d = logQ.data;
+    if (!curveMode || !d || !depthWindow || d.curve !== curveName) return m;
+    for (const w of d.wells) m.set(w.name, logRuns(w.md, w.x, w.y, w.tvdss, w.value, depthWindow.top, depthWindow.base));
+    return m;
+  });
+
+  const wellGeoms = $derived.by<WellGeom[]>(() => {
+    const win = depthWindow;
+    if (!win) return [];
+    return trajWells
+      .map((w) => ({
+        name: w.name,
+        pieces: clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top, win.base),
+        runs: runsByWell.get(w.name) ?? [],
+      }))
+      .filter((g) => g.pieces.length > 0);
+  });
+
+  const entries = $derived.by<ZoneEntry[]>(() => {
+    const out: ZoneEntry[] = [];
+    for (const g of wellGeoms)
+      for (const p of g.pieces) out.push(...zoneEntries(g.name, p.md, p.x, p.y, p.tvdss, p.zone).filter((e) => activeCodes.has(e.zone)));
+    return out;
+  });
+
+  /** content extent in project coordinates */
+  const extent = $derived.by(() => {
+    const win = depthWindow;
+    if (!win) return null;
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    for (const g of wellGeoms)
+      for (const p of g.pieces)
+        for (let i = 0; i < p.x.length; i++) {
+          xmin = Math.min(xmin, p.x[i]);
+          xmax = Math.max(xmax, p.x[i]);
+          ymin = Math.min(ymin, p.y[i]);
+          ymax = Math.max(ymax, p.y[i]);
+        }
+    if (showGrid && grid) {
+      xmin = Math.min(xmin, grid.bounds.xmin);
+      xmax = Math.max(xmax, grid.bounds.xmax);
+      ymin = Math.min(ymin, grid.bounds.ymin);
+      ymax = Math.max(ymax, grid.bounds.ymax);
+    }
+    if (!Number.isFinite(xmin)) return null;
+    const pad = Math.max(0.04 * Math.max(xmax - xmin, ymax - ymin), 50);
+    return { xmin: xmin - pad, xmax: xmax + pad, ymin: ymin - pad, ymax: ymax + pad, ztop: win.top, zbase: win.base };
+  });
+
+  /**
+   * The part the default camera frames: the grid when shown, else the logged wells plus
+   * the wells near the well cluster (centre within 2x the median distance from the
+   * median well centre). Volve: the platform wells, not exploration wells 5-10 km away.
+   */
+  const core = $derived.by(() => {
+    const e = extent;
+    if (!e) return null;
+    if (showGrid && grid) return { ...e, xmin: grid.bounds.xmin, xmax: grid.bounds.xmax, ymin: grid.bounds.ymin, ymax: grid.bounds.ymax };
+    const centres = wellGeoms.map((g) => {
+      let sxv = 0, syv = 0, n = 0;
+      for (const p of g.pieces)
+        for (let i = 0; i < p.x.length; i++) {
+          sxv += p.x[i];
+          syv += p.y[i];
+          n++;
+        }
+      return [sxv / n, syv / n];
+    });
+    const med = (a: number[]) => [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)];
+    const mx = med(centres.map((c) => c[0])), my = med(centres.map((c) => c[1]));
+    const dist = centres.map((c) => Math.hypot(c[0] - mx, c[1] - my));
+    const limit = Math.max(2 * med(dist), 500);
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    wellGeoms.forEach((g, k) => {
+      if (dist[k] > limit && !project.well(g.name)?.nSamples) return;
+      for (const p of g.pieces)
+        for (let i = 0; i < p.x.length; i++) {
+          xmin = Math.min(xmin, p.x[i]);
+          xmax = Math.max(xmax, p.x[i]);
+          ymin = Math.min(ymin, p.y[i]);
+          ymax = Math.max(ymax, p.y[i]);
+        }
+    });
+    if (!Number.isFinite(xmin)) return e;
+    const pad = Math.max(0.04 * Math.max(xmax - xmin, ymax - ymin), 50);
+    return { ...e, xmin: xmin - pad, xmax: xmax + pad, ymin: ymin - pad, ymax: ymax + pad };
+  });
+
+  /** automatic exaggeration: the framed part roughly half as tall as it is wide */
+  const autoVe = $derived.by(() => {
+    const e = core;
+    if (!e) return 1;
+    const h = Math.max(e.xmax - e.xmin, e.ymax - e.ymin);
+    const v = Math.max(e.zbase - e.ztop, 1);
+    return Math.min(10, Math.max(1, Math.round(((0.5 * h) / v) * 2) / 2));
+  });
+  const ve = $derived(prefs.ve ?? autoVe);
+
+  /** scene origin: centre of the project, rounded; stable while the project is open */
+  const frame = $derived<Frame>({
+    x0: Math.round((summary.bounds.xmin + summary.bounds.xmax) / 200) * 100,
+    y0: Math.round((summary.bounds.ymin + summary.bounds.ymax) / 200) * 100,
+    z0: 0,
+    ve,
+  });
+  /** tube radius scales with the framed part, so wells read as tubes at the default zoom */
+  const coreSpan = $derived(core ? Math.max(core.xmax - core.xmin, core.ymax - core.ymin) : 1000);
+  const tubeRadius = $derived(Math.min(40, Math.max(1.5, 0.004 * coreSpan)));
+
+  // -------------------------------------------------------------------- scene
+  let canvas = $state<HTMLCanvasElement>();
+  let scene = $state.raw<Scene3D | null>(null);
+  let glError = $state<string | null>(null);
+  let contextLost = $state(false);
+  let stageSize = $state({ width: 0, height: 0 });
+
+  $effect(() => {
+    if (!canvas) return;
+    let s: Scene3D;
+    try {
+      s = new Scene3D(canvas, {
+        afterRender: () => updateOverlay(),
+        contextLost: (lost) => (contextLost = lost),
+      });
+    } catch (e) {
+      glError = (e as Error)?.message ?? String(e);
+      return;
+    }
+    scene = s;
+    const hook = { prefs, scene: s, preset: (p: CameraPreset) => s.preset(p, true) };
+    (window as unknown as { __view3d?: typeof hook }).__view3d = hook;
+    return () => {
+      s.dispose();
+      scene = null;
+      delete (window as unknown as { __view3d?: typeof hook }).__view3d;
+    };
+  });
+
+  $effect(() => {
+    const { width, height } = stageSize;
+    scene?.resize(width, height);
+  });
+  $effect(() => {
+    scene?.setBackground(theme.surface);
+  });
+
+  // pick data for hover (screen-space nearest segment)
+  interface PickPath {
+    well: string;
+    pts: Float32Array;
+    md: Float64Array;
+    tvdss: Float64Array;
+    zone: Int16Array;
+  }
+  let pickPaths: PickPath[] = [];
+  let anchors: WellAnchor[] = [];
+  let ticks: Tick[] = [];
+  let box: Box | null = null;
+
+  // wells layer
+  $effect(() => {
+    if (!scene) return;
+    const f = frame;
+    const hi = ui.highlightedWell;
+    const valueColor = curveValueColor();
+    const t = logDomain && curveInfo?.kind === 'continuous' && prefs.scaleRadius ? scaleT(logDomain, curveLog) : null;
+    const group = buildWells(f, wellGeoms, {
+      mode: curveMode ? 'curve' : prefs.colorMode === 'zone' ? 'zone' : 'neutral',
+      zoneColor: zoneCss,
+      valueColor,
+      valueT: t ? (v) => Math.min(1, Math.max(0, t(v))) : null,
+      radius: tubeRadius,
+      // plain mode: wells are the subject (ink-2); under logs the path recedes (gray)
+      neutral: curveMode ? theme.other : theme.ink2,
+      highlightColor: theme.highlight,
+      highlighted: hi,
+    });
+    scene.setLayer('wells', group);
+    const logged = new Set(summary.wells.filter((w) => w.nSamples > 0).map((w) => w.name));
+    pickPaths = wellGeoms.flatMap((g) =>
+      g.pieces.map((p) => {
+        const pts = new Float32Array(p.md.length * 3);
+        for (let i = 0; i < p.md.length; i++) pts.set([sx(f, p.x[i]), sy(f, p.y[i]), sz(f, p.tvdss[i])], 3 * i);
+        return { well: g.name, pts, md: p.md, tvdss: p.tvdss, zone: p.zone };
+      }),
+    );
+    anchors = wellGeoms.map((g) => {
+      const p = g.pieces[0];
+      return {
+        name: g.name,
+        pos: new THREE.Vector3(sx(f, p.x[0]), sy(f, p.y[0]), sz(f, p.tvdss[0])),
+        rank: g.name === hi ? 0 : logged.has(g.name) ? 1 : 2,
+      };
+    });
+  });
+
+  function curveValueColor(): (v: number) => [number, number, number] | null {
+    if (!curveInfo) return () => null;
+    if (curveInfo.kind === 'discrete') {
+      const name = curveInfo.name;
+      const cache = new Map<number, [number, number, number]>();
+      return (v) => {
+        if (!Number.isFinite(v)) return null;
+        let c = cache.get(v);
+        if (!c) cache.set(v, (c = linearRGB(codeColor(name, Math.round(v)))));
+        return c;
+      };
+    }
+    if (!logDomain) return () => null;
+    const lut = linearLUT(logInterp);
+    const t = scaleT(logDomain, curveLog);
+    return (v) => {
+      if (!Number.isFinite(v)) return null;
+      const i = Math.round(Math.min(1, Math.max(0, t(v))) * 255);
+      return [lut[3 * i], lut[3 * i + 1], lut[3 * i + 2]];
+    };
+  }
+
+  // markers layer
+  $effect(() => {
+    if (!scene) return;
+    scene.setLayer(
+      'markers',
+      prefs.markers && entries.length
+        ? buildMarkers(frame, entries, zoneCss, theme.surface, tubeRadius * 2.4, ui.highlightedWell)
+        : null,
+    );
+  });
+
+  // surfaces layer
+  /** zones that can carry a surface (coloured and in the filter) and the chosen ones */
+  const surfaceCandidates = $derived(colouredZones().filter((z) => filter.activeZones.includes(z)));
+  const surfaceZones = $derived(
+    (prefs.surfaceZones ? surfaceCandidates.filter((z) => prefs.surfaceZones!.includes(z)) : surfaceCandidates.slice(0, 1)).map(
+      (z) => zoneCode.get(z)!,
+    ),
+  );
+  let surfaceStats = $state.raw<Map<number, { nWells: number; nTriangles: number }>>(new Map());
+  $effect(() => {
+    if (!scene) return;
+    if (!prefs.surfaces) {
+      scene.setLayer('surfaces', null);
+      return;
+    }
+    const r = buildSurfaces(frame, entries, surfaceZones, zoneCss);
+    scene.setLayer('surfaces', r.group);
+    surfaceStats = r.stats;
+  });
+  const surfaceNotes = $derived(
+    surfaceZones.map((code) => {
+      const s = surfaceStats.get(code);
+      return { zone: zoneName.get(code) ?? String(code), nWells: s?.nWells ?? 0, ok: (s?.nTriangles ?? 0) > 0 };
+    }),
+  );
+
+  // grid layer
+  $effect(() => {
+    if (!scene) return;
+    const m = meshQ.data;
+    if (!showGrid || !m) {
+      scene.setLayer('grid', null);
+      return;
+    }
+    let faceColor: (v: number) => [number, number, number] | null = () => null;
+    if (gridProp && m.property === gridProp.name) {
+      if (gridProp.kind === 'discrete') {
+        const cache = new Map<number, [number, number, number]>();
+        faceColor = (v) => {
+          if (!Number.isFinite(v)) return null;
+          let c = cache.get(v);
+          if (!c) cache.set(v, (c = linearRGB(gridCodeCss(Math.round(v)))));
+          return c;
+        };
+      } else if (gridDomain) {
+        const lut = linearLUT(gridInterp);
+        const t = scaleT(gridDomain, gridLog);
+        faceColor = (v) => {
+          if (!Number.isFinite(v)) return null;
+          const i = Math.round(Math.min(1, Math.max(0, t(v))) * 255);
+          return [lut[3 * i], lut[3 * i + 1], lut[3 * i + 2]];
+        };
+      }
+    }
+    scene.setLayer(
+      'grid',
+      buildGrid(frame, m, {
+        faceColor,
+        neutral: theme.mode === 'dark' ? '#6f6f6f' : '#c9c9c9',
+        opacity: prefs.gridOpacity,
+        edges: prefs.gridEdges,
+        edgeColor: theme.mode === 'dark' ? '#0b0b0b' : '#4a4a4a',
+      }),
+    );
+  });
+
+  // frame layer (box, ground grid, ticks)
+  $effect(() => {
+    if (!scene || !extent) {
+      scene?.setLayer('frame', null);
+      box = null;
+      return;
+    }
+    const f = frame;
+    const r = buildFrame(f, extent, { axis: theme.axis, grid: theme.grid });
+    scene.setLayer('frame', r.group);
+    ticks = r.ticks;
+    box = {
+      X0: sx(f, extent.xmin), X1: sx(f, extent.xmax),
+      Y0: sy(f, extent.ymin), Y1: sy(f, extent.ymax),
+      Zt: sz(f, extent.ztop), Zb: sz(f, extent.zbase),
+    };
+    const c = core ?? extent;
+    scene.setBox(
+      new THREE.Box3(new THREE.Vector3(box.X0, box.Y0, box.Zb), new THREE.Vector3(box.X1, box.Y1, box.Zt)),
+      new THREE.Box3(
+        new THREE.Vector3(sx(f, c.xmin), sy(f, c.ymin), box.Zb),
+        new THREE.Vector3(sx(f, c.xmax), sy(f, c.ymax), box.Zt),
+      ),
+    );
+  });
+
+  // camera: frame the content on first data, new project and full-path toggle
+  let fittedKey = '';
+  let lastVe = 0;
+  $effect(() => {
+    const key = `${project.generation}|${prefs.fullPaths}|${showGrid}`;
+    if (!scene || !extent || !stageSize.width) return;
+    if (key === fittedKey) return;
+    const first = fittedKey === '' || !fittedKey.startsWith(`${project.generation}|`);
+    fittedKey = key;
+    untrack(() => {
+      scene!.preset('home', first);
+      lastVe = ve; // the fit already uses the current exaggeration
+    });
+  });
+  // keep the view when the exaggeration changes
+  $effect(() => {
+    const v = ve;
+    if (scene && fittedKey && lastVe && v !== lastVe) untrack(() => scene!.rescaleZ(v / lastVe));
+    lastVe = v;
+  });
+  // overlay-only changes need a redraw too
+  $effect(() => {
+    void prefs.labels;
+    void theme;
+    void [tbW, tbH, stW, stH, lgW, lgH];
+    scene?.requestRender();
+  });
+
+  // ------------------------------------------------------------------ overlay
+  let wellLabels = $state.raw<PlacedLabel[]>([]);
+  let axisLabels = $state.raw<{ ticks: PlacedLabel[]; titles: PlacedLabel[] }>({ ticks: [], titles: [] });
+  let gizmo = $state.raw<GizmoAxis[]>([]);
+
+  // sizes of the HTML controls floating over the canvas (corners), so labels avoid them
+  let tbW = $state(0), tbH = $state(0), stW = $state(0), stH = $state(0), lgW = $state(0), lgH = $state(0);
+  function controlRects(): Rect[] {
+    const { width, height } = stageSize;
+    const m = 10;
+    return [
+      { x: m, y: m, w: tbW, h: tbH },
+      { x: width - m - stW, y: m, w: stW, h: stH },
+      { x: m, y: height - m - lgH, w: lgW, h: lgH },
+      { x: width - 90, y: height - 90, w: 80, h: 80 }, // gizmo
+    ].filter((r) => r.w > 0 && r.h > 0);
+  }
+  const kmFmt = (v: number) => (v / 1000).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  function updateOverlay() {
+    const s = scene;
+    if (!s) return;
+    const axes = box
+      ? placeAxisLabels(
+          s,
+          box,
+          ticks,
+          { x: kmFmt, y: kmFmt, z: (v) => fmt.int(v) },
+          { x: 'Easting, km', y: 'Northing, km', z: 'TVDSS, m' },
+          controlRects(),
+        )
+      : { ticks: [], titles: [] };
+    axisLabels = axes;
+    wellLabels = prefs.labels
+      ? placeWellLabels(s, anchors, ui.highlightedWell, [...axes.ticks, ...axes.titles, ...controlRects()])
+      : [];
+    gizmo = gizmoAxes(s.camera);
+  }
+
+  // -------------------------------------------------------------------- hover
+  let tip = $state<{ x: number; y: number; title: string; subtitle?: string; rows: TipRow[] } | null>(null);
+  let hoverWell = $state<string | null>(null);
+  let pending: { x: number; y: number } | null = null;
+  let hoverRaf = 0;
+  const raycaster = new THREE.Raycaster();
+
+  function onMove(e: PointerEvent) {
+    if (e.buttons) {
+      tip = null; // dragging: orbit, no read-out
+      return;
+    }
+    const r = canvas!.getBoundingClientRect();
+    pending = { x: e.clientX - r.left, y: e.clientY - r.top };
+    if (!hoverRaf) hoverRaf = requestAnimationFrame(runHover);
+  }
+  function onLeave() {
+    pending = null;
+    tip = null;
+    hoverWell = null;
+  }
+
+  function runHover() {
+    hoverRaf = 0;
+    const s = scene;
+    const p = pending;
+    if (!s || !p) return;
+    const w = pickWell(s, p.x, p.y);
+    if (w) {
+      hoverWell = w.well;
+      tip = { x: p.x, y: p.y, title: w.well, rows: wellRows(w) };
+      return;
+    }
+    hoverWell = null;
+    const g = pickGrid(s, p.x, p.y);
+    tip = g ? { x: p.x, y: p.y, ...g } : null;
+  }
+
+  /** nearest projected path segment within 12 px; interpolates MD / TVDSS */
+  function pickWell(s: Scene3D, px: number, py: number) {
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    let best: { well: string; md: number; tvdss: number; zone: number; d: number } | null = null;
+    for (const path of pickPaths) {
+      let prev = s.project(a.fromArray(path.pts, 0));
+      for (let i = 1; i < path.md.length; i++) {
+        const cur = s.project(b.fromArray(path.pts, 3 * i));
+        if (prev && cur) {
+          const dx = cur.x - prev.x, dy = cur.y - prev.y;
+          const l2 = dx * dx + dy * dy;
+          const t = l2 > 0 ? Math.min(1, Math.max(0, ((px - prev.x) * dx + (py - prev.y) * dy) / l2)) : 0;
+          const d = Math.hypot(prev.x + t * dx - px, prev.y + t * dy - py);
+          if (d < 12 && (!best || d < best.d)) {
+            best = {
+              well: path.well,
+              md: path.md[i - 1] + t * (path.md[i] - path.md[i - 1]),
+              tvdss: path.tvdss[i - 1] + t * (path.tvdss[i] - path.tvdss[i - 1]),
+              zone: t < 0.5 ? path.zone[i - 1] : path.zone[i],
+              d,
+            };
+          }
+        }
+        prev = cur;
+      }
+    }
+    return best;
+  }
+
+  /** curve value at an MD: nearest sample of the well's logged runs (none across gaps) */
+  function valueAt(well: string, md: number): number | null {
+    for (const r of runsByWell.get(well) ?? []) {
+      if (md < r.md[0] - 0.5 || md > r.md[r.md.length - 1] + 0.5) continue;
+      let lo = 0, hi = r.md.length - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (r.md[mid] < md) lo = mid;
+        else hi = mid;
+      }
+      return Math.abs(r.md[lo] - md) < Math.abs(r.md[hi] - md) ? r.value[lo] : r.value[hi];
+    }
+    return null;
+  }
+
+  function wellRows(w: { well: string; md: number; tvdss: number; zone: number }): TipRow[] {
+    const rows: TipRow[] = [
+      { label: 'MD', value: fmt.depth(w.md) },
+      { label: 'TVDSS', value: fmt.depth(w.tvdss) },
+      {
+        label: 'zone',
+        value: zoneName.get(w.zone) ?? 'none',
+        color: w.zone >= 0 ? zoneCss(w.zone) : undefined,
+        key: 'rect',
+      },
+    ];
+    if (curveMode && curveInfo) {
+      const v = valueAt(w.well, w.md);
+      rows.push({ label: curveInfo.name, value: v === null ? 'no value' : fmt.value(v, curveInfo) });
+    }
+    return rows;
+  }
+
+  function pickGrid(s: Scene3D, px: number, py: number) {
+    const m = meshQ.data;
+    const mesh = s.layer('grid')?.getObjectByName('gridShell');
+    if (!m || !mesh || !grid) return null;
+    const { width, height } = s.size;
+    raycaster.setFromCamera(new THREE.Vector2((px / width) * 2 - 1, -(py / height) * 2 + 1), s.camera);
+    const hit = raycaster.intersectObject(mesh, false)[0];
+    if (!hit || hit.faceIndex == null) return null;
+    const face = hit.faceIndex >> 1;
+    const c = m.faceCell[face];
+    const [ncol, nrow] = grid.dimensions;
+    const i = (c % ncol) + 1, j = (Math.floor(c / ncol) % nrow) + 1, k = Math.floor(c / (ncol * nrow)) + 1;
+    const gz = grid.zones.find((z) => k >= z.k0 && k <= z.k1);
+    const rows: TipRow[] = [];
+    if (m.values && gridProp) {
+      const v = m.values[face];
+      const label =
+        gridProp.kind === 'discrete' ? (gridProp.codes.find((cc) => cc.code === Math.round(v))?.name ?? fmt.num(v)) : fmt.num(v);
+      rows.push({
+        label: gridProp.name,
+        value: Number.isFinite(v) ? label : 'undefined',
+        color: gridProp.kind === 'discrete' && Number.isFinite(v) ? gridCodeCss(Math.round(v)) : undefined,
+        key: 'rect',
+      });
+    }
+    rows.push({ label: 'TVDSS', value: fmt.depth(tvdssOf(frame, hit.point.z)) });
+    if (gz) rows.push({ label: 'grid zone', value: gz.name });
+    return { title: `Grid cell ${i}, ${j}, ${k}`, subtitle: 'I, J, K', rows };
+  }
+
+  // click a well -> highlight it everywhere (click on nothing clears)
+  let downAt: { x: number; y: number } | null = null;
+  function onDown(e: PointerEvent) {
+    downAt = { x: e.clientX, y: e.clientY };
+  }
+  function onUp(e: PointerEvent) {
+    if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return;
+    downAt = null;
+    const s = scene;
+    if (!s) return;
+    const r = canvas!.getBoundingClientRect();
+    const w = pickWell(s, e.clientX - r.left, e.clientY - r.top);
+    ui.highlightedWell = w ? (ui.highlightedWell === w.well ? null : w.well) : null;
+  }
+
+  // --------------------------------------------------------------- screenshot
+  let exportMsg = $state<string | null>(null);
+  function savePng() {
+    const s = scene;
+    if (!s || !canvas) return;
+    s.renderNow();
+    const out = document.createElement('canvas');
+    out.width = canvas.width;
+    out.height = canvas.height;
+    const g = out.getContext('2d');
+    if (!g) return;
+    const k = canvas.width / Math.max(1, s.size.width);
+    g.drawImage(canvas, 0, 0);
+    g.scale(k, k);
+    g.textBaseline = 'middle';
+    const draw = (l: PlacedLabel, bold: boolean, color: string) => {
+      g.font = `${bold ? 600 : 400} 12px ${theme.fontFamily}`;
+      g.fillStyle = color;
+      g.textAlign = 'center';
+      g.fillText(l.text + (l.more ? ` +${l.more}` : ''), l.x + l.w / 2, l.y + l.h / 2);
+    };
+    for (const l of axisLabels.ticks) draw(l, false, theme.ink2);
+    for (const l of axisLabels.titles) draw(l, true, theme.ink2);
+    for (const l of wellLabels) {
+      g.fillStyle = theme.surface;
+      g.globalAlpha = 0.8;
+      g.fillRect(l.x, l.y, l.w, l.h);
+      g.globalAlpha = 1;
+      draw(l, !!l.strong, theme.ink);
+    }
+    g.font = `400 11px ${theme.fontFamily}`;
+    g.fillStyle = theme.ink2;
+    g.textAlign = 'left';
+    g.fillText(`${summary.name} · ${statusLine} · LogAtlas`, 12, s.size.height - 12);
+    const a = document.createElement('a');
+    a.download = `${summary.name.replace(/[^\w.-]+/g, '_')}-3d.png`;
+    a.href = out.toDataURL('image/png');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    exportMsg = `Saved ${a.download} to your downloads`;
+    setTimeout(() => (exportMsg = null), 3000);
+  }
+
+  // ------------------------------------------------------------------ legends
+  const zoneLegend = $derived(
+    prefs.colorMode === 'zone' || prefs.markers || prefs.surfaces
+      ? (() => {
+          const coloured = new Set(colouredZones());
+          const items = filter.activeZones.filter((z) => coloured.has(z)).map((z) => ({ label: z, color: zoneCss(zoneCode.get(z)!) }));
+          if (filter.activeZones.some((z) => !coloured.has(z)) || prefs.colorMode === 'zone')
+            items.push({ label: prefs.colorMode === 'zone' ? 'Other / no zone' : 'Other zones', color: theme.other });
+          return items;
+        })()
+      : [],
+  );
+  const curveLegend = $derived(
+    curveMode && curveInfo?.kind === 'discrete'
+      ? curveInfo.codes.map((c) => ({ label: c.name, color: codeColor(curveInfo.name, c.code) }))
+      : [],
+  );
+  const gridLegend = $derived(
+    showGrid && gridProp?.kind === 'discrete' && meshQ.data?.property === gridProp.name
+      ? gridProp.codes.map((c) => ({ label: c.name, color: gridCodeCss(c.code) }))
+      : [],
+  );
+
+  const withUnit = (label: string, unit?: string | null) => (unit ? `${label} (${unit})` : label);
+
+  const statusLine = $derived.by(() => {
+    const parts = [fmt.plural(wellGeoms.length, 'well')];
+    if (depthWindow) parts.push(`TVDSS ${fmt.range(depthWindow.top, depthWindow.base, 'm')}`);
+    parts.push(`vertical ×${ve}`);
+    return parts.join(' · ');
+  });
+  const firstLoad = $derived(traj.loading && !traj.data);
 </script>
 
-<Placeholder icon="view3d" title="3D view" description="Wells, zone surfaces and the 3D grid together, coloured by property." />
+<div class="v3d">
+  <div class="stage" use:resize={(s) => (stageSize = s)}>
+    <canvas
+      bind:this={canvas}
+      class:pointer={!!hoverWell}
+      onpointermove={onMove}
+      onpointerleave={onLeave}
+      onpointerdown={onDown}
+      onpointerup={onUp}
+      aria-label="3D scene of wells, zones and grid"
+    ></canvas>
+
+    {#if !glError}
+      <div class="labels" aria-hidden="true">
+        {#each axisLabels.titles as l (l.key)}
+          <span class="axis-title" style:left="{l.x}px" style:top="{l.y}px" style:width="{l.w}px">{l.text}</span>
+        {/each}
+        {#each axisLabels.ticks as l (l.key)}
+          <span class="tick num" style:left="{l.x}px" style:top="{l.y}px" style:width="{l.w}px">{l.text}</span>
+        {/each}
+        {#each wellLabels as l (l.key)}
+          <span class="wl" class:strong={l.strong} class:hover={hoverWell === l.key} style:left="{l.x}px" style:top="{l.y}px">
+            {l.text}{#if l.more}<span class="more">+{l.more}</span>{/if}
+          </span>
+        {/each}
+      </div>
+
+      <div class="toolbar" role="toolbar" aria-label="Camera" bind:offsetWidth={tbW} bind:offsetHeight={tbH}>
+        <button type="button" onclick={() => scene?.preset('home')} title="Perspective view from the south-west">Home</button>
+        <button type="button" onclick={() => scene?.preset('top')} title="Map view, north up">Top</button>
+        <button type="button" onclick={() => scene?.preset('south')} title="Look north from the south">South</button>
+        <button type="button" onclick={() => scene?.preset('east')} title="Look west from the east">East</button>
+        <button type="button" onclick={() => scene?.preset('fit')} title="Fit the content, keep the direction">Fit</button>
+        <span class="sep"></span>
+        <IconButton icon="download" label="Save view as PNG" size="sm" onclick={savePng} />
+      </div>
+
+      <div class="status num" bind:offsetWidth={stW} bind:offsetHeight={stH}>
+        {statusLine}
+        {#if nNoPath > 0}<span class="warn"> · {fmt.plural(nNoPath, 'well')} without a path</span>{/if}
+        {#if showGrid && meshQ.loading}<span> · loading grid…</span>{/if}
+        {#if exportMsg}<span> · {exportMsg}</span>{/if}
+      </div>
+
+      <svg class="gizmo" viewBox="-44 -44 88 88" width="80" height="80" aria-label="Orientation">
+        <circle r="40" class="gz-bg" />
+        {#each [...gizmo].sort((a, b) => Number(a.front) - Number(b.front)) as a (a.key)}
+          <line x1="0" y1="0" x2={a.dx * 22} y2={a.dy * 22} class="gz-{a.key}" class:back={!a.front} />
+          {#if Math.hypot(a.dx, a.dy) > 0.3}
+            <text x={a.dx * 30} y={a.dy * 30} dy="0.35em" class="gz-t gz-t-{a.key}" class:back={!a.front}>{a.key}</text>
+          {/if}
+        {/each}
+      </svg>
+
+      <div class="legends" bind:offsetWidth={lgW} bind:offsetHeight={lgH}>
+        {#if curveMode && curveInfo}
+          {#if curveInfo.kind === 'continuous'}
+            {#if logDomain}
+              <Colorbar
+                domain={logDomain}
+                interpolator={logInterp}
+                label={withUnit(sharedScale && gridProp ? `${curveInfo.name} logs · ${gridProp.name} grid` : `${curveInfo.name} logs`, curveInfo.unit)}
+                scale={curveLog ? 'log' : 'linear'}
+                length={200}
+              />
+            {:else if logQ.data}
+              <span class="lg-note">No {curveInfo.name} samples pass the filter.</span>
+            {/if}
+          {:else if curveLegend.length}
+            <Legend title={curveInfo.name} items={curveLegend} shape="line" />
+          {/if}
+          {#if logQ.data}
+            <span class="lg-note num">
+              n = {fmt.int(logQ.data.n)} samples in {fmt.plural(logQ.data.wells.length, 'well')}{curveInfo.kind === 'continuous' ? ' · colours span P2–P98' : ''}{logQ.data.wells.some((w) => w.md.length >= 2000) ? ' · display decimated' : ''}
+            </span>
+          {/if}
+          {#if logQ.error}<ErrorNotice error={logQ.error} compact />{/if}
+        {/if}
+        {#if zoneLegend.length}
+          <Legend title="Zones" items={zoneLegend} shape={prefs.colorMode === 'zone' ? 'line' : 'dot'} />
+        {/if}
+        {#if showGrid && gridProp && meshQ.data?.property === gridProp.name}
+          {#if gridProp.kind === 'continuous' && gridDomain && !sharedScale}
+            <Colorbar domain={gridDomain} interpolator={gridInterp} label={withUnit(`${gridProp.name} grid`, gridProp.curve ? project.curve(gridProp.curve)?.unit : '')} scale={gridLog ? 'log' : 'linear'} length={200} />
+          {:else if gridLegend.length}
+            <Legend title="{gridProp.name} grid" items={gridLegend} shape="rect" />
+          {/if}
+        {/if}
+      </div>
+
+      <Tooltip open={!!tip} x={tip?.x} y={tip?.y} title={tip?.title} subtitle={tip?.subtitle} rows={tip?.rows ?? []} />
+    {/if}
+
+    {#if glError}
+      <div class="cover">
+        <EmptyState
+          title="The 3D view needs WebGL"
+          message="This window could not create a WebGL context ({glError}). Other views are unaffected; try updating the graphics driver or the webview runtime."
+          icon="warning"
+        />
+      </div>
+    {:else if contextLost}
+      <div class="cover veil">
+        <EmptyState title="Graphics context lost" message="The GPU reset the 3D view; it is being restored…" icon="refresh" />
+      </div>
+    {:else if traj.error}
+      <div class="cover"><ErrorNotice error={traj.error} onretry={traj.refetch} /></div>
+    {:else if traj.data && !wellGeoms.length && !showGrid}
+      <div class="cover">
+        <EmptyState
+          title={filter.activeWells.length ? 'No well paths to show' : 'No wells selected'}
+          message={filter.activeWells.length
+            ? 'None of the selected wells has a trajectory with coordinates. Select other wells in the filter.'
+            : 'Select wells in the filter bar to see them in 3D.'}
+          icon="well"
+        />
+      </div>
+    {/if}
+    <LoadingVeil show={firstLoad} label="Loading well paths" />
+  </div>
+
+  <Panel
+    {curveOptions}
+    {curveName}
+    {curveInfo}
+    {gridCapable}
+    gridDeclared={summary.gridDeclared}
+    {grid}
+    {gridProp}
+    {gridLoading}
+    {gridLoadError}
+    onloadgrid={loadGrid}
+    mesh={showGrid ? meshQ.data : undefined}
+    meshError={meshQ.error}
+    meshLoading={meshQ.loading}
+    {surfaceNotes}
+    surfaceItems={surfaceCandidates.map((z) => ({ value: z, color: zoneCss(zoneCode.get(z)!) }))}
+    surfaceSelected={surfaceZones.map((c) => zoneName.get(c)!)}
+    {autoVe}
+    {ve}
+    codeColor={gridCodeCss}
+  />
+</div>
+
+<style>
+  .v3d {
+    height: 100%;
+    display: flex;
+    min-height: 0;
+  }
+  .stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    outline: none;
+    touch-action: none;
+  }
+  canvas.pointer {
+    cursor: pointer;
+  }
+  .labels {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    font-size: var(--fs-sm);
+  }
+  .tick,
+  .axis-title {
+    position: absolute;
+    height: 16px;
+    line-height: 16px;
+    text-align: center;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .axis-title {
+    font-weight: 600;
+  }
+  .wl {
+    position: absolute;
+    height: 18px;
+    line-height: 18px;
+    padding: 0 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--surface) 78%, transparent);
+  }
+  .wl.strong {
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--ink);
+  }
+  .wl.hover {
+    box-shadow: inset 0 0 0 1px var(--axis);
+  }
+  .more {
+    margin-left: 4px;
+    color: var(--ink-2);
+  }
+  .toolbar {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-pop);
+  }
+  .toolbar button:not(:global(.ibtn)) {
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--radius-xs);
+    cursor: pointer;
+  }
+  .toolbar button:not(:global(.ibtn)):hover {
+    background: var(--surface-hover);
+  }
+  .toolbar button:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  .sep {
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    margin: 0 3px;
+  }
+  .status {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
+    text-align: right;
+    max-width: 50%;
+    pointer-events: none;
+  }
+  .warn {
+    color: var(--ink);
+  }
+  .gizmo {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    pointer-events: none;
+  }
+  .gz-bg {
+    fill: color-mix(in srgb, var(--surface) 85%, transparent);
+    stroke: var(--border);
+  }
+  .gizmo line {
+    stroke: var(--ink-2);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+  }
+  .gizmo line.gz-N {
+    stroke: var(--ink);
+    stroke-width: 2.5;
+  }
+  .gizmo .back {
+    opacity: 0.45;
+  }
+  .gz-t {
+    font-size: 10px;
+    text-anchor: middle;
+    fill: var(--ink-2);
+  }
+  .gz-t-N {
+    fill: var(--ink);
+    font-weight: 700;
+    font-size: 11px;
+  }
+  .legends {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    max-width: min(560px, calc(100% - 120px));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border: 1px solid var(--border);
+  }
+  .legends:empty {
+    display: none;
+  }
+  .lg-note {
+    font-size: var(--fs-xs);
+    color: var(--ink-2);
+  }
+  .cover {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+  }
+  .cover.veil {
+    background: var(--veil);
+  }
+</style>
