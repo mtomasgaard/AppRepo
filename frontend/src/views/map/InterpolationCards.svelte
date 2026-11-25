@@ -29,7 +29,10 @@
   let { data, loading, stale, error, onretry, curve }: Props = $props();
 
   const ALGO: Record<string, string> = { kriging: 'Kriging', idw: 'Inverse distance', trend: 'Polynomial trend', nearest: 'Nearest well' };
-  const SOURCE: Record<string, string> = { fitted: 'auto-fitted', given: 'manual', fallback: 'fallback (fit not possible)' };
+  const SOURCE: Record<string, string> = { fitted: 'auto-fitted', given: 'manual', fallback: 'assumed – no variogram could be fitted' };
+  /** how far off the kriging std is, from MSSE (std ratio = sqrt(MSSE)) */
+  const stdOff = (r: number | null | undefined) =>
+    r == null ? '' : r > 1.41 ? `std ~${fmt.fixed(r, 1)}× too small` : r < 0.71 ? `std ~${fmt.fixed(1 / r, 1)}× too large` : 'std consistent';
 
   const fv = (v: number | null | undefined) => (data ? formatValue(v, data.variable, curve) : fmt.num(v));
   /** errors / std in value units: no percent formatting for N/G differences */
@@ -88,14 +91,19 @@
             {#if data.model.ratio < 1}· anisotropy {fmt.deg(data.model.azimuth)}, ratio {fmt.fixed(data.model.ratio, 2)}{/if}
           </dd>
           <dt>Model source</dt><dd class:warn={data.modelSource === 'fallback'}>{SOURCE[data.modelSource ?? ''] ?? '–'}</dd>
+          {#if data.stdNote}<dt>Kriging std</dt><dd class:warn={data.stdCalibrated === false}>{data.stdNote}</dd>{/if}
         {/if}
         <dt>Locations</dt>
         <dd>{fmt.int(data.nLocations)}{data.merged.length ? ` (${data.merged.length} merged: ${data.merged.map((m) => m.wells.join(' + ')).join('; ')})` : ''}</dd>
         <dt>Grid</dt>
         <dd>{data.grid.nx} × {data.grid.ny} cells of {fmt.metres(data.grid.dx)}{data.mask.nMasked ? ` · ${fmt.int(data.mask.nMasked)} masked` : ''}</dd>
-        <dt>Estimate</dt><dd>{fv(data.range.min)} – {fv(data.range.max)}, mean {fv(data.range.mean)}</dd>
+        <dt>Estimate</dt>
+        <dd>
+          {fv(data.range.min)} – {fv(data.range.max)}, mean {fv(data.range.mean)}{data.bounds?.clipped ? ' (clipped to physical limits)' : ''}
+        </dd>
       </dl>
-      {#if data.modelNote}<Warnings tone={data.modelSource === 'fallback' ? 'warning' : 'info'} items={[data.modelNote]} />{/if}
+      <!-- a fallback model is already explained in the warnings above -->
+      {#if data.modelNote && data.modelSource !== 'fallback'}<Warnings tone="info" items={[data.modelNote]} />{/if}
     </div>
   {:else}
     <div class="ph"><LoadingVeil show={loading} label="Interpolating" /></div>
@@ -115,8 +123,9 @@
       <div class="t"><span class="l">MAE</span><span class="v">{fe(sum?.mae)}</span></div>
       <div class="t"><span class="l">r</span><span class="v">{fmt.fixed(sum?.r, 2)}</span></div>
       {#if sum?.msse != null}
-        <div class="t" title="Mean squared standardised error: about 1 when the kriging variance is honest">
+        <div class="t" title="Mean squared standardised error: about 1 when the kriging variance is honest; the std is off by about √MSSE">
           <span class="l">MSSE</span><span class="v">{fmt.fixed(sum.msse, 2)}</span>
+          <span class="s" class:bad={sum.msse < 0.5 || sum.msse > 2}>{stdOff(sum.stdRatio)}</span>
         </div>
       {/if}
     </div>
@@ -201,6 +210,14 @@
   }
   .v {
     font-size: var(--fs-md);
+    font-weight: 600;
+  }
+  .s {
+    color: var(--ink-2);
+    font-size: var(--fs-xs);
+  }
+  .s.bad {
+    color: var(--ink);
     font-weight: 600;
   }
   .scatter {

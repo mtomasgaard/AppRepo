@@ -608,6 +608,14 @@ def _finish(
     }
 
 
+def model_units(transform: str, standardize: bool) -> str:
+    """Units of a variogram model fitted here, carried with the model so that
+    interpolate_map can tell when it is applied to data in other units."""
+    if standardize:
+        return "standardized"
+    return {"none": "raw", "nscore": "nscore", "log": "log"}[transform]
+
+
 def _zone_filter(flt: Filter, zone: str | None) -> Filter:
     if zone is None:
         return flt
@@ -720,6 +728,8 @@ def vertical_variogram(
     if not contributing:
         warnings.append("no vertical pairs: check the bandwidth (high-angle wells) and the lag")
     out = _finish(h, gamma, n, edges, variance, standardize, model, fit, model_type, min_pairs, warnings)
+    if out["model"] is not None:
+        out["model"]["units"] = model_units(transform, standardize)
     scale = variance if (standardize and variance > 0) else 1.0
     out.update(
         {
@@ -784,6 +794,8 @@ def horizontal_variogram(
     vals = blocks["value"].to_numpy()
     variance = float(np.var(vals)) if vals.size > 1 else 0.0
     out = _finish(h, gamma, n, edges, variance, standardize, model, fit, model_type, min_pairs, warnings)
+    if out["model"] is not None:
+        out["model"]["units"] = model_units(transform, standardize)
     out.update(
         {
             "direction": "horizontal", "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),

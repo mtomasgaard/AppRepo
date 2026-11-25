@@ -195,6 +195,8 @@
         ...(a === 'idw' ? { power: settings.power || 2 } : {}),
         ...(a === 'kriging' ? { trendOrder: settings.trendOrder } : a === 'trend' ? { trendOrder: settings.trendOrder === 2 ? 2 : 1 } : {}),
         ...(settings.maxDistance ? { maxDistance: settings.maxDistance } : {}),
+        ...(settings.clip ? { clip: true } : {}),
+        ...(a === 'kriging' && settings.calibrateStd ? { calibrateStd: true } : {}),
       },
     };
   });
@@ -635,7 +637,7 @@
       const est = sampleGrid(d.estimate, d.grid, origin, hit.wx, hit.wy);
       if (!Number.isFinite(est)) return null;
       const rows: TipContent['rows'] = [{ label: 'estimate', value: fv(est), color: sequential('blue')(toT(est)), key: 'rect' }];
-      if (d.std) rows.push({ label: 'kriging std', value: fe(sampleGrid(d.std, d.grid, origin, hit.wx, hit.wy)) });
+      if (d.std) rows.push({ label: d.stdCalibrated === false ? 'kriging std (not calibrated)' : 'kriging std', value: fe(sampleGrid(d.std, d.grid, origin, hit.wx, hit.wy)) });
       return { title, subtitle: at, rows };
     }
     if (bg === 'trend' && trend.data) {
@@ -785,7 +787,7 @@
           <Colorbar label="Residual (value − trend)" domain={[-maxAbsResidual, maxAbsResidual]} interpolator={diverging()} length={170} format={(v) => (v > 0 ? '+' : '') + shortFmt(v)} />
         {/if}
         {#if field?.isStd && stdRange}
-          <Colorbar label={unit && unit !== 'fraction' ? `Kriging std (${unit})` : 'Kriging std'} domain={[0, stdRange[1]]} interpolator={sequential('orange')} length={170} format={fmt.num} />
+          <Colorbar label={`Kriging std${unit && unit !== 'fraction' ? ` (${unit})` : ''}${surf.data?.stdCalibrated === false ? ' – not calibrated' : ''}`} domain={[0, stdRange[1]]} interpolator={sequential('orange')} length={170} format={fmt.num} />
         {/if}
         {#if bg === 'grid' && gridLayer.data?.kind === 'discrete'}
           <div class="keys">
