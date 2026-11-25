@@ -122,10 +122,15 @@ def simready_derive(api, name: str, operation: str, params: dict | None = None, 
 @endpoint(cache=True)
 @_user_errors
 def simready_poroperm_fit(api, porosityCurve: str, permeabilityCurve: str, by: str = "all", curve: str | None = None,
-                          method: str = "rma", filter: dict | None = None, minSamples: int = 10):
+                          method: str = "linear", filter: dict | None = None, minSamples: int = 10,
+                          minR2: float = dv.POROPERM_MIN_R2):
     """Porosity-permeability transforms ``log10 K = a + b * porosity`` fitted on the logs, one
     per group (``by``: all, zone or curve = a discrete log such as facies). The ``table`` of
-    the result is the ``table`` parameter of the 'poroperm' calculator operation."""
+    the result is the ``table`` parameter of the 'poroperm' calculator operation.
+
+    ``method``: 'linear' (default, least squares of log K on porosity: the predictor) or 'rma'.
+    Groups whose fit has r2 below ``minR2`` (default 0.3) or a non-positive slope get the
+    pooled transform instead (see simready/derive.py)."""
     project = api.require_project()
     for c in (porosityCurve, permeabilityCurve, *([curve] if curve else [])):
         if c not in project.curves:
@@ -136,8 +141,10 @@ def simready_poroperm_fit(api, porosityCurve: str, permeabilityCurve: str, by: s
         raise ApiError("by = 'curve' needs a discrete log curve (curve).")
     if method not in ("rma", "linear"):
         raise ApiError("method must be 'rma' or 'linear'.")
+    if not 0 <= float(minR2) < 1:
+        raise ApiError("minR2 must be between 0 and 1.")
     return dv.poroperm_from_logs(project, porosityCurve, permeabilityCurve, Filter.from_dict(filter), by, curve, method,
-                                 int(max(3, minSamples)))
+                                 int(max(3, minSamples)), float(minR2))
 
 
 # ------------------------------------------------------------- volumetrics

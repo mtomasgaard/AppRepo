@@ -172,12 +172,24 @@ export interface SimreadyPoropermFitParams {
   /** one transform for all samples, per zone, or per code of the discrete log `curve` (facies) */
   by?: 'all' | 'zone' | 'curve';
   curve?: string;
-  /** 'rma' (default; reduced major axis, keeps the spread of permeability) or 'linear' (least squares of
-   *  log K on porosity: the best predictor of log K, flatter) */
+  /**
+   * 'linear' (default): ordinary least squares of log10 K on porosity - the unbiased predictor of log K
+   * for a given porosity, which is what a transform applied to a modelled porosity is for; with a weak
+   * correlation it flattens toward the mean log K.
+   * 'rma': reduced major axis, slope sign(r) * s_logK / s_phi whatever r is. It keeps the spread of log K
+   * but is not a predictor: with weak correlation its magnitude is arbitrary and its sign set by noise.
+   */
   method?: 'rma' | 'linear';
   filter?: Filter;
-  /** groups with fewer samples get no transform (default 10) */
+  /** groups with fewer samples get no transform of their own (default 10) */
   minSamples?: number;
+  /**
+   * Correlation guard (default 0.3). An OLS ('linear') fit with r2 below minR2 and a positive slope is kept
+   * with a `note` (it predicts close to the group's mean log K). An RMA fit with r2 below minR2 is replaced
+   * by the group's OLS fit (`fallback` 'ols'). A fit with slope <= 0 is never used: the group takes the
+   * pooled transform (`fallback` 'pooled').
+   */
+  minR2?: number;
 }
 
 export interface SimreadyPoropermFit {
@@ -186,13 +198,30 @@ export interface SimreadyPoropermFit {
   by: 'all' | 'zone' | 'curve';
   curve: string | null;
   method: 'rma' | 'linear';
+  /** the r2 threshold that was applied */
+  minR2: number;
   /** samples with porosity > 0 and permeability > 0 */
   n: number;
-  /** log10 K[mD] = a + b * porosity per group; a / b null where the group has too few samples.
-   *  key = zone name (by 'zone'), code (by 'curve') or 0 (by 'all'). Usable as DerivePoroperm.table. */
-  table: { key: string | number; label: string; n: number; a: number | null; b: number | null; r2: number | null }[];
-  /** the transform over all samples (DerivePoroperm.default), null with fewer than 3 samples */
+  /**
+   * log10 K[mD] = a + b * porosity per group, usable as DerivePoroperm.table.
+   * key = zone name (by 'zone'), code (by 'curve') or 0 (by 'all').
+   * `a` / `b`: the coefficients to use - the group's own fit when it passes the guard (see minR2), else its
+   * OLS fit (`fallback` 'ols', RMA only), else the pooled fit (`fallback` 'pooled'), else null (`fallback`
+   * 'none': enter coefficients).
+   * `fitA` / `fitB` / `r2`: the group's own fit, shown for reference whatever was used (null when the
+   * group has too few samples). `note`: why a fallback was used, or that a kept OLS fit is weak; '' otherwise.
+   */
+  table: {
+    key: string | number; label: string; n: number; a: number | null; b: number | null; r2: number | null;
+    fitA: number | null; fitB: number | null; fallback: 'ols' | 'pooled' | 'none' | null; note: string;
+  }[];
+  /** the pooled transform over all samples (DerivePoroperm.default); null when it fails the guard
+   *  (fewer than 3 samples, slope <= 0, or RMA with r2 < minR2) */
   default: { a: number; b: number; r2: number } | null;
+  /** the pooled fit whatever its quality (null with fewer than 3 samples) */
+  pooled: { a: number; b: number; r2: number } | null;
+  /** e.g. the pooled transform is not meaningful: enter coefficients by hand */
+  warnings: string[];
 }
 
 // ------------------------------------------------------------------ simready_volumetrics

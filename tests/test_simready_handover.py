@@ -147,6 +147,34 @@ def test_poroperm_fit_from_logs_feeds_the_calculator(tmp_path):
     assert "discrete property" in fail(api, "simready_derive", name="X", operation="linear", params={"source": "FACIES"})
 
 
+def test_poroperm_fit_defaults_to_least_squares_and_guards_weak_or_inverted_groups():
+    """F6: OLS is the default; a group with an inverted trend takes the pooled fit, a weak RMA its OLS fit."""
+    project = make_project(noise=0.0, seed=3)
+    rng = np.random.default_rng(5)
+    for well in project.wells.values():
+        d = well.data
+        poor = d["FACIES"] == 2
+        d.loc[poor, "KLOGH"] = 10.0 ** (3.0 - 10.0 * d.loc[poor, "PHIT"])  # K falls with porosity in facies 2
+        shale = d["FACIES"] == 3  # a faint positive trend buried in scatter
+        d.loc[shale, "KLOGH"] = 10.0 ** (-3.0 + 3.0 * d.loc[shale, "PHIT"] + rng.normal(0, 0.3, int(shale.sum())))
+    r = dv.poroperm_from_logs(project, "PHIT", "KLOGH", Filter(), by="curve", curve="FACIES")
+    assert r["method"] == "linear" and r["minR2"] == 0.3
+    rows = {row["key"]: row for row in r["table"]}
+    assert rows[1]["fallback"] is None and rows[1]["b"] == rows[1]["fitB"] > 0 and rows[1]["r2"] > 0.3
+    assert rows[2]["fitB"] == pytest.approx(-10.0, abs=0.5)  # the group's own fit is reported ...
+    assert rows[2]["fallback"] == "pooled" and rows[2]["b"] == r["default"]["b"] and rows[2]["a"] == r["default"]["a"]
+    assert "does not increase" in rows[2]["note"]
+    # facies 3: weak positive correlation. OLS is kept (close to the group's mean log K) with a note ...
+    shale = rows[3]
+    assert shale["r2"] < 0.3 and shale["fitB"] > 0
+    assert shale["fallback"] is None and shale["b"] == shale["fitB"] and "weak correlation" in shale["note"]
+    # ... while RMA's slope there (s_logK / s_phi, whatever r is) is several times steeper and is replaced by OLS
+    rma = {row["key"]: row for row in dv.poroperm_from_logs(project, "PHIT", "KLOGH", Filter(), by="curve",
+                                                            curve="FACIES", method="rma")["table"]}
+    assert rma[3]["fallback"] == "ols" and rma[3]["b"] == pytest.approx(shale["fitB"]) and rma[3]["fitB"] > 3 * rma[3]["b"]
+    assert rma[1]["fallback"] is None and rma[1]["b"] > rows[1]["b"]
+
+
 # ------------------------------------------------------------------ checklist
 def test_a_clean_property_set_passes():
     grid = box()
