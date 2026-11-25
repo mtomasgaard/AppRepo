@@ -435,3 +435,4 @@ svelte-check clean; e2e smoke passed.
   nearest steep reference. A run's entry and exit picks cannot be used as zone top and base until zonation says
   through which boundary a run enters and leaves: F-11 B re-enters Hugin several times. This should follow the
   well-data fix that posts picks at the crossing position.
+  **Follow-up (well-data fix agent, commits 52bd412 and 4770ee0):** runs with a valid top-to-base crossing are now the reference; every other run uses the interpolated zone frame shifted through its own top or base crossing, and samples that still fall outside are left out and counted instead of being pushed into the end layers. Samples without a layer: Drogon Valysar 43 % -> 0 %, Volve Hugin 55 % -> 11.6 %.

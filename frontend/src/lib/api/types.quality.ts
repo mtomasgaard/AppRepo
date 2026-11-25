@@ -40,8 +40,7 @@ export interface DataEdits {
     /**
      * extra 1-sigma error of a well path that is only approximated (straight between pick
      * coordinates, or assumed vertical), as a fraction of the along-hole distance to the nearest
-     * known point (default 0.1, calibrated on Volve F-12 survey vs picks). Not saved in the edits
-     * file yet: reset to the default when the project is reopened.
+     * known point (default 0.1, calibrated on Volve F-12 survey vs picks).
      */
     approxFraction: number;
   };
