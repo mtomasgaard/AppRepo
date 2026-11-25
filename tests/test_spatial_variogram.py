@@ -338,3 +338,15 @@ def test_nscore_makes_the_analysed_nodes_and_blocks_standard_normal():
     assert any("well H provides" in w for w in h["warnings"])
     m = ok(p, "variogram_map", curve=CURVE, zone="Z", transform="nscore", nLayers=4)
     assert m["variance"] == pytest.approx(1.0, abs=0.05)
+
+
+def test_samples_outside_the_interpolated_zone_frame_are_counted():
+    """F14: a horizontal well running below the zone base interpolated from the steep wells is clipped
+    into the bottom layer - now counted and reported."""
+    wells = [vertical_well(f"V{i}", 1000.0 * i, 0.0, 2000, 2040, 0.5, lambda t: 0.2 + 0.001 * (t - 2000))
+             for i in range(3)]
+    # zone flagged from 2045 (below the steep wells' base at 2040) in the horizontal well
+    wells.append(horizontal_well("H", 500, 500, 90, 1500, 2045.0, 20.0, 0.5, lambda x, y, t: np.full(x.size, 0.25)))
+    r = ok(project_of(wells), "variogram", curve=CURVE, zone="Z", direction="horizontal", fit="none")
+    msg = [w for w in r["warnings"] if "outside the zone top/base interpolated" in w]
+    assert msg and int(msg[0].split()[0]) > 1000

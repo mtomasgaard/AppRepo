@@ -259,8 +259,10 @@ def _idw_surface(px, py, pv, qx, qy, power: float = 2.0) -> np.ndarray:
     return (w @ pv) / w.sum(axis=1)
 
 
-def stratigraphic_position(prep: PreparedSamples) -> np.ndarray:
-    """Proportional position (0 = zone top, 1 = zone base) of each sample.
+def stratigraphic_position(prep: PreparedSamples) -> tuple[np.ndarray, int]:
+    """Proportional position (0 = zone top, 1 = zone base) of each sample, and the
+    number of samples that fell more than 2 % outside [0, 1] and were clipped into
+    the top or bottom layer.
 
     Steep (inclination < 60 deg), fully penetrated runs use their own top and
     base. High-angle or partial runs take the zone top/base TVDSS interpolated
@@ -296,8 +298,9 @@ def stratigraphic_position(prep: PreparedSamples) -> np.ndarray:
             hi = pd.Series(tvd[sel]).groupby(rs).transform("max").to_numpy()
             top[sel], base[sel] = lo, hi
     with np.errstate(invalid="ignore", divide="ignore"):
-        p = (tvd - top) / (base - top)
-    return np.clip(np.nan_to_num(p, nan=0.5), 0.0, 1.0 - 1e-9)
+        p = np.nan_to_num((tvd - top) / (base - top), nan=0.5)
+    n_clipped = int(np.sum((p < -0.02) | (p > 1.02)))
+    return np.clip(p, 0.0, 1.0 - 1e-9), n_clipped
 
 
 def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: float = 50.0) -> pd.DataFrame:
@@ -310,7 +313,9 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
     DMD-weighted mean, position = mean X,Y of its samples.
 
     Columns: ``well, zone_code, layer, group (= zone_code * n_layers + layer),
-    x, y, value, thickness (sum of DMD), n``.
+    x, y, value, thickness (sum of DMD), n``. ``attrs["nClipped"]`` counts the
+    samples of high-angle / partial runs that fell outside the interpolated zone
+    top and base and were put in the top or bottom layer.
     """
     f = prep.frame
     cols = ["well", "zone_code", "layer", "group", "x", "y", "value", "thickness", "n"]
@@ -319,7 +324,8 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
         return pd.DataFrame(columns=cols)
     sub = PreparedSamples(f.reset_index(drop=True), prep.runs, prep.n_raw)
     f = sub.frame
-    layer = np.minimum((stratigraphic_position(sub) * n_layers).astype(np.int64), n_layers - 1)
+    position, n_clipped = stratigraphic_position(sub)
+    layer = np.minimum((position * n_layers).astype(np.int64), n_layers - 1)
     run = f["RUN"].to_numpy()
     md = f["MD"].to_numpy(float)
     order = np.lexsort((md, layer, run))
@@ -341,7 +347,7 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
     first = np.unique(block, return_index=True)[1]
     zc = prep.runs["zone_code"].to_numpy()[run_o[first]]
     lay = layer_o[first]
-    return pd.DataFrame(
+    out = pd.DataFrame(
         {
             "well": prep.runs["well"].to_numpy()[run_o[first]],
             "zone_code": zc.astype(int),
@@ -355,6 +361,8 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
         },
         columns=cols,
     )
+    out.attrs["nClipped"] = n_clipped
+    return out
 
 
 # ------------------------------------------------------------- Moran's I
@@ -734,6 +742,13 @@ def _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
     if prep.frame.empty:
         raise ValueError(f"no valid zoned {curve} samples in the selection")
     blocks = pseudo_blocks(prep, int(n_layers), float(horizontal_step))
+    clipped = int(blocks.attrs.get("nClipped", 0))
+    if clipped:
+        prep.warnings.append(
+            f"{clipped} of {int(blocks['n'].sum())} samples ({clipped / max(int(blocks['n'].sum()), 1):.0%}) of high-angle "
+            "or partial runs lie outside the zone top/base interpolated from the steep wells and were put in the top "
+            "or bottom layer: their layer assignment is approximate"
+        )
     blocks["value"] = analysed_normal_score(blocks["value"].to_numpy(float), transform)
     dom = dominance_warning(blocks["well"].to_numpy(), "blocks")
     if dom:
