@@ -1,6 +1,797 @@
-<!-- Placeholder: the Map view agent replaces this file. -->
+<!--
+  Map view: where the wells are, what one zone looks like across the field, and what a map
+  of it looks like with honest uncertainty.
+
+  Layout: slim control panel | full-height map canvas | results panel (surface model,
+  cross-validation or trend statistics, per-well values, data spacing).
+  Data: trajectories, zone_table (per-well zone values -> markers), interpolate_map /
+  lateral_trend (surface under the wells), well_spacing, grid_summary / grid_layer /
+  grid_outline when a 3D grid is loaded.
+-->
 <script lang="ts">
-  import Placeholder from '../Placeholder.svelte';
+  import { untrack } from 'svelte';
+  import { ticks as d3ticks } from 'd3-array';
+  import { call } from '$lib/api/client';
+  import { createQuery } from '$lib/api/query.svelte';
+  import type { Cutoff, Filter, Trajectories } from '$lib/api/types';
+  import type { ZoneTableResult } from '$lib/api/types.stats';
+  import type { InterpolateMapResult, LateralTrendResult, WellSpacingResult } from '$lib/api/types.spatial';
+  import type { GridLayer, GridOutline, GridSummary } from '$lib/api/types.grid';
+  import { project } from '$lib/state/project.svelte';
+  import { filter } from '$lib/state/filter.svelte';
+  import { ui } from '$lib/state/ui.svelte';
+  import { chartTheme, categorical, diverging, sequential, zoneColor, colouredZones } from '$lib/charts/colors';
+  import { fmt } from '$lib/charts/fmt';
+  import { resize } from '$lib/charts/resize';
+  import Colorbar from '$lib/ui/Colorbar.svelte';
+  import IconButton from '$lib/ui/IconButton.svelte';
+  import Icon from '$lib/ui/Icon.svelte';
+  import MapCanvas, { type Contour, type GridCells, type Hit, type Marker, type TipContent, type TrajectoryPath } from './MapCanvas.svelte';
+  import ControlPanel from './ControlPanel.svelte';
+  import InterpolationCards from './InterpolationCards.svelte';
+  import TrendCard from './TrendCard.svelte';
+  import WellValuesCard from './WellValuesCard.svelte';
+  import SpacingCard from './SpacingCard.svelte';
+  import { settings } from './mapState.svelte';
+  import { buildRaster, contourSegments, sampleGrid, type Raster } from './geo';
+  import { formatValue, rowValue, variableDef, variableTitle, variableUnit, type WellValue } from './variables';
+
+  settings.ensureDefaults();
+  $effect(() => {
+    void project.generation;
+    settings.ensureDefaults();
+  });
+
+  const s = $derived(project.summary!);
+  /** local origin: coordinates are drawn relative to it (UTM northings overflow float32) */
+  const origin = $derived<[number, number]>([
+    Math.round((s.bounds.xmin + s.bounds.xmax) / 2000) * 1000,
+    Math.round((s.bounds.ymin + s.bounds.ymax) / 2000) * 1000,
+  ]);
+
+  // ------------------------------------------------------------ request inputs
+  const def = $derived(variableDef(settings.variable));
+  const curveInfo = $derived(def.curve ? project.curve(settings.curve) : undefined);
+  const globalCuts = $derived(filter.value.cutoffs ?? []);
+  const localNet = $derived<Cutoff[]>(
+    settings.netLocal
+      .filter((c) => c.curve && (Number.isFinite(c.min ?? NaN) || Number.isFinite(c.max ?? NaN)))
+      .map((c) => ({ curve: c.curve, ...(c.min != null ? { min: c.min } : {}), ...(c.max != null ? { max: c.max } : {}) })),
+  );
+  /** net definition: the global cutoffs (then they are not also a sample filter), else the local editor */
+  const net = $derived<Cutoff[] | null>(def.net ? (globalCuts.length ? globalCuts : localNet) : null);
+  const baseFilter = $derived.by<Filter>(() => {
+    const f: Filter = { ...filter.value };
+    if (def.net && globalCuts.length) delete f.cutoffs;
+    return f;
+  });
+  const netMissing = $derived(def.net && !net?.length);
+  const ready = $derived(!!settings.zone && (!def.curve || !!settings.curve) && !netMissing);
+  const common = $derived(
+    ready
+      ? {
+          variable: settings.variable,
+          zone: settings.zone,
+          curve: def.curve ? settings.curve : null,
+          filter: baseFilter,
+          ...(net?.length ? { net } : {}),
+        }
+      : null,
+  );
+
+  // ------------------------------------------------------------------- queries
+  const traj = createQuery<Trajectories>(() => ({ method: 'trajectories', params: { maxPointsPerWell: 800 } }));
+  const zt = createQuery<ZoneTableResult>(() =>
+    settings.zone
+      ? {
+          method: 'zone_table',
+          params: {
+            ...(settings.curve ? { curves: [settings.curve] } : {}),
+            filter: { ...baseFilter, zones: [settings.zone] },
+            ...(net?.length ? { net } : {}),
+          },
+        }
+      : null,
+  );
+
+  // --------------------------------------------------------------- well values
+  const cutoffsInFilter = $derived(!!baseFilter.cutoffs?.length);
+  const wellValues = $derived<WellValue[]>(
+    zt.data
+      ? zt.data.rows.filter((r) => r.zone === settings.zone).map((r) => rowValue(r, settings.variable, settings.curve, cutoffsInFilter))
+      : [],
+  );
+  const valueByWell = $derived(new Map(wellValues.map((v) => [v.well, v])));
+  const valued = $derived(wellValues.filter((v) => v.value != null));
+  const valuedCount = $derived(valued.length);
+
+  /** a surface from fewer wells is not a map: the request is not even sent (counted from zone_table) */
+  const MIN_WELLS = 3;
+  const tooFew = $derived(!!zt?.data && !zt.loading && valuedCount < MIN_WELLS);
+
+  const manualModel = $derived(
+    settings.algorithm === 'kriging' && settings.variogramMode === 'manual' && settings.model.sill != null && settings.model.range != null
+      ? { type: settings.model.type, nugget: settings.model.nugget ?? 0, sill: settings.model.sill, range: settings.model.range }
+      : null,
+  );
+  /** orientation of the last map grid (plain variable, deliberately not reactive) */
+  let surfWide = true;
+  const surf = createQuery<InterpolateMapResult>(() => {
+    if (settings.background !== 'interp' || !common || tooFew) return null;
+    const a = settings.algorithm;
+    // resolution = cells along the longer side (the backend default is 100)
+    const grid = settings.resolution === 100 ? undefined : surfWide ? { nx: settings.resolution } : { ny: settings.resolution };
+    return {
+      method: 'interpolate_map',
+      params: {
+        ...common,
+        algorithm: a,
+        ...(grid ? { grid } : {}),
+        ...(manualModel ? { model: manualModel } : {}),
+        ...(a === 'idw' ? { power: settings.power || 2 } : {}),
+        ...(a === 'kriging' ? { trendOrder: settings.trendOrder } : a === 'trend' ? { trendOrder: settings.trendOrder === 2 ? 2 : 1 } : {}),
+        ...(settings.maxDistance ? { maxDistance: settings.maxDistance } : {}),
+      },
+    };
+  });
+  $effect(() => {
+    if (surf.data) surfWide = surf.data.grid.nx >= surf.data.grid.ny;
+  });
+  const trend = createQuery<LateralTrendResult>(() =>
+    settings.background === 'trend' && common && !tooFew
+      ? { method: 'lateral_trend', params: { ...common, order: settings.trendSurfaceOrder, nPermutations: 499 } }
+      : null,
+  );
+  const spacing = createQuery<WellSpacingResult>(() =>
+    settings.zone ? { method: 'well_spacing', params: { zone: settings.zone, filter: filter.value } } : null,
+  );
+
+  // grid (only when loaded)
+  const gridCapable = $derived(!!project.info?.capabilities.grid);
+  const gridSum = createQuery<GridSummary | null>(() => (gridCapable ? { method: 'grid_summary' } : null));
+  const grid = $derived(gridCapable ? (gridSum.data ?? null) : null);
+  let gridLoading = $state(false);
+  let gridError = $state<unknown>(null);
+  async function loadGrid() {
+    gridLoading = true;
+    gridError = null;
+    try {
+      await call<GridSummary>('grid_load', {});
+      gridSum.refetch();
+    } catch (e) {
+      gridError = e;
+    } finally {
+      gridLoading = false;
+    }
+  }
+  const gridLayer = createQuery<GridLayer>(() =>
+    settings.background === 'grid' && grid
+      ? {
+          method: 'grid_layer',
+          params: {
+            stat: settings.gridStat,
+            ...(settings.gridStat === 'mean' && settings.gridProperty ? { property: settings.gridProperty } : {}),
+            ...(settings.gridZone ? { zone: settings.gridZone } : settings.gridK != null ? { k: Number(settings.gridK) } : {}),
+          },
+        }
+      : null,
+  );
+  const gridOutline = createQuery<GridOutline>(() => (grid && settings.showGridOutline ? { method: 'grid_outline', params: {} } : null));
+  $effect(() => {
+    if (settings.background === 'grid' && !grid && !gridSum.loading) settings.background = 'interp';
+  });
+
+  // a different project: refetch the parameterless queries
+  let seenGeneration = project.generation;
+  $effect(() => {
+    const g = project.generation;
+    if (g === seenGeneration) return;
+    seenGeneration = g;
+    untrack(() => {
+      traj.refetch();
+      gridSum.refetch();
+    });
+  });
+
+  // ------------------------------------------------------------- colour scale
+  const unit = $derived(variableUnit(settings.variable, curveInfo));
+  /** grid stat comparable with the mapped well variable -> markers share the grid's scale */
+  const gridComparable = $derived.by(() => {
+    const L = gridLayer.data;
+    if (!L) return false;
+    if (L.stat === 'isochore') return settings.variable === 'thickness';
+    if (L.stat === 'top') return settings.variable === 'top_depth';
+    const p = grid?.properties.find((pp) => pp.name === L.property);
+    return L.kind === 'continuous' && settings.variable === 'mean' && !!p?.curve && p.curve === settings.curve;
+  });
+  const bg = $derived(settings.background);
+
+  function finiteRange(a: ArrayLike<number>): [number, number] | null {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < a.length; i++) {
+      const v = a[i];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    return lo <= hi ? [lo, hi] : null;
+  }
+
+  const logScale = $derived(
+    curveInfo?.scale === 'log' && ['mean', 'mean_net', 'min', 'max'].includes(settings.variable) && valued.every((v) => v.value! > 0),
+  );
+  const domain = $derived.by<[number, number] | null>(() => {
+    const vals: number[] = [];
+    const add = (r: [number, number] | null | undefined) => r && vals.push(r[0], r[1]);
+    const markersOnScale = bg !== 'grid' || gridComparable;
+    if (markersOnScale) for (const v of valued) vals.push(v.value!);
+    if (bg === 'interp' && surf.data) add(finiteRange(surf.data.estimate));
+    if (bg === 'trend' && trend.data) add(finiteRange(trend.data.surface));
+    if (bg === 'grid' && gridLayer.data?.kind === 'continuous') {
+      const [a, b] = gridLayer.data.valueRange;
+      if (a != null && b != null) vals.push(a, b);
+    }
+    const ok = vals.filter((v) => Number.isFinite(v) && (!logScale || v > 0));
+    if (!ok.length) return null;
+    let lo = Math.min(...ok);
+    let hi = Math.max(...ok);
+    if (lo === hi) {
+      const d = Math.abs(lo) * 0.05 || 1;
+      lo -= logScale ? 0 : d;
+      hi += d;
+    }
+    return [lo, hi];
+  });
+  const toT = $derived.by(() => {
+    const d = domain;
+    if (!d) return (_v: number) => 0.5;
+    if (logScale) {
+      const a = Math.log10(d[0]);
+      const b = Math.log10(d[1]);
+      return (v: number) => (Math.log10(v) - a) / (b - a || 1);
+    }
+    return (v: number) => (v - d[0]) / (d[1] - d[0] || 1);
+  });
+
+  // ---------------------------------------------------------------- surfaces
+  const surfShow = $derived(bg === 'interp' && settings.algorithm === 'kriging' && surf.data?.std ? settings.show : 'estimate');
+  const stdRange = $derived(surf.data?.std ? finiteRange(surf.data.std) : null);
+  /** the field drawn as the background raster, with its colour mapping */
+  const field = $derived.by(() => {
+    if (bg === 'interp' && surf.data) {
+      const d = surf.data;
+      if (surfShow === 'std' && d.std && stdRange) {
+        const mx = stdRange[1] || 1;
+        return { values: d.std, grid: d.grid, interp: sequential('orange'), toT: (v: number) => v / mx, lo: 0, hi: mx, isStd: true };
+      }
+      return { values: d.estimate, grid: d.grid, interp: sequential('blue'), toT, lo: domain?.[0] ?? 0, hi: domain?.[1] ?? 1, isStd: false };
+    }
+    if (bg === 'trend' && trend.data) {
+      const d = trend.data;
+      return { values: d.surface, grid: d.grid, interp: sequential('blue'), toT, lo: domain?.[0] ?? 0, hi: domain?.[1] ?? 1, isStd: false };
+    }
+    return null;
+  });
+  /** contour levels / band edges inside the field's own range */
+  const levels = $derived.by(() => {
+    if (!field) return [];
+    const r = finiteRange(field.values);
+    if (!r || r[0] === r[1]) return [];
+    return d3ticks(r[0], r[1], 7).filter((v) => v > r[0] && v < r[1]);
+  });
+  const raster = $derived.by<Raster | null>(() => {
+    if (!field) return null;
+    let alpha: Float32Array | null = null;
+    if (surfShow === 'faded' && surf.data?.std && stdRange) {
+      const sd = surf.data.std;
+      const mx = stdRange[1] || 1;
+      alpha = new Float32Array(sd.length);
+      for (let i = 0; i < sd.length; i++) alpha[i] = Number.isFinite(sd[i]) ? 1 - 0.85 * Math.min(1, sd[i] / mx) : 1;
+    }
+    return buildRaster(field.values, field.grid, origin, field.interp, field.toT, {
+      bands: settings.banded && levels.length > 1 ? levels : null,
+      alpha,
+    });
+  });
+  /** compact value text for colour-bar ticks, contour and marker labels (N/G in whole-ish percent) */
+  const shortFmt = (v: number) => (settings.variable === 'ntg' && !field?.isStd ? `${+(v * 100).toFixed(1)}%` : fmt.num(v));
+  const contours = $derived.by<Contour[]>(() => {
+    if (!field || !settings.contours) return [];
+    return levels.map((level) => ({ level, segs: contourSegments(field.values, field.grid, origin, level), label: shortFmt(level) }));
+  });
+
+  // grid layer as coloured cell polygons (batched into colour bins)
+  const GRID_BINS = 48;
+  const gridCells = $derived.by<GridCells | null>(() => {
+    const L = gridLayer.data;
+    if (bg !== 'grid' || !L || !L.n) return null;
+    const ox = L.origin[0] - origin[0];
+    const oy = L.origin[1] - origin[1];
+    const quads = new Float32Array(L.quads.length);
+    for (let i = 0; i < quads.length; i += 2) {
+      quads[i] = L.quads[i] + ox;
+      quads[i + 1] = L.quads[i + 1] + oy;
+    }
+    const color = new Uint8Array(L.n);
+    let palette: string[];
+    if (L.kind === 'discrete') {
+      const codes = L.codes.map((c) => c.code);
+      palette = codes.map((_, i) => categorical(i));
+      for (let i = 0; i < L.n; i++) {
+        const k = codes.indexOf(L.values[i]);
+        color[i] = k < 0 ? 255 : k;
+      }
+    } else {
+      const seq = sequential('blue');
+      palette = Array.from({ length: GRID_BINS }, (_, b) => seq((b + 0.5) / GRID_BINS));
+      for (let i = 0; i < L.n; i++) {
+        const v = L.values[i];
+        color[i] = Number.isFinite(v) ? Math.max(0, Math.min(GRID_BINS - 1, Math.floor(toT(v) * GRID_BINS))) : 255;
+      }
+    }
+    return { quads, color, palette };
+  });
+  const gridRings = $derived(gridOutline.data?.rings ?? []);
+
+  // ---------------------------------------------------------------- markers
+  const residualMode = $derived(bg === 'trend' && settings.markerMode === 'residual' && !!trend.data);
+  const residuals = $derived(new Map((trend.data?.wells ?? []).map((w) => [w.well, w])));
+  const maxAbsResidual = $derived(Math.max(1e-12, ...(trend.data?.wells ?? []).map((w) => Math.abs(w.residual))));
+  /** signed residual with decimals matched to the largest residual (no exponent notation) */
+  function residualText(r: number): string {
+    if (settings.variable === 'ntg') return `${r > 0 ? '+' : ''}${+(r * 100).toFixed(1)}%`;
+    const dec = Math.max(0, Math.min(6, 1 - Math.floor(Math.log10(maxAbsResidual))));
+    return `${r > 0 ? '+' : ''}${r.toFixed(dec)}`;
+  }
+  const markersNeutral = $derived(bg === 'grid' && !!gridLayer.data && !gridComparable);
+  const markers = $derived.by<Marker[]>(() => {
+    const t = chartTheme();
+    const seq = sequential('blue');
+    const div = diverging();
+    return wellValues.map((v) => {
+      let fill: string | null = null;
+      let text: string | null = null;
+      if (v.value != null) {
+        if (residualMode) {
+          const r = residuals.get(v.well);
+          fill = r ? div(0.5 + r.residual / (2 * maxAbsResidual)) : null;
+          text = r ? residualText(r.residual) : null;
+        } else {
+          fill = markersNeutral ? t.ink2 : seq(toT(v.value));
+          text = shortFmt(v.value);
+        }
+      }
+      return { well: v.well, x: v.x - origin[0], y: v.y - origin[1], fill, text: settings.valueLabels ? text : null };
+    });
+  });
+
+  // ------------------------------------------------------------ base layers
+  const trajectories = $derived<TrajectoryPath[]>(
+    (traj.data?.wells ?? []).map((w) => {
+      const x = new Float64Array(w.x.length);
+      const y = new Float64Array(w.y.length);
+      for (let i = 0; i < x.length; i++) {
+        x[i] = w.x[i] - origin[0];
+        y[i] = w.y[i] - origin[1];
+      }
+      return { name: w.name, x, y, zone: w.zone };
+    }),
+  );
+  const activeWells = $derived(new Set(filter.activeWells));
+  const zoneCodes = $derived(new Set(filter.activeZones.map((z) => project.zone(z)?.code ?? -99)));
+  /**
+   * What "fit" shows: the wells that carry a value in the mapped zone, with a margin about the
+   * size of the interpolation padding; with fewer than two such wells, the whole project
+   * (wells and outlines). Taken once per (project, zone) - later data updates never move the
+   * view under the user.
+   */
+  function dataExtent() {
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    const add = (x: number, y: number) => {
+      xmin = Math.min(xmin, x);
+      xmax = Math.max(xmax, x);
+      ymin = Math.min(ymin, y);
+      ymax = Math.max(ymax, y);
+    };
+    for (const v of valued) add(v.x, v.y);
+    if (valued.length >= 2 && xmin < xmax) {
+      const m = Math.max(xmax - xmin, ymax - ymin) * 0.15 + 200;
+      xmin -= m; xmax += m; ymin -= m; ymax += m;
+    } else {
+      const b = s.bounds;
+      add(b.xmin, b.ymin);
+      add(b.xmax, b.ymax);
+      for (const pl of s.polylines) for (let i = 0; i < pl.x.length; i++) add(pl.x[i], pl.y[i]);
+    }
+    return { xmin: xmin - origin[0], xmax: xmax - origin[0], ymin: ymin - origin[1], ymax: ymax - origin[1] };
+  }
+  let extent = $state(untrack(dataExtent));
+  let extentKey = '';
+  $effect(() => {
+    const key = `${project.generation}|${settings.zone}`;
+    if (key === extentKey || !zt.data || zt.loading) return;
+    extentKey = key;
+    extent = untrack(dataExtent);
+  });
+  const arrow = $derived.by(() => {
+    const d = trend.data;
+    if (bg !== 'trend' || !d?.gradient) return null;
+    const u = settings.variable === 'ntg' ? '/km' : `${unit ? ' ' + unit : ''}/km`;
+    return { x: d.centre.x - origin[0], y: d.centre.y - origin[1], azimuth: d.gradient.azimuth, label: `+${fmt.num(d.gradient.perKm)}${u}` };
+  });
+
+  // ---------------------------------------------------------------- tooltip
+  const title = $derived(variableTitle(settings.variable, def.curve ? settings.curve : undefined));
+  const cvByWell = $derived(new Map((surf.data?.crossValidation?.points ?? []).flatMap((p) => p.well.split(' + ').map((w) => [w, p] as const))));
+  const fv = (v: number | null | undefined) => formatValue(v, settings.variable, curveInfo);
+  const fe = (v: number | null | undefined) => (settings.variable === 'ntg' ? fmt.num(v) : fv(v));
+
+  function tooltip(hit: Hit): TipContent | null {
+    if (hit.kind === 'well') {
+      const w = project.well(hit.well);
+      const v = valueByWell.get(hit.well);
+      const m = markers.find((mm) => mm.well === hit.well);
+      const rows: TipContent['rows'] = [];
+      let subtitle: string | undefined;
+      if (v) {
+        rows.push({ label: title, value: v.value != null ? fv(v.value) : 'no value', color: m?.fill ?? undefined, key: 'dot' });
+        if (v.value != null && def.curve) rows.push({ label: 'samples (n)', value: fmt.int(v.n) });
+        subtitle = v.reason ?? undefined;
+        const r = residuals.get(hit.well);
+        if (bg === 'trend' && r) {
+          rows.push({ label: 'trend', value: fv(r.fitted) });
+          rows.push({ label: 'residual', value: (r.residual > 0 ? '+' : '') + fe(r.residual) });
+        }
+        const c = cvByWell.get(hit.well);
+        if (bg === 'interp' && c) rows.push({ label: 'CV error (pred. − obs.)', value: (c.error > 0 ? '+' : '') + fe(c.error) });
+      } else if (activeWells.has(hit.well)) {
+        subtitle = `does not penetrate ${settings.zone}`;
+      } else {
+        subtitle = 'not in the filter';
+      }
+      if (w) {
+        rows.push({ label: 'MD', value: fmt.range(w.mdMin, w.mdMax, 'm') });
+        rows.push({ label: 'TVDSS', value: fmt.range(w.tvdssMin, w.tvdssMax, 'm') });
+        const inScope = w.zones.filter((z) => filter.activeZones.includes(z));
+        rows.push({ label: 'zones', value: zoneSummary(inScope.length ? inScope : w.zones) });
+      }
+      return { title: hit.well, subtitle, rows };
+    }
+    if (hit.kind === 'grid') {
+      const L = gridLayer.data;
+      if (!L) return null;
+      const val = L.values[hit.index];
+      const label = L.stat === 'isochore' ? 'isochore' : L.stat === 'top' ? 'top TVDSS' : (L.property ?? 'value');
+      const value = L.kind === 'discrete'
+        ? (L.codes.find((c) => c.code === val)?.name ?? String(val))
+        : L.stat === 'mean' ? fmt.num(val) : fmt.depth(val);
+      return {
+        title: `Cell I ${L.ij[2 * hit.index]}, J ${L.ij[2 * hit.index + 1]}`,
+        subtitle: L.zone ? `${L.zone} · K ${L.kRange[0]}–${L.kRange[1]}` : `K ${L.kRange[0]}–${L.kRange[1]}`,
+        rows: [{ label, value, color: gridCells ? gridCells.palette[gridCells.color[hit.index]] : undefined, key: 'rect' }],
+      };
+    }
+    const at = `E ${fmt.coord(hit.wx + origin[0])} · N ${fmt.coord(hit.wy + origin[1])}`;
+    if (bg === 'interp' && surf.data) {
+      const d = surf.data;
+      const est = sampleGrid(d.estimate, d.grid, origin, hit.wx, hit.wy);
+      if (!Number.isFinite(est)) return null;
+      const rows: TipContent['rows'] = [{ label: 'estimate', value: fv(est), color: sequential('blue')(toT(est)), key: 'rect' }];
+      if (d.std) rows.push({ label: 'kriging std', value: fe(sampleGrid(d.std, d.grid, origin, hit.wx, hit.wy)) });
+      return { title, subtitle: at, rows };
+    }
+    if (bg === 'trend' && trend.data) {
+      const d = trend.data;
+      const est = sampleGrid(d.surface, d.grid, origin, hit.wx, hit.wy);
+      if (!Number.isFinite(est)) return null;
+      return { title: `${title} trend`, subtitle: at, rows: [{ label: 'trend', value: fv(est), color: sequential('blue')(toT(est)), key: 'rect' }] };
+    }
+    return null;
+  }
+  function zoneSummary(z: string[]): string {
+    if (z.length <= 3) return z.join(', ') || '–';
+    return `${z[0]} … ${z[z.length - 1]} (${z.length})`;
+  }
+
+  // -------------------------------------------------------------- notices
+  const notice = $derived.by<{ text: string; tone: 'warn' | 'info' } | null>(() => {
+    if (netMissing) return { text: 'Define net (a cutoff in the panel or in the filter bar) to map a net variable.', tone: 'info' };
+    if (!settings.zone) return { text: 'The project has no zones: zone values cannot be mapped.', tone: 'info' };
+    if (zt.data && !wellValues.length) return { text: `No well in the filter penetrates ${settings.zone}.`, tone: 'info' };
+    const err = bg === 'interp' ? surf.error : bg === 'trend' ? trend.error : null;
+    if (err) return { text: err.message, tone: err.kind === 'user' ? 'info' : 'warn' };
+    if (zt.data && valued.length && tooFew && (bg === 'interp' || bg === 'trend'))
+      return { text: `A ${bg === 'trend' ? 'trend surface' : 'map'} needs at least ${MIN_WELLS} wells with a value in ${settings.zone}; ${fmt.plural(valued.length, 'well')} ${valued.length === 1 ? 'has' : 'have'} one.`, tone: 'info' };
+    if (zt.data && !valued.length) return { text: `No well has a value for ${title.toLowerCase()} in ${settings.zone}${wellValues[0]?.reason ? ` (e.g. ${wellValues[0].reason})` : ''}.`, tone: 'info' };
+    if (bg === 'interp' && surf.data && (surf.data.warnings.length || surf.data.modelSource === 'fallback'))
+      return { text: surf.data.warnings[0] ?? `Few wells: ${surf.data.modelNote ?? 'fallback variogram'}`, tone: 'warn' };
+    if (bg === 'trend' && trend.data?.warnings.length) return { text: trend.data.warnings[0], tone: 'warn' };
+    return null;
+  });
+  const busy = $derived(
+    (bg === 'interp' && surf.loading) || (bg === 'trend' && trend.loading) || (bg === 'grid' && gridLayer.loading) || zt.loading || traj.loading,
+  );
+
+  // --------------------------------------------------------- legend content
+  const filterZonesColoured = $derived(filter.activeZones.filter((z) => colouredZones().includes(z)));
+  const colourbar = $derived.by(() => {
+    if (!domain) return null;
+    if (residualMode) return { label: `${title} trend`, unit: unit === 'fraction' ? '' : unit };
+    if (markersNeutral && bg === 'grid' && gridLayer.data?.kind === 'continuous') {
+      const L = gridLayer.data;
+      return { label: L.stat === 'isochore' ? 'Grid isochore' : L.stat === 'top' ? 'Grid top' : `Grid ${L.property}`, unit: L.stat === 'mean' ? '' : 'm' };
+    }
+    if (bg === 'grid' && gridLayer.data?.kind === 'discrete') return null;
+    return { label: title, unit: unit === 'fraction' ? '' : unit };
+  });
+
+  // -------------------------------------------------------------- layout
+  let rootW = $state(0);
+  const narrow = $derived(rootW > 0 && rootW < 1180);
+  const resultsOpen = $derived(settings.resultsOpen ?? !narrow);
+  const highlight = (w: string | null) => (ui.highlightedWell = w);
 </script>
 
-<Placeholder icon="map" title="Map" description="Well locations and trajectories over the field outline, coloured by zone-averaged properties." />
+<div class="mapview" class:narrow use:resize={(sz) => (rootW = sz.width)}>
+  <ControlPanel
+    {globalCuts}
+    {grid}
+    gridLoadable={gridCapable && s.gridDeclared}
+    {gridLoading}
+    {gridError}
+    onloadgrid={loadGrid}
+    surface={surf.data}
+  />
+
+  <div class="canvaswrap">
+    <MapCanvas
+      {origin}
+      {extent}
+      polylines={settings.showPolylines ? s.polylines : []}
+      {trajectories}
+      {activeWells}
+      {zoneCodes}
+      {markers}
+      {raster}
+      {contours}
+      grid={gridCells}
+      gridOutline={grid && settings.showGridOutline ? gridRings : []}
+      {arrow}
+      highlighted={ui.highlightedWell}
+      showTrajectories={settings.showTrajectories}
+      showLabels={settings.showLabels}
+      {tooltip}
+      onpick={highlight}
+      stale={busy && !!(raster || gridCells)}
+    >
+      <div class="topbar">
+        <div class="headline">
+          <span class="ttl">{title}</span>
+          <span class="sub">{settings.zone} · {fmt.int(valued.length)} of {fmt.plural(wellValues.length, 'well')} with a value{busy ? ' · updating…' : ''}</span>
+        </div>
+        {#if notice}
+          <div class="notice {notice.tone}" role="status">
+            <Icon name={notice.tone === 'warn' ? 'warning' : 'info'} size={14} />
+            <span>{notice.text}</span>
+          </div>
+        {/if}
+      </div>
+
+      <div class="legend">
+        {#if colourbar && domain}
+          <Colorbar label={colourbar.unit ? `${colourbar.label} (${colourbar.unit})` : colourbar.label} domain={domain} interpolator={sequential('blue')}
+            scale={logScale ? 'log' : 'linear'} length={170} format={shortFmt} />
+        {/if}
+        {#if residualMode}
+          <Colorbar label="Residual (value − trend)" domain={[-maxAbsResidual, maxAbsResidual]} interpolator={diverging()} length={170} format={(v) => (v > 0 ? '+' : '') + shortFmt(v)} />
+        {/if}
+        {#if field?.isStd && stdRange}
+          <Colorbar label={unit && unit !== 'fraction' ? `Kriging std (${unit})` : 'Kriging std'} domain={[0, stdRange[1]]} interpolator={sequential('orange')} length={170} format={fmt.num} />
+        {/if}
+        {#if bg === 'grid' && gridLayer.data?.kind === 'discrete'}
+          <div class="keys">
+            {#each gridLayer.data.codes.slice(0, 8) as c, i (c.code)}
+              <span class="key"><span class="sw rect" style:background={categorical(i)}></span>{c.name}</span>
+            {/each}
+          </div>
+        {/if}
+        <div class="keys">
+          <span class="key"><span class="sw dot filled"></span>value</span>
+          <span class="key"><span class="sw dot hollow"></span>no value (see tooltip)</span>
+          {#if markersNeutral}<span class="key note">markers not on the grid's scale</span>{/if}
+        </div>
+        {#if settings.showTrajectories && filterZonesColoured.length && !narrow}
+          <div class="keys">
+            {#each filterZonesColoured as z (z)}
+              <span class="key"><span class="sw line" style:background={zoneColor(z)}></span>{z}</span>
+            {/each}
+          </div>
+        {/if}
+        {#if s.crs && !narrow}<div class="crs">{s.crs}</div>{/if}
+      </div>
+
+      <div class="rtoggle">
+        <IconButton icon="chart" label={resultsOpen ? 'Hide results panel' : 'Show results panel'} pressed={resultsOpen}
+          onclick={() => (settings.resultsOpen = !resultsOpen)} />
+      </div>
+    </MapCanvas>
+  </div>
+
+  {#if resultsOpen}
+    <aside class="results" aria-label="Map results">
+      {#if narrow}
+        <div class="rhead">
+          <span>Results</span>
+          <IconButton icon="x" label="Hide results panel" onclick={() => (settings.resultsOpen = false)} />
+        </div>
+      {/if}
+      {#if bg === 'interp'}
+        <InterpolationCards data={surf.data} loading={surf.loading} stale={surf.stale} error={surf.error} onretry={surf.refetch} curve={curveInfo} />
+      {:else if bg === 'trend'}
+        <TrendCard data={trend.data} loading={trend.loading} stale={trend.stale} error={trend.error} onretry={trend.refetch} curve={curveInfo} />
+      {/if}
+      <WellValuesCard values={wellValues} variable={settings.variable} curve={curveInfo} zone={settings.zone} stale={zt.stale} />
+      <SpacingCard data={spacing.data} stale={spacing.stale} error={spacing.error} />
+    </aside>
+  {/if}
+</div>
+
+<style>
+  .mapview {
+    height: 100%;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 252px minmax(0, 1fr) auto;
+    position: relative;
+  }
+  .canvaswrap {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+  }
+  .results {
+    width: 360px;
+    overflow-y: auto;
+    min-height: 0;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: var(--page);
+    border-left: 1px solid var(--border);
+  }
+  .rhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+    margin-bottom: -4px;
+  }
+  .narrow .results {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 340px;
+    z-index: 20;
+    box-shadow: var(--shadow-pop);
+  }
+  .topbar {
+    position: absolute;
+    top: 10px;
+    left: 64px;
+    right: 96px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .headline {
+    display: flex;
+    flex-direction: column;
+    padding: 5px 10px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border-radius: var(--radius-sm);
+  }
+  .ttl {
+    font-weight: 600;
+    font-size: var(--fs-md);
+  }
+  .sub {
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+  }
+  .notice {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    max-width: 560px;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-sm);
+    line-height: 1.4;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-pop);
+    pointer-events: auto;
+  }
+  .notice.warn {
+    border-color: color-mix(in srgb, var(--status-warning) 70%, transparent);
+    background: color-mix(in srgb, var(--status-warning) 12%, var(--surface));
+  }
+  .notice :global(svg) {
+    margin-top: 2px;
+    color: var(--ink-2);
+  }
+  .legend {
+    position: absolute;
+    right: 10px;
+    bottom: 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 260px;
+    padding: 10px 12px 8px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-xs);
+    color: var(--ink);
+  }
+  .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  .key {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .key.note {
+    color: var(--ink-2);
+  }
+  .sw {
+    display: inline-block;
+    flex: none;
+  }
+  .sw.dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+  .sw.filled {
+    background: var(--seq-450);
+  }
+  .sw.hollow {
+    width: 7px;
+    height: 7px;
+    margin: 0 1.5px;
+    background: var(--cat-other);
+  }
+  .sw.line {
+    width: 12px;
+    height: 3px;
+    border-radius: 1px;
+  }
+  .sw.rect {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+  }
+  .crs {
+    color: var(--ink-2);
+  }
+  .rtoggle {
+    position: absolute;
+    top: 10px;
+    right: 48px;
+    padding: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-pop);
+  }
+</style>

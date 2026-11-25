@@ -1,0 +1,765 @@
+<!--
+  The map canvas: equal-aspect projected coordinates, pan / zoom (d3-zoom: wheel + drag,
+  double-click or the fit button to fit), coordinate ticks in km along the frame, scale bar
+  and north arrow. Layers bottom-up: surface raster or grid cells, contour lines, grid
+  outline, project polylines, well trajectories (filter zones in zone colours), zone-value
+  markers and collision-free well labels.
+
+  Everything is drawn on one HiDPI canvas, redrawn on requestAnimationFrame; the surface is
+  a cached image so panning stays smooth. Hit-testing is done here; the parent says what a
+  hit means through `tooltip` and `onpick`.
+-->
+<script lang="ts" module>
+  import type { Box, Extent, Raster } from './geo';
+
+  export interface Marker {
+    well: string;
+    /** local world coordinates */
+    x: number;
+    y: number;
+    /** null = hollow (no value) */
+    fill: string | null;
+    /** printed next to the marker when value labels are on */
+    text: string | null;
+  }
+  export interface TrajectoryPath {
+    name: string;
+    x: Float64Array; // local
+    y: Float64Array; // local
+    zone: Int16Array;
+  }
+  export interface GridCells {
+    /** n x 4 x 2 local corner coordinates */
+    quads: Float32Array;
+    /** colour index per quad into `palette` (255 = no colour) */
+    color: Uint8Array;
+    palette: string[];
+  }
+  export interface Contour {
+    level: number;
+    segs: Float64Array;
+    label: string;
+  }
+  export interface Arrow {
+    x: number;
+    y: number;
+    /** degrees clockwise from north */
+    azimuth: number;
+    label: string;
+  }
+  export type Hit =
+    | { kind: 'well'; well: string; onMarker: boolean }
+    | { kind: 'grid'; index: number; wx: number; wy: number }
+    | { kind: 'map'; wx: number; wy: number };
+  export interface TipContent {
+    title: string;
+    subtitle?: string;
+    rows: TipRow[];
+  }
+  export type { Box, Extent, Raster };
+</script>
+
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { untrack } from 'svelte';
+  import { select } from 'd3-selection';
+  import { zoom as d3zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from 'd3-zoom';
+  import type { MapPolyline } from '$lib/api/types';
+  import { chartTheme, zoneColorByCode, withAlpha } from '$lib/charts/colors';
+  import { setupCanvas, crisp } from '$lib/charts/canvas';
+  import { resize } from '$lib/charts/resize';
+  import IconButton from '$lib/ui/IconButton.svelte';
+  import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
+  import {
+    coordLabel, fitView, fromX, fromY, inQuad, niceStep, placeLabels, scaleBar, segDist, ticks, toX, toY,
+    type LabelItem, type View,
+  } from './geo';
+
+  interface Props {
+    origin: [number, number];
+    /** extent to fit, local coordinates */
+    extent: Extent;
+    polylines: MapPolyline[];
+    trajectories: TrajectoryPath[];
+    /** wells in the global filter (others recede) */
+    activeWells: Set<string>;
+    /** zone codes of the global filter: emphasised along the trajectories */
+    zoneCodes: Set<number>;
+    /** well -> label anchor (local coords), wells without one are labelled at their path end */
+    markers: Marker[];
+    raster: Raster | null;
+    rasterOpacity?: number;
+    contours: Contour[];
+    grid: GridCells | null;
+    gridOutline: { xy: Float64Array; hole: boolean }[];
+    arrow: Arrow | null;
+    highlighted: string | null;
+    showTrajectories: boolean;
+    showLabels: boolean;
+    tooltip: (hit: Hit) => TipContent | null;
+    onpick: (well: string | null) => void;
+    /** overlays (legends, colour bars, notices) */
+    children?: Snippet;
+    stale?: boolean;
+  }
+  let {
+    origin, extent, polylines, trajectories, activeWells, zoneCodes, markers, raster, rasterOpacity = 1, contours,
+    grid, gridOutline, arrow, highlighted, showTrajectories, showLabels, tooltip, onpick, children, stale = false,
+  }: Props = $props();
+
+  const BAND = 22; // tick band along the bottom and left edges
+  const R = 5; // marker radius (10 px marker + 2 px ring)
+
+  let canvas: HTMLCanvasElement;
+  let size = $state({ width: 0, height: 0 });
+  let transform = $state.raw<ZoomTransform>(zoomIdentity);
+  let hover = $state.raw<{ hit: Hit; x: number; y: number } | null>(null);
+  let zoomer: ZoomBehavior<HTMLCanvasElement, unknown> | null = null;
+
+  const inner = $derived({ x: BAND, y: 0, w: Math.max(10, size.width - BAND), h: Math.max(10, size.height - BAND) });
+  const base = $derived(fitView(extent, inner.x, inner.y, inner.w, inner.h));
+  const view = $derived<View>({
+    s: base.s * transform.k,
+    x0: transform.x + transform.k * base.x0,
+    y0: transform.y + transform.k * base.y0,
+  });
+
+  // ------------------------------------------------------------------ zoom
+  $effect(() => {
+    const z = d3zoom<HTMLCanvasElement, unknown>()
+      .scaleExtent([0.4, 400])
+      .clickDistance(4)
+      .filter((e: Event) => (e.type === 'wheel' || !(e as MouseEvent).button) && e.type !== 'dblclick')
+      .on('zoom', (e) => (transform = e.transform));
+    zoomer = z;
+    const sel = select(canvas);
+    sel.call(z).on('dblclick.zoom', null);
+    return () => {
+      sel.on('.zoom', null);
+    };
+  });
+
+  // a new extent to fit (other zone / project): reset the zoom so the fit applies
+  $effect(() => {
+    void extent;
+    untrack(fit);
+  });
+
+  function fit() {
+    if (zoomer) select(canvas).call(zoomer.transform, zoomIdentity);
+  }
+  function zoomBy(f: number) {
+    if (zoomer) select(canvas).call(zoomer.scaleBy, f, [inner.x + inner.w / 2, inner.y + inner.h / 2]);
+  }
+
+  // ------------------------------------------------------------- labels
+  let measureCtx: CanvasRenderingContext2D | null = null;
+  function textWidth(t: string, bold = false): number {
+    measureCtx ??= document.createElement('canvas').getContext('2d');
+    measureCtx!.font = `${bold ? 600 : 400} 11px ${chartTheme().fontFamily}`;
+    return measureCtx!.measureText(t).width;
+  }
+
+  const markerByWell = $derived(new Map(markers.map((m) => [m.well, m])));
+  /** where each well is labelled: its marker, else the end of its path */
+  const anchors = $derived.by(() => {
+    const out = new Map<string, { x: number; y: number; marker: boolean }>();
+    for (const t of trajectories) {
+      if (!activeWells.has(t.name)) continue;
+      const n = t.x.length;
+      if (n) out.set(t.name, { x: t.x[n - 1], y: t.y[n - 1], marker: false });
+    }
+    for (const m of markers) out.set(m.well, { x: m.x, y: m.y, marker: true });
+    return out;
+  });
+
+  interface Placed {
+    well: string;
+    box: Box;
+    text: string;
+    bold: boolean;
+  }
+  function layoutLabels(v: View): Placed[] {
+    if (!showLabels && !highlighted) return [];
+    const items: (LabelItem & { text: string; bold: boolean })[] = [];
+    const obstacles: Box[] = [];
+    for (const m of markers) {
+      const sx = toX(v, m.x);
+      const sy = toY(v, m.y);
+      obstacles.push({ x: sx - R - 1, y: sy - R - 1, w: 2 * R + 2, h: 2 * R + 2 });
+    }
+    if (arrow) {
+      const g = arrowGeometry(v, arrow);
+      const w = textWidth(arrow.label, true) + 6;
+      obstacles.push({ x: g.right ? g.tx : g.tx - w, y: g.ey - 8, w, h: 16 });
+      obstacles.push({ x: Math.min(g.bx, g.ex) - 4, y: Math.min(g.by, g.ey) - 4, w: Math.abs(g.ex - g.bx) + 8, h: Math.abs(g.ey - g.by) + 8 });
+    }
+    for (const [well, a] of anchors) {
+      const isHi = well === highlighted;
+      if (!showLabels && !isHi) continue;
+      const m = markerByWell.get(well);
+      const text = m?.text ? `${well}  ${m.text}` : well;
+      const sx = toX(v, a.x);
+      const sy = toY(v, a.y);
+      items.push({
+        id: well, x: sx, y: sy, r: a.marker ? R + 4 : 5, w: textWidth(text, isHi) + 4, h: 14,
+        priority: isHi ? 1e6 : (hover?.hit.kind === 'well' && hover.hit.well === well ? 1e5 : 0) + (m?.fill ? 2 : m ? 1 : 0),
+        text, bold: isHi,
+      });
+    }
+    const placed = placeLabels(items, obstacles, { x: inner.x + 2, y: inner.y + 2, w: inner.w - 4, h: inner.h - 4 });
+    return items.filter((it) => placed.has(it.id)).map((it) => ({ well: it.id, box: placed.get(it.id)!, text: it.text, bold: it.bold }));
+  }
+  let lastLabels: Placed[] = [];
+
+  // --------------------------------------------------------------- draw
+  let frame = 0;
+  function requestDraw() {
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      draw();
+    });
+  }
+  $effect(() => () => cancelAnimationFrame(frame));
+
+  $effect(() => {
+    // dependencies of a frame
+    void [view, size, raster, rasterOpacity, contours, grid, gridOutline, polylines, trajectories, activeWells,
+      zoneCodes, markers, arrow, highlighted, showTrajectories, showLabels, hover, chartTheme()];
+    untrack(requestDraw);
+  });
+
+  function draw() {
+    const { width, height } = size;
+    if (!canvas || width < 20 || height < 20) return;
+    const ctx = setupCanvas(canvas, width, height);
+    const t = chartTheme();
+    const v = view;
+    ctx.fillStyle = t.surface;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(inner.x, inner.y, inner.w, inner.h);
+    ctx.clip();
+
+    // surface raster
+    if (raster) {
+      const { ext } = raster;
+      ctx.imageSmoothingEnabled = true;
+      ctx.globalAlpha = rasterOpacity;
+      ctx.drawImage(raster.canvas, toX(v, ext.xmin), toY(v, ext.ymax), (ext.xmax - ext.xmin) * v.s, (ext.ymax - ext.ymin) * v.s);
+      ctx.globalAlpha = 1;
+    }
+    // grid cells, batched by colour
+    if (grid) drawGrid(ctx, v, grid);
+
+    // contour lines (their labels go on last, clear of wells and well labels)
+    if (contours.length) drawContourLines(ctx, v, t.ink);
+
+    // grid outline
+    if (gridOutline.length) {
+      ctx.strokeStyle = t.ink2;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([]);
+      for (const ring of gridOutline) {
+        ctx.beginPath();
+        const xy = ring.xy;
+        for (let i = 0; i < xy.length; i += 2) {
+          const sx = toX(v, xy[i] - origin[0]);
+          const sy = toY(v, xy[i + 1] - origin[1]);
+          if (i) ctx.lineTo(sx, sy);
+          else ctx.moveTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+    // project polylines (field outline...)
+    ctx.lineJoin = 'round';
+    for (const pl of polylines) {
+      ctx.beginPath();
+      for (let i = 0; i < pl.x.length; i++) {
+        const sx = toX(v, pl.x[i] - origin[0]);
+        const sy = toY(v, pl.y[i] - origin[1]);
+        if (i) ctx.lineTo(sx, sy);
+        else ctx.moveTo(sx, sy);
+      }
+      if (pl.closed) ctx.closePath();
+      ctx.strokeStyle = t.ink;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    }
+
+    if (arrow) drawArrow(ctx, v, arrow, t.ink, t.surface);
+
+    // trajectories
+    if (showTrajectories) {
+      for (const tr of trajectories) if (tr.name !== highlighted) drawTrajectory(ctx, v, tr, false);
+    }
+    const hiTraj = trajectories.find((tr) => tr.name === highlighted);
+    if (hiTraj) drawTrajectory(ctx, v, hiTraj, true);
+
+    // markers
+    for (const m of markers) {
+      const sx = toX(v, m.x);
+      const sy = toY(v, m.y);
+      const hi = m.well === highlighted;
+      const hov = hover?.hit.kind === 'well' && hover.hit.well === m.well;
+      const r = m.fill ? R : R - 1.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r + 2, 0, Math.PI * 2);
+      ctx.fillStyle = t.surface;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(sx, sy, R, 0, Math.PI * 2);
+      if (m.fill) {
+        ctx.fillStyle = m.fill;
+        ctx.fill();
+        // faint ink edge: a marker matching the surface under it must still read as a marker
+        ctx.strokeStyle = withAlpha(t.ink, 0.45);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else {
+        // no value: smaller gray dot (the reason is in the tooltip)
+        ctx.beginPath();
+        ctx.arc(sx, sy, R - 1.5, 0, Math.PI * 2);
+        ctx.fillStyle = t.other;
+        ctx.fill();
+      }
+      if (hi || hov) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, R + 3.5, 0, Math.PI * 2);
+        ctx.strokeStyle = hi ? t.highlight : t.ink2;
+        ctx.lineWidth = hi ? 2 : 1.25;
+        ctx.stroke();
+      }
+    }
+
+    // labels
+    lastLabels = layoutLabels(v);
+    if (contours.length) drawContourLabels(ctx, v, t.ink, t.surface);
+    ctx.font = `400 11px ${t.fontFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const l of lastLabels) {
+      ctx.font = `${l.bold ? 600 : 400} 11px ${t.fontFamily}`;
+      const ty = l.box.y + l.box.h / 2;
+      ctx.strokeStyle = withAlpha(t.surface, 0.9);
+      ctx.lineWidth = 3;
+      ctx.strokeText(l.text, l.box.x + 2, ty);
+      ctx.fillStyle = activeWells.has(l.well) ? t.ink : t.ink2;
+      ctx.fillText(l.text, l.box.x + 2, ty);
+    }
+    ctx.restore();
+
+    drawFrame(ctx, v, t, width, height);
+  }
+
+  function drawTrajectory(ctx: CanvasRenderingContext2D, v: View, tr: TrajectoryPath, hi: boolean) {
+    const t = chartTheme();
+    const n = tr.x.length;
+    if (!n) return;
+    const active = activeWells.has(tr.name);
+    const path = () => {
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const sx = toX(v, tr.x[i]);
+        const sy = toY(v, tr.y[i]);
+        if (i) ctx.lineTo(sx, sy);
+        else ctx.moveTo(sx, sy);
+      }
+    };
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (active || hi) {
+      path();
+      ctx.strokeStyle = withAlpha(t.surface, hi ? 0.8 : 0.45);
+      ctx.lineWidth = hi ? 6 : 3.5;
+      ctx.stroke();
+    }
+    path();
+    ctx.strokeStyle = hi ? t.highlight : active ? t.ink2 : withAlpha(t.ink3, 0.6);
+    ctx.lineWidth = hi ? 2.5 : active ? 1.25 : 1;
+    ctx.stroke();
+    // parts inside the filter's zones, in zone colours
+    if (active || hi) {
+      ctx.lineWidth = hi ? 4 : 3;
+      for (let i = 0; i < n - 1; i++) {
+        const z = tr.zone[i];
+        if (z < 0 || !zoneCodes.has(z) || tr.zone[i + 1] !== z) continue;
+        ctx.beginPath();
+        ctx.moveTo(toX(v, tr.x[i]), toY(v, tr.y[i]));
+        let k = i + 1;
+        while (k < n && tr.zone[k] === z) {
+          ctx.lineTo(toX(v, tr.x[k]), toY(v, tr.y[k]));
+          k++;
+        }
+        // surface halo so a zone colour stays legible on a surface of a similar hue
+        ctx.strokeStyle = withAlpha(t.surface, 0.85);
+        ctx.lineWidth = hi ? 6.5 : 5;
+        ctx.stroke();
+        ctx.strokeStyle = zoneColorByCode(z);
+        ctx.lineWidth = hi ? 4 : 3;
+        ctx.stroke();
+        i = k - 2;
+      }
+    }
+    // surface location
+    const sx = toX(v, tr.x[0]);
+    const sy = toY(v, tr.y[0]);
+    ctx.beginPath();
+    ctx.arc(sx, sy, hi ? 3.5 : 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = hi ? t.highlight : active ? t.ink2 : t.ink3;
+    ctx.fill();
+  }
+
+  function drawGrid(ctx: CanvasRenderingContext2D, v: View, g: GridCells) {
+    const n = g.color.length;
+    const groups: number[][] = g.palette.map(() => []);
+    for (let i = 0; i < n; i++) if (g.color[i] !== 255) groups[g.color[i]].push(i);
+    const q = g.quads;
+    groups.forEach((idx, c) => {
+      if (!idx.length) return;
+      ctx.beginPath();
+      for (const i of idx) {
+        const o = i * 8;
+        ctx.moveTo(toX(v, q[o]), toY(v, q[o + 1]));
+        ctx.lineTo(toX(v, q[o + 2]), toY(v, q[o + 3]));
+        ctx.lineTo(toX(v, q[o + 4]), toY(v, q[o + 5]));
+        ctx.lineTo(toX(v, q[o + 6]), toY(v, q[o + 7]));
+        ctx.closePath();
+      }
+      ctx.fillStyle = g.palette[c];
+      ctx.fill();
+      // hairline in the same colour closes the anti-aliasing seams between cells
+      ctx.strokeStyle = g.palette[c];
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+    });
+    if (hover?.hit.kind === 'grid') {
+      const o = hover.hit.index * 8;
+      ctx.beginPath();
+      ctx.moveTo(toX(v, q[o]), toY(v, q[o + 1]));
+      for (let k = 1; k < 4; k++) ctx.lineTo(toX(v, q[o + 2 * k]), toY(v, q[o + 2 * k + 1]));
+      ctx.closePath();
+      ctx.strokeStyle = chartTheme().ink;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+
+  function drawContourLines(ctx: CanvasRenderingContext2D, v: View, ink: string) {
+    ctx.strokeStyle = withAlpha(ink, 0.38);
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    for (const c of contours) {
+      const s = c.segs;
+      for (let i = 0; i < s.length; i += 4) {
+        ctx.moveTo(toX(v, s[i]), toY(v, s[i + 1]));
+        ctx.lineTo(toX(v, s[i + 2]), toY(v, s[i + 3]));
+      }
+    }
+    ctx.stroke();
+  }
+
+  /** One unobtrusive label per level, on the segment nearest the view centre that is clear of wells. */
+  function drawContourLabels(ctx: CanvasRenderingContext2D, v: View, ink: string, surface: string) {
+    const cx = inner.x + inner.w / 2;
+    const cy = inner.y + inner.h / 2;
+    ctx.font = `400 10px ${chartTheme().fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const used: Box[] = lastLabels.map((l) => l.box);
+    for (const m of markers) used.push({ x: toX(v, m.x) - R - 3, y: toY(v, m.y) - R - 3, w: 2 * R + 6, h: 2 * R + 6 });
+    const clear = (b: Box) => !used.some((u) => u.x < b.x + b.w && b.x < u.x + u.w && u.y < b.y + b.h && b.y < u.y + u.h);
+    for (const c of contours) {
+      const w = ctx.measureText(c.label).width + 6;
+      const s = c.segs;
+      let best = -1;
+      let bd = Infinity;
+      for (let i = 0; i < s.length; i += 4) {
+        const mx = toX(v, (s[i] + s[i + 2]) / 2);
+        const my = toY(v, (s[i + 1] + s[i + 3]) / 2);
+        if (mx < inner.x + 30 || mx > inner.x + inner.w - 30 || my < 20 || my > inner.y + inner.h - 20) continue;
+        const d = (mx - cx) ** 2 + (my - cy) ** 2;
+        if (d >= bd || !clear({ x: mx - w / 2, y: my - 7, w, h: 14 })) continue;
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      }
+      if (best < 0) continue;
+      const mx = toX(v, (s[best] + s[best + 2]) / 2);
+      const my = toY(v, (s[best + 1] + s[best + 3]) / 2);
+      const box = { x: mx - w / 2, y: my - 7, w, h: 14 };
+      used.push(box);
+      ctx.fillStyle = withAlpha(surface, 0.8);
+      ctx.fillRect(box.x, box.y + 2, box.w, box.h - 4);
+      ctx.fillStyle = withAlpha(ink, 0.75);
+      ctx.fillText(c.label, mx, my);
+    }
+    ctx.textAlign = 'start';
+  }
+
+  /** gradient arrow: from just behind the trend centre towards the azimuth, label beyond the tip */
+  function arrowGeometry(v: View, a: Arrow) {
+    const sx = toX(v, a.x);
+    const sy = toY(v, a.y);
+    const L = 56;
+    const rad = (a.azimuth * Math.PI) / 180;
+    const right = Math.sin(rad) >= 0;
+    const ex = sx + Math.sin(rad) * L;
+    const ey = sy - Math.cos(rad) * L;
+    return { rad, ex, ey, bx: sx - Math.sin(rad) * L * 0.25, by: sy + Math.cos(rad) * L * 0.25, right, tx: ex + (right ? 8 : -8) };
+  }
+
+  function drawArrow(ctx: CanvasRenderingContext2D, v: View, a: Arrow, ink: string, surface: string) {
+    const { rad, ex, ey, bx, by, right, tx } = arrowGeometry(v, a);
+    for (const [col, w] of [[withAlpha(surface, 0.85), 6], [ink, 2]] as const) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(ex, ey);
+      const h = 9;
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - h * Math.sin(rad - 0.45), ey + h * Math.cos(rad - 0.45));
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - h * Math.sin(rad + 0.45), ey + h * Math.cos(rad + 0.45));
+      ctx.stroke();
+    }
+    ctx.font = `600 11px ${chartTheme().fontFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = right ? 'left' : 'right';
+    ctx.strokeStyle = withAlpha(surface, 0.9);
+    ctx.lineWidth = 3;
+    ctx.strokeText(a.label, tx, ey);
+    ctx.fillStyle = ink;
+    ctx.fillText(a.label, tx, ey);
+    ctx.textAlign = 'start';
+  }
+
+  function drawFrame(ctx: CanvasRenderingContext2D, v: View, t: ReturnType<typeof chartTheme>, width: number, height: number) {
+    // bands
+    ctx.fillStyle = t.surface;
+    ctx.fillRect(0, 0, BAND, height);
+    ctx.fillRect(0, height - BAND, width, BAND);
+    ctx.strokeStyle = t.axis;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(crisp(BAND - 1), 0);
+    ctx.lineTo(crisp(BAND - 1), height - BAND);
+    ctx.lineTo(width, crisp(height - BAND));
+    ctx.stroke();
+
+    const step = niceStep(130 / v.s);
+    ctx.font = `400 10px ${t.fontFamily}`;
+    ctx.fillStyle = t.ink2;
+    // eastings along the bottom
+    const ex0 = fromX(v, inner.x) + origin[0];
+    const ex1 = fromX(v, inner.x + inner.w) + origin[0];
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (const e of ticks(ex0, ex1, step)) {
+      const sx = toX(v, e - origin[0]);
+      ctx.beginPath();
+      ctx.moveTo(crisp(sx), height - BAND);
+      ctx.lineTo(crisp(sx), height - BAND + 4);
+      ctx.stroke();
+      if (sx > BAND + 30 && sx < width - 30) ctx.fillText(coordLabel(e, step), sx, height - BAND + 6);
+    }
+    // northings along the left, rotated
+    const ny0 = fromY(v, inner.y + inner.h) + origin[1];
+    const ny1 = fromY(v, inner.y) + origin[1];
+    for (const nv of ticks(ny0, ny1, step)) {
+      const sy = toY(v, nv - origin[1]);
+      ctx.beginPath();
+      ctx.moveTo(BAND - 5, crisp(sy));
+      ctx.lineTo(BAND - 1, crisp(sy));
+      ctx.stroke();
+      if (sy < 36 || sy > height - BAND - 36) continue;
+      ctx.save();
+      ctx.translate(BAND - 8, sy);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(coordLabel(nv, step), 0, 0);
+      ctx.restore();
+    }
+    ctx.textAlign = 'start';
+
+    // scale bar (bottom left of the map area)
+    const sb = scaleBar(v.s);
+    const x0 = inner.x + 14;
+    const y0 = inner.y + inner.h - 16;
+    ctx.fillStyle = withAlpha(t.surface, 0.85);
+    ctx.fillRect(x0 - 6, y0 - 18, sb.px + 12 + 40, 26);
+    ctx.strokeStyle = t.ink;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 - 4);
+    ctx.lineTo(x0, y0);
+    ctx.lineTo(x0 + sb.px, y0);
+    ctx.lineTo(x0 + sb.px, y0 - 4);
+    ctx.moveTo(x0 + sb.px / 2, y0);
+    ctx.lineTo(x0 + sb.px / 2, y0 - 3);
+    ctx.stroke();
+    ctx.fillStyle = t.ink;
+    ctx.font = `500 11px ${t.fontFamily}`;
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(sb.label, x0 + sb.px + 6, y0 + 1);
+
+    // north arrow (grid north) top-left of the map area
+    const nx = inner.x + 22;
+    const ny = inner.y + 18;
+    ctx.fillStyle = withAlpha(t.surface, 0.85);
+    ctx.beginPath();
+    ctx.arc(nx, ny + 9, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = t.ink;
+    ctx.beginPath();
+    ctx.moveTo(nx, ny);
+    ctx.lineTo(nx + 5, ny + 14);
+    ctx.lineTo(nx, ny + 11);
+    ctx.lineTo(nx - 5, ny + 14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = `600 10px ${t.fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('N', nx, ny + 25);
+    ctx.textAlign = 'start';
+  }
+
+  // ------------------------------------------------------------ hit-test
+  function hitTest(px: number, py: number): Hit | null {
+    if (px < inner.x || py > inner.y + inner.h) return null;
+    const v = view;
+    let best: { well: string; d: number; marker: boolean } | null = null;
+    for (const m of markers) {
+      const d = Math.hypot(toX(v, m.x) - px, toY(v, m.y) - py);
+      if (d <= 12 && (!best || d < best.d)) best = { well: m.well, d, marker: true };
+    }
+    if (best) return { kind: 'well', well: best.well, onMarker: true };
+    for (const l of lastLabels) {
+      const b = l.box;
+      if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return { kind: 'well', well: l.well, onMarker: false };
+    }
+    if (showTrajectories) {
+      for (const tr of trajectories) {
+        for (let i = 0; i < tr.x.length; i++) {
+          const ax = toX(v, tr.x[i]);
+          const ay = toY(v, tr.y[i]);
+          const d = i ? segDist(px, py, toX(v, tr.x[i - 1]), toY(v, tr.y[i - 1]), ax, ay) : Math.hypot(ax - px, ay - py);
+          if (d <= 6 && (!best || d < best.d)) best = { well: tr.name, d, marker: false };
+        }
+      }
+      if (best) return { kind: 'well', well: best.well, onMarker: false };
+    }
+    const wx = fromX(v, px);
+    const wy = fromY(v, py);
+    if (grid) {
+      const q = grid.quads;
+      for (let i = 0; i < grid.color.length; i++) {
+        if (grid.color[i] !== 255 && inQuad(q, i * 8, wx, wy)) return { kind: 'grid', index: i, wx, wy };
+      }
+    }
+    return { kind: 'map', wx, wy };
+  }
+
+  function onmove(e: PointerEvent) {
+    if (e.buttons) return; // dragging
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const hit = hitTest(x, y);
+    hover = hit ? { hit, x, y } : null;
+    canvas.style.cursor = hit?.kind === 'well' ? 'pointer' : 'grab';
+  }
+  function onclick(e: MouseEvent) {
+    const r = canvas.getBoundingClientRect();
+    const hit = hitTest(e.clientX - r.left, e.clientY - r.top);
+    if (hit?.kind === 'well') onpick(hit.well === highlighted ? null : hit.well);
+  }
+
+  const tip = $derived(hover ? tooltip(hover.hit) : null);
+</script>
+
+<div class="map" use:resize={(s) => (size = s)} class:stale>
+  <canvas
+    bind:this={canvas}
+    onpointermove={onmove}
+    onpointerleave={() => (hover = null)}
+    {onclick}
+    ondblclick={fit}
+    aria-label="Map of wells{raster || grid ? ' and the mapped surface' : ''}; drag to pan, wheel to zoom, double-click to fit"
+  ></canvas>
+  <div class="tools">
+    <IconButton icon="plus" label="Zoom in" size="sm" onclick={() => zoomBy(1.6)} />
+    <IconButton icon="minus" label="Zoom out" size="sm" onclick={() => zoomBy(1 / 1.6)} />
+    <!-- the kit has no "fit" icon: same look as IconButton, inline glyph -->
+    <button type="button" class="fitbtn" aria-label="Fit to data (double-click)" title="Fit to data (double-click)" onclick={fit}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+      </svg>
+    </button>
+  </div>
+  {#if children}{@render children()}{/if}
+  <Tooltip open={!!tip} x={hover?.x} y={hover?.y} title={tip?.title} subtitle={tip?.subtitle} rows={tip?.rows ?? []} />
+</div>
+
+<style>
+  .map {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  canvas {
+    display: block;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas:active {
+    cursor: grabbing;
+  }
+  .stale canvas {
+    opacity: 0.7;
+    transition: opacity 0.2s;
+  }
+  .tools {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-pop);
+  }
+  .fitbtn {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .fitbtn:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+  .fitbtn:focus-visible {
+    box-shadow: var(--focus-ring);
+  }
+</style>
