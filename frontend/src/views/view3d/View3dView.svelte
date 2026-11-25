@@ -12,6 +12,8 @@
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import { createQuery } from '$lib/api/query.svelte';
   import type { Trajectories, WellsCurve } from '$lib/api/types';
+  import type { FilterIntervals } from '$lib/api/types.quality';
+  import { quality } from '$lib/state/quality.svelte';
   import type { GridMesh, GridMeshParams, GridSummary } from '$lib/api/types.grid';
   import {
     categorical,
@@ -19,6 +21,7 @@
     codeColor,
     colouredZones,
     sequential,
+    withAlpha,
     zoneColorByCode,
     type Interpolator,
   } from '$lib/charts/colors';
@@ -35,17 +38,19 @@
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
   import { Scene3D, type CameraPreset } from './scene';
-  import { clipPath, linearLUT, linearRGB, sx, sy, sz, tvdssOf, type Frame } from './geometry';
+  import { clipPath, linearLUT, linearRGB, splitPiece, sx, sy, sz, tvdssOf, valueAtMd, type Frame, type PathPiece } from './geometry';
   import {
     buildFrame,
     buildGrid,
     buildMarkers,
     buildSurfaces,
+    buildUncertainty,
     buildWells,
     logRuns,
     zoneEntries,
     type LogRun,
     type Tick,
+    type UncertaintyStrip,
     type WellGeom,
     type ZoneEntry,
   } from './builders';
@@ -120,8 +125,8 @@
       const g = await call<GridSummary>('grid_load');
       gridLoaded = g;
       prefs.gridShow = true;
-      // let the other views see the loaded grid without reopening the project
-      if (project.summary) project.summary = { ...project.summary, grid: g };
+      // let the other views see the loaded grid (keeps filter and view state)
+      await project.refreshSummary();
     } catch (e) {
       gridLoadError = toApiError(e, 'grid_load');
     } finally {
@@ -129,7 +134,8 @@
     }
   }
 
-  // a project opened while this view is visible: drop project-specific state and refetch
+  // a project opened while this view is visible: drop project-specific state
+  // (queries refetch by themselves: the project generation is part of their identity)
   let seenGeneration = project.generation;
   $effect(() => {
     const g = project.generation;
@@ -138,9 +144,6 @@
     untrack(() => {
       prefs.resetForProject(g);
       gridLoaded = null;
-      traj.refetch();
-      logQ.refetch();
-      gridSumQ.refetch();
     });
   });
 
@@ -225,8 +228,40 @@
 
   // ------------------------------------------------------------- geometry data
   const shownWells = $derived(new Set(filter.activeWells));
-  const trajWells = $derived((traj.data?.wells ?? []).filter((w) => shownWells.has(w.name) && w.md.length >= 2));
+  const pathWells = $derived((traj.data?.wells ?? []).filter((w) => w.md.length >= 2));
+  const trajWells = $derived(pathWells.filter((w) => shownWells.has(w.name)));
   const nNoPath = $derived(filter.activeWells.length - trajWells.length);
+
+  // ---- data quality: which parts of each path the filter uses
+  /** INCL / TVDUNC along every well (geometry curves; hover read-out, ribbons, look-along) */
+  const hasGeometryCurves = $derived(!!project.curve('INCL') && !!project.curve('TVDUNC'));
+  const inclQ = createQuery<WellsCurve>(() =>
+    hasGeometryCurves ? { method: 'wells_curve', params: { curve: 'INCL', maxPointsPerWell: 800 } } : null,
+  );
+  const uncQ = createQuery<WellsCurve>(() =>
+    hasGeometryCurves ? { method: 'wells_curve', params: { curve: 'TVDUNC', maxPointsPerWell: 800 } } : null,
+  );
+  const byWell = (d: WellsCurve | undefined) => new Map((d?.wells ?? []).map((w) => [w.name, w]));
+  const inclByWell = $derived(byWell(inclQ.data));
+  const uncByWell = $derived(byWell(uncQ.data));
+
+  /**
+   * Rules that can reject parts of a path inside the zones: cutoffs (incl. the inclination /
+   * uncertainty limits), manual exclusions. Without any, nothing is demoted and the
+   * intervals are not fetched.
+   */
+  const rulesActive = $derived(!!filter.value.cutoffs?.length || (filter.applyExclusions && quality.exclusions.length > 0));
+  const intervalsQ = createQuery<FilterIntervals>(() =>
+    rulesActive && project.has('filter_intervals') ? { method: 'filter_intervals', params: { filter: filter.value } } : null,
+  );
+  const intervals = $derived(rulesActive ? new Map((intervalsQ.data?.wells ?? []).map((w) => [w.name, w])) : null);
+  /** samples are ~0.1-1 m apart: a run end within this of a path point counts as inside */
+  const RUN_TOL = 1;
+  function passes(well: string, md: number): boolean {
+    const runs = intervals?.get(well)?.pass;
+    if (!runs) return true;
+    return runs.some(([a, b]) => md >= a - RUN_TOL && md <= b + RUN_TOL);
+  }
 
   /** depth window: the zones in scope +- a margin (or the whole paths) */
   const depthWindow = $derived.by(() => {
@@ -263,21 +298,53 @@
     return m;
   });
 
-  const wellGeoms = $derived.by<WellGeom[]>(() => {
+  /** selected wells clipped to the depth window (before splitting by use) */
+  const clipped = $derived.by(() => {
     const win = depthWindow;
     if (!win) return [];
     return trajWells
-      .map((w) => ({
-        name: w.name,
-        pieces: clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top, win.base),
-        runs: runsByWell.get(w.name) ?? [],
-      }))
+      .map((w) => ({ name: w.name, pieces: clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top, win.base) }))
       .filter((g) => g.pieces.length > 0);
   });
 
+  /**
+   * Selected wells, each path split into what the filter uses (or context outside the
+   * zones, drawn as before) and what it rejects inside the zones (demoted).
+   */
+  const wellGeoms = $derived.by<WellGeom[]>(() =>
+    clipped.map((g) => {
+      const pieces: PathPiece[] = [];
+      const demoted: PathPiece[] = [];
+      const info = intervals?.get(g.name);
+      const breaks = info ? info.pass.flatMap(([a, b]) => [a - RUN_TOL, b + RUN_TOL]) : [];
+      for (const p of g.pieces) {
+        if (!info) {
+          pieces.push(p);
+          continue;
+        }
+        for (const part of splitPiece(p, breaks, (md, zone) =>
+          activeCodes.has(zone) && !passes(g.name, md) ? 'demoted' : 'used',
+        ))
+          (part.cls === 'demoted' ? demoted : pieces).push(part.piece);
+      }
+      return { name: g.name, pieces, demoted: prefs.showUnused ? demoted : [], runs: runsByWell.get(g.name) ?? [] };
+    }),
+  );
+
+  /** deselected wells (well list / path type), drawn demoted for context */
+  const unselectedGeoms = $derived.by<WellGeom[]>(() => {
+    const win = depthWindow;
+    if (!win || !prefs.showUnused) return [];
+    return pathWells
+      .filter((w) => !shownWells.has(w.name))
+      .map((w) => ({ name: w.name, pieces: [], demoted: clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top, win.base), runs: [] }))
+      .filter((g) => g.demoted.length > 0);
+  });
+  const nDemoted = $derived(wellGeoms.filter((g) => g.demoted.length).length + unselectedGeoms.length);
+
   const entries = $derived.by<ZoneEntry[]>(() => {
     const out: ZoneEntry[] = [];
-    for (const g of wellGeoms)
+    for (const g of clipped)
       for (const p of g.pieces) out.push(...zoneEntries(g.name, p.md, p.x, p.y, p.tvdss, p.zone).filter((e) => activeCodes.has(e.zone)));
     return out;
   });
@@ -287,7 +354,7 @@
     const win = depthWindow;
     if (!win) return null;
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-    for (const g of wellGeoms)
+    for (const g of clipped)
       for (const p of g.pieces)
         for (let i = 0; i < p.x.length; i++) {
           xmin = Math.min(xmin, p.x[i]);
@@ -315,7 +382,7 @@
     const e = extent;
     if (!e) return null;
     if (showGrid && grid) return { ...e, xmin: grid.bounds.xmin, xmax: grid.bounds.xmax, ymin: grid.bounds.ymin, ymax: grid.bounds.ymax };
-    const centres = wellGeoms.map((g) => {
+    const centres = clipped.map((g) => {
       let sxv = 0, syv = 0, n = 0;
       for (const p of g.pieces)
         for (let i = 0; i < p.x.length; i++) {
@@ -330,7 +397,7 @@
     const dist = centres.map((c) => Math.hypot(c[0] - mx, c[1] - my));
     const limit = Math.max(2 * med(dist), 500);
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-    wellGeoms.forEach((g, k) => {
+    clipped.forEach((g, k) => {
       if (dist[k] > limit && !project.well(g.name)?.nSamples) return;
       for (const p of g.pieces)
         for (let i = 0; i < p.x.length; i++) {
@@ -364,7 +431,8 @@
   });
   /** tube radius scales with the framed part, so wells read as tubes at the default zoom */
   const coreSpan = $derived(core ? Math.max(core.xmax - core.xmin, core.ymax - core.ymin) : 1000);
-  const tubeRadius = $derived(Math.min(40, Math.max(1.5, 0.004 * coreSpan)));
+  // with uncertainty bands on, tubes get thinner so the +-1 sigma band is not hidden inside them
+  const tubeRadius = $derived(Math.min(40, Math.max(1.5, 0.004 * coreSpan)) * (prefs.uncertainty ? 0.4 : 1));
 
   // -------------------------------------------------------------------- scene
   let canvas = $state<HTMLCanvasElement>();
@@ -423,7 +491,7 @@
     const hi = ui.highlightedWell;
     const valueColor = curveValueColor();
     const t = logDomain && curveInfo?.kind === 'continuous' && prefs.scaleRadius ? scaleT(logDomain, curveLog) : null;
-    const group = buildWells(f, wellGeoms, {
+    const group = buildWells(f, [...unselectedGeoms, ...wellGeoms], {
       mode: curveMode ? 'curve' : prefs.colorMode === 'zone' ? 'zone' : 'neutral',
       zoneColor: zoneCss,
       valueColor,
@@ -436,19 +504,22 @@
     });
     scene.setLayer('wells', group);
     const logged = new Set(summary.wells.filter((w) => w.nSamples > 0).map((w) => w.name));
-    pickPaths = wellGeoms.flatMap((g) =>
+    const toPick = [...clipped, ...unselectedGeoms.map((g) => ({ name: g.name, pieces: g.demoted }))];
+    pickPaths = toPick.flatMap((g) =>
       g.pieces.map((p) => {
         const pts = new Float32Array(p.md.length * 3);
         for (let i = 0; i < p.md.length; i++) pts.set([sx(f, p.x[i]), sy(f, p.y[i]), sz(f, p.tvdss[i])], 3 * i);
         return { well: g.name, pts, md: p.md, tvdss: p.tvdss, zone: p.zone };
       }),
     );
-    anchors = wellGeoms.map((g) => {
+    anchors = clipped.map((g) => {
       const p = g.pieces[0];
+      const type = quality.wellType(g.name);
       return {
         name: g.name,
         pos: new THREE.Vector3(sx(f, p.x[0]), sy(f, p.y[0]), sz(f, p.tvdss[0])),
         rank: g.name === hi ? 0 : logged.has(g.name) ? 1 : 2,
+        badge: type === 'horizontal' ? 'H' : type === 'highAngle' ? 'HA' : undefined,
       };
     });
   });
@@ -485,6 +556,76 @@
         : null,
     );
   });
+
+  // position-uncertainty ribbons along high-angle stretches (INCL >= 60 deg)
+  const HIGH_ANGLE = 60;
+  const uncertaintyStrips = $derived.by<UncertaintyStrip[]>(() => {
+    if (!prefs.uncertainty) return [];
+    const out: UncertaintyStrip[] = [];
+    for (const g of clipped) {
+      const inc = inclByWell.get(g.name), unc = uncByWell.get(g.name);
+      if (!inc || !unc) continue;
+      for (const p of g.pieces) {
+        let cur: UncertaintyStrip | null = null;
+        // densify: ribbons need the sigma growth along long straight segments
+        for (let i = 0; i < p.md.length; i++) {
+          const steps = i === 0 ? 1 : Math.max(1, Math.ceil((p.md[i] - p.md[i - 1]) / 25));
+          for (let k = 1; k <= steps; k++) {
+            const t = i === 0 ? 1 : k / steps;
+            const at = (a: Float64Array) => (i === 0 ? a[0] : a[i - 1] + t * (a[i] - a[i - 1]));
+            const md = at(p.md);
+            const incl = valueAtMd(inc.md, inc.value, md);
+            const sig = valueAtMd(unc.md, unc.value, md);
+            if (incl !== null && incl >= HIGH_ANGLE && sig !== null) {
+              cur ??= { x: [], y: [], tvdss: [], sigma: [] };
+              cur.x.push(at(p.x));
+              cur.y.push(at(p.y));
+              cur.tvdss.push(at(p.tvdss));
+              cur.sigma.push(sig);
+            } else if (cur) {
+              out.push(cur);
+              cur = null;
+            }
+          }
+        }
+        if (cur) out.push(cur);
+      }
+    }
+    return out;
+  });
+  $effect(() => {
+    if (!scene) return;
+    scene.setLayer('uncertainty', uncertaintyStrips.length ? buildUncertainty(frame, uncertaintyStrips, theme.ink2) : null);
+  });
+
+  /** "Look along well": the highlighted well's high-angle stretch (else its shown path) */
+  const alongTarget = $derived.by(() => {
+    const name = ui.highlightedWell;
+    const g = name ? clipped.find((c) => c.name === name) : undefined;
+    if (!g) return null;
+    const inc = inclByWell.get(g.name);
+    let first: number[] | null = null, last: number[] | null = null;
+    for (const p of g.pieces)
+      for (let i = 0; i < p.md.length; i++) {
+        const v = inc ? valueAtMd(inc.md, inc.value, p.md[i]) : null;
+        if (v !== null && v >= HIGH_ANGLE) {
+          first ??= [p.x[i], p.y[i], p.tvdss[i]];
+          last = [p.x[i], p.y[i], p.tvdss[i]];
+        }
+      }
+    if (!first || !last || Math.hypot(last[0] - first[0], last[1] - first[1]) < 50) {
+      const a = g.pieces[0], b = g.pieces[g.pieces.length - 1];
+      first = [a.x[0], a.y[0], a.tvdss[0]];
+      last = [b.x[b.x.length - 1], b.y[b.y.length - 1], b.tvdss[b.tvdss.length - 1]];
+    }
+    return { name: g.name, from: first, to: last };
+  });
+  function lookAlong() {
+    const t = alongTarget;
+    if (!scene || !t) return;
+    const v = (p: number[]) => new THREE.Vector3(sx(frame, p[0]), sy(frame, p[1]), sz(frame, p[2]));
+    scene.lookAlong(v(t.from), v(t.to));
+  }
 
   // surfaces layer
   /** zones that can carry a surface (coloured and in the filter) and the chosen ones */
@@ -741,7 +882,26 @@
       const v = valueAt(w.well, w.md);
       rows.push({ label: curveInfo.name, value: v === null ? 'no value' : fmt.value(v, curveInfo) });
     }
+    const inc = inclByWell.get(w.well), unc = uncByWell.get(w.well);
+    const incl = inc ? valueAtMd(inc.md, inc.value, w.md) : null;
+    const sig = unc ? valueAtMd(unc.md, unc.value, w.md) : null;
+    if (incl !== null) rows.push({ label: 'inclination', value: fmt.deg(incl) });
+    if (sig !== null) rows.push({ label: 'TVD uncertainty (1σ)', value: `±${fmt.fixed(sig, 1)} m` });
+    const why = unusedReason(w.well, w.md, w.zone, incl, sig);
+    if (why) rows.push({ label: 'not used', value: why });
     return rows;
+  }
+
+  /** why the filter does not use this point (null = used, or outside the zones) */
+  function unusedReason(well: string, md: number, zone: number, incl: number | null, sig: number | null): string | null {
+    if (!shownWells.has(well)) return 'well not selected';
+    if (!activeCodes.has(zone) || passes(well, md)) return null;
+    const ex = intervals?.get(well)?.excluded.find((e) => md >= e.mdMin && md <= e.mdMax && !e.curves.length);
+    if (ex) return ex.reason ? `excluded: ${ex.reason}` : 'excluded by hand';
+    if (filter.maxInclination !== null && incl !== null && incl > filter.maxInclination) return `steeper than ${filter.maxInclination}°`;
+    if (filter.maxTvdUncertainty !== null && sig !== null && sig > filter.maxTvdUncertainty)
+      return `uncertainty above ${filter.maxTvdUncertainty} m`;
+    return 'fails a cutoff';
   }
 
   function pickGrid(s: Scene3D, px: number, py: number) {
@@ -823,14 +983,16 @@
     g.fillStyle = theme.ink2;
     g.textAlign = 'left';
     g.fillText(`${summary.name} · ${statusLine} · LogAtlas`, 12, s.size.height - 12);
-    const a = document.createElement('a');
-    a.download = `${summary.name.replace(/[^\w.-]+/g, '_')}-3d.png`;
-    a.href = out.toDataURL('image/png');
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    exportMsg = `Saved ${a.download} to your downloads`;
-    setTimeout(() => (exportMsg = null), 3000);
+    const name = `${summary.name.replace(/[^\w.-]+/g, '_')}-3d.png`;
+    exportMsg = 'Saving…';
+    call<{ path: string | null }>('export_file', {
+      defaultName: name,
+      dataBase64: out.toDataURL('image/png'),
+      fileTypes: ['PNG images (*.png)'],
+    })
+      .then((r) => (exportMsg = r.path ? `Saved ${r.path}` : null))
+      .catch((e) => (exportMsg = `Could not save: ${toApiError(e).message}`));
+    setTimeout(() => (exportMsg = null), 6000);
   }
 
   // ------------------------------------------------------------------ legends
@@ -845,6 +1007,12 @@
         })()
       : [],
   );
+  const pathLegend = $derived([
+    ...(nDemoted
+      ? [{ label: 'Not used by the filter', color: withAlpha(theme.other, 0.45), hint: fmt.plural(nDemoted, 'well') }]
+      : []),
+    ...(uncertaintyStrips.length ? [{ label: '±1σ TVD uncertainty, ≥ 60° sections', color: withAlpha(theme.ink2, 0.4) }] : []),
+  ]);
   const curveLegend = $derived(
     curveMode && curveInfo?.kind === 'discrete'
       ? curveInfo.codes.map((c) => ({ label: c.name, color: codeColor(curveInfo.name, c.code) }))
@@ -856,7 +1024,6 @@
       : [],
   );
 
-  const withUnit = (label: string, unit?: string | null) => (unit ? `${label} (${unit})` : label);
 
   const statusLine = $derived.by(() => {
     const parts = [fmt.plural(wellGeoms.length, 'well')];
@@ -889,7 +1056,7 @@
         {/each}
         {#each wellLabels as l (l.key)}
           <span class="wl" class:strong={l.strong} class:hover={hoverWell === l.key} style:left="{l.x}px" style:top="{l.y}px">
-            {l.text}{#if l.more}<span class="more">+{l.more}</span>{/if}
+            {l.text}{#if l.badge}<span class="badge" title={l.badge === 'H' ? 'Horizontal well' : 'High-angle well'}>{l.badge}</span>{/if}{#if l.more}<span class="more">+{l.more}</span>{/if}
           </span>
         {/each}
       </div>
@@ -900,11 +1067,17 @@
         <button type="button" onclick={() => scene?.preset('south')} title="Look north from the south">South</button>
         <button type="button" onclick={() => scene?.preset('east')} title="Look west from the east">East</button>
         <button type="button" onclick={() => scene?.preset('fit')} title="Fit the content, keep the direction">Fit</button>
+        <button
+          type="button"
+          onclick={lookAlong}
+          disabled={!alongTarget}
+          title={alongTarget ? `Look along ${alongTarget.name} from heel to toe` : 'Click a well first to look along it'}
+        >Along well</button>
         <span class="sep"></span>
         <IconButton icon="download" label="Save view as PNG" size="sm" onclick={savePng} />
       </div>
 
-      <div class="status num" bind:offsetWidth={stW} bind:offsetHeight={stH}>
+      <div class="status num" style:max-width="calc(100% - {tbW + 32}px)" bind:offsetWidth={stW} bind:offsetHeight={stH}>
         {statusLine}
         {#if nNoPath > 0}<span class="warn"> · {fmt.plural(nNoPath, 'well')} without a path</span>{/if}
         {#if showGrid && meshQ.loading}<span> · loading grid…</span>{/if}
@@ -928,7 +1101,8 @@
               <Colorbar
                 domain={logDomain}
                 interpolator={logInterp}
-                label={withUnit(sharedScale && gridProp ? `${curveInfo.name} logs · ${gridProp.name} grid` : `${curveInfo.name} logs`, curveInfo.unit)}
+                label={sharedScale && gridProp ? `${curveInfo.name} logs · ${gridProp.name} grid` : `${curveInfo.name} logs`}
+                unit={curveInfo.unit}
                 scale={curveLog ? 'log' : 'linear'}
                 length={200}
               />
@@ -945,12 +1119,15 @@
           {/if}
           {#if logQ.error}<ErrorNotice error={logQ.error} compact />{/if}
         {/if}
+ {#if pathLegend.length}
+          <Legend title="Paths" items={pathLegend} shape="line" />
+        {/if}
         {#if zoneLegend.length}
           <Legend title="Zones" items={zoneLegend} shape={prefs.colorMode === 'zone' ? 'line' : 'dot'} />
         {/if}
         {#if showGrid && gridProp && meshQ.data?.property === gridProp.name}
           {#if gridProp.kind === 'continuous' && gridDomain && !sharedScale}
-            <Colorbar domain={gridDomain} interpolator={gridInterp} label={withUnit(`${gridProp.name} grid`, gridProp.curve ? project.curve(gridProp.curve)?.unit : '')} scale={gridLog ? 'log' : 'linear'} length={200} />
+            <Colorbar domain={gridDomain} interpolator={gridInterp} label="{gridProp.name} grid" unit={gridProp.curve ? project.curve(gridProp.curve)?.unit : undefined} scale={gridLog ? 'log' : 'linear'} length={200} />
           {:else if gridLegend.length}
             <Legend title="{gridProp.name} grid" items={gridLegend} shape="rect" />
           {/if}
@@ -1072,6 +1249,18 @@
   .wl.hover {
     box-shadow: inset 0 0 0 1px var(--axis);
   }
+  .badge {
+    margin-left: 5px;
+    padding: 0 4px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 14px;
+    display: inline-block;
+    vertical-align: 1px;
+    color: var(--surface);
+    background: var(--ink-2);
+  }
   .more {
     margin-left: 4px;
     color: var(--ink-2);
@@ -1099,7 +1288,11 @@
     border-radius: var(--radius-xs);
     cursor: pointer;
   }
-  .toolbar button:not(:global(.ibtn)):hover {
+  .toolbar button:disabled {
+    color: var(--ink-3);
+    cursor: default;
+  }
+  .toolbar button:not(:global(.ibtn)):not(:disabled):hover {
     background: var(--surface-hover);
   }
   .toolbar button:focus-visible {

@@ -15,6 +15,10 @@ class View3dPrefs {
   /** show whole well paths instead of the focus-zone depth window */
   fullPaths = $state(false);
   markers = $state(true);
+  /** draw the path parts the filter does not use (demoted) */
+  showUnused = $state(true);
+  /** +-1 sigma TVD uncertainty ribbons along high-angle sections */
+  uncertainty = $state(false);
   surfaces = $state(false);
   /** zones that get a pick surface; null = the first coloured zone in the filter */
   surfaceZones = $state<string[] | null>(null);
