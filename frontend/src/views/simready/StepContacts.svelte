@@ -162,7 +162,7 @@
 
 <div class="view-page">
   <div class="view-grid">
-    <Card title="Fluid contacts" subtitle="Depths in m TVDSS, positive down. Heights and capillary pressure count from the free-water level (FWL)." class="span-7">
+    <Card title="Fluid contacts" subtitle="Depths in m TVDSS, positive down. Heights and capillary pressure count from the free-water level (FWL)." class="span-8">
       {#snippet actions()}
         {#if sr.contactsDirty}
           <Button variant="ghost" size="sm" onclick={() => sr.revertContacts()}>Revert</Button>
@@ -177,7 +177,7 @@
           <Select label="Region property" value={sr.regionProperty ?? ''} options={discreteProps.map((p) => p.name)} onchange={(v) => (sr.regionProperty = v)} />
         {/if}
       </div>
-      <table class="systems">
+      <div class="tscroll"><table class="systems">
         <thead>
           <tr>
             <th>Fluid system</th>
@@ -194,11 +194,11 @@
           <tr>
             <td class="name">Default</td>
             <td class="cov">{sr.regions.length ? 'everything no region covers' : 'everything'}</td>
-            <td><NumberField label="FWL" hideLabel bind:value={sr.fluid.fwl} unit="m" width="96px" /></td>
-            <td><NumberField label="OWC" hideLabel bind:value={sr.fluid.owc} unit="m" width="96px" placeholder="= FWL" /></td>
-            <td><NumberField label="GOC" hideLabel bind:value={sr.fluid.goc} unit="m" width="96px" placeholder="none" /></td>
-            <td><NumberField label="Bo" hideLabel bind:value={sr.fluid.bo} width="70px" /></td>
-            <td><NumberField label="Rs" hideLabel bind:value={sr.fluid.rs} width="70px" placeholder="–" /></td>
+            <td><NumberField label="FWL" hideLabel bind:value={sr.fluid.fwl} unit="m" width="84px" /></td>
+            <td><NumberField label="OWC" hideLabel bind:value={sr.fluid.owc} unit="m" width="84px" placeholder="= FWL" /></td>
+            <td><NumberField label="GOC" hideLabel bind:value={sr.fluid.goc} unit="m" width="84px" placeholder="none" /></td>
+            <td><NumberField label="Bo" hideLabel bind:value={sr.fluid.bo} width="60px" /></td>
+            <td><NumberField label="Rs" hideLabel bind:value={sr.fluid.rs} width="60px" placeholder="–" /></td>
             <td></td>
           </tr>
           {#each sr.regions as r, i (i)}
@@ -212,16 +212,16 @@
                 {/if}
                 <MultiSelect label="Wells" hideLabel noun="wells" items={wellItems} value={r.wells} onchange={(v) => (r.wells = v)} width="150px" />
               </td>
-              <td><NumberField label="FWL" hideLabel bind:value={r.fwl} unit="m" width="96px" placeholder={fmt.num(sr.fluid.fwl)} /></td>
-              <td><NumberField label="OWC" hideLabel bind:value={r.owc} unit="m" width="96px" placeholder="= FWL" /></td>
-              <td><NumberField label="GOC" hideLabel bind:value={r.goc} unit="m" width="96px" placeholder="none" /></td>
-              <td><NumberField label="Bo" hideLabel bind:value={r.bo} width="70px" placeholder={fmt.num(sr.fluid.bo)} /></td>
-              <td><NumberField label="Rs" hideLabel bind:value={r.rs} width="70px" placeholder={fmt.num(sr.fluid.rs)} /></td>
+              <td><NumberField label="FWL" hideLabel bind:value={r.fwl} unit="m" width="84px" placeholder={fmt.num(sr.fluid.fwl)} /></td>
+              <td><NumberField label="OWC" hideLabel bind:value={r.owc} unit="m" width="84px" placeholder="= FWL" /></td>
+              <td><NumberField label="GOC" hideLabel bind:value={r.goc} unit="m" width="84px" placeholder="none" /></td>
+              <td><NumberField label="Bo" hideLabel bind:value={r.bo} width="60px" placeholder={fmt.num(sr.fluid.bo)} /></td>
+              <td><NumberField label="Rs" hideLabel bind:value={r.rs} width="60px" placeholder={fmt.num(sr.fluid.rs)} /></td>
               <td><IconButton icon="x" label="Remove region {r.name}" onclick={() => sr.regions.splice(i, 1)} /></td>
             </tr>
           {/each}
         </tbody>
-      </table>
+      </table></div>
       <div class="row foot">
         <Button size="sm" icon="plus" onclick={addRegion}>Add region</Button>
         <span class="hint">
@@ -232,7 +232,7 @@
       {#if sr.actionError}<ErrorNotice error={sr.actionError} compact />{/if}
     </Card>
 
-    <Card title="Where these numbers come from" class="span-5">
+    <Card title="Where these numbers come from" class="span-4">
       <div class="origin"><span class="badge">{ORIGIN[setup.origin]}</span>{#if setup.savedTo}<span class="path" title={setup.savedTo}>{setup.savedTo}</span>{/if}</div>
       {#if setup.notes.length}
         <ul class="notes">
@@ -352,6 +352,9 @@
   .explain {
     margin: var(--space-2) 0 0;
     max-width: 980px;
+  }
+  .tscroll {
+    overflow-x: auto;
   }
   table.systems {
     width: 100%;
