@@ -11,6 +11,8 @@
     spatial: 'M3 19c2-9 6-13 9-13s4 4 9 4M3 19h18M3 19V5M7 13.5l.01 0M11 9l.01 0M15 9.5l.01 0',
     view3d: 'M12 3 4 7.5v9L12 21l8-4.5v-9L12 3zM4 7.5 12 12l8-4.5M12 12v9',
     gridqc: 'M4 4h16v16H4zM4 9.33h16M4 14.66h16M9.33 4v16M14.66 4v16',
+    modeling: 'M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4',
+    simready: 'M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11zM9 15a3 3 0 0 0 3 3',
     chevronDown: 'M6 9l6 6 6-6',
     chevronRight: 'M9 6l6 6-6 6',
     check: 'M5 12.5l4.5 4.5L19 7.5',

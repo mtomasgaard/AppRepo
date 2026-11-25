@@ -18,6 +18,8 @@ import StatisticsView from './statistics/StatisticsView.svelte';
 import SpatialView from './spatial/SpatialView.svelte';
 import View3dView from './view3d/View3dView.svelte';
 import GridqcView from './gridqc/GridqcView.svelte';
+import ModelingView from './modeling/ModelingView.svelte';
+import SimreadyView from './simready/SimreadyView.svelte';
 
 export interface ViewDef {
   id: string;
@@ -45,6 +47,10 @@ export const VIEWS = [
     description: 'Wells, zones and the 3D grid in three dimensions.' },
   { id: 'gridqc', label: 'Grid QC', icon: 'gridqc', component: GridqcView, needsProject: true, usesFilter: true,
     description: 'Upscaled logs against grid properties, cell by cell.' },
+  { id: 'modeling', label: 'Modelling', icon: 'modeling', component: ModelingView, needsProject: true, usesFilter: true,
+    description: 'Populate the grid from the wells: facies, porosity, permeability and N/G, with a live preview.' },
+  { id: 'simready', label: 'Simulation model', icon: 'simready', component: SimreadyView, needsProject: true, usesFilter: true,
+    description: 'Contacts and saturation height (J-function), volumes, readiness checks and simulator export.' },
 ] as const satisfies readonly ViewDef[];
 
 export type ViewId = (typeof VIEWS)[number]['id'];
