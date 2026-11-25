@@ -29,7 +29,7 @@ from scipy.special import ndtri
 from . import facies as fc
 from . import qc as qcm
 from . import sgs
-from .gaussian import GaussianField, Kriger, moving_average
+from .gaussian import GaussianField, Kriger, LatticeCorrelation, ResidualField, lattice_variogram, moving_average
 from .params import Params
 from .scaleup import (
     Scaled, decluster_weights, default_decluster_cell, locate_all, located_samples, scale_up, zone_code_of,
@@ -45,6 +45,7 @@ EXACT_VARIANCE_BUDGET = 1.5e11  # n_data^2 x cells of the zone beyond which krig
 # standard deviation sqrt(1 / (2 n)) = 5 % per cell with 200 simulated kriging errors.
 MONTE_CARLO_SIMS = 200
 MAX_REALIZATIONS = 500
+ADMISSIBLE_DEVIATION = 0.05  # co-simulation: largest |gamma obtained - gamma entered| still called "reached"
 MAX_REALIZATION_BYTES = 1.5e9  # the stack of realisations kept in memory for the percentiles
 FIELD_CACHE_CELLS = 40_000_000
 
@@ -78,6 +79,7 @@ class Group:
     vario: Variogram
     rho: float = 0.0
     y2: np.ndarray | None = None  # normal scores of the secondary on the box (collocated co-simulation)
+    variogram_of: str = "property"  # co-simulation: the entered variogram is the property's or the residual's
     notes: list[str] = field(default_factory=list)
     secondary_info: dict | None = None
 
@@ -192,6 +194,20 @@ class Session:
         f = self._fields.get(key, lambda: GaussianField(box, vario))
         f.key = key
         items = self._fields.items  # a field holds ~14 bytes per padded cell: bound the total
+        while len(items) > 1 and sum(int(np.prod(v.padded)) for v in items.values()) > FIELD_CACHE_CELLS:
+            items.popitem(last=False)
+        return f
+
+    def group_field(self, box: SimBox, g: "Group") -> GaussianField:
+        """The Gaussian field a group is simulated with: the entered variogram, or for a
+        co-simulation in the default 'property' meaning the residual whose covariance makes the
+        property follow the entered variogram (:class:`~.gaussian.ResidualField`)."""
+        if g.y2 is None or g.variogram_of == "residual":
+            return self.field(box, g.vario)
+        key = (box.offset, box.shape, g.vario, round(g.rho, 12), zlib.crc32(g.y2.tobytes()), zlib.crc32(g.mask.tobytes()))
+        f = self._fields.get(key, lambda: ResidualField(box, g.vario, g.y2, g.mask, g.rho))
+        f.key = key
+        items = self._fields.items
         while len(items) > 1 and sum(int(np.prod(v.padded)) for v in items.values()) > FIELD_CACHE_CELLS:
             items.popitem(last=False)
         return f
@@ -316,13 +332,15 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
             idx, y, data = np.zeros((0, 3), dtype=np.int64), np.zeros(0), np.zeros(0)
         g = Group(code, mask, tr, idx, y, data, vario, notes=g_notes)
         sec = o.get("secondary") if o.get("secondary") else (
-            {"property": p.secondary.property, "correlation": p.secondary.correlation} if p.secondary else None
+            {"property": p.secondary.property, "correlation": p.secondary.correlation,
+             "variogramOf": p.secondary.variogram_of} if p.secondary else None
         )
         if sec and sec.get("property"):
             prop = sec_props.get(sec["property"]) or resolve_property(session.model, sec["property"], 0)
             if prop.discrete:
                 raise ModelingError(f"The secondary variable {prop.name} must be a continuous property.")
             g.rho = float(np.clip(float(sec.get("correlation", 0.0)), -0.999, 0.999))
+            g.variogram_of = str(sec.get("variogramOf") or "property")
             g.y2, n_undefined = _exhaustive_scores(prop.values[sl], mask)
             if n_undefined:
                 g_notes.append(f"{prop.name} is undefined in {n_undefined} cells: treated as its median there")
@@ -331,7 +349,7 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
             resid = (y - g.rho * y2d) / np.sqrt(1 - g.rho**2) if len(idx) else np.zeros(0)
             g.secondary_info = {
                 "property": prop.name, "correlation": g.rho, "dataCorrelation": r, "n": int(len(idx)),
-                "residualStd": float(resid.std()) if len(idx) > 1 else None,
+                "residualStd": float(resid.std()) if len(idx) > 1 else None, "variogramOf": g.variogram_of,
             }
         return g
 
@@ -409,7 +427,7 @@ def _stream(p: Params, realization: int, member: int) -> tuple:
 
 def _normal_field(session: Session, p: Params, box: SimBox, g: Group, realization: int, slot: int) -> tuple[np.ndarray, GaussianField, Kriger | None]:
     """Gaussian field of one group in normal-score space, by the chosen algorithm."""
-    fld = session.field(box, g.vario)
+    fld = session.group_field(box, g)
     kr = session.kriger(fld, g.idx) if p.algorithm in ("grfs", "kriging") else None
     seed = _stream(p, realization, g.code if g.code is not None else slot)
     target = g.y
@@ -421,7 +439,8 @@ def _normal_field(session: Session, p: Params, box: SimBox, g: Group, realizatio
     elif p.algorithm == "kriging":
         z = kr.estimate(target, ordinary=p.kriging_type == "ordinary").astype(np.float32)
     elif p.algorithm == "sgs":
-        z = sgs.simulate(box, g.vario, g.idx, target, seed, max_neighbours=p.sgs_neighbours)
+        cov = LatticeCorrelation(fld) if isinstance(fld, ResidualField) else g.vario
+        z = sgs.simulate(box, cov, g.idx, target, seed, max_neighbours=p.sgs_neighbours)
     else:
         z, _ = moving_average(box, g.vario, g.idx, target, p.ma_power, p.ma_radius, fallback=0.0)
         z = z.astype(np.float32)
@@ -478,9 +497,12 @@ def simulate(session: Session, prep: Prepared, p: Params, realization: int = 0, 
         kstd = np.full(shape, np.nan, dtype=np.float32)
     info: dict = {"fields": [], "varianceMethod": None, "variance": None}
     sim_at, data_at = [], []
+    fields_kept: list[np.ndarray] = []
     for slot, g in enumerate(prep.groups):
         z, fld, kr = _normal_field(session, p, box, g, realization, slot)
         y_all[g.mask] = z[g.mask]
+        if len(prep.groups) > 1 and sl == FULL:
+            fields_kept.append(z)
         m = g.mask[sl]
         values[m] = g.transform.backward(z[sl], sl)[m]
         info["fields"].append({"facies": g.code, **fld.info(), "nData": int(len(g.idx)), "jitter": kr.jitter if kr else None})
@@ -510,7 +532,7 @@ def simulate(session: Session, prep: Prepared, p: Params, realization: int = 0, 
                 kstd[rel[:, 0], rel[:, 1], rel[:, 2]] = 0.0
     cond = qcm.conditioning(np.concatenate(sim_at) if sim_at else np.zeros(0), np.concatenate(data_at) if data_at else np.zeros(0))
     info["simulateMs"] = round((time.perf_counter() - t0) * 1000, 1)
-    return Sim(values, y_all, [], kstd, cond, info)
+    return Sim(values, y_all, fields_kept, kstd, cond, info)
 
 
 def _facies_fields(session: Session, prep: Prepared, p: Params, realization: int) -> tuple[list[np.ndarray], list[dict]]:
@@ -621,7 +643,7 @@ def data_analysis(session: Session, p: Params) -> dict:
             "nData": int(len(g.idx)),
             "transform": g.transform.describe(),
             "variogram": g.vario.to_dict(),
-            "secondary": g.secondary_info,
+            "secondary": {**g.secondary_info, "variogram": secondary_variogram(session, box, g)} if g.secondary_info else None,
             "variograms": {
                 "model": qcm.model_curves(g.vario, box),
                 "data": qcm.data_variograms(g.idx, g.y, gwell, box, g.vario),
@@ -629,6 +651,81 @@ def data_analysis(session: Session, p: Params) -> dict:
         })
     out["groups"] = groups
     return out
+
+
+def _expected_model(session: Session, box: SimBox, g: Group):
+    """``expected(axis, lags)`` - the variogram of the normal scores the group's field is
+    expected to follow along a box axis - for a co-simulated group; None otherwise (the
+    entered model is then the expectation)."""
+    if g.y2 is None:
+        return None
+    fld = session.group_field(box, g)
+    if isinstance(fld, ResidualField):
+        return fld.expected_gamma
+    # 'residual' meaning: rho^2 gamma_2 (experimental) + (1 - rho^2) gamma_entered
+    lm = box.lag_matrix()
+    r2 = g.rho**2
+
+    def expected(ax: int, lags: np.ndarray) -> np.ndarray:
+        g2, _ = lattice_variogram(g.y2, g.mask, ax, int(lags.max()) if len(lags) else 0)
+        g2 = g2[: len(lags)] / max(float(np.mean(g.y2[g.mask] ** 2)), 1e-12)
+        return r2 * g2 + (1 - r2) * g.vario.gamma(lags[:, None] * lm[:, ax][None, :])
+
+    return expected
+
+
+def secondary_variogram(session: Session, box: SimBox, g: Group) -> dict | None:
+    """What a co-simulation does to the variogram (``SecondaryVariogram`` in types.modeling.ts):
+    along the simbox I, J, K axes the entered model, the secondary's experimental variogram
+    and the variogram the property is expected to have, plus whether the requested
+    combination was admissible."""
+    if g.y2 is None:
+        return None
+    fld = session.group_field(box, g)
+    expected = _expected_model(session, box, g)
+    lm = box.lag_matrix()
+    steps = (box.dx, box.dy, box.dz)
+    axes = {}
+    for ax, name in enumerate("ijk"):
+        n = box.shape[ax]
+        cells = g.vario.axis_ranges(box)[name] / steps[ax]
+        max_lag = max(min(n - 1, int(max(2.0 * cells, 8))), 0)
+        lags = np.arange(1, max_lag + 1)
+        g2, _ = lattice_variogram(g.y2, g.mask, ax, max_lag)
+        g2 = g2 / max(float(np.mean(g.y2[g.mask] ** 2)), 1e-12)
+        axes[name] = {
+            "h": lags * steps[ax], "entered": g.vario.gamma(lags[:, None] * lm[:, ax][None, :]),
+            "secondary": g2, "expected": expected(ax, lags) if len(lags) else np.zeros(0),
+        }
+    clipped = float(fld.spectrum_clipped) if isinstance(fld, ResidualField) else 0.0
+    dev = max((float(np.nanmax(np.abs(a["expected"] - a["entered"]))) for a in axes.values() if len(a["h"])), default=0.0)
+    return {
+        "variogramOf": g.variogram_of,
+        # the entered variogram counts as reached when the variogram obtained stays within
+        # ADMISSIBLE_DEVIATION of it along the box axes (the experimental C_2 of one finite field
+        # always leaves a few per cent of negative spectrum, even when C_1 = C_2)
+        "admissible": bool(dev <= ADMISSIBLE_DEVIATION) if g.variogram_of == "property" else None,
+        "spectrumClipped": clipped,
+        "maxDeviation": dev,
+        "axes": axes,
+    }
+
+
+def _cosim_note(g: Group, info: dict) -> str | None:
+    if info is None:
+        return None
+    if g.variogram_of == "residual":
+        return (f"secondary {g.secondary_info['property']}: the entered variogram is the RESIDUAL's; the property's "
+                f"variogram is rho^2 x the secondary's + (1 - rho^2) x the entered one (up to {info['maxDeviation']:.2f} "
+                "from the entered model along the box axes; see the expected curve)")
+    if not info["admissible"]:
+        return (f"secondary {g.secondary_info['property']}: the entered variogram cannot be reached with correlation "
+                f"{g.rho:.2f}: the property's variogram must stay above rho^2 x the secondary's, and the residual "
+                f"(gamma_entered - rho^2 gamma_secondary) / (1 - rho^2) must be a valid variogram. The closest admissible residual was "
+                f"used; the variogram obtained departs from the "
+                f"entered one by up to {info['maxDeviation']:.2f} (expected curve in the QC). Lengthen the range or lower "
+                "the correlation.")
+    return None
 
 
 def _qc(session: Session, prep: Prepared, p: Params, sim: Sim, elapsed: float) -> dict:
@@ -670,13 +767,24 @@ def _qc(session: Session, prep: Prepared, p: Params, sim: Sim, elapsed: float) -
         out["normalScores"] = {"mean": float(yv.mean()), "std": float(yv.std()), "n": int(yv.size)}
         single = prep.groups[0] if len(prep.groups) == 1 else None
         out["variograms"] = {
-            "result": qcm.result_variograms(sim.y, ymask, box, single.vario if single and single.y2 is None else None),
+            "result": qcm.result_variograms(sim.y, ymask, box, single.vario if single else None,
+                                            _expected_model(session, box, single) if single else None),
             "model": qcm.model_curves(prep.groups[0].vario, box),
+            # per facies: each group's own field (simulated over the whole box) against its own model
+            "groups": [
+                {"facies": g.code, "result": qcm.result_variograms(z, box.active, box, g.vario, _expected_model(session, box, g))}
+                for g, z in zip(prep.groups, sim.fields)
+            ] if len(prep.groups) > 1 else [],
         }
     else:
         out["normalScores"], out["variograms"] = None, None
     out["transforms"] = [{"facies": g.code, **g.transform.describe()} for g in prep.groups]
-    out["secondary"] = [g.secondary_info for g in prep.groups if g.secondary_info]
+    out["secondary"] = [{**g.secondary_info, "variogram": secondary_variogram(session, box, g)}
+                        for g in prep.groups if g.secondary_info]
+    for g, s in zip([g for g in prep.groups if g.secondary_info], out["secondary"]):
+        note = _cosim_note(g, s["variogram"])
+        if note:
+            out["notes"].append(note)
     if out["secondary"] and sim.y is not None:
         sec = np.concatenate([g.y2[g.mask] for g in prep.groups if g.y2 is not None])
         prim = np.concatenate([sim.y[g.mask] for g in prep.groups if g.y2 is not None])

@@ -354,3 +354,58 @@ def test_sequential_gaussian_simulation_samples_the_same_law():
 def test_sgs_refuses_large_boxes():
     with pytest.raises(ModelingError, match="reference implementation"):
         sgs.simulate(box((80, 80, 30)), vario(), np.zeros((0, 3), int), np.zeros(0), 1)
+
+
+def _axis_gamma(fields, axis, lags):
+    return np.mean([g.lattice_variogram(z, None, axis, max(lags))[0][np.asarray(lags) - 1] for z in fields], axis=0)
+
+
+def test_cosimulation_residual_makes_the_property_follow_the_entered_variogram():
+    """F3 of the review: with Y1 = rho Y2 + sqrt(1 - rho^2) R, R used to carry the ENTERED
+    variogram, so Y1 followed rho^2 gamma_2 + (1 - rho^2) gamma_entered. A Petrel / RMS user
+    enters the property's variogram; the residual now gets C_R = (C_1 - rho^2 C_2) / (1 - rho^2)."""
+    bx = SimBox((64, 64, 6), 50.0, 50.0, 1.0, (1.0, 0.0), (0.0, 1.0))
+    sec = Variogram.from_dict({"type": "spherical", "majorRange": 1500, "minorRange": 1500, "verticalRange": 3})
+    entered = Variogram.from_dict({"type": "spherical", "majorRange": 600, "minorRange": 600, "verticalRange": 3,
+                                   "nested": [{"type": "spherical", "sill": 0.5, "majorRange": 1500, "minorRange": 1500, "verticalRange": 3}]})
+    rho, lags = 0.6, [1, 2, 4, 8, 12, 16]
+    want = entered.gamma(np.asarray(lags)[:, None] * bx.lag_matrix()[:, 0][None, :])
+    mask = np.ones(bx.shape, dtype=bool)
+    new, old = [], []
+    for s in range(12):
+        y2 = g.GaussianField(bx, sec).simulate(100 + s).astype(float)
+        y2 = (y2 - y2.mean()) / y2.std()
+        res = g.ResidualField(bx, entered, y2, mask, rho)
+        # admissible in theory (C_1 - rho^2 C_2 is a covariance); what is clipped is the sampling
+        # noise of the experimental C_2 of one finite field
+        assert res.spectrum_clipped < 0.3
+        new.append(rho * y2 + np.sqrt(1 - rho**2) * res.simulate(s))
+        old.append(rho * y2 + np.sqrt(1 - rho**2) * g.GaussianField(bx, entered).simulate(s))
+        if s == 0:  # the curve reported to the QC is the entered one when admissible
+            np.testing.assert_allclose(res.expected_gamma(0, np.asarray(lags)), want, atol=0.04)
+    got_new, got_old = _axis_gamma(new, 0, lags), _axis_gamma(old, 0, lags)
+    np.testing.assert_allclose(got_new, want, atol=0.06)
+    assert np.abs(got_old - want).max() > 0.08  # the old meaning: pulled towards the secondary
+    assert np.mean([z.std() for z in new]) == pytest.approx(1.0, abs=0.06)
+
+
+def test_cosimulation_with_an_inadmissible_variogram_is_projected_and_reported():
+    """A short entered range against a long-range secondary at high rho cannot be honoured:
+    the property's variogram must stay above rho^2 gamma_2. The closest admissible residual is
+    used, the clipped share is reported, and the expected curve is what the field follows."""
+    bx = SimBox((64, 64, 4), 50.0, 50.0, 1.0, (1.0, 0.0), (0.0, 1.0))
+    sec = Variogram.from_dict({"type": "spherical", "majorRange": 2500, "minorRange": 2500, "verticalRange": 3})
+    entered = Variogram.from_dict({"type": "spherical", "majorRange": 250, "minorRange": 250, "verticalRange": 3})
+    rho, lags = 0.8, [1, 2, 4, 8, 12]
+    fields, exp = [], []
+    for s in range(8):
+        y2 = g.GaussianField(bx, sec).simulate(200 + s).astype(float)
+        y2 = (y2 - y2.mean()) / y2.std()
+        res = g.ResidualField(bx, entered, y2, np.ones(bx.shape, dtype=bool), rho)
+        assert res.spectrum_clipped > 0.5
+        fields.append(rho * y2 + np.sqrt(1 - rho**2) * res.simulate(s))
+        exp.append(res.expected_gamma(0, np.asarray(lags)))
+    exp = np.mean(exp, axis=0)
+    np.testing.assert_allclose(_axis_gamma(fields, 0, lags), exp, atol=0.05)
+    want = entered.gamma(np.asarray(lags)[:, None] * bx.lag_matrix()[:, 0][None, :])
+    assert (want - exp).max() > 0.3  # far from the entered model, and the QC says so

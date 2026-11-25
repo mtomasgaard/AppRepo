@@ -332,6 +332,26 @@ def test_collocated_cosimulation_reproduces_the_correlation_without_variance_inf
     assert abs(np.corrcoef(z_phi.ravel(), z_perm.ravel())[0, 1]) < 0.25
     with pytest.raises(ApiError, match="continuous property"):
         api.invoke("modeling_preview", params=params("PERM", secondary={"property": "TRUE_FAC", "correlation": 0.5}))
+    # F3: the QC always carries the variogram the result is expected to follow, and the
+    # experimental variogram of the result follows it, in both meanings of the entered variogram
+    for of in ("property", "residual"):
+        p = params("PERM", transform={"log": True}, secondary={"property": "PHI_SEC", "correlation": 0.7, "variogramOf": of})
+        r = api.invoke("modeling_run", params=p, name="PERM_CO")
+        sv = r["secondary"][0]["variogram"]
+        assert sv["variogramOf"] == of and set(sv["axes"]["i"]) == {"h", "entered", "secondary", "expected"}
+        assert (sv["admissible"] is None) == (of == "residual")
+        ri = r["variograms"]["result"]["i"]
+        assert {"model", "entered"} <= set(ri)
+        np.testing.assert_allclose(arr(ri["model"])[:4], arr(sv["axes"]["i"]["expected"])[:4], atol=1e-6)
+        assert np.abs(arr(ri["gamma"])[:4] - arr(ri["model"])[:4]).max() < 0.2
+        d = api.invoke("modeling_data", params=p)
+        assert d["groups"][0]["secondary"]["variogram"]["variogramOf"] == of
+    with pytest.raises(ApiError, match="variogramOf"):
+        api.invoke("modeling_preview", params=params("PERM", secondary={"property": "PHI_SEC", "correlation": 0.5, "variogramOf": "x"}))
+    # SGS samples the residual covariance too
+    p = params("PERM", transform={"log": True}, algorithm="sgs", secondary={"property": "PHI_SEC", "correlation": 0.7})
+    r = api.invoke("modeling_run", params=p, name="PERM_SGS_CO")
+    assert r["secondaryResult"]["normalScoreCorrelation"] > 0.5
 
 
 def test_per_facies_modelling_and_bias(case):

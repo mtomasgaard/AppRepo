@@ -411,32 +411,86 @@ the interval (or facies) and the primary is built as
 Y₁(x) = ρ · Y₂(x) + sqrt(1 - ρ²) · R(x)
 ```
 
-with `R` a standard Gaussian field, independent of `Y₂`, having the entered
-variogram and conditioned (as in 7.2) to the residual data
-`r_d = (y₁_d - ρ y₂_d) / sqrt(1 - ρ²)` at the well cells. Consequences:
+with `R` a standard Gaussian field, independent of `Y₂`, conditioned (as in 7.2)
+to the residual data `r_d = (y₁_d - ρ y₂_d) / sqrt(1 - ρ²)` at the well cells.
+The covariance of the result is
+
+```
+C₁(h) = ρ² C₂(h) + (1 - ρ²) C_R(h),        cross-covariance C₁₂(h) = ρ C₂(h)
+```
+
+**What the entered variogram means** (`secondary.variogramOf`):
+
+* `property` (default) - the variogram **of the property being modelled**, as a
+  Petrel or RMS user enters it. The residual is given the covariance that makes
+  the result reproduce it,
+
+  ```
+  C_R(h) = ( C₁(h) - ρ² C₂(h) ) / (1 - ρ²)
+  ```
+
+  evaluated on the simbox lattice: `C₁` is the entered model, `C₂` the experimental
+  covariance of the secondary's normal scores over the interval's cells at every
+  lattice lag (all cell pairs, two FFTs), used where at least half of the cells
+  have a partner at that lag and faded linearly to 0 where fewer than a fifth do.
+  The FFT simulation takes `C_R` directly through its spectrum; the lattice is at
+  least twice the box per axis so that every in-box lag of `C₂` is represented.
+  SGS and kriging use the same lattice covariance.
+  **Admissibility.** `C_R` is a covariance only if the entered variogram is
+  compatible with the secondary: `γ₁ >= ρ² γ₂` at every lag and
+  `(γ₁ - ρ² γ₂) / (1 - ρ²)` a valid variogram. A short range entered against a
+  smooth, long-range secondary at a high ρ, or a smooth entered model against a
+  rough secondary, is not. The negative part of the spectrum is then set to 0 -
+  the closest admissible covariance in the least-squares sense - and the
+  variogram actually obtained, `ρ² γ̂₂ + (1 - ρ²) γ_R`, is reported along the box
+  axes (`secondary.variogram.axes[*].expected`) next to the entered one; when the
+  two differ by more than 0.05 the result says `admissible: false` and a note asks
+  for a longer range or a lower ρ. The sampling noise of `C₂` from one finite
+  field always leaves a few per cent of negative spectrum, even when the entered
+  model equals the secondary's; that is why admissibility is judged on the
+  variogram obtained.
+* `residual` - the entered variogram is that of `R`. The result then follows
+  `ρ² γ₂ + (1 - ρ²) γ_entered`: a 400 m range entered for permeability against a
+  4 000 m porosity at ρ = 0.8 gives permeability an effective range of about
+  3 000 m (Drogon Valysar). Offered for users who want to specify the residual.
+
+Either way the QC shows the curve the result is expected to follow
+(`variograms.result.*.model`, with `entered` beside it), and the experimental
+variogram of the result follows it (Drogon Valysar, the 4 000 m / 400 m case:
+within 0.015 at lags 1 - 8 cells, averaged over four seeds).
+
+Consequences:
 
 * `Var(Y₁) = 1` and `corr(Y₁, Y₂) = ρ` by construction: there is **no variance
-  inflation** and no correction factor to tune. Measured on Drogon and Volve:
-  standard deviation of the simulated scores 1.00 and 1.00, correlation 0.78
-  for ρ = 0.8 and 0.70 for ρ = 0.7.
+  inflation** and no correction factor to tune. Measured on Drogon: standard
+  deviation of the simulated scores 1.00, correlation 0.80 for ρ = 0.8.
 * Well cells are honoured exactly.
-* The spatial covariance of the result is `ρ² C₂ + (1 - ρ²) C_R`: it inherits ρ²
-  of the secondary's structure. The variogram entered is the residual's.
 * In normal-score space this *is* a linear poro-perm transform plus a spatially
   correlated residual.
 
-How this relates to collocated cokriging. Under the first Markov model (MM1,
-Almeida & Journel 1994) the cross-covariance is `ρ C₁`; retaining only the
-collocated secondary datum in a sequential simulation inflates the variance (Xu
-et al. 1992; Babak & Deutsch 2009), which packages counter with a variance
-reduction factor. The decomposition above is the exact conditional simulation
-under the second Markov model (MM2, `C₁₂ = ρ C₂`; Journel 1999; Shmaryan &
-Journel 1999) with an exhaustive secondary, where nothing is approximated. Far
-from wells the two coincide: an MM1 collocated simulation with an exhaustive
-secondary also reduces to `ρ Y₂ + sqrt(1 - ρ²) R`. They differ near wells in how
-the weight shifts between primary data and secondary. The fast collocated
-co-simulation of Petrel's GRFS is described as exact and free of the reduction
-factor as well (Daly et al. 2010); LogAtlas does not claim to be that algorithm.
+**How this differs from collocated cokriging in the commercial packages.**
+Collocated cokriging (Xu et al. 1992) as implemented in Petrel's and RMS's
+kriging / SGS co-kriging options is, as publicly described, a kriging system in
+a local search neighbourhood that uses the primary data and only the secondary
+value at the cell being estimated, with the cross-covariance of the first Markov
+model (MM1, Almeida & Journel 1994): `C₁₂ = ρ C₁`, i.e. the secondary is assumed
+to have the primary's variogram. The user enters the primary's variogram and ρ.
+In a sequential simulation, retaining only the collocated secondary inflates the
+variance (Babak & Deutsch 2009), which packages counter with a variance reduction
+factor. LogAtlas differs in three ways: (1) the cross-covariance is that of the
+second Markov model (MM2, `C₁₂ = ρ C₂`; Journel 1999; Shmaryan & Journel 1999) -
+the secondary's own covariance, measured from the property, not assumed equal to
+the primary's; (2) with the default `property` meaning the primary's entered
+variogram is honoured as in the packages, when the combination allows it;
+(3) nothing is approximated - the decomposition is the exact conditional
+simulation of this model with an exhaustive secondary, so there is no variance
+inflation and no neighbourhood. MM1 and MM2 describe the same law only in the
+intrinsic case `C₁ = C₂ = C_R`; otherwise the two give different results, also far
+from wells (in a sequential collocated cosimulation previously simulated primary
+nodes are always in the neighbourhood, so the estimate is never just `ρ Y₂`).
+The fast collocated co-simulation of Petrel's GRFS is described as exact and
+free of the reduction factor (Daly et al. 2010); LogAtlas does not claim to be
+that algorithm.
 
 **Consistency with the wells.** If ρ differs from the correlation the wells show,
 the residual data do not have unit variance and the wells pull the result
@@ -650,6 +704,7 @@ works but can stall under load.
 | Filters, exclusions, zone match reach the blocked data | `test_filters_change...`, `test_manual_exclusion...`, `test_zone_match...` | exact counts |
 | Preview = slice of the full run | `test_preview_is_exactly_a_slice_of_the_full_run` | bit-identical, K / I / J slices |
 | Co-simulation: correlation, no variance inflation, independent streams | `test_collocated_cosimulation...` | std 1.00 ± 0.04 |
+| Co-simulation reproduces the ENTERED variogram (`variogramOf: property`); inadmissible combinations projected and the obtained curve reported | `test_cosimulation_residual_makes_the_property...`, `test_cosimulation_with_an_inadmissible...` | within 0.06 of the entered model (the old meaning was off by > 0.08); result within 0.05 of the reported curve |
 | Per-facies, facies rules, proportion curves, truncated-normal sampler | `test_modeling_facies.py` | fractions within 0.06 of the curves |
 | Coupled facies -> porosity -> permeability -> N/G realisations | `test_facies_porosity_permeability_ntg_chain...` | - |
 | Realisation summaries, sets, zone-by-zone properties, export round trip | `test_realisations...`, `test_zone_by_zone...`, `test_export_round_trip` | - |
@@ -715,7 +770,8 @@ product descriptions, the cited conference abstract and standard practice.
 | `algorithm: sgs` | Sequential Gaussian simulation | - |
 | `algorithm: kriging` | Kriging | prediction |
 | `algorithm: movingAverage` | Moving average | - |
-| `secondary.property`, `correlation` | Co-kriging tab: collocated co-kriging, secondary variable, coefficient | correlation to another parameter |
+| `secondary.property`, `correlation`, `variogramOf: property` | Co-kriging with a secondary 3D property and a correlation coefficient (collocated co-kriging): same inputs and same meaning of the variogram, but MM2 instead of MM1 cross-covariance and exact (section 7.6) | co-simulation / correlation to a secondary parameter (same remark) |
+| `secondary.variogramOf: residual` | no direct equivalent | no direct equivalent |
 | `perFacies` | conditioning to a facies property ("Facies" selection per zone) | per-facies jobs |
 | `kind: facies`, `truncation.rule: ordered` | Facies modeling: truncated Gaussian simulation | belts |
 | `truncation.rule: hierarchical` | (truncated Gaussian with independent fields) | hierarchical truncated pluri-Gaussian |
@@ -751,8 +807,11 @@ product descriptions, the cited conference abstract and standard practice.
 8. Gaussian model without nugget: a numerical nugget of 10⁻⁴ is added.
 9. Kriging back-transforms the estimate (a median); `_kstd` is in normal-score
    units, exact or a Monte-Carlo estimate (±5 % per cell) as reported.
-10. Co-simulation is the residual (MM2-type) decomposition, not a collocated
-    cokriging under MM1; the entered variogram is the residual's.
+10. Co-simulation is the exact MM2 residual decomposition (cross-covariance
+    `ρ C₂`), not a collocated cokriging under MM1. By default the entered variogram
+    is the property's and is reproduced when the combination with the secondary is
+    admissible; otherwise the closest admissible one is used and reported
+    (`admissible`, expected curve). `variogramOf: residual` keeps the older meaning.
 11. Facies: vertical proportion curves only; Gibbs sampling with a fixed number
     of sweeps; a facies' variogram is that of its Gaussian field.
 12. Per facies: fewer than three blocked cells -> pooled distribution,

@@ -140,12 +140,24 @@ export interface TransformParams {
 
 export type ModelingAlgorithm = 'grfs' | 'kriging' | 'movingAverage' | 'sgs';
 
-/** Collocated co-simulation / co-kriging with an existing continuous grid property. */
+/**
+ * Co-simulation (or co-kriging) with an exhaustive secondary grid property:
+ * Y1 = rho Y2 + sqrt(1 - rho^2) R in normal-score space, R independent of Y2 and conditioned to
+ * the wells (exact, no variance inflation; cross-covariance rho C2 - the "Markov model 2").
+ */
 export interface SecondaryParams {
   /** a grid property, or the name of a stored realisation set (member r is used for realisation r) */
   property: string;
   /** correlation coefficient of the normal scores, -1..1 */
   correlation: number;
+  /**
+   * what the entered `variogram` means (default 'property'):
+   * 'property' - the variogram of the modelled property, as in Petrel / RMS. The residual gets
+   *   C_R = (C_1 - rho^2 C_2) / (1 - rho^2) (C_2 = the secondary's experimental covariance), so the
+   *   result follows the entered variogram - when that is possible (`SecondaryVariogram.admissible`);
+   * 'residual' - the variogram of R; the property then follows rho^2 gamma_2 + (1 - rho^2) gamma_entered.
+   */
+  variogramOf?: 'property' | 'residual';
 }
 
 export interface FaciesOverride {
@@ -437,6 +449,35 @@ export interface SecondaryInfo {
   n: number;
   /** std of the residual data; near 1 when `correlation` agrees with the wells */
   residualStd: number | null;
+  variogramOf: 'property' | 'residual';
+  /** what the co-simulation does to the variogram: show `expected` against `entered` */
+  variogram: SecondaryVariogram;
+}
+
+/** Variograms of a co-simulation along the simbox I, J, K axes (normal scores). */
+export interface SecondaryVariogram {
+  variogramOf: 'property' | 'residual';
+  /**
+   * 'property' only: the variogram obtained stays within 0.05 of the entered one. False when the
+   * entered variogram cannot be reached with this correlation (it must stay above rho^2 x the
+   * secondary's, and the residual must be a valid variogram); the closest admissible residual
+   * was used and a note says so. Null for 'residual'.
+   */
+  admissible: boolean | null;
+  /** relative variance of the negative residual spectrum that was set to 0 (0 for 'residual') */
+  spectrumClipped: number;
+  /** largest |expected - entered| over the axes */
+  maxDeviation: number;
+  axes: Record<'i' | 'j' | 'k', {
+    /** lag (m) along the axis */
+    h: Float32Array;
+    /** the entered model */
+    entered: Float32Array;
+    /** the secondary's experimental variogram (normal scores) */
+    secondary: Float32Array;
+    /** the variogram the modelled property is expected to have */
+    expected: Float32Array;
+  }>;
 }
 
 export interface VariogramLags {
@@ -632,8 +673,15 @@ export interface ResultVariogram {
   lagCells: Int32Array;
   gamma: Float32Array;
   nPairs: Int32Array;
-  /** the model along this axis, and its practical range there (m); absent with per-facies models or a secondary */
+  /**
+   * the model the field is expected to follow along this axis (with a secondary: the variogram the
+   * co-simulation gives, = `SecondaryVariogram.axes[*].expected`), and the practical range of the
+   * entered model there (m). Absent only for the merged field of a per-facies model (see
+   * `variograms.groups`).
+   */
   model?: Float32Array;
+  /** with a secondary: the entered model along this axis */
+  entered?: Float32Array;
   range?: number;
 }
 
@@ -666,6 +714,8 @@ export interface ModelingRun {
   variograms?: {
     result: { i: ResultVariogram; j: ResultVariogram; k: ResultVariogram };
     model: { major: ModelCurve; minor: ModelCurve; vertical: ModelCurve };
+    /** per-facies models: each facies' own field (whole box) against its own expected model; [] otherwise */
+    groups: { facies: number | null; result: { i: ResultVariogram; j: ResultVariogram; k: ResultVariogram } }[];
   } | null;
   transforms?: (TransformInfo & { facies: number | null })[];
   secondary?: SecondaryInfo[];

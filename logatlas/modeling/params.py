@@ -16,6 +16,7 @@ from .variogram import ModelingError, Variogram
 ALGORITHMS = ("grfs", "kriging", "movingAverage", "sgs")
 KRIGING_TYPES = ("simple", "ordinary")
 VARIANCE_MODES = ("auto", "exact", "monteCarlo", "none")
+VARIOGRAM_OF = ("property", "residual")
 MAX_CORRELATION = 0.999
 
 
@@ -23,6 +24,16 @@ MAX_CORRELATION = 0.999
 class Secondary:
     property: str
     correlation: float
+    # 'property' (default): the entered variogram is that of the modelled property (Petrel /
+    # RMS meaning); 'residual': it is the variogram of the residual R of Y1 = rho Y2 + ... R
+    variogram_of: str = "property"
+
+
+def variogram_of(s: dict | None) -> str:
+    v = str((s or {}).get("variogramOf") or "property")
+    if v not in VARIOGRAM_OF:
+        raise ModelingError("secondary.variogramOf is 'property' (default) or 'residual'.")
+    return v
 
 
 @dataclass
@@ -145,7 +156,7 @@ def parse(d: dict | None, project, model) -> Params:
             raise ModelingError("The secondary variable needs a correlation coefficient between -1 and 1.") from exc
         if not -1 <= rho <= 1:
             raise ModelingError("The correlation coefficient must be between -1 and 1.")
-        return Secondary(str(s["property"]), max(min(rho, MAX_CORRELATION), -MAX_CORRELATION))
+        return Secondary(str(s["property"]), max(min(rho, MAX_CORRELATION), -MAX_CORRELATION), variogram_of(s))
 
     pf = d.get("perFacies") or {}
     overrides = {}
@@ -154,6 +165,7 @@ def parse(d: dict | None, project, model) -> Params:
             overrides[int(code)] = dict(o or {})
         except (TypeError, ValueError) as exc:
             raise ModelingError("perFacies.overrides is keyed by facies code.") from exc
+        variogram_of(overrides[int(code)].get("secondary"))
     facies = None
     facies_variograms: dict[int, Variogram] = {}
     if kind == "facies":
