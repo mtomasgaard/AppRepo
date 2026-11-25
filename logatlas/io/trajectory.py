@@ -119,6 +119,9 @@ def minimum_curvature(
     i1, i2, a1, a2 = inc[:-1], inc[1:], azi[:-1], azi[1:]
     cos_dl = np.cos(i2 - i1) - np.sin(i1) * np.sin(i2) * (1 - np.cos(a2 - a1))
     dl = np.arccos(np.clip(cos_dl, -1.0, 1.0))
+    # A dogleg of ~180 deg over one interval (antiparallel stations) is not a drillable path;
+    # tan(dl/2) would blow up and turn rounding noise into tens of metres. Cap it at 179 deg.
+    dl = np.minimum(dl, np.radians(179.0))
     with np.errstate(invalid="ignore", divide="ignore"):
         rf = np.where(dl > 1e-9, 2 / dl * np.tan(dl / 2), 1.0)
     dn = dmd / 2 * (np.sin(i1) * np.cos(a1) + np.sin(i2) * np.cos(a2)) * rf

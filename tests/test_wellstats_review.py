@@ -303,6 +303,23 @@ def test_m1_filter_summary_reports_weight_dominance():
     assert tvd["topWell"]["well"] == "V" and tvd["highAngleShare"] < 0.35
 
 
+# --------------------------------------------------------------------------- minor
+def test_minor_all_zero_weights_are_not_silently_equal_weights():
+    from logatlas.analysis.stats import describe
+
+    d = describe(np.array([0.1, 0.2, 0.3]), np.zeros(3))
+    assert d["weight"] == 0.0 and d["n"] == 3 and math.isnan(d["mean"]) and math.isnan(d["p50"])
+    assert d["min"] == 0.1 and d["max"] == 0.3
+
+
+def test_minor_antiparallel_survey_stations_do_not_explode():
+    from logatlas.io.trajectory import minimum_curvature
+
+    t = minimum_curvature(np.array([0.0, 1000.0, 1100.0]), np.array([90.0, 90.0, 90.0]), np.array([0.0, 0.0, 180.0]),
+                          0.0, 0.0, 0.0)
+    assert abs(t.tvdss[-1] - t.tvdss[-2]) < 1e-6  # was a 63.7 m TVD drop for horizontal hole
+
+
 # --------------------------------------------------------------------------- M2
 def test_m2_approximated_path_gets_distance_to_control_term():
     md = np.arange(0.0, 1001.0, 10.0)
