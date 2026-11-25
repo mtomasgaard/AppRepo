@@ -15,6 +15,7 @@
   import Segmented from '$lib/ui/Segmented.svelte';
   import Select from '$lib/ui/Select.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
+  import ZoneChips from '$lib/ui/ZoneChips.svelte';
   import Slider from './Slider.svelte';
   import { prefs, type ColorMode } from './prefs.svelte';
 
@@ -38,6 +39,8 @@
     autoVe: number;
     ve: number;
     codeColor: (code: number) => string;
+    pathScope: 'zones' | 'window' | 'full';
+    gridFollow: { blocks: [number, number][] | null; shown: string[]; missing: string[]; unzoned: boolean } | null;
   }
   let {
     curveOptions,
@@ -59,7 +62,15 @@
     autoVe,
     ve,
     codeColor,
+    pathScope,
+    gridFollow,
   }: Props = $props();
+
+  const scopes: { value: 'zones' | 'window' | 'full'; label: string }[] = [
+    { value: 'zones', label: 'Zones only' },
+    { value: 'window', label: 'Context' },
+    { value: 'full', label: 'Full' },
+  ];
 
   const modes: { value: ColorMode; label: string }[] = [
     { value: 'neutral', label: 'Plain' },
@@ -112,6 +123,12 @@
 
 <aside class="panel" aria-label="3D view settings">
   <section>
+    <h3>Zones in view</h3>
+    <ZoneChips compact label="" />
+    <p class="note">Same selection as the Zones filter. Alt-click or double-click a zone to show only it.</p>
+  </section>
+
+  <section>
     <h3>Wells</h3>
     <Segmented label="Colour wells by" bind:value={prefs.colorMode} options={modes} />
     {#if prefs.colorMode === 'curve'}
@@ -128,7 +145,10 @@
       {/if}
     {/if}
     <Toggle label="Well names" bind:checked={prefs.labels} />
-    <Toggle label="Show full well paths" bind:checked={prefs.fullPaths} />
+    <div class="fld">
+      <span class="lbl">Paths drawn</span>
+      <Segmented label="Paths drawn" value={pathScope} options={scopes} size="sm" onchange={(v) => (prefs.pathScope = v)} />
+    </div>
     <Toggle label="Show parts the filter does not use" bind:checked={prefs.showUnused} />
     <Toggle label="Position uncertainty (±1σ TVD)" bind:checked={prefs.uncertainty} />
     {#if prefs.uncertainty}
@@ -201,11 +221,30 @@
             width="100%"
           />
         </div>
-        <div class="fld">
-          <span class="lbl">Grid zone</span>
-          <Select label="Grid zone" hideLabel value={prefs.gridZone} options={zoneOptions} onchange={setZone} width="100%" />
-        </div>
-        <RangeSlider label="K layers" min={1} max={dims[2]} value={kVal} onchange={setK} width="100%" />
+        <Toggle label="Follow zone filter" bind:checked={prefs.gridFollow} />
+        {#if gridFollow}
+          <p class="note">
+            {#if gridFollow.unzoned}
+              The grid has no zones: showing all layers.
+            {:else if !gridFollow.blocks}
+              All zones selected: showing all layers.
+            {:else if gridFollow.shown.length}
+              Showing grid {gridFollow.shown.length === 1 ? 'zone' : 'zones'} {gridFollow.shown.join(', ')}
+              (K {gridFollow.blocks.map((b) => `${b[0]}–${b[1]}`).join(', ')}).
+            {:else}
+              No grid zone matches the selected zones.
+            {/if}
+            {#if gridFollow.missing.length && gridFollow.blocks}
+              <br />Not in the grid: {gridFollow.missing.join(', ')}.
+            {/if}
+          </p>
+        {:else}
+          <div class="fld">
+            <span class="lbl">Grid zone</span>
+            <Select label="Grid zone" hideLabel value={prefs.gridZone} options={zoneOptions} onchange={setZone} width="100%" />
+          </div>
+          <RangeSlider label="K layers" min={1} max={dims[2]} value={kVal} onchange={setK} width="100%" />
+        {/if}
         <RangeSlider label="I columns" min={1} max={dims[0]} value={iVal} onchange={(v) => (prefs.iRange = fullOrNull(v, dims[0]))} width="100%" />
         <RangeSlider label="J rows" min={1} max={dims[1]} value={jVal} onchange={(v) => (prefs.jRange = fullOrNull(v, dims[1]))} width="100%" />
         {#if gridProp?.kind === 'continuous'}

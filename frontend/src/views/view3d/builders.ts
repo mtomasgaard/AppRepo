@@ -234,6 +234,8 @@ export function buildUncertainty(f: Frame, strips: UncertaintyStrip[], color: st
 export interface ZoneEntry {
   well: string;
   zone: number;
+  /** base of the zone (exit) rather than its top */
+  base?: boolean;
   md: number;
   x: number;
   y: number;
