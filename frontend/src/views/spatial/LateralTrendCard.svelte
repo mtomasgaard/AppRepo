@@ -202,7 +202,7 @@
   {:else if q.error && !res}
     <ErrorNotice error={q.error} onretry={q.refetch} />
   {:else if res && res.n === 0}
-    <EmptyState compact title="No wells with a value" message="No well has a {varLabel} value in {zone} with the current filter (thickness and depths need complete zone penetrations)." />
+    <EmptyState compact title="No wells with a value" message="No well has a {varLabel} value in {zone} with the current filter (thickness needs a single low-angle crossing top to base; top / base depth a crossing of that boundary)." />
   {:else if res}
     <div class="layout">
       <div class="chart" bind:clientWidth={width} role="presentation" onpointerleave={() => (hover = null)}>

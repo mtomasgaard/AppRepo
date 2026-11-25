@@ -43,7 +43,7 @@
   ] as const;
   const weightHint = $derived(
     filter.weighting === 'md'
-      ? 'Each sample counts by the length of hole it represents. A long lateral counts for its full length.'
+      ? 'Each sample counts by the length of hole it represents. A long lateral counts for its full length and can dominate pooled statistics - the filter bar warns when it does.'
       : filter.weighting === 'tvd'
         ? 'Each sample counts by its vertical thickness, so a horizontal section adds almost nothing to averages.'
         : 'Every sample counts once, whatever its spacing.',
@@ -148,8 +148,11 @@
             {#if maxUncInProject > 0}<span class="note num">up to {fmt.fixed(maxUncInProject, 1)} m in this project</span>{/if}
           </div>
           <p class="hint">
-            Drops samples whose depth is known less well than this. The estimate grows along the hole with
+            Drops samples whose depth is known less well than this (1σ, relative to a perfect reference;
+            survey ellipses are usually quoted at 2σ or more). The estimate grows along the hole with
             lateral reach: inclination error × horizontal displacement, plus a depth-proportional term.
+            Wells whose path is only approximated from picks add 10 % of the distance to the nearest pick,
+            so their uncertainty is not misleadingly small. Compare it with the zone and layer thickness.
           </p>
           <button type="button" class="link" aria-expanded={advanced} onclick={() => (advanced = !advanced)}>
             <Icon name={advanced ? 'chevronDown' : 'chevronRight'} size={12} /> Survey error assumptions
@@ -160,7 +163,10 @@
               <NumberField label="Depth error (1σ)" bind:value={depthPctDraft} min={0} max={5} unit="%" width="96px" />
               <Button size="sm" disabled={!draftDirty || quality.saving} onclick={applyUncertainty}>Apply</Button>
             </div>
-            <p class="hint">Recomputes the TVDUNC curve of every well. Defaults: 0.15° and 0.05 % of depth.</p>
+            <p class="hint">
+              Recomputes the TVDUNC curve of every well. Defaults: 0.22° and 0.056 % of depth, indicative of a
+              basic MWD survey including BHA sag (ISCWSA MWD model: sag 0.2°, misalignment 0.1°, depth scale 5.6e-4).
+            </p>
           {/if}
         </section>
 

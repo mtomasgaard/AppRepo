@@ -495,7 +495,7 @@
       </div>
       {#if fits.length}
         <table class="fits">
-          <thead><tr><th></th><th class="l">Fit ({d.fit?.method === 'rma' ? 'reduced major axis' : 'least squares, y on x'})</th><th>n</th><th>r²</th><th class="l">Equation</th></tr></thead>
+          <thead><tr><th></th><th class="l" title={d.fit?.method === 'rma' ? 'Reduced major axis describes the relation when both axes carry error; it is not a predictor. Use Linear to predict y from x (e.g. a perm transform).' : 'Ordinary least squares predicts y from x (conditional mean). In log10(y) the back-transform is the conditional median, not the mean.'}>Fit ({d.fit?.method === 'rma' ? 'reduced major axis: describes the relation' : 'least squares: predicts y from x'})</th><th>n</th><th>r²</th><th class="l">Equation</th></tr></thead>
           <tbody>
             {#each fits as f (f.key)}
               <tr onpointerenter={() => (hoverFit = f.key)} onpointerleave={() => (hoverFit = null)}>

@@ -26,6 +26,8 @@ from .core import ApiError, endpoint
 DEFAULT_MAX_LOG_SAMPLES = 6000
 DEFAULT_MAX_TRAJ_POINTS = 1500
 DEFAULT_MAX_CURVE_POINTS = 2000
+HIGH_ANGLE_DEG = 60.0  # filter_summary: weight share from hole steeper than this
+DOMINANCE_WARNING = 0.5  # ... and the share above which the UI warns
 
 
 # ===================================================================== helpers
@@ -326,22 +328,43 @@ def well_logs(api, well: str, curves: list | None = None, maxSamples: int | None
 @endpoint(cache=True)
 def filter_summary(api, filter: dict | None = None):
     """How much log data passes ``filter``: logged samples (rows with at least one valid
-    log value), wells and zones they fall in, and their along-hole length (sum of DMD, m)."""
+    log value), wells and zones they fall in, and their along-hole length (sum of DMD, m).
+
+    It also says who carries the statistical weight of those samples under the filter's
+    ``weighting`` (the ``W`` column every statistic uses): ``highAngleShare`` = share from
+    hole steeper than ``HIGH_ANGLE_DEG`` (60) degrees, ``topWell`` = the single heaviest
+    well and its share. With the default along-hole weighting one lateral can carry most
+    of the weight of a pooled statistic; the UI warns above ``DOMINANCE_WARNING`` (50 %)."""
     project = api.require_project()
     hidden = set(_zone_curves(project))
     # derived geometry curves exist in every well, so they do not make a sample "logged"
     curves = [c for c, m in project.curves.items() if c not in hidden and m.family != "geometry"]
-    s = project.samples(curves, Filter.from_dict(filter))
+    flt = Filter.from_dict(filter)
+    extra = ["INCL"] if "INCL" in project.curves and "INCL" not in curves else []
+    s = project.samples(curves + extra, flt)
     if curves:
         s = s[s[curves].notna().any(axis=1).to_numpy()]
     else:
         s = s.iloc[:0]
     zones = set(np.unique(s["ZONE"].to_numpy()).tolist()) - {NO_ZONE}
+    w = s["W"].to_numpy(dtype=float)
+    total = float(w.sum())
+    high = top = None
+    if total > 0:
+        if "INCL" in s.columns:
+            high = float(w[s["INCL"].to_numpy(dtype=float) > HIGH_ANGLE_DEG].sum() / total)
+        by_well = s.groupby("WELL", observed=True)["W"].sum()
+        top = {"well": str(by_well.idxmax()), "share": float(by_well.max() / total)}
     return {
         "nSamples": int(len(s)),
         "nWells": int(s["WELL"].nunique()),
         "nZones": len(zones),
         "loggedMetres": float(s["DMD"].sum()),
+        "weighting": flt.weighting,
+        "highAngleShare": high,
+        "topWell": top,
+        "highAngleDeg": HIGH_ANGLE_DEG,
+        "dominanceWarning": DOMINANCE_WARNING,
     }
 
 

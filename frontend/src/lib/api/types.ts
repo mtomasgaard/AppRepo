@@ -185,6 +185,12 @@ export interface Zonation {
   curve: string | null;
   /** pick names (tops) or zone-log labels (curve) ignored / mapped to no zone */
   exclude: string[];
+  /**
+   * tops only: picks of a zone crossed again from inside that zone, and how they were read -
+   * "leaving it upward" (a climbing well and horizon-named picks) or "a repeated pick, zone kept"
+   * (a hole going down too steeply to cross the surface from below). Worth a check.
+   */
+  notes?: string[];
 }
 
 export interface ZoneInterval {
@@ -350,4 +356,18 @@ export interface FilterSummary {
   nZones: number;
   /** along-hole length represented by the passing samples (sum of DMD), metres */
   loggedMetres: number;
+  /** the filter's sample weighting the two shares below refer to */
+  weighting: 'md' | 'tvd' | 'equal';
+  /**
+   * share (0..1) of the statistical weight of the passing samples that comes from hole steeper
+   * than `highAngleDeg` (INCL); null without samples. With 'md' weighting a lateral can carry
+   * most of every pooled statistic - warn above `dominanceWarning` and offer 'tvd' weighting.
+   */
+  highAngleShare: number | null;
+  /** the single heaviest well and its share (0..1) of the weight; null without samples */
+  topWell: { well: string; share: number } | null;
+  /** 60 */
+  highAngleDeg: number;
+  /** 0.5: the share above which the UI warns */
+  dominanceWarning: number;
 }

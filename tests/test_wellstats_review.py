@@ -276,6 +276,33 @@ def test_minor_unrelated_pick_does_not_move_a_zone_boundary():
     assert iv.loc["A", "base_md"] == 1004.5 and iv.loc["B", "top_md"] == 1004.5
 
 
+# --------------------------------------------------------------------------- M1
+def test_m1_filter_summary_reports_weight_dominance():
+    import json
+
+    from logatlas.api.core import Api
+
+    p = _project(_vertical(), _lateral_out_through_top())
+    api = Api()
+    api.set_project(p)
+
+    def call(**params):
+        env = json.loads(api.call("filter_summary", json.dumps(params)))
+        assert env["ok"], env
+        return env["result"]
+
+    s = p.samples(["PHIT", "INCL"], Filter(zones=["B"]))
+    w = s["W"].to_numpy()
+    lat = (s.WELL == "L").to_numpy()
+    md = call(filter={"zones": ["B"]})
+    assert md["weighting"] == "md" and md["topWell"]["well"] == "L"
+    assert md["topWell"]["share"] == pytest.approx(w[lat].sum() / w.sum())
+    assert md["highAngleShare"] == pytest.approx(w[s.INCL.to_numpy() > 60].sum() / w.sum())
+    assert md["highAngleShare"] > 0.9 and md["dominanceWarning"] == 0.5
+    tvd = call(filter={"zones": ["B"], "weighting": "tvd"})
+    assert tvd["topWell"]["well"] == "V" and tvd["highAngleShare"] < 0.35
+
+
 # --------------------------------------------------------------------------- M2
 def test_m2_approximated_path_gets_distance_to_control_term():
     md = np.arange(0.0, 1001.0, 10.0)
