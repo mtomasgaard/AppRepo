@@ -35,7 +35,7 @@ from .scaleup import (
     Scaled, decluster_weights, default_decluster_cell, locate_all, located_samples, scale_up, zone_code_of,
 )
 from .simbox import SimBox, box_from_grid
-from .transform import Transform, TransformSpec
+from .transform import Transform, TransformSpec, physical_bounds
 from .variogram import ModelingError, Variogram
 
 FULL = (slice(None), slice(None), slice(None))
@@ -279,6 +279,8 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
     order = np.argsort(cell_key)
     raw_cell = order[np.searchsorted(cell_key[order], raw_key)]  # blocked cell of every raw sample
     well_of_cell = cells["WELL"].to_numpy()
+    meta = session.project.curves.get(p.curve) if p.curve else None
+    bounds = physical_bounds("netflag" if p.net_cutoffs else (meta.family if meta else None), values)
 
     def group(code, mask, sel) -> Group:
         o = p.overrides.get(code, {}) if code is not None else {}
@@ -303,7 +305,7 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
             "cell": cell_row[raw_cell[in_use]], "well": raw["WELL"].to_numpy()[in_use],
         }
         tr = Transform(tspec, box, bi[use], bj[use], bk[use], values[use], weights[use], raw_d,
-                       wells=well_of_cell[use], well_names=scaled.wells)
+                       wells=well_of_cell[use], well_names=scaled.wells, bounds=bounds)
         if use is sel:
             ok = tr.valid
             idx = np.column_stack([bi[use][ok], bj[use][ok], bk[use][ok]])

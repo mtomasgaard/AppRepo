@@ -8,7 +8,7 @@ import pytest
 
 from logatlas.modeling import scaleup as su
 from logatlas.modeling.simbox import SimBox
-from logatlas.modeling.transform import NormalScoreTable, Transform, TransformSpec
+from logatlas.modeling.transform import NormalScoreTable, Transform, TransformSpec, physical_bounds
 from logatlas.modeling.variogram import ModelingError
 
 BOX = SimBox((20, 16, 10), 50.0, 50.0, 1.0, (1.0, 0.0), (0.0, 1.0))
@@ -211,6 +211,53 @@ def test_parametric_distributions():
     assert big.min() > 0
     with pytest.raises(ModelingError):
         TransformSpec.from_dict({"distribution": {"source": "weibull"}})
+
+
+def test_parametric_law_is_truncated_to_the_physical_range():
+    """F2 of the review: N(0.18, 0.09) for porosity used to write negative porosity (the output
+    range was widened to +-4 sigma). The law is now truncated to [0, 1]: no value leaves the
+    physical range and the field follows the truncated normal law, whose moments are reported."""
+    from scipy.special import ndtr
+    from scipy.stats import norm
+
+    rng, bi, bj, bk = cells(300)
+    v = np.clip(rng.normal(0.18, 0.09, 300), 0.0, None)
+    assert physical_bounds("porosity", v) == (0.0, 1.0) and physical_bounds("perm", [1.0, 5000.0]) == (0.0, None)
+    assert physical_bounds("gr", v) == (None, None) and physical_bounds("porosity", [3.0, 25.0]) == (None, None)
+    tr = Transform(spec(distribution={"source": "normal", "mean": 0.18, "std": 0.09}), BOX, bi, bj, bk, v, np.ones(300),
+                   bounds=(0.0, 1.0))
+    assert (tr.out_min, tr.out_max) == (0.0, 1.0)
+    y = np.random.default_rng(8).standard_normal(400_000)
+    f = tr._back(y, 0.0)
+    assert f.min() >= 0.0 and (f == 0).mean() < 1e-4  # no negative porosity and no spike at the bound
+    a = -0.18 / 0.09  # truncated N(0.18, 0.09) on [0, 1]: mean = mu + sigma phi(a) / (1 - G(a))
+    lam = norm.pdf(a) / (1 - ndtr(a))
+    mean = 0.18 + 0.09 * lam
+    std = 0.09 * np.sqrt(1 + a * lam - lam**2)
+    assert f.mean() == pytest.approx(mean, abs=6e-4) and f.std() == pytest.approx(std, abs=6e-4)
+    expected = tr.describe()["distribution"]["expected"]
+    assert expected["mean"] == pytest.approx(mean, abs=2e-4) and expected["std"] == pytest.approx(std, abs=2e-4)
+    # the quantiles are those of the truncated law, and the wells are still exact
+    assert np.quantile(f, 0.5) == pytest.approx(0.18 + 0.09 * norm.ppf(ndtr(a) + 0.5 * (1 - ndtr(a))), abs=1e-3)
+    np.testing.assert_allclose(tr.backward_at(tr.y, bi, bj, bk), v, atol=1e-6)
+    # the old default (+-4 sigma) would have put ~2.3 % of the cells below zero
+    assert ndtr(a) > 0.02
+    # without a physical bound the law is truncated to the data range
+    other = Transform(spec(distribution={"source": "normal", "mean": 0.18, "std": 0.09}), BOX, bi, bj, bk, v, np.ones(300))
+    g = other._back(y, 0.0)
+    assert g.min() >= v.min() - 1e-7 and g.max() <= v.max() + 1e-7
+    # with a trend the bound holds cell by cell
+    tt = Transform(spec(distribution={"source": "normal", "mean": 0.15, "std": 0.1}, verticalTrend={"mode": "user", "values": [0.05, 0.3]}),
+                   BOX, bi, bj, bk, v, np.ones(300), bounds=(0.0, 1.0))
+    field = tt.backward(np.random.default_rng(9).standard_normal(BOX.shape))
+    assert field.min() >= 0.0 and field[:, :, 0].mean() < field[:, :, -1].mean()
+    # lognormal permeability: bounded below by 0 only, the arithmetic moments are kept
+    k = rng.lognormal(4.0, 1.0, 300)
+    ln = Transform(spec(distribution={"source": "lognormal", "mean": 300.0, "std": 600.0}), BOX, bi, bj, bk, k, np.ones(300),
+                   bounds=(0.0, None))
+    assert ln.out_max == np.inf and ln.describe()["outputRange"]["max"] is None
+    e = ln.describe()["distribution"]["expected"]
+    assert e["mean"] == pytest.approx(300.0, rel=1e-3) and e["std"] == pytest.approx(600.0, rel=1e-2)
 
 
 # ------------------------------------------------------------------ scale-up

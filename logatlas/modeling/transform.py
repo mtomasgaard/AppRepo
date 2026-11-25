@@ -47,6 +47,21 @@ from .variogram import ModelingError
 
 DISTRIBUTIONS = ("blocked", "declustered", "logs", "normal", "lognormal")
 VERTICAL_TRENDS = ("none", "data", "linear", "user")
+FRACTION_FAMILIES = ("porosity", "sw", "vsh", "netflag")  # volume fractions: [0, 1]
+POSITIVE_FAMILIES = ("perm",)  # > 0, no upper bound
+
+
+def physical_bounds(family: str | None, values: np.ndarray) -> tuple[float | None, float | None]:
+    """Physical range of a property from its curve family: [0, 1] for porosity, saturation,
+    shale volume and net-to-gross (when the data are fractions), (0, inf) for permeability;
+    ``(None, None)`` when the family sets no bound."""
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]
+    if family in FRACTION_FAMILIES and (v.size == 0 or (v.min() >= 0 and v.max() <= 1)):
+        return 0.0, 1.0
+    if family in POSITIVE_FAMILIES and (v.size == 0 or v.min() >= 0):
+        return 0.0, None
+    return None, None
 
 
 @dataclass(frozen=True)
@@ -203,7 +218,7 @@ class Transform:
     """
 
     def __init__(self, spec: TransformSpec, box: SimBox, bi, bj, bk, values, weights, raw: dict | None = None,
-                 wells=None, well_names=None):
+                 wells=None, well_names=None, bounds: tuple | None = None):
         self.spec = spec
         self.box = box
         ni, nj, nk = box.shape
@@ -339,11 +354,19 @@ class Transform:
         pool = values[v] if raw is None or dist != "logs" else np.concatenate([values[v], np.asarray(raw["value"], float)])
         pool = self._clip(pool[np.isfinite(pool)])
         lo, hi = float(pool.min()), float(pool.max())
-        if self.table is None:  # parametric laws may reach beyond the data
-            centre = self.shift + trend_mean
-            span = 4.0 * math.hypot(self.scale, math.sqrt(trend_var))
-            plo, phi = self.unwork(np.array([centre - span, centre + span]))
-            lo, hi = min(lo, float(plo)), max(hi, float(phi))
+        self.bounds = tuple(bounds) if bounds is not None else (None, None)
+        if self.table is None:
+            # A parametric law is truncated to the output range, which by default is the physical
+            # range of the property (porosity, saturation, Vsh, N/G in [0, 1]; permeability > 0
+            # with no upper bound) and the data range where the property has no physical bound.
+            blo, bhi = self.bounds
+            lo = blo if blo is not None else lo
+            hi = bhi if bhi is not None else (math.inf if blo is not None else hi)
+        else:  # a table cannot reach beyond its data; trends could, so clip to the data range
+            if self.bounds[0] is not None:
+                lo = max(lo, self.bounds[0])
+            if self.bounds[1] is not None:
+                hi = min(hi, self.bounds[1])
         if spec.trunc_min is not None:
             lo = max(lo, spec.trunc_min)
         if spec.trunc_max is not None:
@@ -352,6 +375,11 @@ class Transform:
         self.out_max = hi if spec.out_max is None else spec.out_max
         if self.out_min >= self.out_max:
             self.out_min, self.out_max = min(self.out_min, self.out_max), max(self.out_min, self.out_max) + 1e-12
+        if self.table is None:
+            # scores of the blocked data under the TRUNCATED law (the same mapping is used both
+            # ways, so the well cells stay exact)
+            y[v] = self._truncated_forward(resid[v], self._trend[bi[v], bj[v], bk[v]])
+            self.y = y
 
     # ----------------------------------------------------------------- pieces
     def _uv(self, bi, bj):
@@ -380,12 +408,60 @@ class Transform:
         return v
 
     def unwork(self, w: np.ndarray) -> np.ndarray:
-        return np.power(10.0, w) if self.spec.use_log else w
+        if not self.spec.use_log:
+            return w
+        return np.power(10.0, np.minimum(w, 38.0))  # 1e38: stays within float32
+
+    # ------------------------------------------------- truncated parametric law
+    def _standard_bounds(self, trend) -> tuple[np.ndarray, np.ndarray]:
+        """The output range as standardised residuals ``(a, b)`` at cells with ``trend``."""
+        def work(x: float) -> float:
+            if not math.isfinite(x):
+                return x
+            with np.errstate(divide="ignore", invalid="ignore"):
+                w = float(self.working(np.array([x]))[0])
+            return w if math.isfinite(w) else -math.inf  # log10 of a bound <= 0: no lower bound
+
+        wlo, whi = work(self.out_min), work(self.out_max)
+        trend = np.asarray(trend, dtype=float)
+        return (wlo - trend - self.shift) / self.scale, (whi - trend - self.shift) / self.scale
+
+    def _truncated_forward(self, resid: np.ndarray, trend) -> np.ndarray:
+        """Scores of residuals under the parametric law truncated to the output range."""
+        a, b = self._standard_bounds(trend)
+        fa, fb = ndtr(a), ndtr(b)
+        u = ndtr((np.asarray(resid, float) - self.shift) / self.scale)
+        return ndtri(np.clip((u - fa) / np.maximum(fb - fa, 1e-300), 1e-12, 1 - 1e-12))
 
     # ---------------------------------------------------------------- backward
     def _back(self, y: np.ndarray, trend: np.ndarray) -> np.ndarray:
-        r = self.table.backward(y) if self.table is not None else self.shift + self.scale * np.asarray(y, float)
+        if self.table is not None:
+            r = self.table.backward(y)
+        else:
+            # quantile of N(shift, scale) truncated to the output range at this cell:
+            # r = shift + scale * G^-1( G(a) + G(y) (G(b) - G(a)) )
+            a, b = self._standard_bounds(trend)
+            fa, fb = ndtr(a), ndtr(b)
+            q = fa + ndtr(np.asarray(y, float)) * (fb - fa)
+            r = self.shift + self.scale * ndtri(np.clip(q, 1e-15, 1 - 1e-15))
         return np.clip(self.unwork(r + trend), self.out_min, self.out_max).astype(np.float32)
+
+    def law_moments(self, n_cells: int = 4000, n_nodes: int = 60) -> tuple[float, float]:
+        """Mean and standard deviation of the property this transform makes of a standard
+        normal field over the active cells (trends included, output range applied): what an
+        unconditioned model shows. Gauss-Hermite quadrature over the score (``n_nodes``, exact
+        for a lognormal tail) on up to ``n_cells`` cells."""
+        trend = self._trend[self.box.active].astype(float)
+        if trend.size > n_cells:
+            trend = trend[np.random.default_rng(0).choice(trend.size, n_cells, replace=False)]
+        if trend.size == 0:
+            trend = np.zeros(1)
+        y, gw = np.polynomial.hermite_e.hermegauss(n_nodes)
+        gw = gw / gw.sum()
+        v = self._back(np.broadcast_to(y[None, :], (trend.size, n_nodes)), trend[:, None]).astype(float)
+        m1 = float((v @ gw).mean())
+        m2 = float(((v * v) @ gw).mean())
+        return m1, math.sqrt(max(m2 - m1 * m1, 0.0))
 
     def backward(self, y: np.ndarray, sl: tuple = (slice(None), slice(None), slice(None))) -> np.ndarray:
         """Property values from normal scores ``y`` covering the box region ``sl``."""
@@ -395,6 +471,13 @@ class Transform:
         return self._back(y, self._trend[bi, bj, bk])
 
     # ----------------------------------------------------------------- summary
+    def _expected(self) -> dict | None:
+        """Parametric laws: the moments the truncated law actually gives (property units)."""
+        if self.table is not None:
+            return None
+        mean, std = self.law_moments()
+        return {"mean": mean, "std": std}
+
     def describe(self) -> dict:
         """JSON summary (``TransformInfo`` in types.modeling.ts)."""
         spec = self.spec
@@ -428,10 +511,14 @@ class Transform:
                 "residualStd": self.target_moments[1],
                 "table": table,
                 "wellShares": self.well_shares,
+                "expected": self._expected(),
             },
             "normalScores": {
                 "mean": float(yv.mean()), "std": float(yv.std()),
                 "min": float(yv.min()), "max": float(yv.max()),
             },
-            "outputRange": {"min": self.out_min, "max": self.out_max},
+            "outputRange": {
+                "min": self.out_min if math.isfinite(self.out_min) else None,
+                "max": self.out_max if math.isfinite(self.out_max) else None,
+            },
         }

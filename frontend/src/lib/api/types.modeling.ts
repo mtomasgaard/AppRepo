@@ -119,13 +119,22 @@ export interface TransformParams {
      * 'normal' / 'lognormal' = parametric law with `mean` / `std` (omit both to take them from the data)
      */
     source: DistributionSource;
-    /** parametric laws: mean / standard deviation of the PROPERTY (lognormal: arithmetic moments) */
+    /**
+     * parametric laws: mean / standard deviation of the PROPERTY before truncation (lognormal:
+     * arithmetic moments; 'normal' with `log` on: log10 units). The law is truncated to the
+     * output range; `TransformInfo.distribution.expected` gives the moments it actually has.
+     */
     mean?: number | null;
     std?: number | null;
     /** lateral declustering cell size in metres (default: average well spacing) */
     declusterCell?: number | null;
   };
-  /** output truncation of the back-transformed property (default: the range of the data) */
+  /**
+   * output range of the back-transformed property. Default: table-based targets - the range of
+   * the target data; parametric laws - the physical range of the curve family (porosity, Sw,
+   * Vsh, N/G: [0, 1]; permeability: > 0, no upper bound), else the data range. A parametric law
+   * is TRUNCATED to it (quantiles of the truncated law), never widened beyond it.
+   */
   outputRange?: { min?: number | null; max?: number | null };
 }
 
@@ -404,10 +413,16 @@ export interface TransformInfo {
      * Null for a parametric law whose mean and std are both given (the data do not enter).
      */
     wellShares: { well: string; share: number }[] | null;
+    /**
+     * parametric laws: mean / std (property units) of the law as truncated to the output range,
+     * trends included - what an unconditioned field has. Null for table-based targets.
+     */
+    expected: { mean: number; std: number } | null;
   };
   /** normal scores of the blocked data: mean 0 / std 1 only when the data ARE the target distribution */
   normalScores: { mean: number; std: number; min: number; max: number };
-  outputRange: { min: number; max: number };
+  /** null = unbounded on that side (permeability with a parametric law has no upper bound) */
+  outputRange: { min: number | null; max: number | null };
 }
 
 export interface SecondaryInfo {

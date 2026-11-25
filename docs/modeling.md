@@ -187,8 +187,8 @@ The table is built from the **target distribution**, which the user chooses:
 | `blocked` | blocked cells, equal weights | wells are a fair sample (default) |
 | `declustered` | blocked cells, declustering weights | clustered or preferentially placed wells; proposed automatically when a lateral is present |
 | `logs` | the raw log samples behind the blocked cells (their trend removed). The samples of a cell **share that cell's declustering weight**: `w_s = w_cell · W_s / Σ_{s' in cell} W_s'` (`W` the filter weight), so every cell counts once however many samples it holds | cells are much thicker than the scale of heterogeneity one wants the histogram to keep. Reproduces the log-scale spread within cells and the declustering between cells |
-| `normal` | parametric: `y = (r - shift) / scale` | few data. `mean`, `std` describe the property; omitted, they come from the declustered data |
-| `lognormal` | same in log10 space | `mean`, `std` are the **arithmetic** moments of the property: `σ²_ln = ln(1 + std²/mean²)`, `μ_ln = ln(mean) - σ²_ln/2` |
+| `normal` | parametric: `N(shift, scale)` for the residual, **truncated to the output range** (below) | few data. `mean`, `std` are the parameters of the law before truncation (in log10 units when `log` is on); omitted, they come from the declustered data |
+| `lognormal` | same in log10 space | `mean`, `std` are the **arithmetic** moments of the property before truncation: `σ²_ln = ln(1 + std²/mean²)`, `μ_ln = ln(mean) - σ²_ln/2` |
 
 Because the *same* table transforms the data forward and the field back, well
 cells are reproduced exactly whatever the choice, and the back-transformed field
@@ -222,10 +222,24 @@ places in a layer shares about one unit per lattice cell it crosses. Default
 size: the average well spacing, `sqrt(footprint area / number of wells)`. The
 size is not optimised for an extreme of the declustered mean; it is a parameter.
 
-**Output range.** The back-transformed property is clipped to the range of the
-target data (and to the input truncation), unless `outputRange` says otherwise.
-For a table-based distribution widening the output range cannot create values
-beyond the table; use a parametric law for that.
+**Output range.** Every property is kept within an output range `[min, max]`, set
+by `outputRange` or by default as follows, and always within the input truncation:
+
+* table-based targets (`blocked`, `declustered`, `logs`): the range of the target
+  data (the table cannot reach beyond it; the clip only stops a trend from doing so);
+* parametric laws (`normal`, `lognormal`): the **physical range of the curve
+  family** - porosity, water saturation, shale volume and N/G in [0, 1] (when the
+  data are fractions), permeability above 0 with no upper bound - and the data
+  range for other curves. The law is **truncated** to that range, not clipped: in a
+  cell with trend `m` the back-transform is the quantile of `N(shift, scale)`
+  truncated to `[min - m, max - m]` (working units),
+  `r = shift + scale · G⁻¹( G(a) + G(y) (G(b) - G(a)) )`, and the blocked data are
+  scored with the same truncated law, so wells stay exact and no spike forms at a
+  bound. The moments the truncated law actually gives are reported
+  (`distribution.expected`); they differ from the entered `mean` / `std` by the
+  truncation (Drogon Valysar PHIT, `normal` 0.18 / 0.09 truncated at 0: 0.185 /
+  0.085). Before this rule the range was widened to ±4 standard deviations and
+  that law wrote negative porosity into 2.9 % of the cells.
 
 **What kriging returns.** The kriging algorithm estimates in normal-score space
 and back-transforms the estimate. Under the multi-Gaussian model that is the
@@ -710,11 +724,14 @@ product descriptions, the cited conference abstract and standard practice.
 2. Samples are assigned to cells by their point; "lines" is approximated by
    length weights. A cell crossed between two samples without containing one is
    not blocked.
-3. Trends: vertical per layer and polynomial lateral only; additive; residual
+3. Parametric target laws are truncated to the output range (default: the physical
+   range of the curve family, else the data range); their reported moments
+   (`distribution.expected`) include the truncation.
+3a. Trends: vertical per layer and polynomial lateral only; additive; residual
    assumed stationary. No 3D trend property. A property can act as a trend
    through `secondary` with a high coefficient.
-4. Normal-score tails do not extrapolate beyond the target data; ties are ranked
-   at random.
+4. Normal-score tails of a table-based target do not extrapolate beyond the target
+   data; ties are ranked at random.
 5. Simulation uses simple kriging with the stationary mean 0 (the median of the
    target distribution, plus trend). The mean is not treated as uncertain.
 6. Unique neighbourhood with at most 8 000 conditioning cells per interval.
