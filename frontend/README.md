@@ -55,8 +55,15 @@ never mutate it.
 ```ts
 project.summary / project.info / project.well(name) / project.curve(name) / project.zone(name)
 project.has('variogram')          // backend method available?
+project.primaryZone               // zone a single-zone view should open on (the reservoir)
+await project.refreshSummary()    // after loading a grid / computing a property: keeps filter and view state
 filter.value                      // API-ready Filter {wells?, zones?, cutoffs?}; spread to add keys
 filter.activeWells / filter.activeZones   // names in scope (project order)
+// data quality (horizontal wells): filter.wellTypes, .maxInclination, .maxTvdUncertainty,
+// .weighting, .applyExclusions all travel inside filter.value - views need do nothing.
+quality.exclusions / quality.wellType(name) / quality.addExclusion({well, mdMin, mdMax, reason, curves})
+// `filter_intervals` (types.quality.ts) returns, per well, the MD runs that pass the filter:
+// draw those solid and the rest dimmed.
 ui.view, ui.theme ('light'|'dark'), ui.highlightedWell (string | null)
 ```
 

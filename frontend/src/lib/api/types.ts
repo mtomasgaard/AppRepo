@@ -163,6 +163,8 @@ export interface ProjectSummary {
   zones: ZoneInfo[];
   /** zone names the project marks as the reservoir interval of interest (default filter) */
   focusZones: string[];
+  /** the zone a view should open on: the focus zone with the most porosity data (the reservoir); null without zones */
+  primaryZone: string | null;
   bounds: Bounds;
   polylines: MapPolyline[];
   /** summary of the LOADED grid; null until `grid_load` has been called (see gridDeclared) */

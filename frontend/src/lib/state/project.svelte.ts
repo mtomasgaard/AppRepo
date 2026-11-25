@@ -84,6 +84,27 @@ class ProjectState {
     return this.#open(() => call<ProjectSummary>('import_data', { paths }));
   }
 
+  /**
+   * Re-read the summary after something changed the project in place (a grid was loaded or
+   * unloaded, a property was computed or removed, zonation changed). Unlike opening a project
+   * this keeps the filter and `generation` as they are.
+   */
+  async refreshSummary(): Promise<boolean> {
+    try {
+      this.summary = await call<ProjectSummary>('project_summary');
+      return true;
+    } catch (e) {
+      this.openError = toApiError(e);
+      return false;
+    }
+  }
+
+  /** The zone a single-zone view should open on (the reservoir), falling back to the first zone. */
+  get primaryZone(): string | null {
+    const s = this.summary;
+    return s?.primaryZone ?? s?.focusZones?.[0] ?? s?.zones?.[0]?.name ?? null;
+  }
+
   /** Native file dialog (desktop only: check `info.capabilities.dialogs`). Returns [] when cancelled. */
   async pickPath(kind: 'folder' | 'files'): Promise<string[]> {
     const r = await call<{ paths: string[] }>('pick_path', { kind });

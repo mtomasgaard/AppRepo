@@ -103,6 +103,36 @@ def _curve_info(project: Project, name: str) -> dict:
     }
 
 
+def _primary_zone(project: Project) -> str | None:
+    """The zone a view should open on: the focus zone (else any zone) holding the most
+    valid porosity samples - the reservoir, rather than whatever happens to be shallowest.
+    Falls back to the most logged samples of any curve, then to the first candidate."""
+    candidates = list(project.meta.get("focusZones") or []) or [z.name for z in project.zones]
+    candidates = [c for c in candidates if project.zone_by_name(c) is not None]
+    if not candidates:
+        return None
+    hidden = set(_zone_curves(project))
+    logs = [c for c, m in project.curves.items() if c not in hidden and m.family != "geometry" and m.kind == "continuous"]
+    porosity = [c for c in logs if project.curves[c].family == "porosity"]
+    codes = {project.zone_by_name(c).code: c for c in candidates}
+    for curves in (porosity, logs):
+        if not curves:
+            continue
+        counts = {name: 0 for name in candidates}
+        for w in project.wells.values():
+            have = [c for c in curves if c in w.data.columns]
+            if w.data.empty or not have:
+                continue
+            valid = w.data[have].notna().any(axis=1).to_numpy()
+            zone = w.data["ZONE"].to_numpy()
+            for code, name in codes.items():
+                counts[name] += int((valid & (zone == code)).sum())
+        best = max(candidates, key=lambda n: counts[n])
+        if counts[best] > 0:
+            return best
+    return candidates[0]
+
+
 def project_summary_dict(project: Project) -> dict:
     zone_wells = {z.code: 0 for z in project.zones}
     for w in project.wells.values():
@@ -126,6 +156,7 @@ def project_summary_dict(project: Project) -> dict:
         "zoneCurves": _zone_curves(project),
         "zones": [{"code": z.code, "name": z.name, "color": z.color, "nWells": zone_wells.get(z.code, 0)} for z in project.zones],
         "focusZones": list(project.meta.get("focusZones") or []),
+        "primaryZone": _primary_zone(project),
         "zonation": project.meta.get("zonation"),
         "bounds": {k: _num(v) for k, v in b.items()},
         "polylines": [
