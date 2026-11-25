@@ -31,6 +31,8 @@
   import Icon from '$lib/ui/Icon.svelte';
   import { capture, drawSingle, logValue, nearestRow, sameScale, yOf, type ExclusionMark, type LogArrays, type PlacedTrack } from './draw';
   import ExclusionForm from './ExclusionForm.svelte';
+  import ZoneChips from '$lib/ui/ZoneChips.svelte';
+  import { DepthMap } from './axis';
   import { GEOMETRY_CURVES, mdPassMask, filterIsActive, steepIntervals } from './quality';
   import { logs, type DepthAxis } from './store.svelte';
   import TrackHeader from './TrackHeader.svelte';
@@ -87,8 +89,8 @@
   );
   const ov = $derived(overview.data && overview.data.well === logs.well ? overview.data : undefined);
 
-  /** full extent of the well on the current axis */
-  const extent = $derived.by<[number, number] | null>(() => {
+  /** full extent of the well on the current axis (depth units) */
+  const depthExtent = $derived.by<[number, number] | null>(() => {
     if (!ov || !ov.md.length) return null;
     const arr = logs.axis === 'md' ? ov.md : ov.tvdss;
     let lo = Infinity;
@@ -101,39 +103,82 @@
     return [lo, hi];
   });
 
-  // visible window [top, base] in axis units, kept per well + axis while the view lives
-  let win = $state<{ key: string; top: number; base: number } | null>(null);
-  const winKey = $derived(`${logs.well}|${logs.axis}|${project.generation}`);
+  // ---- "Selected zones only": a broken depth axis made of the selected zones' intervals
+  const zoneFilterNarrow = $derived(filter.zones !== null && filter.activeZones.length < s.zones.length);
+  const zoneOnly = $derived(logs.zoneOnlyPref ?? zoneFilterNarrow);
+  const selectedZones = $derived(new Set(filter.activeZones));
+  /** broken axis over the kept intervals; null when the well has none of the selected zones */
+  const keptMap = $derived.by<DepthMap | null>(() =>
+    DepthMap.fromRanges(
+      (ov?.zoneIntervals ?? [])
+        .filter((iv) => selectedZones.has(iv.zone))
+        .map((iv) => (logs.axis === 'md' ? [iv.topMd, iv.baseMd] : [iv.topTvdss, iv.baseTvdss]) as [number, number]),
+    ),
+  );
+  const noKept = $derived(zoneOnly && !!ov && !keptMap);
+
+  // visible window [top, base] in display units, kept per well + axis + zone mode while the view lives.
+  // On a broken axis the breaks are sized to the zoom (`gapU`, ~3 % of the visible span), so a
+  // break stays a thin marker when zoomed in instead of growing with the depth scale.
+  let win = $state<{ key: string; top: number; base: number; gapU: number } | null>(null);
+  const winKey = $derived(
+    `${logs.well}|${logs.axis}|${project.generation}|${zoneOnly ? filter.activeZones.join(',') : 'all'}`,
+  );
+  const map = $derived<DepthMap>(
+    zoneOnly && keptMap ? (win && win.key === winKey ? keptMap.withGap(win.gapU) : keptMap) : DepthMap.identity(),
+  );
+  /** extent in display units (= depth on an unbroken axis) */
+  const extentOf = (m: DepthMap): [number, number] | null =>
+    !depthExtent ? null : m.broken ? [0, m.totalU] : depthExtent;
+  const extent = $derived(extentOf(map));
   const view = $derived.by(() => {
     if (win && win.key === winKey) return win;
     if (!extent) return null;
     const pad = (extent[1] - extent[0]) * 0.01;
-    return { key: winKey, top: extent[0] - pad, base: extent[1] + pad };
+    return { key: winKey, top: extent[0] - pad, base: extent[1] + pad, gapU: map.gapU };
   });
-  function setView(top: number, base: number) {
-    if (!extent) return;
-    const full = extent[1] - extent[0];
-    let span = Math.max(0.5, Math.min(base - top, full * 1.2 + 10));
+  /** Set the window (display units of the current map); `anchor` keeps its depth under the same pixel when breaks resize. */
+  function setView(top: number, base: number, anchor = (top + base) / 2) {
+    let m = map;
+    let span = base - top;
+    if (m.broken && keptMap) {
+      const g = Math.max(span * 0.03, 0.05);
+      if (Math.abs(g - m.gapU) > m.gapU * 0.01) {
+        const frac = (anchor - top) / (span || 1);
+        const dA = m.toDNearest(anchor);
+        m = keptMap.withGap(g);
+        top = m.toUNearest(dA) - frac * span;
+        base = top + span;
+      }
+    }
+    const ext = extentOf(m);
+    if (!ext) return;
+    const full = ext[1] - ext[0];
+    span = Math.max(0.5, Math.min(base - top, full * 1.2 + 10));
     let t = top;
     const slack = Math.max(span * 0.1, 2);
-    t = Math.max(extent[0] - slack, Math.min(t, extent[1] + slack - span));
+    t = Math.max(ext[0] - slack, Math.min(t, ext[1] + slack - span));
     if (span > full + 2 * slack) {
       span = full + 2 * slack;
-      t = extent[0] - slack;
+      t = ext[0] - slack;
     }
-    win = { key: winKey, top: t, base: t + span };
+    win = { key: winKey, top: t, base: t + span, gapU: m.gapU };
   }
   function fitAll() {
     win = null;
   }
   function fitInterval(a: number, b: number) {
     const pad = Math.max((b - a) * 0.08, 1);
-    setView(a - pad, b + pad);
+    setView(a - pad, b + pad, a);
   }
 
-  /** MD range covered by an axis window (via the overview's MD <-> TVDSS pairs). */
-  function mdRangeOf(top: number, base: number): [number, number] | null {
+  /** MD range covered by a display window (broken axis: across its kept segments; TVDSS via the overview's MD <-> TVDSS pairs). */
+  function mdRangeOf(uTop: number, uBase: number): [number, number] | null {
     if (!ov) return null;
+    const vis = map.visibleDepths(uTop, uBase);
+    if (!vis.length) return null;
+    const top = Math.min(...vis.map((v) => v[0]));
+    const base = Math.max(...vis.map((v) => v[1]));
     if (logs.axis === 'md') return [top, base];
     let lo = Infinity;
     let hi = -Infinity;
@@ -169,8 +214,9 @@
     const mdr = mdRangeOf(v.top, v.base);
     if (!mdr) return;
     const span = Math.max(mdr[1] - mdr[0], 0.5);
-    // rows per metre wanted: ~2 rows per pixel row (decimation returns min+max per bucket)
-    const want = (h * 2) / span;
+    // rows per metre wanted: ~2 rows per pixel row (decimation returns min+max per bucket);
+    // pixels map to display units, so a broken or TVDSS axis asks per metre shown
+    const want = (h * 2) / Math.max(Math.min(span, v.base - v.top), 0.5);
     const d = detail;
     if (d && d.well === well && d.range[0] <= mdr[0] && d.range[1] >= mdr[1] && d.density >= want * 0.7 && d.density <= want * 4) return;
     const q = niceStep(span / 4);
@@ -208,6 +254,12 @@
     return { data: ov, decimated: ov.decimated, nTotal: ov.nTotal, isDetail: false };
   });
   const arrays = $derived<LogArrays | null>(shown ? shown.data : null);
+  /** rows drawn: only samples inside the selected zones when the axis is broken */
+  const rowKeep = $derived.by<Uint8Array | null>(() => {
+    if (!zoneOnly || !arrays) return null;
+    const codes = new Set(filter.activeZones.map((z) => project.zone(z)?.code).filter((c) => c !== undefined));
+    return Uint8Array.from(arrays.zone, (z) => (codes.has(z) ? 1 : 0));
+  });
   const intervals = $derived<ZoneInterval[]>(ov?.zoneIntervals ?? []);
   const tops = $derived(ov?.tops ?? []);
   const wellZones = $derived.by(() => {
@@ -264,13 +316,13 @@
   function spansOf(mdMin: number, mdMax: number): [number, number][] {
     if (!view) return [];
     const y = yOf({ top: view.top, base: view.base, height: bodyH });
-    if (logs.axis === 'md' || !arrays) return [[y(mdMin), y(mdMax)]];
+    if (logs.axis === 'md' || !arrays) return map.pieces(mdMin, mdMax).map(([a, b]) => [y(a), y(b)] as [number, number]);
     const out: [number, number][] = [];
     let cur: [number, number] | null = null;
     for (let i = 0; i < arrays.md.length; i++) {
-      const inside = arrays.md[i] >= mdMin && arrays.md[i] <= mdMax;
+      const yy = y(map.toU(arrays.tvdss[i]));
+      const inside = arrays.md[i] >= mdMin && arrays.md[i] <= mdMax && Number.isFinite(yy) && (!rowKeep || rowKeep[i] === 1);
       if (inside) {
-        const yy = y(arrays.tvdss[i]);
         if (cur) cur = [Math.min(cur[0], yy), Math.max(cur[1], yy)];
         else cur = [yy, yy];
       } else if (cur) {
@@ -383,8 +435,12 @@
   let drag = $state.raw<{ y: number; top: number; base: number; moved: boolean; x: number } | null>(null);
 
   const depthAtY = (y: number) => (view ? view.top + (y / bodyH) * (view.base - view.top) : 0);
-  function zoneIntervalAt(d: number): ZoneInterval | undefined {
+  /** zone run under a display position (none inside a break) */
+  function zoneIntervalAt(u: number): ZoneInterval | undefined {
+    const d = map.toD(u);
+    if (d === null) return undefined;
     return intervals.find((iv) => {
+      if (zoneOnly && !selectedZones.has(iv.zone)) return false;
       const a = logs.axis === 'md' ? iv.topMd : iv.topTvdss;
       const b = logs.axis === 'md' ? iv.baseMd : iv.baseTvdss;
       return d >= Math.min(a, b) && d <= Math.max(a, b);
@@ -445,8 +501,8 @@
     drag = null;
   }
   function fitRun(iv: ZoneInterval) {
-    const ds = logs.axis === 'md' ? [iv.topMd, iv.baseMd] : [iv.topTvdss, iv.baseTvdss];
-    fitInterval(Math.min(...ds), Math.max(...ds));
+    const us = map.pieces(logs.axis === 'md' ? iv.topMd : iv.topTvdss, logs.axis === 'md' ? iv.baseMd : iv.baseTvdss).flat();
+    if (us.length) fitInterval(Math.min(...us), Math.max(...us));
   }
   /** Zoom to a zone: its first penetration (a high-angle well can re-enter a zone several times). */
   function fitZone(z: string) {
@@ -462,7 +518,7 @@
       const f = Math.exp(e.deltaY * 0.0015);
       const top = anchor - (anchor - view.top) * f;
       const base = anchor + (view.base - anchor) * f;
-      setView(top, base);
+      setView(top, base, anchor);
     };
     node.addEventListener('wheel', fn, { passive: false });
     return { destroy: () => node.removeEventListener('wheel', fn) };
@@ -488,11 +544,12 @@
   // overview bar: click / drag to centre the window there
   let ovDrag = false;
   function ovPoint(e: PointerEvent) {
-    if (!extent || !view) return;
+    if (!depthExtent || !view) return;
     const r = ovCanvas!.getBoundingClientRect();
-    const d = extent[0] + ((e.clientY - r.top) / r.height) * (extent[1] - extent[0]);
+    const d = depthExtent[0] + ((e.clientY - r.top) / r.height) * (depthExtent[1] - depthExtent[0]);
+    const u = map.toUNearest(d);
     const span = view.base - view.top;
-    setView(d - span / 2, d + span / 2);
+    setView(u - span / 2, u + span / 2);
   }
 
   // ------------------------------------------------------------ drawing (rAF)
@@ -507,7 +564,7 @@
       scale: view ? { top: view.top, base: view.base, height: bodyH } : null,
       axis: logs.axis as DepthAxis,
       data: arrays,
-      intervals,
+      intervals: zoneOnly && keptMap ? intervals.filter((iv) => selectedZones.has(iv.zone)) : intervals,
       tops,
       showPicks: logs.showPicks,
       pass,
@@ -517,7 +574,9 @@
       exMarks,
       selection,
       zc: new Map(s.zones.map((z) => [z.name, zoneColor(z.name)])),
-      extent,
+      extent: depthExtent,
+      map,
+      rowKeep,
     };
     // touch the per-curve colours so a theme flip / filter change re-renders
     for (const pt of placed.tracks) for (const tc of pt.track.curves) curveColor(project.curve(tc.curve) ?? tc.curve);
@@ -549,9 +608,11 @@
           hoverZone: input.hoverZone,
           exclusions: input.exMarks,
           selection: input.selection,
+          map: input.map,
+          rowKeep: input.rowKeep,
         });
       }
-      if (ovCanvas && input.extent && input.scale) drawOverview(input.extent, input.scale, input.theme, input.zc);
+      if (ovCanvas && input.extent && input.scale) drawOverview(input.extent, input.scale, input.theme, input.zc, input.map);
     });
     return () => cancelAnimationFrame(raf);
   });
@@ -561,6 +622,7 @@
     sc: { top: number; base: number },
     t: ReturnType<typeof chartTheme>,
     zc: Map<string, string>,
+    m: DepthMap,
   ) {
     const H = bodyH;
     const ctx = setupCanvas(ovCanvas!, OV_W, H);
@@ -573,33 +635,59 @@
       ctx.fillStyle = zc.get(iv.zone) ?? t.other;
       ctx.fillRect(4, Math.min(a, b), OV_W - 8, Math.max(1, Math.abs(b - a)));
     }
-    const a = Math.max(0, y(sc.top));
-    const b = Math.min(H, y(sc.base));
+    // what is visible: one window rectangle per kept segment the view touches
+    const wins = m.visibleDepths(sc.top, sc.base).map(([d0, d1]) => [Math.max(0, y(d0)), Math.min(H, y(d1))]);
     ctx.fillStyle = withAlpha(t.page, 0.55);
-    ctx.fillRect(0, 0, OV_W, a);
-    ctx.fillRect(0, b, OV_W, H - b);
+    let last = 0;
+    for (const [a, b] of [...wins].sort((p, q) => p[0] - q[0])) {
+      if (a > last) ctx.fillRect(0, last, OV_W, a - last);
+      last = Math.max(last, b);
+    }
+    ctx.fillRect(0, last, OV_W, H - last);
+    // kept intervals of a broken axis: ink ticks on the left edge
+    if (m.broken) {
+      ctx.fillStyle = t.ink2;
+      for (const sg of m.segs) ctx.fillRect(0, y(sg.a), 2, Math.max(1, y(sg.b) - y(sg.a)));
+    }
     ctx.strokeStyle = t.ink;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(1, crisp(a), OV_W - 2, Math.max(2, b - a - 1));
+    for (const [a, b] of wins) ctx.strokeRect(1, crisp(a), OV_W - 2, Math.max(2, b - a - 1));
   }
 
   // ------------------------------------------------------------ read-out
   const readout = $derived.by(() => {
     if (cursor === null || !arrays || !view) return null;
+    const cd = map.toD(cursor);
+    if (cd === null) return null; // inside a break
     const depth = logs.axis === 'md' ? arrays.md : arrays.tvdss;
-    const i = nearestRow(depth, cursor, logs.axis === 'md');
+    const i = nearestKept(depth, cd);
     const tol = (2 * (view.base - view.top)) / bodyH + 0.3;
-    const ok = i >= 0 && Math.abs(depth[i] - cursor) <= Math.max(tol, 0.6);
+    const ok = i >= 0 && Math.abs(depth[i] - cd) <= Math.max(tol, 0.6);
     const iv = zoneIntervalAt(cursor);
     return {
       row: ok ? i : -1,
-      md: ok ? arrays.md[i] : logs.axis === 'md' ? cursor : NaN,
-      tvdss: ok ? arrays.tvdss[i] : logs.axis === 'tvdss' ? cursor : NaN,
+      md: ok ? arrays.md[i] : logs.axis === 'md' ? cd : NaN,
+      tvdss: ok ? arrays.tvdss[i] : logs.axis === 'tvdss' ? cd : NaN,
       zone: iv?.zone ?? null,
       pass: ok && pass ? pass[i] === 1 : null,
       excluded: ok ? (wellExclusions.find((e) => arrays.md[i] >= e.ex.mdMin && arrays.md[i] <= e.ex.mdMax)?.ex ?? null) : null,
     };
   });
+  /** nearest shown row (rows outside the selected zones are not candidates on a broken axis) */
+  function nearestKept(depth: Float32Array, d: number): number {
+    if (!rowKeep) return nearestRow(depth, d, logs.axis === 'md');
+    let best = -1;
+    let bd = Infinity;
+    for (let i = 0; i < depth.length; i++) {
+      if (!rowKeep[i]) continue;
+      const e = Math.abs(depth[i] - d);
+      if (e < bd) {
+        bd = e;
+        best = i;
+      }
+    }
+    return best;
+  }
   function valueAt(curve: string): number {
     const r = readout;
     if (!r || r.row < 0 || !arrays) return NaN;
@@ -635,7 +723,9 @@
       const r = await call<WellLogs>('well_logs', { well: logs.well, mdRange: mdr, maxSamples: 500000 });
       const names = Object.keys(r.curves);
       const zname = new Map(s.zones.map((z) => [z.code, z.name]));
-      const rows = Array.from(r.md, (_, i) => [
+      const keepCodes = zoneOnly ? new Set(filter.activeZones.map((z) => project.zone(z)?.code)) : null;
+      const idx = Array.from(r.md, (_, i) => i).filter((i) => !keepCodes || keepCodes.has(r.zone[i]));
+      const rows = idx.map((i) => [
         round(r.md[i]),
         round(r.tvdss[i]),
         zname.get(r.zone[i]) ?? null,
@@ -654,6 +744,12 @@
     }
   }
   const round = (v: number) => Math.round(v * 1000) / 1000;
+  /** depth range on screen (true depths, also on a broken axis) */
+  const visibleRange = $derived.by<[number, number] | null>(() => {
+    if (!view) return null;
+    const vis = map.visibleDepths(view.top, view.base);
+    return vis.length ? [Math.min(...vis.map((v) => v[0])), Math.max(...vis.map((v) => v[1]))] : null;
+  });
   const highAngle = $derived(logs.axis === 'tvdss' && (info?.maxInclination ?? 0) > 60);
 </script>
 
@@ -673,6 +769,11 @@
     <Button size="sm" icon="refresh" onclick={fitAll} disabled={!extent}>Fit all</Button>
     <Select label="Fit zone" hideLabel bind:value={zonePick} options={zoneOptions} disabled={!wellZones.length}
       onchange={(z) => z && fitZone(z)} width="150px" />
+    <Toggle
+      label="Selected zones only"
+      checked={zoneOnly}
+      onchange={(c) => (logs.zoneOnlyPref = c)}
+    />
     <Toggle label="Picks" bind:checked={logs.showPicks} />
     <Toggle
       label="Show filter"
@@ -689,6 +790,13 @@
       onclick={() => (excludeMode = !excludeMode)}
       disabled={!quality.available || !ov}
     >{excludeMode ? 'Drag a depth range…' : 'Exclude interval'}</Button>
+  </div>
+
+  <div class="chiprow">
+    {#if wellZones.length}<ZoneChips zones={wellZones} compact label="Zones in this well" />{/if}
+    {#if zoneOnly && keptMap && keptMap.segs.length > 1}
+      <span class="muted segs">{keptMap.segs.length} intervals shown, {fmt.int(keptMap.gaps().reduce((a, g) => a + g.skipped, 0))} m between them not shown</span>
+    {/if}
     <span class="grow"></span>
     <Select label="Add track" hideLabel bind:value={addPick} options={addOptions} onchange={(v) => v && addTrack(v)} width="150px" />
     <IconButton icon="layers" label="Reset track layout" onclick={() => logs.resetLayout()} />
@@ -720,7 +828,7 @@
           {:else}
             <span>picks only – no log curves</span>
           {/if}
-          {#if view}<span>· {fmt.range(view.top, view.base, 'm')} {logs.axis === 'md' ? 'MD' : 'TVDSS'}</span>{/if}
+          {#if visibleRange}<span>· {fmt.range(visibleRange[0], visibleRange[1], 'm')} {logs.axis === 'md' ? 'MD' : 'TVDSS'}{map.broken ? ' (selected zones only)' : ''}</span>{/if}
           {#if passShare !== null && fiWell}<span title="Samples of this well used by the analyses under the global filter (zones, cutoffs, data-quality rules, exclusions); the rest is dimmed">· {fmt.pct(passShare)} of the well's samples pass the filter ({fmt.int(fiWell.nPass)} of {fmt.int(fiWell.nTotal)})</span>{/if}
           {#if info.maxInclination != null && info.maxInclination > 10}<span>· max incl. {fmt.deg(info.maxInclination)}</span>{/if}
           {#if highAngle}<span class="warn"><Icon name="warning" size={12} /> high-angle well: a TVDSS axis folds the log</span>{/if}
@@ -785,7 +893,15 @@
                   onpointerleave={() => { if (!drag && !selection) { cursor = null; hoverZone = null; hoverEx = null; } }}
                   onkeydown={onKey}
                 ></canvas>
-                {#if ov && !hasLogs}
+                {#if noKept}
+                  <div class="nozone" style:left="{DEPTH_W + 16}px">
+                    <Icon name="info" size={16} />
+                    <div>
+                      <p><strong>{logs.well}</strong> does not penetrate {filter.activeZones.length === 1 ? filter.activeZones[0] : 'any of the selected zones'}.</p>
+                      <Button size="sm" onclick={() => (logs.zoneOnlyPref = false)}>Show whole well</Button>
+                    </div>
+                  </div>
+                {:else if ov && !hasLogs}
                   <div class="nolog" style:left="{DEPTH_W + ZONE_W + 16}px">
                     <Icon name="info" size={16} />
                     <p><strong>{logs.well}</strong> has picks and a trajectory but no log curves, so only its zones, picks and depths are shown.</p>
@@ -1096,6 +1212,34 @@
   .canvaswrap canvas:focus-visible {
     box-shadow: inset 0 0 0 2px var(--accent);
     border-radius: 0;
+  }
+  .chiprow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 6px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .segs {
+    font-size: var(--fs-sm);
+  }
+  .nozone {
+    position: absolute;
+    top: 24px;
+    max-width: 380px;
+    display: flex;
+    gap: 8px;
+    padding: 12px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-pop);
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+  }
+  .nozone p {
+    margin-bottom: 8px;
   }
   .nolog {
     position: absolute;

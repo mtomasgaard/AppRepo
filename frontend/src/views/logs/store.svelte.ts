@@ -27,6 +27,8 @@ class LogsStore {
   showPicks = $state(true);
   /** geometry (inclination) track: null = automatic (shown for wells whose path is not vertical) */
   showGeometryPref = $state<boolean | null>(null);
+  /** draw only the selected zones' intervals: null = automatic (on while the zone filter is narrower than all zones) */
+  zoneOnlyPref = $state<boolean | null>(null);
   #geom = $state<Record<string, Track>>({});
   #layouts = $state<Record<string, Track[]>>({});
   #corr = $state<Record<string, CorrelationSettings>>({});
