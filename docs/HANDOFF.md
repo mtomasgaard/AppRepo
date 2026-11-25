@@ -35,6 +35,9 @@ of the work and what is left. Delete it when the list at the bottom is empty.
     see the effect (eg edit porosity modeling and see volume calculations directly afterwards)."
 12. "I think we have to do one subagent at the time actually. Just let them finish now, but do one at
     the time for the rest." (This replaces "max 2 parallel" in request 10.)
+13. (21:05 UTC, 2026-11-25) "Pause after this agent is done, then continue after the next limit reset
+    in about 4 hours." - the linked-views agent is the one running; after it is merged, nothing new
+    starts until about 01:15 UTC on 2026-11-26 (a scheduled message resumes the session then).
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 
@@ -61,24 +64,18 @@ Modelling and Simulation model views; four expert reviews (`docs/review/*.md`); 
 **geostatistics** and **saturation / volumetrics / hand-over** (each report ends with a
 "## Resolution" section listing what was fixed, deferred or disputed).
 
-Agents were cut off by a usage limit. From now on run **one agent at a time** (request 12). Each
-works on a `worktree-agent-*` branch and commits as it goes - merge any such branch that has commits
-not on this branch:
+All four review-fix branches are merged (every report in `docs/review/` ends with a
+"## Resolution" section). One agent at a time from now on (request 12):
 
-* `worktree-agent-ab4adfb8c53038111` - fixes for `docs/review/well-data-statistics.md`
-  (horizontal-well thickness, vertical trends, zonation of climbing wells, sample weighting, units);
-  essentially complete, finishing UI text and the Resolution section.
-* `worktree-agent-a21e44d5fc1f3c0e2` - fixes for `docs/review/property-modelling.md` (F1-F8 done;
-  finishing N/G QC, view adaptation, Resolution section).
-* `worktree-agent-ada68b8e6a65e4a9d` - request 9, linked views (Fable): design note
-  `docs/linked-views.md`, marking engine and store, brushable kit plots, marking bar and plot dock
-  done; marking in map / 3D / logs in progress. To be resumed after the two fix agents.
-* Not started: request 11, the live workflow chain. Its brief (to give to one Opus agent) is
-  summarised in request 11: a recipe + dependency graph per computed grid property
+* `worktree-agent-ada68b8e6a65e4a9d` - request 9, linked views (Fable): running. Merge it when it
+  reports (or resume it with a message if it was cut off); then PAUSE (request 13).
+* After the pause: request 11, the live workflow chain - one Opus agent, brief summarised in
+  request 11: a recipe + dependency graph per computed grid property
   (facies -> porosity -> permeability -> N/G -> Sw -> derived -> volumes), `workflow_status` /
   `workflow_update`, recipes persisted in a sidecar so the model can be rebuilt after reopening, and a
   model summary strip shared by the Modelling and Simulation model views showing headline numbers
   (pore volume, HCPV, STOIIP) with the change since the previous run.
+* Then: a screenshot of every page sent to the user for review (request 10), README update.
 
 ## Still to do
 
