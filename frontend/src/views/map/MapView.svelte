@@ -52,6 +52,30 @@
     Math.round((s.bounds.ymin + s.bounds.ymax) / 2000) * 1000,
   ]);
 
+  // ------------------------------------------------------------ zone display modes
+  /** the global zone filter is narrower than "all zones" */
+  const zonesNarrow = $derived(filter.activeZones.length < s.zones.length);
+  const zonesOnly = $derived(zonesNarrow && (settings.zonesOnly ?? true));
+  const wellheads = $derived(settings.wellheads ?? !zonesOnly);
+  /** the mapped zone left the global selection: follow it, and say so */
+  let zoneSwitchNote = $state<string | null>(null);
+  $effect(() => {
+    const active = filter.activeZones;
+    const cur = settings.zone;
+    if (!filter.zones || !active.length || !cur || active.includes(cur)) return;
+    const primary = project.primaryZone;
+    const next = primary && active.includes(primary) ? primary : active[0];
+    untrack(() => {
+      settings.zone = next;
+      zoneSwitchNote = `${cur} is no longer in the zone selection: now mapping ${next}.`;
+    });
+  });
+  $effect(() => {
+    if (!zoneSwitchNote) return;
+    const t = setTimeout(() => (zoneSwitchNote = null), 6000);
+    return () => clearTimeout(t);
+  });
+
   // ------------------------------------------------------------ request inputs
   const def = $derived(variableDef(settings.variable));
   const curveInfo = $derived(def.curve ? project.curve(settings.curve) : undefined);
@@ -205,6 +229,11 @@
       gridLoading = false;
     }
   }
+  /** grid zones matching the global zone filter, aggregated as one K range (spans any gap between them) */
+  const gridFilterZones = $derived((grid?.zones ?? []).filter((z) => filter.activeZones.includes(z.name)));
+  const gridFilterRange = $derived<[number, number] | null>(
+    gridFilterZones.length ? [Math.min(...gridFilterZones.map((z) => z.k0)), Math.max(...gridFilterZones.map((z) => z.k1))] : null,
+  );
   const gridLayer = createQuery<GridLayer>(() =>
     settings.background === 'grid' && grid
       ? {
@@ -212,7 +241,9 @@
           params: {
             stat: settings.gridStat,
             ...(settings.gridStat === 'mean' && settings.gridProperty ? { property: settings.gridProperty } : {}),
-            ...(settings.gridZone ? { zone: settings.gridZone } : settings.gridK != null ? { k: Number(settings.gridK) } : {}),
+            ...(settings.gridFilterZones && gridFilterRange
+              ? { kRange: gridFilterRange }
+              : settings.gridZone ? { zone: settings.gridZone } : settings.gridK != null ? { k: Number(settings.gridK) } : {}),
           },
         }
       : null,
@@ -460,6 +491,31 @@
   });
   const activeWells = $derived(new Set(filter.activeWells));
   const zoneCodes = $derived(new Set(filter.activeZones.map((z) => project.zone(z)?.code ?? -99)));
+  /** where each active well first enters the selected zones (local coords) */
+  const entries = $derived.by(() => {
+    const out = new Map<string, { x: number; y: number }>();
+    for (const t of trajectories) {
+      if (!activeWells.has(t.name)) continue;
+      for (let i = 0; i < t.zone.length; i++) {
+        if (zoneCodes.has(t.zone[i])) {
+          out.set(t.name, { x: t.x[i], y: t.y[i] });
+          break;
+        }
+      }
+    }
+    return out;
+  });
+  /** zones-only mode: wells that never enter a selected zone are hidden */
+  const hiddenWells = $derived(
+    zonesOnly ? filter.activeWells.filter((w) => !entries.has(w) && !valueByWell.has(w)) : [],
+  );
+  const shownTrajectories = $derived(
+    zonesOnly ? trajectories.filter((t) => entries.has(t.name) || valueByWell.has(t.name)) : trajectories,
+  );
+  /** surface locations of the wells in scope (wellheads / platform slots) */
+  const heads = $derived(
+    wellheads ? trajectories.filter((t) => activeWells.has(t.name) && t.x.length).map((t) => ({ well: t.name, x: t.x[0], y: t.y[0] })) : [],
+  );
   /**
    * What "fit" shows: the wells that carry a value in the mapped zone, with a margin about the
    * size of the interpolation padding; with fewer than two such wells, the whole project
@@ -475,7 +531,13 @@
       ymax = Math.max(ymax, y);
     };
     for (const v of valued) add(v.x, v.y);
-    if (valued.length >= 2 && xmin < xmax) {
+    if (zonesOnly) {
+      for (const t of trajectories) {
+        if (!activeWells.has(t.name)) continue;
+        for (let i = 0; i < t.zone.length; i++) if (zoneCodes.has(t.zone[i])) add(t.x[i] + origin[0], t.y[i] + origin[1]);
+      }
+    }
+    if ((valued.length >= 2 || zonesOnly) && xmin < xmax) {
       const m = Math.max(xmax - xmin, ymax - ymin) * 0.15 + 200;
       xmin -= m; xmax += m; ymin -= m; ymax += m;
     } else {
@@ -489,7 +551,8 @@
   let extent = $state(untrack(dataExtent));
   let extentKey = '';
   $effect(() => {
-    const key = `${project.generation}|${settings.zone}`;
+    const key = `${project.generation}|${settings.zone}|${zonesOnly ? filter.activeZones.join(',') : 'all'}`;
+    if (zonesOnly && !traj.data) return;
     if (key === extentKey || !zt.data || zt.loading) return;
     extentKey = key;
     extent = untrack(dataExtent);
@@ -600,6 +663,7 @@
 
   // -------------------------------------------------------------- notices
   const notice = $derived.by<{ text: string; tone: 'warn' | 'info' } | null>(() => {
+    if (zoneSwitchNote) return { text: zoneSwitchNote, tone: 'info' };
     if (netMissing) return { text: 'Define net (a cutoff in the panel or in the filter bar) to map a net variable.', tone: 'info' };
     if (!settings.zone) return { text: 'The project has no zones: zone values cannot be mapped.', tone: 'info' };
     if (zt.data && !wellValues.length) return { text: `No well in the filter penetrates ${settings.zone}.`, tone: 'info' };
@@ -669,6 +733,9 @@
     {gridError}
     onloadgrid={loadGrid}
     surface={surf.data}
+    {zonesOnly}
+    {zonesNarrow}
+    {wellheads}
   />
 
   <div class="canvaswrap">
@@ -676,7 +743,7 @@
       {origin}
       {extent}
       polylines={settings.showPolylines ? s.polylines : []}
-      {trajectories}
+      trajectories={shownTrajectories}
       {activeWells}
       {zoneCodes}
       {markers}
@@ -688,6 +755,9 @@
       {arrow}
       highlighted={ui.highlightedWell}
       showTrajectories={settings.showTrajectories}
+      {zonesOnly}
+      entries={zonesOnly ? entries : null}
+      {heads}
       showLabels={settings.showLabels}
       {tooltip}
       onpick={highlight}
@@ -727,6 +797,7 @@
         <div class="keys">
           <span class="key"><span class="sw dot filled"></span>value</span>
           <span class="key"><span class="sw dot hollow"></span>no value (see tooltip)</span>
+          {#if hiddenWells.length}<span class="key note">{fmt.plural(hiddenWells.length, 'well')} outside the selected zones hidden</span>{/if}
           {#if anyExcluded}<span class="key"><span class="sw line excl"></span>excluded by data-quality filter</span>{/if}
           {#if showAlongHole && laterals.length}<span class="key"><span class="sw line grad"></span>{settings.curve} along hole</span>{/if}
           {#if markersNeutral}<span class="key note">markers not on the grid's scale</span>{/if}

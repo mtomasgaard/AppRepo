@@ -110,6 +110,12 @@
     highlighted: string | null;
     showTrajectories: boolean;
     showLabels: boolean;
+    /** draw only the path parts inside the filter's zones (no overburden, no surface dots) */
+    zonesOnly?: boolean;
+    /** zones-only mode: where each well enters the selected zones (label anchor + quiet ring) */
+    entries?: Map<string, { x: number; y: number }> | null;
+    /** surface locations to draw as small markers (wellheads / platform slots) */
+    heads?: { well: string; x: number; y: number }[];
     tooltip: (hit: Hit) => TipContent | null;
     onpick: (well: string | null) => void;
     /** overlays (legends, colour bars, notices) */
@@ -119,6 +125,7 @@
   let {
     origin, extent, polylines, trajectories, activeWells, zoneCodes, markers, raster, laterals, rasterOpacity = 1, contours,
     grid, gridOutline, arrow, highlighted, showTrajectories, showLabels, tooltip, onpick, children, stale = false,
+    zonesOnly = false, entries = null, heads = [],
   }: Props = $props();
 
   const BAND = 22; // tick band along the bottom and left edges
@@ -181,7 +188,9 @@
     for (const t of trajectories) {
       if (!activeWells.has(t.name)) continue;
       const n = t.x.length;
-      if (n) out.set(t.name, { x: t.x[n - 1], y: t.y[n - 1], marker: false });
+      const e = entries?.get(t.name);
+      if (e) out.set(t.name, { x: e.x, y: e.y, marker: false });
+      else if (n && !zonesOnly) out.set(t.name, { x: t.x[n - 1], y: t.y[n - 1], marker: false });
     }
     for (const m of markers) out.set(m.well, { x: m.x, y: m.y, marker: true });
     return out;
@@ -239,7 +248,7 @@
   $effect(() => {
     // dependencies of a frame
     void [view, size, raster, laterals, rasterOpacity, contours, grid, gridOutline, polylines, trajectories, activeWells,
-      zoneCodes, markers, arrow, highlighted, showTrajectories, showLabels, hover, chartTheme()];
+      zoneCodes, markers, arrow, highlighted, showTrajectories, showLabels, hover, zonesOnly, entries, heads, chartTheme()];
     untrack(requestDraw);
   });
 
@@ -316,6 +325,43 @@
 
     if (laterals.length) drawLaterals(ctx, v);
 
+    // wellheads / platform slots
+    if (heads.length) {
+      const seen = new Set<string>();
+      for (const h of heads) {
+        const sx = toX(v, h.x);
+        const sy = toY(v, h.y);
+        const key = `${Math.round(sx / 2)},${Math.round(sy / 2)}`;
+        const hi = h.well === highlighted;
+        if (seen.has(key) && !hi) continue;
+        seen.add(key);
+        ctx.beginPath();
+        ctx.rect(sx - 3.5, sy - 3.5, 7, 7);
+        ctx.fillStyle = t.surface;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.rect(sx - 2.25, sy - 2.25, 4.5, 4.5);
+        ctx.fillStyle = hi ? t.highlight : activeWells.has(h.well) ? t.ink2 : t.ink3;
+        ctx.fill();
+      }
+    }
+    // zones-only mode: a quiet ring where each well enters the selected zones
+    if (entries) {
+      const marked = new Set(markers.map((m) => m.well));
+      for (const [well, e] of entries) {
+        if (marked.has(well)) continue;
+        const sx = toX(v, e.x);
+        const sy = toY(v, e.y);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = t.surface;
+        ctx.fill();
+        ctx.strokeStyle = well === highlighted ? t.highlight : t.ink2;
+        ctx.lineWidth = well === highlighted ? 2 : 1.25;
+        ctx.stroke();
+      }
+    }
+
     // markers
     for (const m of markers) {
       const sx = toX(v, m.x);
@@ -388,16 +434,18 @@
     };
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    if (active || hi) {
+    if (!zonesOnly && (active || hi)) {
       path();
       ctx.strokeStyle = withAlpha(t.surface, hi ? 0.8 : 0.45);
       ctx.lineWidth = hi ? 6 : 3.5;
       ctx.stroke();
     }
-    path();
-    ctx.strokeStyle = hi ? t.highlight : active ? t.ink2 : withAlpha(t.ink3, 0.6);
-    ctx.lineWidth = hi ? 2.5 : active ? 1.25 : 1;
-    ctx.stroke();
+    if (!zonesOnly) {
+      path();
+      ctx.strokeStyle = hi ? t.highlight : active ? t.ink2 : withAlpha(t.ink3, 0.6);
+      ctx.lineWidth = hi ? 2.5 : active ? 1.25 : 1;
+      ctx.stroke();
+    }
     // parts inside the filter's zones: zone colour where the samples pass the filter, a thin
     // dashed trace where the data-quality filter (or a cutoff) excludes them
     if (active || hi) {
@@ -419,7 +467,8 @@
         ctx.stroke();
       };
       // surface halo first (all pieces), so a zone colour stays legible on a surface of a similar hue
-      stroke(used, withAlpha(t.surface, 0.85), hi ? 6.5 : 5);
+      // (zones-only mode has no ink path to carry the highlight: the halo does)
+      stroke(used, hi && zonesOnly ? t.highlight : withAlpha(t.surface, 0.85), hi ? 7 : 5);
       const byZone = new Map<number, Piece[]>();
       for (const p of used) byZone.set(p.z, [...(byZone.get(p.z) ?? []), p]);
       for (const [z, pieces] of byZone) stroke(pieces, zoneColorByCode(z), hi ? 4 : 3);
@@ -432,13 +481,6 @@
         ctx.lineCap = 'round';
       }
     }
-    // surface location
-    const sx = toX(v, tr.x[0]);
-    const sy = toY(v, tr.y[0]);
-    ctx.beginPath();
-    ctx.arc(sx, sy, hi ? 3.5 : 2.5, 0, Math.PI * 2);
-    ctx.fillStyle = hi ? t.highlight : active ? t.ink2 : t.ink3;
-    ctx.fill();
   }
 
   interface Piece {
@@ -741,6 +783,7 @@
         for (let i = 0; i < tr.x.length; i++) {
           const ax = toX(v, tr.x[i]);
           const ay = toY(v, tr.y[i]);
+          if (zonesOnly && !(zoneCodes.has(tr.zone[i]) && (!i || zoneCodes.has(tr.zone[i - 1])))) continue;
           const d = i ? segDist(px, py, toX(v, tr.x[i - 1]), toY(v, tr.y[i - 1]), ax, ay) : Math.hypot(ax - px, ay - py);
           if (d <= 6 && (!best || d < best.d)) best = { well: tr.name, d, marker: false };
         }
