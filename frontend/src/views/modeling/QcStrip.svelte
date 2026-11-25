@@ -42,13 +42,15 @@
     desc: ModelingDescription;
     job: ModelingParams | null;
     preview: ModelingPreview | null;
+    /** the pinned (A) preview, when comparing */
+    pinned?: ModelingPreview | null;
     data: ModelingData | null;
     run: ModelingRun | null;
     set: ModelingRealizations | null;
     sliceIndex: number | null;
     geometry: GridLayer | null;
   }
-  let { desc, job, preview, data, run, set, sliceIndex }: Props = $props();
+  let { desc, job, preview, pinned = null, data, run, set, sliceIndex }: Props = $props();
 
   const H = 168;
   let qcWidth = $state(0);
@@ -285,6 +287,18 @@
                   </tr>
                 {/if}
               {/each}
+              {#if pinned?.distribution?.populations.result && distSource === 'slice'}
+                {@const st = pinned.distribution.populations.result.stats}
+                <tr class="pinrow">
+                  <td><span class="key" style:background={t.ink2}></span>A · pinned</td>
+                  <td>{fmt.int(st.n)}</td>
+                  <td>{fmt.num(st.mean)}</td>
+                  <td>{fmt.num(st.std)}</td>
+                  <td>{fmt.num(st.p10)}</td>
+                  <td>{fmt.num(st.p50)}</td>
+                  <td>{fmt.num(st.p90)}</td>
+                </tr>
+              {/if}
             </tbody>
           </table>
         </div>

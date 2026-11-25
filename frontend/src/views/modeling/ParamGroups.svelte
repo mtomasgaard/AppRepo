@@ -212,7 +212,7 @@
               {#if w.lateral}<span class="tag" title="places {fmt.num(w.cellsPerLayer)} cells per layer on average: high-angle or horizontal">lateral</span>{/if}
             </td>
             <td class="num">
-              {fmt.int(w.nCells)}{#if w.before !== null && w.before !== w.nCells}<span class="was"> of {fmt.int(w.before)}</span>{/if}
+              {fmt.int(w.nCells)}{#if w.before !== null && w.before !== w.nCells}<span class="was">&nbsp;of {fmt.int(w.before)}</span>{/if}
             </td>
             <td class="num">{fmt.fixed(w.cellsPerLayer, 1)}</td>
             <td class="num">{fmt.pct(w.share)}</td>
@@ -220,7 +220,7 @@
           </tr>
         {/each}
         {#each goneWells as w (w.well)}
-          <tr class="gone"><td class="wname">{w.well}</td><td class="num">0<span class="was"> of {fmt.int(w.nCells)}</span></td><td colspan="3" class="muted">removed by the limits</td></tr>
+          <tr class="gone"><td class="wname">{w.well}</td><td class="num">0<span class="was">&nbsp;of {fmt.int(w.nCells)}</span></td><td colspan="3" class="muted">removed by the limits</td></tr>
         {/each}
       </tbody>
     </table>

@@ -175,6 +175,7 @@
 
   async function fetchDefaults(s: StepState, id: StepId, req: ModelingDefaultsParams, key: string) {
     s.defaultsKey = key;
+    s.defaultsFilter = JSON.stringify(req.filter ?? {});
     s.defaultsLoading = true;
     s.defaultsError = null;
     try {
@@ -438,7 +439,7 @@
       <Stepper {desc} />
       <div class="side-scroll">
         {#if desc}
-          <StepSetup {desc} defaults={step.defaults} data={job ? dataQ.data : undefined} />
+          <StepSetup {desc} defaults={step.defaults} data={job ? dataQ.data : undefined} onrepropose={repropose} />
           {#if step.source === 'model' && modelsHere(stepId)}
             {#if step.defaultsError}
               <ErrorNotice compact error={step.defaultsError} onretry={repropose} />
@@ -500,6 +501,7 @@
           {desc}
           {job}
           preview={previewQ.data && modelsHere(stepId) ? previewQ.data : null}
+          pinned={modeling.pin?.step === stepId ? (pinQ.data ?? null) : null}
           data={job ? (dataQ.data ?? null) : null}
           run={lastRun}
           set={lastSet}
@@ -543,7 +545,7 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     overflow: hidden;
     white-space: nowrap;
   }
@@ -635,7 +637,7 @@
   }
   .canvas-area {
     flex: 1 0 auto;
-    min-height: 340px;
+    min-height: 420px;
     display: flex;
     position: relative;
   }

@@ -58,6 +58,8 @@ export class StepState {
   /** identity of the request the current defaults answer */
   defaultsKey = $state<string | null>(null);
   defaultsLoading = $state(false);
+  /** the data filter the current proposal was computed with */
+  defaultsFilter = $state<string | null>(null);
   defaultsError = $state.raw<unknown>(null);
   /** variogram fields the user changed since the defaults */
   edited = $state<Partial<Record<SourcedField, boolean>>>({});

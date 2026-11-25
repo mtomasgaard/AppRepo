@@ -22,7 +22,8 @@
     propertyCodes,
     stepOutput,
   } from './job';
-  import { cleanName, modeling } from './store.svelte';
+  import { cleanName, jobFilter, modeling } from './store.svelte';
+  import { filter } from '$lib/state/filter.svelte';
   import { faciesColor } from './palette';
   import Slider from './Slider.svelte';
 
@@ -30,11 +31,13 @@
     desc: ModelingDescription;
     defaults: ModelingDefaults | null;
     data: ModelingData | undefined;
+    onrepropose: () => void;
   }
-  let { desc, defaults, data }: Props = $props();
+  let { desc, defaults, data, onrepropose }: Props = $props();
 
   const id = $derived(modeling.step);
   const s = $derived(modeling.steps[id]);
+  const filterChanged = $derived(!!s.defaultsFilter && s.defaultsFilter !== JSON.stringify(jobFilter(filter.value)));
   const curves = $derived(candidateCurves(desc, id));
   const propList = $derived(candidateProperties(desc, id));
   const faciesOut = $derived(stepOutput('facies', desc));
@@ -226,8 +229,14 @@
     {/if}
   {/if}
 
+  {#if filterChanged && s.source === 'model' && defaults}
+    <div class="stalebox">
+      <p class="hint">The data filter changed since these parameters were proposed; they are kept, and the notes below describe the earlier data.</p>
+      <Button size="sm" onclick={onrepropose}>Re-propose with the current filter</Button>
+    </div>
+  {/if}
   {#if defaults?.notes.length && s.source === 'model'}
-    <ul class="notes" aria-label="Notes from the proposal">
+    <ul class="notes" class:dim={filterChanged} aria-label="Notes from the proposal">
       {#each defaults.notes as n, i (i)}<li>{n}</li>{/each}
     </ul>
   {/if}
@@ -355,6 +364,17 @@
     flex-direction: column;
     gap: 4px;
     line-height: 1.4;
+  }
+  .stalebox {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: flex-start;
+    border-left: 3px solid var(--status-warning);
+    padding: 4px 0 4px 10px;
+  }
+  .notes.dim {
+    opacity: 0.6;
   }
   .mini {
     width: 100%;
