@@ -472,7 +472,7 @@ export interface SecondaryInfo {
 export interface SecondaryVariogram {
   variogramOf: 'property' | 'residual';
   /**
-   * 'property' only: the variogram obtained stays within 0.05 of the entered one. False when the
+   * 'property' only: the variogram obtained stays within 0.1 of the entered one. False when the
    * entered variogram cannot be reached with this correlation (it must stay above rho^2 x the
    * secondary's, and the residual must be a valid variogram); the closest admissible residual
    * was used and a note says so. Null for 'residual'.

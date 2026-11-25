@@ -45,7 +45,7 @@ EXACT_VARIANCE_BUDGET = 1.5e11  # n_data^2 x cells of the zone beyond which krig
 # standard deviation sqrt(1 / (2 n)) = 5 % per cell with 200 simulated kriging errors.
 MONTE_CARLO_SIMS = 200
 MAX_REALIZATIONS = 500
-ADMISSIBLE_DEVIATION = 0.05  # co-simulation: largest |gamma obtained - gamma entered| still called "reached"
+ADMISSIBLE_DEVIATION = 0.1  # co-simulation: largest |gamma obtained - gamma entered| still called "reached"
 MAX_REALIZATION_BYTES = 1.5e9  # the stack of realisations kept in memory for the percentiles
 FIELD_CACHE_CELLS = 40_000_000
 

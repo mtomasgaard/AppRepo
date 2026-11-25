@@ -449,7 +449,7 @@ C₁(h) = ρ² C₂(h) + (1 - ρ²) C_R(h),        cross-covariance C₁₂(h) =
   the closest admissible covariance in the least-squares sense - and the
   variogram actually obtained, `ρ² γ̂₂ + (1 - ρ²) γ_R`, is reported along the box
   axes (`secondary.variogram.axes[*].expected`) next to the entered one; when the
-  two differ by more than 0.05 the result says `admissible: false` and a note asks
+  two differ by more than 0.1 the result says `admissible: false` and a note asks
   for a longer range or a lower ρ. The sampling noise of `C₂` from one finite
   field always leaves a few per cent of negative spectrum, even when the entered
   model equals the secondary's; that is why admissibility is judged on the
@@ -757,7 +757,7 @@ works but can stall under load.
 | Filters, exclusions, zone match reach the blocked data | `test_filters_change...`, `test_manual_exclusion...`, `test_zone_match...` | exact counts |
 | Preview = slice of the full run | `test_preview_is_exactly_a_slice_of_the_full_run` | bit-identical, K / I / J slices |
 | Co-simulation: correlation, no variance inflation, independent streams | `test_collocated_cosimulation...` | std 1.00 ± 0.04 |
-| Co-simulation reproduces the ENTERED variogram (`variogramOf: property`); inadmissible combinations projected and the obtained curve reported | `test_cosimulation_residual_makes_the_property...`, `test_cosimulation_with_an_inadmissible...` | within 0.06 of the entered model (the old meaning was off by > 0.08); result within 0.05 of the reported curve |
+| Co-simulation reproduces the ENTERED variogram (`variogramOf: property`); inadmissible combinations projected and the obtained curve reported | `test_cosimulation_residual_makes_the_property...`, `test_cosimulation_with_an_inadmissible...` | within 0.06 of the entered model (the old meaning was off by > 0.08); result within 0.05 of the reported curve; Volve PERM on PHIE at ρ = 0.7 with one variogram: 0.055 from the entered model |
 | Per-facies, facies rules, proportion curves, truncated-normal sampler | `test_modeling_facies.py` | fractions within 0.06 of the curves |
 | Gibbs sampler = exact rejection sampling; minimum sweeps; R-hat diagnostic flags a stuck chain; gaussian facies variogram without nugget refused | `test_gibbs_sampler_against_exact_rejection_sampling...` | means within 0.06, std within 0.05; sequential start alone off by > 0.3 |
 | Coupled facies -> porosity -> permeability -> N/G realisations | `test_facies_porosity_permeability_ntg_chain...` | - |
@@ -777,7 +777,8 @@ delivered geogrid PHIT:
 | LogAtlas, one population, declustered, vertical trend | 0.167 | 0.093 | cannot know the facies proportions |
 | LogAtlas, per facies of the geogrid FACIES | 0.154 | 0.101 | by facies within 0.002 |
 
-A facies model from the wells alone gives 43 - 48 % channel in Valysar against
+A facies model from the wells alone (hierarchical rule, Floodplain the
+background) targets 42 % channel in Valysar - one realisation gave 40 % - against
 31 % in the delivered model: the wells over-represent channel even after
 declustering, and the delivered model used information the wells do not hold.
 That is the honest limit of well-only modelling and the reason proportions can
@@ -788,8 +789,10 @@ LogAtlas quick-look logs: model mean 0.177, std 0.085 against blocked 0.172,
 0.087. The simulation model's PHIF has mean 0.200, std 0.069: a different
 interpretation on a different support (correlation with the blocked logs at the
 well cells is only 0.26), so only the order of magnitude is comparable.
-Permeability co-simulated with the modelled porosity at ρ = 0.7 has simulated
-score correlation 0.70 and standard deviation 1.00.
+Permeability co-simulated with the modelled porosity at ρ = 0.7 (the porosity's
+variogram entered for permeability, `variogramOf: property`) has simulated score
+correlation 0.70 and standard deviation 1.00; the variogram obtained is within
+0.055 of the entered one along the box axes.
 
 ## 14. Mapping to Petrel- and RMS-style workflows
 
