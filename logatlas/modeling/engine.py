@@ -312,14 +312,21 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
         present = np.unique(fac[box.active & np.isfinite(fac)]).astype(int)
         if present.size == 0:
             raise ModelingError(f"Facies property {facies_prop.name} has no values in {p.interval}.")
-        groups = [group(int(c), box.active & (fac == c), at_cells == c) for c in present]
+        # With a bias (facies) log, a well cell whose blocked facies differs from the facies
+        # property holds rock of another population: it is left out of this facies' data
+        # rather than allowed to distort its distribution.
+        bias = cells["BIAS"].to_numpy()
+        foreign = np.isfinite(bias) & np.isfinite(at_cells) & (bias != at_cells)
+        groups = [group(int(c), box.active & (fac == c), (at_cells == c) & ~foreign) for c in present]
         n_undefined = int((box.active & ~np.isfinite(fac)).sum())
         if n_undefined:
             notes.append(f"{facies_prop.name} is undefined in {n_undefined} active cells: left undefined")
-        bias = cells["BIAS"].to_numpy()
         if np.isfinite(bias).any():
-            agree = float(np.mean(bias[np.isfinite(bias)] == at_cells[np.isfinite(bias)]))
-            notes.append(f"blocked facies log agrees with {facies_prop.name} in {agree:.0%} of the well cells")
+            n_bias = int(np.isfinite(bias).sum())
+            notes.append(
+                f"blocked facies log agrees with {facies_prop.name} in {n_bias - int(foreign.sum())} of {n_bias} "
+                f"well cells" + (f"; the {int(foreign.sum())} that disagree are not used" if foreign.any() else "")
+            )
     for g in groups:
         notes.extend(g.notes)
     return Prepared(box, scaled, weights, cell, location, groups, None, notes)
