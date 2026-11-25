@@ -137,13 +137,27 @@ export interface RockTypeSpec {
 
 export interface SatFitOptions {
   /**
-   * 'nonlinear' (default): weighted least squares on Sw itself incl. the clip at 1, soft-L1 loss.
-   * 'sw_on_x': straight line through (ln x, ln Sw*), error in Sw. 'x_on_sw': error in the predictor
-   * (how core J data are usually fitted; "J = a Sw^b"). 'rma': reduced major axis.
+   * 'nonlinear' (default): weighted least squares on Sw itself incl. the clip at 1, soft-L1 loss. Unbiased in
+   * the quantity volumes depend on: on synthetic data with 0.03 / 0.06 s.u. Gaussian Sw noise it recovers
+   * the hydrocarbon volume within 0.1 %.
+   * Log-log lines (power-law functions and cuddy only) are biased when Sw carries noise, and the direction
+   * is fixed by which variable the error is put in (same synthetic test, Sw-height law, Swirr known,
+   * hydrocarbon volume error at 0.03 / 0.06 s.u. noise):
+   * - 'sw_on_x': straight line through (ln x, ln Sw*), error in Sw: about +0.6 % / +1.7 % (too much
+   *   hydrocarbon). The swMax cut is on the response variable, which adds truncation bias.
+   * - 'x_on_sw': error in the predictor (how core J data are usually fitted; "J = a Sw^b"): the slope comes
+   *   out too steep, about -1.3 % / -5.7 % (too little hydrocarbon).
+   * - 'rma': reduced major axis, between the two: about -0.3 % / -1.7 %.
+   * Use log-log lines for core Pc data (little Sw noise) or to compare with other software, not for volumes.
    * Aliases 'sw_on_j' / 'j_on_sw' are accepted.
    */
   regression?: SatRegression;
-  /** irreducible saturation: a fixed number (default 0) or 'fit' */
+  /**
+   * Irreducible saturation: a fixed number (default 0) or 'fit'. 'fit' is always estimated by the
+   * non-linear fit on Sw; a log-log regression then holds that value fixed (a log-log line cannot estimate
+   * Swirr when Sw is noisy - its straightness is always best at Swirr = 0). A fitted Swirr at its lower
+   * bound 0 is reported in the group's `message`; at its upper bound (0.98) the group is not usable.
+   */
   swirr?: number | 'fit';
   /** log-log regressions ignore samples with Sw at or above this (default 0.999) */
   swMax?: number;
@@ -309,6 +323,8 @@ export interface SatFitGroup {
   /** false: no usable curve (too few samples, all water, Sw not falling with height) - see `message`;
    *  the rock type then carries `constant` */
   ok: boolean;
+  /** why there is no curve (ok false), or a note on a usable fit: how Swirr was estimated for a log-log
+   *  line, or that a fitted Swirr sits at its lower bound 0; '' when there is nothing to say */
   message: string;
   params: SatParams | null;
   /**

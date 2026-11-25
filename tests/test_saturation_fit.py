@@ -116,6 +116,36 @@ def test_noisy_data_recovers_parameters_within_noise():
     assert np.sqrt(np.mean((out["prediction"][m] - truth[m]) ** 2)) < 0.006
 
 
+def test_fitted_swirr_is_robust_to_a_log_clipped_at_zero_and_log_log_bias_has_a_known_direction():
+    """F4: one sample reading Sw = 0 used to force Swirr = 0 in every log-log regression."""
+    rng = np.random.default_rng(3)
+    fn = fx.FUNCTIONS["sw_height"]
+    a, b, swirr = 0.9, -0.5, 0.1
+    h = rng.uniform(0.2, 80.0, 4000)
+    truth = swirr + (1 - swirr) * np.minimum(1, a * h**b)
+    sw = np.clip(truth + rng.normal(0, 0.03, h.size), 0.0, 1.0)
+    sw[0] = 0.0  # a noisy log clipped at zero
+    phi, w = np.full(h.size, 0.2), np.ones(h.size)
+
+    def hc_error(p):
+        return float(np.mean(1 - fn.sw(p, h)) / np.mean(1 - truth) - 1)
+
+    errors = {}
+    for reg in ("nonlinear", "sw_on_x", "x_on_sw", "rma"):
+        r = fx.fit(fn, h, sw, phi, w, fx.FitOptions.from_dict({"regression": reg, "swirr": "fit"}))
+        assert r.ok and r.params["swirr"] == pytest.approx(swirr, abs=0.01), (reg, r.params)
+        if reg != "nonlinear":
+            assert "non-linear least squares" in r.message
+        errors[reg] = hc_error(r.params)
+    assert abs(errors["nonlinear"]) < 1e-3
+    # error-in-Sw line: too much hydrocarbon; error-in-height line: too little; RMA in between
+    assert errors["sw_on_x"] > 0.002 and errors["x_on_sw"] < -0.008 and errors["x_on_sw"] < errors["rma"] < errors["sw_on_x"]
+    # a fit whose Swirr ends at the lower bound says so
+    below_power_law = np.clip(np.minimum(1, a * h**b) - 0.03, 0, 1)  # would need a negative Swirr
+    r = fx.fit(fn, h, below_power_law, phi, w, fx.FitOptions.from_dict({"swirr": "fit"}))
+    assert r.ok and r.params["swirr"] <= 1e-6 and "lower bound 0" in r.message
+
+
 def test_fixed_swirr_and_log_log_regressions_differ_only_with_noise():
     project = make_project(noise=0.03, seed=3, n_wells=8)
     slopes = {}
@@ -125,7 +155,8 @@ def test_fixed_swirr_and_log_log_regressions_differ_only_with_noise():
         assert group(r, 1)["params"]["swirr"] == 0.05
     # error-in-Sw regression is the flattest, error-in-J the steepest, RMA in between
     assert abs(slopes["sw_on_x"]) < abs(slopes["rma"]) < abs(slopes["x_on_sw"])
-    # here all the noise is in Sw, so regressing Sw on J is the unbiased choice; the other two overshoot
+    # here all the noise is in Sw, so regressing Sw on J is the least biased of the three (not unbiased: the
+    # swMax cut truncates the response variable); the other two overshoot the slope
     assert slopes["sw_on_x"] == pytest.approx(TRUTH[1][1], abs=0.05)
     assert abs(slopes["x_on_sw"] - TRUTH[1][1]) > abs(slopes["sw_on_x"] - TRUTH[1][1])
 
