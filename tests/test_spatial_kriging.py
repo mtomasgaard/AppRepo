@@ -209,3 +209,84 @@ def test_interpolate_map_edge_cases():
     assert not env["ok"] and env["error"]["kind"] == "user"
     env = run(st, variable="mean", curve=CURVE, zone="Z", algorithm="spline")
     assert not env["ok"] and env["error"]["kind"] == "user"
+
+
+# ------------------------------------------------- F1: numerical safeguards
+def _k3_case():
+    """The review's case: 9 wells in 2 x 2 km, porosity 0.146-0.226, gaussian model, range 4 km."""
+    rng = np.random.default_rng(1)
+    x = np.r_[rng.uniform(0, 2000, 8), 1000.0]
+    y = np.r_[rng.uniform(0, 2000, 8), 1030.0]
+    z = rng.normal(0.2, 0.02, 9)
+    gx, gy = np.meshgrid(np.linspace(-500, 2500, 61), np.linspace(-500, 2500, 61))
+    return x, y, z, gx.ravel(), gy.ravel()
+
+
+@pytest.mark.parametrize("rng_m", [1000.0, 2000.0, 4000.0, 10000.0])
+def test_gaussian_without_nugget_is_stabilised(rng_m):
+    x, y, z, gx, gy = _k3_case()
+    k = kr.Kriging(x, y, z, VariogramModel("gaussian", 0.0, 4e-4, rng_m))
+    # the nugget actually used is 1 % of the sill, and the caller is told
+    assert k.model.nugget == pytest.approx(0.01 * 4e-4) and k.model.sill == 4e-4
+    assert k.notes and "nugget raised" in k.notes[0]
+    est, _ = k.predict(gx, gy)
+    # without the guard: range 4 km gave -13.2 / 5.9 and weights of 214 for data in 0.146-0.226
+    assert k.max_abs_weight < 3.0
+    assert est.min() > 0.10 and est.max() < 0.29
+    assert np.allclose(k.predict(x, y)[0], z, atol=1e-6)  # still exact at the wells
+
+
+def test_gaussian_with_enough_nugget_is_left_alone():
+    x, y, z, _, _ = _k3_case()
+    k = kr.Kriging(x, y, z, VariogramModel("gaussian", 0.2, 1.0, 1500.0))
+    assert k.model.nugget == 0.2 and not k.notes
+
+
+def test_singular_system_is_refused():
+    x = np.array([0.0, 0.0, 500.0, 900.0])
+    y = np.array([0.0, 0.0, 300.0, 50.0])
+    with pytest.raises(ValueError, match="numerically singular"):
+        kr.Kriging(x, y, np.array([1.0, 2.0, 3.0, 4.0]), VariogramModel("spherical", 0.0, 1.0, 400.0))
+    # 1 m apart is fine (condition ~ 800)
+    x[1] = 1.0
+    assert kr.Kriging(x, y, np.array([1.0, 2.0, 3.0, 4.0]), VariogramModel("spherical", 0.0, 1.0, 400.0)).condition < 1e4
+
+
+def test_best_fit_never_returns_gaussian_without_nugget():
+    from logatlas.analysis.variogram import fit_best, fit_variogram
+
+    h = np.linspace(10, 400, 15)
+    true = VariogramModel("gaussian", 0.0, 1.0, 250.0)
+    g = true.gamma(h)
+    n = np.full(h.size, 100)
+    f = fit_variogram(h, g, n, "gaussian")
+    assert f.model.nugget >= 0.01 * f.model.sill - 1e-12 and f.model.range == pytest.approx(250, rel=0.05)
+    best, fits = fit_best(h, g, n, "best")
+    for cand in fits:
+        if cand.model.type == "gaussian":
+            assert cand.model.nugget >= 0.01 * cand.model.sill - 1e-12
+
+
+def _gradient_project(values_at):
+    xs = np.linspace(0, 3000, 4)
+    wells = [
+        vertical_well(f"W{i}{j}", x, y, 2000, 2050, 0.5, lambda t, v=values_at(x): np.full(t.size, v))
+        for i, x in enumerate(xs) for j, y in enumerate(xs)
+    ]
+    return project_of(wells)
+
+
+def test_values_outside_physical_limits_are_flagged_and_clipped():
+    # porosity 0.001 at the west edge rising 0.01 per km: a linear trend goes negative in the padding
+    p = _gradient_project(lambda x: 0.001 + 0.01 * x / 1000)
+    r = run(p, variable="mean", curve=CURVE, zone="Z", algorithm="trend", trendOrder=1)["result"]
+    assert r["bounds"]["min"] == 0.0 and r["bounds"]["max"] == 1.0
+    assert r["bounds"]["nOutside"] > 0 and not r["bounds"]["clipped"]
+    assert r["range"]["min"] < 0
+    assert any("below 0" in w and "physical limits" in w for w in r["warnings"])
+    c = run(p, variable="mean", curve=CURVE, zone="Z", algorithm="trend", trendOrder=1, clip=True)["result"]
+    assert c["bounds"]["clipped"] and c["range"]["min"] == 0.0
+    assert c["range"]["max"] == pytest.approx(r["range"]["max"])
+    # depth has no physical limit
+    d = run(p, variable="top_depth", zone="Z", algorithm="trend", trendOrder=1)["result"]
+    assert d["bounds"] is None

@@ -21,13 +21,13 @@ from scipy.spatial import cKDTree
 
 from ..model import Filter, Project
 from .kriging import (
-    GridSpec, Kriging, cv_summary, fit_trend, hull_area, idw, loo_generic, make_grid, map_mask,
+    LARGE_WEIGHT, GridSpec, Kriging, cv_summary, fit_trend, hull_area, idw, loo_generic, make_grid, map_mask,
     merge_coincident, n_terms, nearest,
 )
 from .variogram import (
-    MODEL_TYPES, VariogramModel, bin_pairs, direction_mask, evaluate_model, few_pairs_warning, fit_best,
+    GAUSSIAN_MIN_NUGGET, MODEL_TYPES, VariogramModel, bin_pairs, direction_mask, evaluate_model, few_pairs_warning, fit_best,
     fit_anisotropic, fit_directional, lag_edges, model_curve, normal_score, point_pairs, series_variogram,
-    variogram_map_bins,
+    sill_reached, tail_misfit, variogram_map_bins,
 )
 from .zones import well_zone_table, zone_values
 
@@ -469,6 +469,11 @@ def _finish(
         out_model = VariogramModel.from_dict(model)
         quality = evaluate_model(out_model, h, gamma, n_pairs, min_pairs=1)
         source = "given"
+        if out_model.type == "gaussian" and out_model.nugget < GAUSSIAN_MIN_NUGGET * out_model.sill:
+            warnings.append(
+                f"gaussian model with a nugget below {GAUSSIAN_MIN_NUGGET:.0%} of the sill: kriging with it is numerically "
+                "unstable, so the map raises the nugget to that level"
+            )
     elif fit == "auto":
         if model_type not in (*MODEL_TYPES, "best"):
             raise ValueError(f"modelType must be one of {(*MODEL_TYPES, 'best')}")
@@ -485,8 +490,21 @@ def _finish(
                 warnings.append("fitted range ran into its upper limit: no clear sill within the lags (trend or too short lags?)")
     elif fit != "none":
         raise ValueError("fit must be 'auto' or 'none'")
+    fit_pairs = min_pairs if source == "fitted" else 1
+    reached = sill_reached(h, gamma, n_pairs, fit_pairs)
+    if reached is False:
+        warnings.append(
+            f"the experimental variogram is still rising at the last lags: no sill reached within {h_top:.3g} m - "
+            "the model's sill and range describe only the part seen (longer lags, or a trend?)"
+        )
     if out_model is not None:
         curve = model_curve(out_model, h_top)
+        miss = tail_misfit(out_model, h, gamma, n_pairs, fit_pairs)
+        if miss is not None and abs(miss) > 0.15:
+            warnings.append(
+                f"the model is {abs(miss):.0%} {'below' if miss > 0 else 'above'} the experimental variogram over the "
+                "last third of the lags"
+            )
     w = few_pairs_warning(n_pairs)
     if w:
         warnings.append(w)
@@ -499,6 +517,7 @@ def _finish(
             "type": out_model.type, "nugget": out_model.nugget, "sill": out_model.sill, "range": out_model.range,
         },
         "modelSource": source,
+        "sillReached": reached,
         "fitQuality": quality,
         "candidates": candidates,
         "modelCurve": curve,
@@ -570,6 +589,9 @@ def vertical_variogram(
     auto_lag = lag is None
     if auto_lag:
         max_lag = _pilot_vertical_max_lag(prep, coord, native, max_lag, bandwidth)
+        # no pair can be longer than the longest run: lags beyond it would only be empty
+        if spans.size and spans.max() > 0:
+            max_lag = min(max_lag, float(spans.max()))
     lag, n_lags = _lag_setup(max_lag, lag, n_lags, 25)
     # fine enough not to smooth the short-scale structure, coarse enough to stay fast
     step = float(step) if step else max(native, lag / 5, lag * n_lags / 200)
@@ -785,25 +807,99 @@ def well_values(project, zone, variable, curve, flt, net, require_complete=True)
     return vals
 
 
-def _fit_model_to_points(x, y, z, model_type: str = "spherical") -> tuple[VariogramModel, str, str]:
-    """Variogram model for kriging from per-well values, with a robust fallback."""
+def point_variance(z, p: int = 1) -> float:
+    """Unbiased variance of per-well values (``p = 1``) or of the residuals of an
+    OLS trend with ``p`` coefficients: sum of squared deviations / (n - p)."""
+    z = np.asarray(z, float)
+    n = z.size
+    if n <= p:
+        return 0.0
+    r = z - z.mean() if p == 1 else z  # OLS residuals with an intercept already have mean 0
+    return float(r @ r / (n - p))
+
+
+#: fewer per-well values than this: an automatically fitted map variogram is flagged as poorly
+#: constrained (true range 2 km, 9 wells: fitted ranges P10-P90 0.7-3.1 km; 20 wells: 1.2-3.9 km)
+FEW_POINTS_FOR_FIT = 20
+
+
+def _fit_model_to_points(x, y, z, p: int = 1, model_type: str = "spherical") -> tuple[VariogramModel, str, str]:
+    """Variogram model for kriging from per-well values (or trend residuals with ``p``
+    trend coefficients), with a fallback when it cannot be fitted.
+
+    The fallback is an ASSUMPTION, not a result: spherical, nugget 0, sill = the
+    unbiased variance (ddof = p), range = half the maximum well separation.
+    """
     n = len(z)
-    var = float(np.var(z)) if n > 1 else 0.0
+    var = point_variance(z, p) if n > p else 0.0
     sill = var if var > 0 else 1.0
     pairs = point_pairs(x, y, z)
     max_sep = float(pairs["d"].max()) if pairs["d"].size else 0.0
     fallback_range = 0.5 * max_sep if max_sep > 0 else 1000.0
     fallback = VariogramModel("spherical", 0.0, sill, fallback_range)
-    note = f"spherical, nugget 0, sill = data variance, range = half the maximum well separation ({fallback_range:.0f} m)"
+    what = "trend residuals" if p > 1 else "values"
+    note = (
+        f"spherical, nugget 0, sill = variance of the {what} ({sill:.3g}), range = half the maximum well "
+        f"separation ({fallback_range:.0f} m)"
+    )
     if n < 8 or var <= 0:
-        return fallback, "fallback", f"{n} points are too few to fit a variogram; using {note}"
+        return fallback, "fallback", f"{n} points are too few to fit a variogram; assumed model: {note}"
     n_lags = int(min(10, max(4, n // 3)))
     edges = lag_edges(0.5 * max_sep / n_lags, n_lags)
     h, g, cnt = bin_pairs(pairs["d"], pairs["sq"], edges)
     best, _ = fit_best(h, g, cnt, model_type, min_pairs=3, sill_hint=var)
     if best is None or best.at_range_bound or not (best.r2 > 0):
-        return fallback, "fallback", f"the per-well variogram could not be fitted reliably; using {note}"
-    return best.model, "fitted", f"{best.model.type} fitted to the experimental variogram of the {n} per-well values"
+        return fallback, "fallback", f"the per-well variogram could not be fitted reliably; assumed model: {note}"
+    return best.model, "fitted", f"{best.model.type} fitted to the experimental variogram of the {n} per-well {what}"
+
+
+#: curve families whose values are fractions in [0, 1]
+_FRACTION_FAMILIES = {"porosity", "sw", "vsh", "netflag"}
+#: curve families that cannot be negative
+_NONNEGATIVE_FAMILIES = {"perm", "resistivity", "gr"}
+
+
+def physical_bounds(project: Project, variable: str, curve: str | None) -> tuple[float | None, float | None, str] | None:
+    """Physical limits of a per-well zone variable: ``(min, max, what)`` or None when unbounded.
+
+    Thicknesses and standard deviations cannot be negative, net-to-gross lies in
+    [0, 1]; statistics of a curve inherit the curve's limits (fractions such as
+    porosity, Sw, Vsh: [0, 1]; permeability, resistivity, GR: >= 0). Depths are unbounded.
+    """
+    if variable in ("thickness", "md_thickness", "net_thickness"):
+        return 0.0, None, "a thickness"
+    if variable == "ntg":
+        return 0.0, 1.0, "net-to-gross"
+    if variable == "std":
+        return 0.0, None, "a standard deviation"
+    if variable in ("mean", "mean_net", "min", "max") and curve:
+        meta = project.curves.get(curve)
+        family = getattr(meta, "family", None)
+        if family in _FRACTION_FAMILIES:
+            return 0.0, 1.0, f"{curve} (a fraction)"
+        if family in _NONNEGATIVE_FAMILIES:
+            return 0.0, None, f"{curve}"
+    return None
+
+
+def msse_message(msse: float | None) -> str | None:
+    """Plain-language reading of the cross-validation mean squared standardised error.
+
+    MSSE ~ 1 means the kriging standard deviation matches the actual leave-one-out
+    errors; the std is off by a factor of about sqrt(MSSE). Outside [0.5, 2] the
+    factor exceeds ~1.4 and is reported.
+    """
+    if msse is None or not math.isfinite(msse) or msse <= 0:
+        return None
+    f = math.sqrt(msse)
+    if msse > 2:
+        return (
+            f"cross-validation MSSE {msse:.2g}: the kriging standard deviation is about {f:.1f} times too small "
+            "(the map is less certain than it shows)"
+        )
+    if msse < 0.5:
+        return f"cross-validation MSSE {msse:.2g}: the kriging standard deviation is about {1 / f:.1f} times too large"
+    return None
 
 
 def interpolate(
@@ -811,9 +907,20 @@ def interpolate(
     method: str = "kriging", model: dict | None = None, grid: dict | None = None, power: float = 2.0,
     neighbours: int | None = None, trend_order: int = 0, cross_validate: bool = True,
     max_distance: float | None = None, hull_margin: float | None = None, merge_distance: float | None = None,
-    require_complete: bool = True,
+    require_complete: bool = True, clip: bool = False, calibrate_std: bool = False,
 ) -> dict:
-    """One value per well -> regular map grid, with leave-one-out cross-validation."""
+    """One value per well -> regular map grid, with leave-one-out cross-validation.
+
+    Kriging safeguards and diagnostics: a gaussian model is kriged with a nugget of
+    at least 1 % of the sill; a numerically singular system is refused; an assumed
+    (fallback) model, a poorly constrained fit, a model whose sill does not match
+    the mapped values, and a cross-validation MSSE outside [0.5, 2] are reported in
+    ``warnings``. ``clip`` truncates the estimate to the variable's physical limits
+    (see :func:`physical_bounds`); without it values outside them are only counted
+    and reported. ``calibrate_std`` multiplies the model's nugget and sill by the
+    cross-validation MSSE, which scales the kriging standard deviation by sqrt(MSSE)
+    (the estimate is unchanged: kriging weights do not depend on a common scale).
+    """
     if method not in ("kriging", "idw", "nearest", "trend"):
         raise ValueError("method must be 'kriging', 'idw', 'nearest' or 'trend'")
     if trend_order not in (0, 1, 2):
@@ -843,22 +950,82 @@ def interpolate(
     cv_pred = cv_std = None
     used_model = None
     model_source = model_note = None
+    std_calibrated = std_note = None
+    diagnostics = None
+    calibration = None
     if method == "kriging":
         p = n_terms(trend_order)
         if n < p:
             raise ValueError(f"kriging with trendOrder {trend_order} needs at least {p} wells (have {n})")
+        resid = mz - fit_trend(mx, my, mz, trend_order).fitted if (trend_order and n > p) else mz
         if model is not None:
             used_model = VariogramModel.from_dict(model)
             model_source, model_note = "given", "variogram model supplied by the caller"
+            units = (model.get("units") or "raw") if isinstance(model, dict) else "raw"
+            if units != "raw":
+                warnings.append(
+                    f"the supplied variogram model is in {units} units, but the map is of raw per-well values: the "
+                    "kriging weights are unaffected by a common scale, the kriging standard deviation is not"
+                )
+            target = point_variance(resid, p if trend_order else 1)
+            if target > 0 and not 0.5 <= used_model.sill / target <= 2:
+                warnings.append(
+                    f"the supplied model's sill ({used_model.sill:.3g}) is {used_model.sill / target:.2g} times the "
+                    f"variance of the mapped per-well {'trend residuals' if trend_order else 'values'} ({target:.3g}): "
+                    "it was probably fitted on other data or support (log samples, standardised or normal-score "
+                    "units). The estimate is unaffected by a common scale, the kriging standard deviation is not"
+                )
         else:
-            resid = mz - fit_trend(mx, my, mz, trend_order).fitted if (trend_order and n > p) else mz
-            used_model, model_source, model_note = _fit_model_to_points(mx, my, resid)
-            if trend_order:
-                model_note += " (fitted to the residuals of the polynomial trend)"
-        kr = Kriging(mx, my, mz, used_model, trend_order)
+            # with a trend the model describes the residuals of the polynomial trend (the note says so)
+            used_model, model_source, model_note = _fit_model_to_points(mx, my, resid, p if trend_order else 1)
+            if model_source == "fallback":
+                warnings.append(
+                    "no variogram could be fitted: the map uses an ASSUMED model (" + model_note.split(": ", 1)[-1]
+                    + "). Its kriging standard deviation is not calibrated to the data"
+                )
+            elif n < FEW_POINTS_FOR_FIT:
+                warnings.append(
+                    f"the variogram is fitted to only {n} per-well values: its range and nugget are poorly constrained"
+                )
+        kr = Kriging(mx, my, mz, used_model, trend_order)  # ValueError when numerically singular
+        warnings.extend(kr.notes)
+        used_model = kr.model
         est, std = kr.predict(gx, gy)
+        diagnostics = {"condition": kr.condition, "maxAbsWeight": kr.max_abs_weight}
+        if kr.max_abs_weight > LARGE_WEIGHT:
+            warnings.append(
+                f"kriging weights reach {kr.max_abs_weight:.2g} (well-behaved systems stay near 1): the estimate "
+                "overshoots the data in places - consider a larger nugget or a shorter range"
+            )
+        msse = None
         if cross_validate and n > p:
             cv_pred, cv_std = kr.leave_one_out()
+            msse = cv_summary(mz, cv_pred, cv_std)["msse"]
+            if calibrate_std and msse is not None and msse > 0:
+                factor = math.sqrt(msse)
+                std = std * factor
+                cv_std = cv_std * factor
+                used_model = VariogramModel(
+                    used_model.type, used_model.nugget * msse, used_model.sill * msse, used_model.range,
+                    used_model.azimuth, used_model.ratio,
+                )
+                calibration = {"msseBefore": msse, "stdFactor": factor}
+                warnings.append(
+                    f"kriging standard deviation multiplied by {factor:.2g} (nugget and sill by {msse:.2g}) so that the "
+                    "cross-validation MSSE is 1 (calibrateStd)"
+                )
+        elif calibrate_std:
+            warnings.append("calibrateStd needs cross-validation: the standard deviation was not rescaled")
+        msse_ok = msse is not None and 0.5 <= msse <= 2
+        std_calibrated = calibration is not None or (model_source != "fallback" and msse_ok)
+        if calibration is not None:
+            std_note = f"scaled by {calibration['stdFactor']:.2g} to match the cross-validation errors (MSSE 1)"
+        elif model_source == "fallback":
+            std_note = "not calibrated: computed from an assumed variogram model, not from the data"
+        elif not std_calibrated:
+            std_note = "not calibrated: cross-validation MSSE is outside 0.5-2 (or unavailable)"
+        else:
+            std_note = "consistent with the cross-validation errors (MSSE within 0.5-2)"
     elif method == "idw":
         est = idw(mx, my, mz, gx, gy, power, neighbours)
         if cross_validate:
@@ -881,6 +1048,33 @@ def interpolate(
     est = np.where(mask, np.nan, est)
     if std is not None:
         std = np.where(mask, np.nan, std)
+    limits = physical_bounds(project, variable, curve)
+    bounds = None
+    if limits is not None:
+        lo, hi, what = limits
+        finite = np.isfinite(est)
+        below = finite & (est < lo) if lo is not None else np.zeros(est.shape, bool)
+        above = finite & (est > hi) if hi is not None else np.zeros(est.shape, bool)
+        n_out = int(below.sum() + above.sum())
+        bounds = {"min": lo, "max": hi, "nOutside": n_out, "clipped": bool(clip and n_out)}
+        if n_out:
+            frac = n_out / max(int(finite.sum()), 1)
+            parts = []
+            if below.any():
+                parts.append(f"below {lo:g} (down to {float(est[below].min()):.3g})")
+            if above.any():
+                parts.append(f"above {hi:g} (up to {float(est[above].max()):.3g})")
+            if clip:
+                est = np.clip(est, lo if lo is not None else -np.inf, hi if hi is not None else np.inf)
+                warnings.append(
+                    f"{n_out} map cells ({frac:.1%}) were {' and '.join(parts)}, outside the physical limits of "
+                    f"{what}; they were clipped to the limit"
+                )
+            else:
+                warnings.append(
+                    f"{n_out} map cells ({frac:.1%}) are {' and '.join(parts)}, outside the physical limits of {what} "
+                    "(kriging / trends extrapolate); use clipping to truncate them"
+                )
     cross = None
     if cv_pred is not None:
         err = cv_pred - mz
@@ -896,6 +1090,18 @@ def interpolate(
             ],
             "summary": cv_summary(mz, cv_pred, cv_std),
         }
+        summary = cross["summary"]
+        summary["stdRatio"] = math.sqrt(summary["msse"]) if summary.get("msse") else None
+        if method == "kriging":
+            msg = msse_message(summary.get("msse"))
+            if msg:
+                warnings.append(msg)
+        r = summary.get("r")
+        if n >= 5 and (r is None or r < 0.3):
+            warnings.append(
+                f"cross-validation correlation r = {'n/a' if r is None else f'{r:.2f}'}: the wells hardly predict each "
+                "other, so the map is little better than the mean of the wells"
+            )
     elif cross_validate:
         warnings.append("too few wells for cross-validation")
     shown = est[np.isfinite(est)]
@@ -908,6 +1114,8 @@ def interpolate(
         ],
         "n": int(len(z)), "nLocations": n, "merged": merged, "mergeDistance": tol,
         "model": None if used_model is None else used_model.to_dict(), "modelSource": model_source, "modelNote": model_note,
+        "stdCalibrated": std_calibrated, "stdNote": std_note, "calibration": calibration,
+        "krigingDiagnostics": diagnostics, "bounds": bounds,
         "trendOrder": trend_order, "power": power if method == "idw" else None,
         "neighbours": neighbours if method == "idw" else None,
         "crossValidation": cross,

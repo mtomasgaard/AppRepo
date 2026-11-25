@@ -138,6 +138,7 @@ def interpolate_map(
     algorithm: str = "kriging", model: dict | None = None, grid: dict | None = None, power: float = 2.0,
     neighbours: int | None = None, trendOrder: int = 0, crossValidate: bool = True, maxDistance: float | None = None,
     hullMargin: float | None = None, mergeDistance: float | None = None, requireComplete: bool = True,
+    clip: bool = False, calibrateStd: bool = False,
 ):
     """Map one value per well onto a regular grid (kriging / IDW / nearest / trend) with LOO cross-validation.
 
@@ -149,7 +150,7 @@ def interpolate_map(
         res = spatial.interpolate(
             project, zone, variable, Filter.from_dict(filter), curve, _cutoffs(net), algorithm, model, grid,
             float(power), neighbours, int(trendOrder), crossValidate, maxDistance, hullMargin, mergeDistance,
-            requireComplete,
+            requireComplete, bool(clip), bool(calibrateStd),
         )
     res["estimate"] = nd(res["estimate"], "f4")
     res["std"] = nd(res["std"], "f4") if res["std"] is not None else None
