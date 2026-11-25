@@ -236,3 +236,12 @@ def test_facies_porosity_permeability_ntg_chain_with_coupled_realisations(case):
     assert model.props["NTG_CUT"].curve is None and cut["blocked"]["counts"]["nCells"] > 0
     with pytest.raises(ApiError, match="no property"):
         api.invoke("modeling_preview", params=params(perFacies={"property": "NOSET"}))
+    with pytest.raises(ApiError, match="keep >= 5"):
+        api.invoke("modeling_realizations", params=phi_p, name="TOO_MANY", n=5)
+    # re-making the facies set under the same name is picked up (no stale cache of the old arrays)
+    before = arr(api.invoke("modeling_preview", params=phi_p, axis="k", index=3)["values"])
+    api.invoke("modeling_realizations", params=facies_params(seed=9), name="FACSET", n=4, keep=4)
+    after = arr(api.invoke("modeling_preview", params=phi_p, axis="k", index=3)["values"])
+    new_fac = model.props["FACSET_r001"].values[:, :, 2]
+    assert np.abs(after - before).max() > 0.05
+    assert after[new_fac == 1].mean() > after[new_fac == 0].mean() + 0.1

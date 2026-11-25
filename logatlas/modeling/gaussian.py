@@ -5,9 +5,10 @@ lattice of a :class:`~logatlas.modeling.simbox.SimBox`.
 
 Unconditional simulation - FFT moving average (Oliver 1995; Le Ravalec,
 Noetinger & Hu 2000). The covariance is laid out on a periodic lattice (the
-box plus padding at least as wide as the correlation reach, so that
-wrap-around images are uncorrelated - circulant embedding, Dietrich & Newsam
-1993/1997), ``S = FFT(C)`` is its spectrum and a realisation is::
+box plus padding: per axis a period of at least box + correlation reach and at
+least twice the reach, so that wrap-around images are uncorrelated and the
+periodic covariance is valid - circulant embedding, Dietrich & Newsam 1993),
+``S = FFT(C)`` is its spectrum and a realisation is::
 
     z = IFFT( sqrt(S) * FFT(w) ),      w ~ white noise N(0, 1) on the lattice
 
@@ -151,7 +152,13 @@ class GaussianField:
         self.box = box
         self.vario = vario
         self.shape = tuple(int(n) for n in box.shape)
-        self.padded, self.padding_limited = padded_shape(self.shape, vario.reach(box), max_cells)
+        # Period L per axis: at least box + reach, so that periodic images of a box cell are
+        # uncorrelated with every box cell, and at least 2 x reach, so that the covariance has
+        # died out at half a period. The second condition makes the periodic covariance a sum
+        # of non-overlapping images of a valid covariance, hence valid itself; it matters when
+        # the range is longer than the box (thin zones, long lateral ranges).
+        pad = [max(r, 2 * r - n) for r, n in zip(vario.reach(box), self.shape)]
+        self.padded, self.padding_limited = padded_shape(self.shape, pad, max_cells)
         cov = vario.lattice_correlation(box, *(wrapped_lags(n) for n in self.padded))
         spec = sf.rfftn(cov, workers=WORKERS).real
         # A valid covariance has a non-negative spectrum; the periodic layout can leave small

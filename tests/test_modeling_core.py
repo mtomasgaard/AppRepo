@@ -145,6 +145,51 @@ def test_same_seed_same_noise_whatever_the_ranges():
     assert abs(np.corrcoef(a.ravel(), other.ravel())[0, 1]) < 0.2
 
 
+def test_lattice_noise_is_white_standard_normal_and_tied_to_position():
+    """The position-hashed noise: N(0, 1) moments, no correlation between neighbouring cells
+    or between seeds, and unchanged in the box when the padded lattice grows."""
+    w = g.lattice_noise(3, (40, 50, 12), (64, 72, 20)).astype(np.float64)
+    assert abs(w.mean()) < 0.01 and w.var() == pytest.approx(1.0, abs=0.01)
+    assert np.mean(w**4) == pytest.approx(3.0, abs=0.1) and abs(np.mean(w**3)) < 0.05
+    for axis in range(3):
+        a = np.take(w, range(0, w.shape[axis] - 1), axis=axis)
+        b = np.take(w, range(1, w.shape[axis]), axis=axis)
+        assert abs(np.corrcoef(a.ravel(), b.ravel())[0, 1]) < 0.01
+    other = g.lattice_noise(4, (40, 50, 12), (64, 72, 20))
+    assert abs(np.corrcoef(w.ravel(), other.ravel())[0, 1]) < 0.01
+    bigger = g.lattice_noise(3, (40, 50, 12), (96, 80, 36))
+    np.testing.assert_array_equal(bigger[:40, :50, :12], w[:40, :50, :12].astype(np.float32))
+    np.testing.assert_array_equal(bigger[40:52, :50, :12], w[40:52, :50, :12].astype(np.float32))  # near padding too
+    np.testing.assert_array_equal(bigger[-8:, :50, :12], w[-8:, :50, :12].astype(np.float32))  # and the wrapped side
+    assert abs(np.corrcoef(g.lattice_noise((3, 0, 7), (20, 20, 4), (24, 24, 6)).ravel(),
+                           g.lattice_noise((3, 1, 7), (20, 20, 4), (24, 24, 6)).ravel())[0, 1]) < 0.06
+
+
+def test_ranges_longer_than_the_box_stay_exact():
+    """A thin interval (4 layers against a vertical range of 12) and a lateral range longer
+    than the box: the lattice is two reaches long, the periodic covariance stays valid (no
+    clipped spectrum) and the short-lag variogram is the model's."""
+    b = box((32, 32, 4))
+    v = vario("spherical", major=2400, minor=2400, vertical=12)
+    f = g.GaussianField(b, v)
+    assert f.spectrum_clipped < 1e-6 and not f.padding_limited
+    assert f.padded[0] >= 96 and f.padded[2] >= 24  # 2 x reach (48 and 12 cells)
+    fields = [f.simulate(s) for s in range(300)]
+    for axis, n_lag in ((0, 6), (2, 3)):
+        exp = np.mean([g.lattice_variogram(z, None, axis, n_lag)[0] for z in fields], axis=0)
+        model = axis_model(v, b, axis, np.arange(1, n_lag + 1))
+        # one realisation is about one independent sample here: standard error ~ gamma * sqrt(2 / 300)
+        assert np.abs(exp - model).max() < 0.07, (axis, exp, model)
+    # the box is much smaller than the range: each realisation is nearly a constant, and the
+    # variance sits BETWEEN realisations (ergodic fluctuation) - the ensemble is still N(0, 1)
+    assert np.mean([z.var() for z in fields]) < 0.5
+    assert np.var([z[5, 5, 1] for z in fields]) == pytest.approx(1.0, abs=0.45)
+    one = g.GaussianField(box((24, 24, 1)), vario(major=600, minor=600, vertical=7))
+    assert one.spectrum_clipped < 1e-6 and one.padded[2] >= 14
+    dipping = g.GaussianField(box((24, 24, 6)), vario(major=600, minor=300, vertical=3, dip=3.0))
+    assert dipping.spectrum_clipped < 1e-6
+
+
 def test_padding_is_limited_and_reported_for_very_long_ranges():
     b = box((40, 40, 8))
     f = g.GaussianField(b, vario("exponential", major=50_000, minor=50_000, vertical=500), max_cells=200_000)

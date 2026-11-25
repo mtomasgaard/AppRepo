@@ -272,15 +272,22 @@ z_u = IFFT( sqrt(S) · FFT(w) ),       w ~ white noise N(0, 1) on the lattice
 
 i.e. `z_u = g * w` with `g * g = C`. The covariance of `z_u` is exactly `C`, for
 any model type, with no search neighbourhood, in O(N log N). The lattice is the
-simbox plus padding wide enough that periodic images are uncorrelated (circulant
-embedding, Dietrich & Newsam 1993; Wood & Chan 1994): the half-widths of the
-correlation ellipsoid's bounding box, at ρ = 0 for the spherical model and
-ρ < 10⁻³ for the others. If the padded lattice would exceed 24 million cells the
-padding is reduced and the result flags `paddingLimited`; any negative spectrum
-values this leaves are clipped and their relative variance reported
-(`spectrumClipped`, 0 in every case run so far). The covariance used everywhere
-downstream is the one of the clipped spectrum, so simulation and conditioning
-stay consistent.
+simbox plus padding (circulant embedding, Dietrich & Newsam 1993; Wood & Chan
+1994). With `reach` the half-width of the correlation ellipsoid's bounding box
+along an axis (ρ = 0 for the spherical model, ρ < 10⁻³ for the others), the
+period along that axis is at least `n + reach`, so that periodic images of a box
+cell are uncorrelated with every box cell, **and** at least `2 · reach`, so that
+the covariance has died out at half a period. The second condition makes the
+periodic covariance a sum of non-overlapping images of a valid covariance,
+hence valid itself; it is what keeps ranges longer than the box - a thin zone,
+a long lateral range - exact. (Without it, a single-layer interval or a dipping
+model lost 3 - 8 % of its variance to clipped negative spectrum values during
+development.) If the lattice would exceed 24 million cells the padding is
+reduced and the result flags `paddingLimited`; negative spectrum values are then
+clipped and their relative variance reported (`spectrumClipped`; 0 whenever the
+padding is not limited, 6 % for a 60 km exponential range on the 7 x 11 km
+Drogon grid). The covariance used downstream is always that of the clipped
+spectrum, so simulation and conditioning stay consistent with each other.
 
 The white noise is defined per lattice cell by position relative to the box: a
 cell's deviate is a hash (splitmix64) of the seed and its signed coordinates,
@@ -377,8 +384,8 @@ variogram and conditioned (as in 7.2) to the residual data
 
 * `Var(Y₁) = 1` and `corr(Y₁, Y₂) = ρ` by construction: there is **no variance
   inflation** and no correction factor to tune. Measured on Drogon and Volve:
-  standard deviation of the simulated scores 1.000 and 1.004, correlation 0.788
-  for ρ = 0.8 and 0.700 for ρ = 0.7.
+  standard deviation of the simulated scores 1.00 and 1.00, correlation 0.78
+  for ρ = 0.8 and 0.70 for ρ = 0.7.
 * Well cells are honoured exactly.
 * The spatial covariance of the result is `ρ² C₂ + (1 - ρ²) C_R`: it inherits ρ²
   of the secondary's structure. The variogram entered is the residual's.
@@ -473,7 +480,8 @@ constraint. The field is then simulated conditionally on those values as in
 7.2. The sampler was checked against plain rejection sampling (means and
 standard deviations within 0.04). `sweeps` (default 20) is a compromise: the
 facies at the wells are honoured whatever its value; more sweeps bring the
-Gaussian values behind them closer to their exact joint law.
+Gaussian values behind them closer to their exact joint law. Its cost grows as sweeps x n²
+for n well cells (about 0.5 s for 1 200 cells and 20 sweeps, per field).
 
 *Why not sequential indicator simulation.* SIS visits cells one at a time, which
 pure numpy cannot do interactively on 10⁵-10⁶ cells, and it has its own defects
@@ -571,13 +579,13 @@ session adds about 0.4 s to locate all samples in the grid):
 
 | | Drogon Valysar 92x146x20 = 268 640 cells, 193 well cells | Volve Hugin 88x58x63 box, 215 114 active, 381 well cells |
 |---|---|---|
-| preview after a variogram change | 0.05 - 0.07 s | 0.06 - 0.09 s |
+| preview after a variogram change | 0.05 - 0.09 s | 0.06 - 0.09 s |
 | preview of another slice, nothing changed | 0.02 s | 0.02 s |
-| full zone with QC | 0.14 s | 0.09 s |
+| full zone with QC | 0.14 - 0.16 s | 0.09 - 0.11 s |
 | facies, four codes | 0.05 s | - |
-| per-facies porosity, four facies | 0.23 s | - |
-| 50 realisations with summaries | 3.9 s | 3.2 s |
-| kriging with exact variance | 2.0 s | 3.6 s |
+| per-facies porosity, four facies | 0.23 - 0.29 s | - |
+| 50 realisations with summaries | 3.9 - 4.2 s | 3.2 - 4.2 s |
+| kriging with exact variance | 2.0 - 2.3 s | 3.6 - 4.8 s |
 
 Caches: sample location (grid and well paths only), blocked cells (filter and
 scale-up), fitted transforms, covariance spectrum (per variogram), Cholesky
@@ -599,7 +607,8 @@ works but can stall under load.
 | Exact conditioning; unit variance far from data; kriging variance near data | `test_conditional_simulation_is_exact...` | 10⁻⁷; 1.00 ± 0.05 |
 | Mean of realisations -> kriging; variance -> kriging variance; Monte-Carlo variance | `test_mean_and_variance_of_realisations_approach_kriging` | RMS 0.044 and 0.058 (n = 500) |
 | SGS and FFT sample the same law | `test_sequential_gaussian_simulation_samples_the_same_law` | variograms within 0.08 |
-| Same seed, changed range: same noise | `test_same_seed_same_noise...`, `test_seed_reproducibility...` | r > 0.97 for +10 % |
+| Same seed, changed range: same noise; noise is white N(0,1) | `test_same_seed_same_noise...`, `test_lattice_noise...`, `test_seed_reproducibility...` | r > 0.97 for +10 % |
+| Ranges longer than the box stay exact (valid periodic covariance) | `test_ranges_longer_than_the_box...` | clipped spectrum < 10⁻⁶ |
 | Normal-score round trip, weights, tails, ties | `test_normal_score_table...`, `test_tied_values...` | exact at data |
 | Trends removed and restored | `test_trends_are_removed_and_restored`, `test_vertical_trend_modes...` | residual-layer correlation < 0.05 |
 | Target distributions: declustered, raw logs, normal, lognormal | `test_declustered_target...`, `test_raw_log_target...`, `test_parametric_distributions` | moments within 2 - 6 % |
@@ -638,7 +647,7 @@ LogAtlas quick-look logs: model mean 0.177, std 0.085 against blocked 0.172,
 interpretation on a different support (correlation with the blocked logs at the
 well cells is only 0.26), so only the order of magnitude is comparable.
 Permeability co-simulated with the modelled porosity at ρ = 0.7 has simulated
-score correlation 0.700 and standard deviation 1.004.
+score correlation 0.70 and standard deviation 1.00.
 
 ## 14. Mapping to Petrel- and RMS-style workflows
 
@@ -698,8 +707,11 @@ product descriptions, the cited conference abstract and standard practice.
    target distribution, plus trend). The mean is not treated as uncertain.
 6. Unique neighbourhood with at most 8 000 conditioning cells per interval.
 7. Exponential and gaussian models: periodic images are cut at ρ < 10⁻³
-   (kriging differences up to 4·10⁻⁴ in normal-score units). Very long ranges:
-   padding is capped at 24 million lattice cells and flagged.
+   (kriging differences up to 4·10⁻⁴ in normal-score units). Ranges several
+   times the box need a lattice of twice the reach per axis: an 8 km exponential
+   range on Drogon takes 10 million lattice cells and about 0.7 s per
+   realisation; beyond 24 million cells the padding is capped, flagged, and the
+   long-range covariance is approximate.
 8. Gaussian model without nugget: a numerical nugget of 10⁻⁴ is added.
 9. Kriging back-transforms the estimate (a median); `_kstd` is in normal-score
    units, exact or Monte Carlo as reported.
