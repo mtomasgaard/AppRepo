@@ -36,19 +36,22 @@ NO_ZONE = -1
 GEOMETRY_CURVES = ("INCL", "TVDUNC")
 WEIGHTINGS = ("md", "tvd", "equal")
 
-# Defaults of the first-order survey error model behind TVDUNC (see `path_geometry`).
-# 0.2 deg (1 sigma) is an indicative figure for basic MWD surveys with sag correction:
-# in the ISCWSA MWD model the inclination terms that drive the vertical error at high
-# angle (BHA sag ~0.2 deg, plus misalignment and accelerometer bias) add up to roughly
-# 0.2-0.25 deg; 5e-4 is close to the MWD depth scale factor (~5.6e-4, systematic).
-DEFAULT_INCLINATION_SIGMA_DEG = 0.2
-DEFAULT_DEPTH_SIGMA_FRACTION = 0.0005
+# Defaults of the first-order survey error model behind TVDUNC (see `path_geometry`),
+# both 1 sigma and systematic, indicative of a basic MWD survey. Checked against the
+# OWSG / ISCWSA MWD tool code A001Mc (ISCWSA error model Rev 5; as distributed with the
+# open-source `welleng` package): the terms acting on inclination with weight sin(I) -
+# so in full at horizontal - are BHA sag SAGE 0.2 deg, XY misalignment XYM1 0.1 deg and
+# z-accelerometer bias ABZ 0.004 m/s2 (~0.023 deg); their root-sum-square is 0.225 deg.
+# The depth scale factor DSFS is 5.6e-4. Not modelled: depth reference (DRFR 0.35 m,
+# random), depth stretch (DSTG 2.5e-7 /m) and the lateral components.
+DEFAULT_INCLINATION_SIGMA_DEG = 0.22
+DEFAULT_DEPTH_SIGMA_FRACTION = 0.00056
 # Extra 1-sigma position error of a well path that is only approximated (straight lines
 # between pick coordinates, or an assumed vertical hole): this fraction of the along-hole
 # distance to the nearest control point (pick with coordinates / wellhead). Calibrated on
-# Volve 15/9-F-12, the one well with both a survey and pick coordinates: the pick-built
-# path departs from the survey path by up to ~10 % of the distance to the nearest pick
-# in TVD (see docs/review/well-data-statistics.md, M2).
+# Volve 15/9-F-12, the one well with both a survey and pick coordinates: the TVD misfit of
+# the pick-built path has an rms of 0.115 x the distance to the nearest pick (max 15.4 m;
+# see docs/review/well-data-statistics.md, M2).
 APPROX_PATH_SIGMA_FRACTION = 0.1
 APPROXIMATE_TRAJECTORIES = ("approximated from picks", "vertical")
 
@@ -291,7 +294,7 @@ def path_geometry(
     as systematic along the well:
 
     * inclination error: ``radians(inclination_sigma_deg) x horizontal displacement``
-      - about 3.5 m per km of lateral for the default 0.2 degrees;
+      - about 3.8 m per km of lateral for the default 0.22 degrees;
     * along-hole depth error: ``depth_sigma_fraction x vertical depth below the datum``.
 
     The horizontal displacement is the along-path horizontal distance, started

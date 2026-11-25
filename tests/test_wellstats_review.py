@@ -274,3 +274,34 @@ def test_minor_unrelated_pick_does_not_move_a_zone_boundary():
     p = Project("t", wells=[w], zones=[Zone(0, "A"), Zone(1, "B")])
     iv = p.zone_intervals().set_index("zone")
     assert iv.loc["A", "base_md"] == 1004.5 and iv.loc["B", "top_md"] == 1004.5
+
+
+# --------------------------------------------------------------------------- M2
+def test_m2_approximated_path_gets_distance_to_control_term():
+    md = np.arange(0.0, 1001.0, 10.0)
+    x, y, z = np.zeros(md.size), np.zeros(md.size), md.copy()
+    _, base = path_geometry(md, x, y, z)
+    _, unc = path_geometry(md, x, y, z, control_md=np.array([0.0, 400.0, 1000.0]))
+    # vertical hole: only the depth term (default 5.6e-4) plus 0.1 x distance to the nearest control point
+    dist = np.minimum.reduce([np.abs(md - c) for c in (0.0, 400.0, 1000.0)])
+    assert unc == pytest.approx(np.hypot(base, 0.1 * dist))
+    assert unc[md == 200][0] == pytest.approx(math.hypot(0.00056 * 200, 20.0))
+    assert unc[md == 400][0] == pytest.approx(0.00056 * 400)
+
+
+def test_m2_project_flags_approximate_wells():
+    from logatlas.io.trajectory import Trajectory
+
+    md = np.arange(0.0, 501.0, 10.0)
+    df = pd.DataFrame({"MD": md, "X": 0.0, "Y": 0.0, "TVDSS": md, "ZONE": -1})
+    approx = Well("P", 0.0, 0.0, 0.0, df.copy(), meta={"trajectory": "approximated from picks"})
+    surveyed = Well("S", 0.0, 0.0, 0.0, df.copy(), meta={"trajectory": "survey (minimum curvature)"})
+    p = Project("t", wells=[approx, surveyed])
+    p.meta["trajectories"] = {"P": Trajectory(np.array([0.0, 500.0]), np.zeros(2), np.zeros(2), np.array([0, 500.0]),
+                                              "approximated from picks")}
+    p.update_geometry_curves()
+    a = p.wells["P"].data.set_index("MD")["TVDUNC"]
+    s = p.wells["S"].data.set_index("MD")["TVDUNC"]
+    assert a[250.0] == pytest.approx(math.hypot(s[250.0], 25.0))
+    assert a[500.0] == pytest.approx(s[500.0])
+    assert "approximated" in p.curves["TVDUNC"].description

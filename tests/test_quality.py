@@ -80,7 +80,7 @@ def test_position_uncertainty_settings_rescale_tvdunc(api):
     project = api.project
     base = float(project.wells["H-1"].data["TVDUNC"].iloc[-1])
     res = call(api, "set_position_uncertainty", inclinationDeg=0.3)
-    assert res["positionUncertainty"] == {"inclinationDeg": 0.3, "depthFraction": 0.0005, "approxFraction": 0.1}
+    assert res["positionUncertainty"] == {"inclinationDeg": 0.3, "depthFraction": 0.00056, "approxFraction": 0.1}
     doubled = float(project.wells["H-1"].data["TVDUNC"].iloc[-1])
     assert base < doubled < 2 * base  # only the inclination term doubles
     assert "0.3 deg" in project.curves["TVDUNC"].description
@@ -99,4 +99,4 @@ def test_well_geometry_summary_classifies_wells():
     assert well["metres"]["horizontal"] == pytest.approx(1000 + 300 * 10 / 90, abs=8)
     assert well["metres"]["vertical"] == pytest.approx(2000 + 300 * 15 / 90, abs=8)
     assert well["maxInclination"] == pytest.approx(90.0, abs=1e-6)
-    assert 4.0 < well["maxTvdUncertainty"] < 4.5  # 0.2 deg x ~1190 m horizontal displacement
+    assert 4.5 < well["maxTvdUncertainty"] < 5.0  # 0.22 deg x ~1190 m horizontal displacement
