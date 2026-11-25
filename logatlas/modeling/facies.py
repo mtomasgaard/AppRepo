@@ -6,9 +6,10 @@ that vary by layer so that the expected proportion of every facies follows its
 et al. 1987; Galli et al. 1994; Armstrong et al. 2011). Two truncation rules:
 
 * ``ordered`` - one Gaussian field, facies laid along it in the given order.
-  Only neighbours in the order touch (A | B | C: A never touches C), which is
-  the right picture for a depositional succession such as offshore -> lower
-  shoreface -> upper shoreface.
+  Only neighbours in the order touch (A | B | C: A meets C only where the
+  field crosses the whole band of B between two adjacent cells, which a
+  smooth field rarely does), the right picture for a depositional succession
+  such as offshore -> lower shoreface -> upper shoreface.
 * ``hierarchical`` - one independent Gaussian field per facies but the last.
   Facies 1 is cut from field 1; facies 2 is cut from field 2 in what is left;
   and so on, the last facies being the background. Any facies may touch any

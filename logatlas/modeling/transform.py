@@ -160,21 +160,27 @@ def _weighted_moments(v: np.ndarray, w: np.ndarray) -> tuple[float, float]:
 
 
 def _layer_trend(bk: np.ndarray, v: np.ndarray, w: np.ndarray, nk: int, smooth: int) -> np.ndarray:
-    """Weighted layer means, smoothed with a triangular window of half-width ``smooth``
-    layers that also fills layers without data."""
+    """Vertical trend from weighted layer means.
+
+    A straight line is fitted first and the layer means of what it leaves are
+    smoothed with a triangular window of half-width ``smooth`` layers (which
+    also fills layers without data). Smoothing the departures from a line,
+    rather than the means themselves, keeps a steady gradient unbiased at the
+    top and base of the interval where the window is one-sided.
+    """
+    k = np.arange(nk)
+    line = np.full(nk, float(np.sum(w * v) / np.sum(w)))
+    if np.unique(bk).size >= 2:
+        slope, icpt = np.polyfit(bk, v, 1, w=np.sqrt(w))
+        line = icpt + slope * k
+    dev = v - line[bk]
     sw = np.bincount(bk, w, nk)
-    swv = np.bincount(bk, w * v, nk)
+    swv = np.bincount(bk, w * dev, nk)
     if smooth > 0:
         kernel = np.r_[np.arange(1, smooth + 2), np.arange(smooth, 0, -1)].astype(float)
-        sw_s, swv_s = np.convolve(sw, kernel, "same"), np.convolve(swv, kernel, "same")
-    else:
-        sw_s, swv_s = sw, swv
-    have = sw_s > 0
-    trend = np.full(nk, float(np.sum(swv) / np.sum(sw)))
-    if have.any():
-        k = np.arange(nk)
-        trend = np.interp(k, k[have], swv_s[have] / sw_s[have])
-    return trend
+        sw, swv = np.convolve(sw, kernel, "same"), np.convolve(swv, kernel, "same")
+    have = sw > 0
+    return line + (np.interp(k, k[have], swv[have] / sw[have]) if have.any() else 0.0)
 
 
 class Transform:

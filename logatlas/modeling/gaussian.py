@@ -106,6 +106,44 @@ def _seed(seed) -> list[int]:
     return [int(s) % (2**32) for s in (seed if isinstance(seed, (tuple, list)) else (seed,))]
 
 
+_U64 = np.uint64
+_COORD_OFFSET = 1 << 20  # signed lattice coordinates are shifted to 21-bit non-negative fields
+
+
+def lattice_noise(seed, shape, padded) -> np.ndarray:
+    """Standard-normal white noise on the padded lattice (float32) whose value in a cell
+    depends only on the seed and on the cell's position relative to the box.
+
+    The periodic lattice is read as the box with half of the padding on either
+    side: index ``i`` has the signed coordinate ``i`` up to the middle of the
+    padding and ``i - L`` beyond it. Each cell's number is a hash of
+    ``(seed, signed coordinates)`` (the splitmix64 finaliser, a standard
+    counter-to-random mixer) mapped to a normal deviate by the inverse CDF.
+    Because no cell's noise changes when the padding grows or shrinks, a field
+    simulated with another variogram is the same noise filtered differently:
+    the picture deforms continuously while a range slider is dragged (the
+    property Le Ravalec et al. 2000 built the FFT-MA generator for).
+    """
+    from scipy.special import ndtri
+
+    key = np.random.SeedSequence(_seed(seed)).generate_state(1, np.uint64)[0]
+    parts = []
+    for ax, (n, size) in enumerate(zip(shape, padded)):
+        idx = np.arange(size, dtype=np.int64)
+        signed = np.where(idx < n + (size - n + 1) // 2, idx, idx - size)
+        parts.append((signed + _COORD_OFFSET).astype(np.uint64) << _U64(21 * ax))
+    z = parts[0][:, None, None] | parts[1][None, :, None] | parts[2][None, None, :]
+    z ^= key
+    z += _U64(0x9E3779B97F4A7C15)
+    z ^= z >> _U64(30)
+    z *= _U64(0xBF58476D1CE4E5B9)
+    z ^= z >> _U64(27)
+    z *= _U64(0x94D049BB133111EB)
+    z ^= z >> _U64(31)
+    u = ((z >> _U64(11)).astype(np.float64) + 0.5) * (1.0 / (1 << 53))
+    return ndtri(u).astype(np.float32)
+
+
 class GaussianField:
     """A stationary unit-variance Gaussian field with ``vario`` on the padded lattice of ``box``."""
 
@@ -129,15 +167,8 @@ class GaussianField:
 
     # ------------------------------------------------------------- simulation
     def white_noise_fft(self, seed) -> np.ndarray:
-        """FFT of the white noise of one realisation.
-
-        The noise of the box cells comes from its own stream, so it is the same
-        whatever the padding (hence whatever the variogram ranges)."""
-        s = _seed(seed)
-        ni, nj, nk = self.shape
-        w = np.random.default_rng([*s, 1]).standard_normal(self.padded, dtype=np.float32)
-        w[:ni, :nj, :nk] = np.random.default_rng([*s, 0]).standard_normal(self.shape, dtype=np.float32)
-        return sf.rfftn(w, workers=WORKERS)
+        """FFT of the white noise of one realisation (see :func:`lattice_noise`)."""
+        return sf.rfftn(lattice_noise(seed, self.shape, self.padded), workers=WORKERS)
 
     def unconditional(self, noise_fft: np.ndarray) -> np.ndarray:
         """Unconditional realisation on the box (float32) from :meth:`white_noise_fft`."""
