@@ -9,9 +9,11 @@
  *   needsProject  the shell shows "open a project first" instead of the view when none is open
  *   usesFilter    the shell shows the global filter bar above the view
  *   linked        the view takes part in linked selection (docs/linked-views.md): the shell shows
- *                 the marking bar under it - 'dock' with the collapsible plot dock (views that show
- *                 wells in space or depth), 'bar' without (the view has the plots itself). A linked
- *                 view shows `marking` (lib/state/marking.svelte.ts) in its own displays.
+ *                 the marking bar under it - 'dock' with the collapsible plot dock under the view
+ *                 (views that show wells in space or depth), 'dock-right' with the plots beside the
+ *                 view (its own content is tall: log tracks), 'bar' without plots (the view has
+ *                 them itself). A linked view shows `marking` (lib/state/marking.svelte.ts) in its
+ *                 own displays.
  */
 import type { Component } from 'svelte';
 import type { IconName } from '$lib/ui/Icon.svelte';
@@ -34,7 +36,7 @@ export interface ViewDef {
   description: string;
   needsProject: boolean;
   usesFilter: boolean;
-  linked?: 'dock' | 'bar';
+  linked?: 'dock' | 'dock-right' | 'bar';
 }
 
 export const VIEWS = [
@@ -42,7 +44,7 @@ export const VIEWS = [
     description: 'Project contents: wells, curves, zones and load warnings.' },
   { id: 'map', label: 'Map', icon: 'map', component: MapView, needsProject: true, usesFilter: true, linked: 'dock',
     description: 'Well locations, trajectories and zone-averaged property maps.' },
-  { id: 'logs', label: 'Log viewer', icon: 'logs', component: LogsView, needsProject: true, usesFilter: true, linked: 'dock',
+  { id: 'logs', label: 'Log viewer', icon: 'logs', component: LogsView, needsProject: true, usesFilter: true, linked: 'dock-right',
     description: 'Log tracks per well with zones, tops and cutoffs.' },
   { id: 'statistics', label: 'Statistics', icon: 'statistics', component: StatisticsView, needsProject: true, usesFilter: true, linked: 'bar',
     description: 'Per-zone statistics, histograms, crossplots and trends.' },

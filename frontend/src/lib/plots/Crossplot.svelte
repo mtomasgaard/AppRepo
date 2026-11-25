@@ -529,7 +529,9 @@
     {/if}
   </div>
   {#if flags}
-    <p class="marked num"><span class="sw"></span>{fmt.int(nFlagged)} of the {fmt.int(d.nShown)} points shown are marked{d.decimated ? ' (the plot shows a sample of the data)' : ''}</p>
+    <p class="marked num" title={d.decimated ? 'The plot shows a sample of the data; the marking bar counts every marked sample' : undefined}>
+      <span class="sw"></span>{#if compact}{fmt.int(nFlagged)} of {fmt.int(d.nShown)} points shown are marked{:else}{fmt.int(nFlagged)} of the {fmt.int(d.nShown)} points shown are marked{d.decimated ? ' (the plot shows a sample of the data)' : ''}{/if}
+    </p>
   {/if}
 {/if}
 
@@ -587,11 +589,14 @@
     margin-top: 2px;
     font-size: var(--fs-xs);
     color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
   }
   .sw {
     width: 3px;
     height: 12px;
     border-radius: 1px;
     background: var(--mark);
+    flex: none;
   }
 </style>

@@ -1,38 +1,29 @@
 <!--
-  The bottom strip of every linked view: the marking bar, and - in views that show wells in
-  space or depth - the collapsible PLOT DOCK under it: the same brushable plots as in
-  Statistics, beside the map / 3D scene / log tracks, so a selection made in a plot can be
-  watched where it sits in the field (docs/linked-views.md).
+  The bottom strip of every linked view: the MARKING BAR, and - in views that show wells in
+  space or depth - the collapsible PLOT DOCK: the same brushable plots as in Statistics,
+  beside the map / 3D scene / log tracks, so a selection made in a plot can be watched where
+  it sits in the field (docs/linked-views.md).
 
   The dock belongs to the shell, not to a view: its plots, their curves and brushes stay as
-  they are when the user goes from the Map to the 3D view to the Log viewer.
+  they are when the user goes from the Map to the 3D view to the Log viewer. Its plots sit
+  under the bar ('dock'), or the shell places them beside the view ('dock-right').
 -->
 <script lang="ts">
-  import { project } from '$lib/state/project.svelte';
-  import CrossplotPanel from './CrossplotPanel.svelte';
-  import DistributionPanel from './DistributionPanel.svelte';
-  import { dock, MAX_DOCK_H, MIN_DOCK_H, MIN_PANEL_W } from './dock.svelte';
+  import { dock, MAX_DOCK_H, MIN_DOCK_H } from './dock.svelte';
   import MarkingBar from './MarkingBar.svelte';
+  import PlotPanels from './PlotPanels.svelte';
 
-  /** 'dock' = bar and plots; 'bar' = the marking bar only (the view has the plots itself) */
-  let { mode }: { mode: 'dock' | 'bar' } = $props();
-
-  $effect.pre(() => {
-    void project.generation;
-    dock.ensureDefaults();
-  });
+  /** 'dock' / 'dock-right' = bar and plots (under / beside the view); 'bar' = the marking bar only */
+  let { mode }: { mode: 'dock' | 'dock-right' | 'bar' } = $props();
 
   let width = $state(0);
-  const dockable = $derived(mode === 'dock');
-  const fit = $derived(Math.max(1, Math.floor(width / MIN_PANEL_W)));
-  const open = $derived(dockable && dock.open);
-  const shown = $derived(open ? dock.visible(fit) : []);
-  /** about a third of the window by default, never more than about half of it */
   let windowH = $state(window.innerHeight);
+  const dockable = $derived(mode !== 'bar');
+  const below = $derived(mode === 'dock' && dock.open);
+
+  // plots under the bar: drag the dock's top edge to resize them
   const maxH = $derived(Math.min(MAX_DOCK_H, Math.round(windowH * 0.55)));
   const height = $derived(dock.heightFor(windowH));
-
-  // drag the top edge to resize
   let resizing = $state<{ y: number; h: number } | null>(null);
   function onGripDown(e: PointerEvent) {
     resizing = { y: e.clientY, h: height };
@@ -51,8 +42,8 @@
 
 <svelte:window bind:innerHeight={windowH} />
 
-<section class="dock" class:open bind:clientWidth={width} aria-label="Marking and plots">
-  {#if open}
+<section class="dock" bind:clientWidth={width} aria-label="Marking and plots">
+  {#if below}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       class="grip"
@@ -71,17 +62,9 @@
       onkeydown={onGripKey}
     ></div>
   {/if}
-  <MarkingBar {dockable} {fit} narrow={width < 1000} />
-  {#if open}
-    <div class="panels" style:height="{height}px">
-      {#each shown as id (id)}
-        {#if id === 'dist'}
-          <DistributionPanel {height} />
-        {:else}
-          <CrossplotPanel {height} kind={id === 'depth' ? 'depth' : 'xy'} />
-        {/if}
-      {/each}
-    </div>
+  <MarkingBar {dockable} fit={dock.fit} narrow={width < 1000} />
+  {#if below}
+    <PlotPanels placement="bottom" />
   {/if}
 </section>
 
@@ -120,14 +103,5 @@
   .grip.on::after,
   .grip:focus-visible::after {
     opacity: 1;
-  }
-  .panels {
-    display: flex;
-    border-top: 1px solid var(--border);
-    min-width: 0;
-    overflow: hidden;
-  }
-  .panels > :global(.panel + .panel) {
-    border-left: 1px solid var(--border);
   }
 </style>

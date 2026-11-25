@@ -293,6 +293,7 @@
     const all = hc.overall;
     if (!m.stats.n) return `marked: no ${hc.curve} values`;
     const share = all.stats.weight > 0 ? m.stats.weight / all.stats.weight : null;
+    if (compact) return `marked: n = ${fmt.int(m.stats.n)} · ${fmt.pct(share)} · mean ${fmt.num(m.stats.mean)} (all ${fmt.num(all.stats.mean)})`;
     return `marked: n = ${fmt.int(m.stats.n)} · ${fmt.pct(share)} of the ${hc.weighted ? 'thickness' : 'samples'} · mean ${fmt.num(m.stats.mean)} (all ${fmt.num(all.stats.mean)}) · P50 ${fmt.num(m.stats.p50)} (all ${fmt.num(all.stats.p50)})`;
   });
 </script>
@@ -451,7 +452,7 @@
         <span class="muted">· y = share of {facets.length > 1 ? 'each group’s' : 'the'} {hc.weighted ? 'thickness' : 'samples'} per bin{multi ? ' (shared scale)' : ''}</span>
       </span>
     {/if}
-    {#if markedLine}<span class="key marked"><span class="sw"></span>{markedLine}</span>{/if}
+    {#if markedLine}<span class="key marked" title={compact ? 'The marked samples against all samples in the filter: count, share of the thickness, mean' : undefined}><span class="sw"></span>{markedLine}</span>{/if}
   </div>
 {/if}
 
@@ -560,6 +561,18 @@
   .foot.compact {
     margin-top: 2px;
     gap: 2px 12px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .foot.compact .key.marked {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+  }
+  .foot.compact .sw {
+    display: inline-block;
+    vertical-align: -2px;
   }
   .key {
     display: inline-flex;

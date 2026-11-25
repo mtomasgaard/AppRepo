@@ -12,11 +12,13 @@
   import Segmented from './Segmented.svelte';
   import FilterBar from './FilterBar.svelte';
   import PlotDock from '$lib/link/PlotDock.svelte';
+  import PlotPanels from '$lib/link/PlotPanels.svelte';
+  import { dock } from '$lib/link/dock.svelte';
 
   interface Props {
     showFilter: boolean;
-    /** the active view takes part in linked selection: with the plot dock, or the bar only */
-    linked?: 'dock' | 'bar';
+    /** the active view takes part in linked selection: with the plot dock (under or beside it), or the bar only */
+    linked?: 'dock' | 'dock-right' | 'bar';
     children: Snippet;
   }
   let { showFilter, linked, children }: Props = $props();
@@ -30,6 +32,9 @@
   function go(id: ViewId) {
     ui.view = id;
   }
+
+  /** width of the view area: plots beside a view lie over it when the window is too narrow to share */
+  let workW = $state(0);
 </script>
 
 <div class="shell">
@@ -83,9 +88,14 @@
     {#if showFilter && project.summary}
       <FilterBar />
     {/if}
-    <main class="content" id="content">
-      {@render children()}
-    </main>
+    <div class="work" bind:clientWidth={workW}>
+      <main class="content" id="content">
+        {@render children()}
+      </main>
+      {#if linked === 'dock-right' && project.summary && dock.open}
+        <PlotPanels placement="right" overlay={workW < 1240} />
+      {/if}
+    </div>
     {#if linked && project.summary}
       <PlotDock mode={linked} />
     {/if}
@@ -199,8 +209,16 @@
     min-width: 0;
     min-height: 0;
   }
+  .work {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    position: relative;
+  }
   .content {
     flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow: auto;
     position: relative;

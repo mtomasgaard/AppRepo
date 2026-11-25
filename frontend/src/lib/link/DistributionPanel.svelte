@@ -57,10 +57,10 @@
 
 <section class="panel" style:height="{height}px" bind:clientWidth={panelW} aria-label="Distribution of {dock.curve}">
   <header>
-    <Select label="Curve" hideLabel bind:value={dock.curve} options={curveOptions} width={narrow ? '118px' : '150px'} />
+    <Select label="Curve" hideLabel bind:value={dock.curve} options={curveOptions} width={narrow ? '112px' : '150px'} />
     {#if !discrete}
       {#if narrow}
-        <Select label="Chart" hideLabel bind:value={dock.distKind} width="108px"
+        <Select label="Chart" hideLabel bind:value={dock.distKind} width="118px"
           options={[{ value: 'hist', label: 'Histogram' }, { value: 'cdf', label: 'CDF' }, { value: 'raincloud', label: 'Raincloud' }]} />
       {:else}
         <Segmented label="Chart" size="sm" bind:value={dock.distKind}
@@ -70,7 +70,7 @@
     {#if hasZones}
       <Segmented label="Grouping" size="sm" bind:value={dock.distGroup} options={[{ value: 'none', label: 'All' }, { value: 'zone', label: 'By zone' }]} />
     {/if}
-    <span class="n num" class:stale={q.stale}>{n != null ? `n = ${fmt.int(n)}` : ''}</span>
+    {#if !narrow}<span class="n num" class:stale={q.stale}>{n != null ? `n = ${fmt.int(n)}` : ''}</span>{/if}
   </header>
   <div class="body" class:stale={q.stale}>
     {#if q.error && !h && !rd}

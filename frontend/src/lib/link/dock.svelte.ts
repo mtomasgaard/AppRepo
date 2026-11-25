@@ -15,6 +15,8 @@ export const PANELS: { id: PanelId; label: string; hint: string }[] = [
 ];
 /** narrower than this a plot is not worth showing side by side with another */
 export const MIN_PANEL_W = 380;
+/** ... and shorter than this not worth stacking with another (plots beside the view) */
+export const MIN_PANEL_H = 250;
 export const MIN_DOCK_H = 190;
 export const MAX_DOCK_H = 560;
 
@@ -24,6 +26,8 @@ class DockState {
   height = $state<number | null>(null);
   /** panels switched on, oldest first: when not all fit, the most recent are shown */
   order = $state<PanelId[]>(['dist', 'xplot']);
+  /** how many plots fit at once where the dock is shown now (set by the dock itself) */
+  fit = $state(2);
 
   // distribution
   curve = $state('');

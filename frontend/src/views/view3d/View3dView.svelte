@@ -302,14 +302,23 @@
   );
   const intervals = $derived(rulesActive ? new Map((intervalsQ.data?.wells ?? []).map((w) => [w.name, w])) : null);
   /**
-   * Linked views: marked MD runs per well, merged where they are closer than a tube is wide
-   * (a few metres), so a scattered marking does not become thousands of tube pieces.
+   * Linked views: marked MD runs per well, at the resolution a tube can show. Runs closer
+   * than half a tube radius are merged and none is drawn shorter than two radii, so a single
+   * outlier stays visible without a scattered marking becoming thousands of tube pieces. The
+   * lengths are measured as a vertical hole shows them (depth is exaggerated, the tube is not);
+   * along a lateral a short run is then a narrow collar.
    */
   const markRuns = $derived.by(() => {
     const m = new Map<string, Float64Array>();
     if (!marking.active || !marking.intervals) return m;
-    // ... and a marked stretch is never shorter than a few tube widths, so a single outlier stays visible
-    for (const w of marking.intervals.wells) if (w.nRuns) m.set(w.name, padRuns(mergeRuns(w.runs, Math.max(2, tubeRadius * 0.5)), tubeRadius * 3));
+    const unit = Math.max(0.25, tubeRadius / ve);
+    for (const w of marking.intervals.wells) {
+      if (!w.nRuns) continue;
+      let gap = Math.max(0.5, unit * 0.5);
+      let runs = mergeRuns(w.runs, gap);
+      while (runs.length > 2 * 300) runs = mergeRuns(w.runs, (gap *= 2));
+      m.set(w.name, padRuns(runs, unit * 2));
+    }
     return m;
   });
   const nMarkedWells = $derived(marking.active ? markRuns.size : 0);
