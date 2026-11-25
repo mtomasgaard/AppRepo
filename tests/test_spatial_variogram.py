@@ -303,3 +303,38 @@ def test_still_rising_variogram_is_reported():
 def test_empty_lags_are_counted_separately():
     assert vg.few_pairs_warning([0, 0, 5, 40]) == "fewer than 30 pairs in 1 of 4 lags; 2 of 4 lags are empty"
     assert vg.few_pairs_warning([40, 50]) is None
+
+
+# ------------------------------------- F5 / F10: normal scores of the analysed data
+def test_normal_score_breaks_ties_at_random_not_in_data_order():
+    v = np.r_[np.zeros(200), np.ones(200), np.linspace(2, 3, 100)]
+    z = vg.normal_score(v)
+    tied = z[:200]
+    # data (depth) order used to give strictly increasing scores along the tied run
+    assert abs(np.corrcoef(np.arange(200), tied)[0, 1]) < 0.3
+    assert tied.max() < z[200:400].min()  # ties stay below the next value
+    assert np.array_equal(z, vg.normal_score(v))  # deterministic (fixed seed)
+
+
+def _dominated_project():
+    """Four vertical wells with porosity ~0.10 and one long horizontal well with ~0.25 holding most samples."""
+    rng = np.random.default_rng(4)
+    wells = [
+        vertical_well(f"V{i}", 1000.0 + 600 * i, 1000.0 + 300 * (i % 2), 2000, 2040, 0.2,
+                      lambda t, s=i: 0.10 + 0.02 * np.sin(t / 3.0 + s) + 0.005 * rng.normal(size=t.size))
+        for i in range(4)
+    ]
+    wells.append(horizontal_well("H", 1000, 2500, 90, 3000, 2000.0, 40.0, 0.2,
+                                 lambda x, y, t: 0.25 + 0.02 * np.sin(x / 200.0)))
+    return project_of(wells)
+
+
+def test_nscore_makes_the_analysed_nodes_and_blocks_standard_normal():
+    p = _dominated_project()
+    v = ok(p, "variogram", curve=CURVE, zone="Z", transform="nscore")
+    assert v["variance"] == pytest.approx(1.0, abs=0.03)  # 0.20 with the former MD-weighted sample pool
+    h = ok(p, "variogram", curve=CURVE, zone="Z", direction="horizontal", transform="nscore", nLayers=4)
+    assert h["variance"] == pytest.approx(1.0, abs=0.05)  # 1.41 before
+    assert any("well H provides" in w for w in h["warnings"])
+    m = ok(p, "variogram_map", curve=CURVE, zone="Z", transform="nscore", nLayers=4)
+    assert m["variance"] == pytest.approx(1.0, abs=0.05)

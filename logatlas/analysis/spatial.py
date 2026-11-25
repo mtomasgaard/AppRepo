@@ -48,9 +48,11 @@ class PreparedSamples:
 def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = "none", zoned_only: bool = False) -> PreparedSamples:
     """Filtered, valid samples of ``curve`` tagged with their contiguous zone run.
 
-    ``transform`` is applied to the pooled filtered samples: ``"nscore"`` is a
-    DMD-weighted normal-score transform, ``"log"`` is log10 (non-positive
-    values dropped). Runs are contiguous stretches of one ZONE code in the
+    ``transform``: ``"log"`` is applied here, to the samples (log10,
+    non-positive values dropped). ``"nscore"`` is NOT applied here: the
+    normal-score transform must make the ANALYSED data (resampled nodes or
+    pseudo-blocks) standard normal, so the workflows apply
+    :func:`analysed_normal_score` after blocking. Runs are contiguous stretches of one ZONE code in the
     *unfiltered* well data; ``-1`` (unzoned) stretches count as runs unless
     ``zoned_only``.
     """
@@ -112,8 +114,6 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
             warnings.append(f"log transform: dropped {int(bad.sum())} non-positive values")
         with np.errstate(invalid="ignore", divide="ignore"):
             v = np.where(bad, np.nan, np.log10(np.where(bad, 1.0, v)))
-    elif transform == "nscore":
-        v = normal_score(v, s["W"].to_numpy(dtype=float))
     frame = pd.DataFrame(
         {
             "WELL": pd.Categorical(s["WELL"]), "MD": s["MD"].to_numpy(float), "X": s["X"].to_numpy(float),
@@ -124,6 +124,41 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
     frame = frame[np.isfinite(frame["VALUE"].to_numpy()) & np.isfinite(frame["X"].to_numpy())
                   & np.isfinite(frame["Y"].to_numpy()) & np.isfinite(frame["TVDSS"].to_numpy())]
     return PreparedSamples(frame.reset_index(drop=True), runs, n_raw, warnings)
+
+
+#: one well providing more than this share of the analysed nodes / blocks is reported
+DOMINANT_WELL_SHARE = 0.5
+
+
+def analysed_normal_score(values: np.ndarray, transform: str) -> np.ndarray:
+    """Normal-score transform of the ANALYSED population (resampled nodes or
+    pseudo-blocks), each counted once - the same equal weighting the
+    experimental variogram and its reported ``variance`` use - so the analysed
+    data are N(0, 1) and the variogram sill is ~1, as SGS needs (GSLIB nscore /
+    sgsim: transform the data that are modelled). Identity for other transforms.
+
+    The former transform of the pooled log samples weighted by measured depth
+    let horizontal wells dominate the reference distribution (Drogon: one well
+    79 % of the weight), so the analysed nodes had variance 0.8-2.3."""
+    if transform != "nscore":
+        return values
+    return normal_score(values)
+
+
+def dominance_warning(wells: np.ndarray, what: str) -> str | None:
+    """Warn when one well provides most of the analysed values (nodes / blocks)."""
+    wells = np.asarray(wells)
+    if wells.size == 0:
+        return None
+    names, counts = np.unique(wells, return_counts=True)
+    k = int(np.argmax(counts))
+    share = counts[k] / wells.size
+    if share <= DOMINANT_WELL_SHARE:
+        return None
+    return (
+        f"well {names[k]} provides {share:.0%} of the analysed {what}: the variogram (and a normal-score "
+        "reference distribution) mostly describe that well"
+    )
 
 
 # ---------------------------------------------------------- vertical nodes
@@ -571,7 +606,9 @@ def _zone_filter(flt: Filter, zone: str | None) -> Filter:
     return Filter(**{**flt.__dict__, "zones": [zone]})
 
 
-def _pilot_vertical_max_lag(prep, coord, native: float, max_lag: float, bandwidth: float | None) -> float:
+def _pilot_vertical_max_lag(
+    prep, coord, native: float, max_lag: float, bandwidth: float | None, transform: str = "none",
+) -> float:
     """Data-driven default maximum lag for a vertical variogram.
 
     A fine pilot variogram (one class per resampling step) finds the first
@@ -582,6 +619,7 @@ def _pilot_vertical_max_lag(prep, coord, native: float, max_lag: float, bandwidt
     step = max(native, max_lag / 200)
     bw = bandwidth if bandwidth is not None else max(5.0, 0.1 * max_lag)
     nodes = vertical_nodes(prep, coord, step, bw)
+    nodes.values = analysed_normal_score(nodes.values, transform)
     k = int(max_lag / step)
     if k < 4:
         return max_lag
@@ -628,7 +666,7 @@ def vertical_variogram(
     max_lag = max(max_lag, 4 * native)
     auto_lag = lag is None
     if auto_lag:
-        max_lag = _pilot_vertical_max_lag(prep, coord, native, max_lag, bandwidth)
+        max_lag = _pilot_vertical_max_lag(prep, coord, native, max_lag, bandwidth, transform)
     lag, n_lags = _lag_setup(max_lag, lag, n_lags, 25)
     step_given = step
     # fine enough not to smooth the short-scale structure, coarse enough to stay fast
@@ -650,6 +688,11 @@ def vertical_variogram(
         warnings.append(f"resampling step {step:.3g} m exceeds the lag {lag:.3g} m; some lags will be empty")
     if nodes.n_rejected_spread:
         warnings.append(f"{nodes.n_rejected_spread} resampled nodes dropped: high-angle hole (lateral spread > bandwidth)")
+    nodes.values = analysed_normal_score(nodes.values, transform)
+    valid = np.isfinite(nodes.values)
+    dom = dominance_warning(np.asarray(nodes.wells, dtype=object)[nodes.well_index[valid]] if nodes.wells else [], "nodes")
+    if dom:
+        warnings.append(dom)
     nw = len(nodes.wells)
     if per_well:
         h, gamma, n, wh, wg, wn = series_variogram(
@@ -691,6 +734,10 @@ def _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
     if prep.frame.empty:
         raise ValueError(f"no valid zoned {curve} samples in the selection")
     blocks = pseudo_blocks(prep, int(n_layers), float(horizontal_step))
+    blocks["value"] = analysed_normal_score(blocks["value"].to_numpy(float), transform)
+    dom = dominance_warning(blocks["well"].to_numpy(), "blocks")
+    if dom:
+        prep.warnings.append(dom)
     return prep, blocks
 
 

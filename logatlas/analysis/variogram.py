@@ -122,11 +122,14 @@ class VariogramModel:
 
 
 # -------------------------------------------------------------- transforms
-def normal_score(values: np.ndarray, weights: np.ndarray | None = None) -> np.ndarray:
+def normal_score(values: np.ndarray, weights: np.ndarray | None = None, seed: int = 0) -> np.ndarray:
     """Weighted normal-score transform (NaN stays NaN).
 
     Each value maps to the standard-normal quantile of the mid-point of its
-    cumulative weight, so the result has mean ~0 and variance ~1.
+    cumulative weight, so the result has mean ~0 and variance ~1 under the
+    weights. Ties (e.g. clipped Vsh = 0 or 1) are broken at random with a fixed
+    ``seed`` (GSLIB ``nscore`` practice), not in data order: breaking them in
+    depth order would give tied runs artificial vertical continuity.
     """
     v = np.asarray(values, dtype=float)
     out = np.full(v.shape, np.nan)
@@ -136,7 +139,8 @@ def normal_score(values: np.ndarray, weights: np.ndarray | None = None) -> np.nd
     w = np.ones(v.shape) if weights is None else np.asarray(weights, dtype=float)
     w = np.where(ok & (w > 0), w, 0.0)
     idx = np.flatnonzero(ok)
-    order = idx[np.argsort(v[idx], kind="stable")]
+    jitter = np.random.default_rng(seed).random(idx.size)
+    order = idx[np.lexsort((jitter, v[idx]))]
     cw = np.cumsum(w[order])
     total = cw[-1]
     if total <= 0:
