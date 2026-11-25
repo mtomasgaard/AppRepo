@@ -1,6 +1,7 @@
 <!--
   Application frame: sidebar (brand, view navigation, project + attribution, theme),
-  the global filter bar (for views with usesFilter) and the scrolling content area.
+  the global filter bar (for views with usesFilter), the scrolling content area and - for
+  views that take part in linked selection - the marking bar with the plot dock under it.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -10,12 +11,15 @@
   import Icon from './Icon.svelte';
   import Segmented from './Segmented.svelte';
   import FilterBar from './FilterBar.svelte';
+  import PlotDock from '$lib/link/PlotDock.svelte';
 
   interface Props {
     showFilter: boolean;
+    /** the active view takes part in linked selection: with the plot dock, or the bar only */
+    linked?: 'dock' | 'bar';
     children: Snippet;
   }
-  let { showFilter, children }: Props = $props();
+  let { showFilter, linked, children }: Props = $props();
 
   const themeOptions: { value: ThemePref; label: string; icon: 'monitor' | 'sun' | 'moon'; iconOnly: boolean }[] = [
     { value: 'system', label: 'Follow system theme', icon: 'monitor', iconOnly: true },
@@ -82,6 +86,9 @@
     <main class="content" id="content">
       {@render children()}
     </main>
+    {#if linked && project.summary}
+      <PlotDock mode={linked} />
+    {/if}
   </div>
 </div>
 

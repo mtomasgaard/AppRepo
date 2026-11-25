@@ -3,8 +3,12 @@
  * tests navigate and wait on app state instead of brittle selectors.
  */
 import { failedCallCount, pendingCalls, whenIdle } from './api/client';
+import type { Marking } from './api/types.marking';
+import { dock, type PanelId } from './link/dock.svelte';
 import { project } from './state/project.svelte';
 import { filter } from './state/filter.svelte';
+import { marking } from './state/marking.svelte';
+import { quality } from './state/quality.svelte';
 import { ui, type ThemePref } from './state/ui.svelte';
 import { VIEWS, type ViewId } from '../views/index';
 
@@ -46,6 +50,25 @@ export function installTestHook() {
       if (f.weighting) filter.weighting = f.weighting;
       if (typeof f.applyExclusions === 'boolean') filter.applyExclusions = f.applyExclusions;
     },
+    /** linked views: replace the marking (null clears it) - see lib/api/types.marking.ts */
+    setMarking: (m: Marking | null) => marking.set(m),
+    /** one of the marking bar's actions */
+    markAction: (action: 'keepOnly' | 'exclude' | 'excludeAsIntervals' | 'undo' | 'clear' | 'invert', reason = 'e2e') => {
+      if (action === 'keepOnly') return marking.keepOnly();
+      if (action === 'exclude') return marking.exclude();
+      if (action === 'excludeAsIntervals') return marking.excludeAsIntervals(reason);
+      if (action === 'undo') return marking.undo();
+      if (action === 'invert') return marking.toggleInvert();
+      return marking.clear();
+    },
+    /** the plot dock: open / close it, choose its panels, height and plot settings */
+    setDock: (d: { open?: boolean; panels?: PanelId[]; height?: number } & Partial<Pick<typeof dock, 'curve' | 'distKind' | 'distGroup' | 'x' | 'y' | 'logX' | 'logY' | 'colorBy' | 'tool' | 'depthCurve' | 'depthAxis'>>) => {
+      const { open, panels, height, ...settings } = d;
+      if (panels) dock.order = panels;
+      if (typeof height === 'number') dock.setHeight(height);
+      if (typeof open === 'boolean') dock.open = open;
+      Object.assign(dock, settings);
+    },
     state: () => ({
       bridge: project.bridge,
       view: ui.view,
@@ -56,6 +79,17 @@ export function installTestHook() {
       startupError: project.startupError?.message ?? null,
       filter: filter.value,
       samples: project.info?.samples ?? [],
+      marking: {
+        active: marking.active,
+        label: marking.label,
+        stale: marking.stale,
+        totals: marking.totals,
+        error: marking.error?.message ?? null,
+        notice: marking.notice,
+        lastAction: marking.lastAction?.text ?? null,
+      },
+      exclusions: quality.exclusions.length,
+      dock: { open: dock.open, panels: dock.order },
     }),
   };
 }

@@ -6,13 +6,14 @@
  * baseline), a slim box on the baseline (P25-P75, gap at the median, whiskers P10-P90, mean
  * dot) and the "rain" (a subsample of raw values, vertical position from a fixed jitter).
  * Visual weight: cloud first (wash + 2px outline), box second (small but solid), rain as
- * texture (small translucent dots).
+ * texture (small translucent dots). While a marking exists (rows carry `flags`) the marked
+ * rain keeps its colour at full strength and the rest recedes.
  */
 import type { RaincloudBlock } from '$lib/api/types.stats';
 import type { ChartTheme } from '$lib/charts/colors';
 import { withAlpha } from '$lib/charts/colors';
 import { fmt } from '$lib/charts/fmt';
-import type { Scale } from './shared.svelte';
+import type { Scale } from './scale';
 
 export interface RcRow {
   key: string;
@@ -22,6 +23,8 @@ export interface RcRow {
   strong: boolean;
   well?: string;
   block: RaincloudBlock;
+  /** per rain point: 1 = marked (linked views); null / absent = nothing is marked */
+  flags?: Uint8Array | null;
 }
 
 export interface RcModel {
@@ -58,7 +61,7 @@ export interface RcLayout {
 const AXIS_H = 44;
 
 /** Row geometry: generous spacing that tightens a little as groups are added. */
-export function layoutRows(model: RcModel, width: number, top = 6): RcLayout {
+export function layoutRows(model: RcModel, width: number, top = 6, compact = false): RcLayout {
   const n = model.rows.length;
   const rows: RowGeom[] = [];
   let y = top;
@@ -79,7 +82,7 @@ export function layoutRows(model: RcModel, width: number, top = 6): RcLayout {
     rows.push({ top: y, height: h, base, cloudH, rainTop, rainH });
     y += h;
   }
-  return { width, height: y + AXIS_H, gutter: 150, right: model.mode === 'box' ? 54 : 18, plotTop: top, plotBottom: y, rows };
+  return { width, height: y + AXIS_H, gutter: compact ? 96 : 150, right: model.mode === 'box' ? 54 : 18, plotTop: top, plotBottom: y, rows };
 }
 
 function truncate(ctx: CanvasRenderingContext2D, s: string, w: number): string {
@@ -233,26 +236,39 @@ export function drawRaincloud(
       hits.x[i] = px;
       hits.y[i] = py;
       const hl = model.hlWell;
+      const mk = r.flags ?? null;
       ctx.fillStyle = r.color;
-      ctx.globalAlpha = hl >= 0 ? 0.22 : 0.45;
+      ctx.globalAlpha = mk ? 0.16 : hl >= 0 ? 0.22 : 0.45;
       ctx.beginPath();
       for (let k = 0; k < n; k++) {
-        if (p.well[k] === hl || !Number.isFinite(px[k])) continue;
+        if (p.well[k] === hl || (mk && mk[k]) || !Number.isFinite(px[k])) continue;
         ctx.moveTo(px[k] + 1.7, py[k]);
         ctx.arc(px[k], py[k], 1.7, 0, Math.PI * 2);
       }
       ctx.fill();
-      ctx.globalAlpha = 1;
-      if (hl >= 0) {
-        ctx.globalAlpha = 0.8;
-        ctx.fillStyle = t.highlight;
+      if (mk) {
+        ctx.globalAlpha = 0.95;
         ctx.beginPath();
         for (let k = 0; k < n; k++) {
-          if (p.well[k] !== hl || !Number.isFinite(px[k])) continue;
-          ctx.moveTo(px[k] + 2, py[k]);
-          ctx.arc(px[k], py[k], 2, 0, Math.PI * 2);
+          if (!mk[k] || p.well[k] === hl || !Number.isFinite(px[k])) continue;
+          ctx.moveTo(px[k] + 2.2, py[k]);
+          ctx.arc(px[k], py[k], 2.2, 0, Math.PI * 2);
         }
         ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      if (hl >= 0) {
+        ctx.fillStyle = t.highlight;
+        for (const pass of mk ? [0, 1] : [1]) {
+          ctx.globalAlpha = mk && pass === 0 ? 0.3 : 0.8;
+          ctx.beginPath();
+          for (let k = 0; k < n; k++) {
+            if (p.well[k] !== hl || !Number.isFinite(px[k]) || (mk && mk[k] !== pass)) continue;
+            ctx.moveTo(px[k] + 2, py[k]);
+            ctx.arc(px[k], py[k], 2, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
         ctx.globalAlpha = 1;
       }
     }

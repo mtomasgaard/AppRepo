@@ -217,15 +217,18 @@ def raincloud(api, curve: str, filter: dict | None = None, groupBy: str = "none"
 def crossplot(api, x: str, y: str, color: str | None = None, filter: dict | None = None, groupBy: str = "none",
               maxPoints: int = 8000, logX: bool | None = None, logY: bool | None = None, fit: str = "none",
               weighted: bool = True):
-    """Scatter points (decimated for display), fits per group on all samples, correlations, density grid."""
+    """Scatter points (decimated for display), fits per group on all samples, correlations, density grid.
+
+    An axis may also be ``"TVDSS"`` or ``"MD"`` (a depth plot: a curve against depth)."""
     project = api.require_project()
-    _check_curves(project, [x, y])
+    _check_curves(project, [c for c in (x, y) if c not in st.DEPTH_AXES])
     if color and color not in ("zone", "well"):
         _check_curves(project, [color], "colour curve")
     flt = _filter(filter)
     _check_filter(project, flt)
     group_by = _group_by(project, groupBy)
-    curves = [x, y] + ([color] if color and color not in ("zone", "well") else [])
+    # depth axes are position columns every sample table already has
+    curves = [c for c in (x, y) if c not in st.DEPTH_AXES] + ([color] if color and color not in ("zone", "well") else [])
     s = _samples(project, curves, flt, group_by)
     res = _run(st.crossplot, project, s, x, y, color, group_by, maxPoints, logX, logY, fit or "none", bool(weighted))
     p = res["points"]

@@ -40,6 +40,8 @@ export interface ChartTheme {
   other: string;
   /** emphasis colour for the highlighted well */
   highlight: string;
+  /** the marking colour: brush shapes, casings, bands, flags - never a data colour */
+  mark: string;
   /** sequential blue steps 100..700 (13 steps, light -> dark) */
   seqSteps: string[];
   divNeg: string;
@@ -74,6 +76,7 @@ export function chartTheme(): ChartTheme {
     cat: Array.from({ length: MAX_CATEGORICAL }, (_, i) => v(`--cat-${i + 1}`)),
     other: v('--cat-other'),
     highlight: v('--ink'),
+    mark: v('--mark'),
     seqSteps: SEQ_KEYS.map((k) => v(`--seq-${k}`)),
     divNeg: v('--div-neg'),
     divMid: v('--div-mid'),

@@ -41,12 +41,18 @@ PERCENTILES = (10, 25, 50, 75, 90)
 LOG_FAMILIES = ("perm", "resistivity")
 GROUP_MODES = ("none", "zone", "well", "well_zone")
 MIN_BINS, MAX_BINS = 10, 80
+# position columns of the sample table that may stand in for a curve on a crossplot axis
+# (a "depth plot": a curve against TVDSS or MD)
+DEPTH_AXES = {
+    "TVDSS": CurveMeta("TVDSS", family="depth", unit="m", description="True vertical depth below mean sea level"),
+    "MD": CurveMeta("MD", family="depth", unit="m", description="Measured depth along hole"),
+}
 
 
 # ---------------------------------------------------------------- curve kinds
 def curve_meta(project: Project, curve: str) -> CurveMeta:
     """Metadata for ``curve``; raises ``KeyError`` with a readable message when unknown."""
-    meta = project.curves.get(curve)
+    meta = project.curves.get(curve) or DEPTH_AXES.get(curve)
     if meta is None:
         raise KeyError(f"Unknown curve {curve!r}.")
     return meta

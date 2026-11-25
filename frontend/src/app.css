@@ -46,6 +46,14 @@
   --cat-8: #ec4647; /* red */
   --cat-other: #a3a3a3; /* neutral "other" (folded tail, non-focus zones) */
 
+  /*
+   * marking (linked views): the "marker pen" for brush shapes, casings, bands and flags -
+   * never a data colour. Hue 340 stepped outside the categorical lightness band, so it clears
+   * every categorical slot in both themes (OKLab dE >= 18 normal vision, >= 12 simulated CVD).
+   */
+  --mark: #901674;
+  --mark-wash: rgba(144, 22, 116, 0.12);
+
   /* sequential blue ramp (100 = near zero) */
   --seq-100: #cce3fd; --seq-150: #b6d5f8; --seq-200: #9dc8f7; --seq-250: #84b9f3;
   --seq-300: #6aabf1; --seq-350: #519ced; --seq-400: #338ced; --seq-450: #257de0;
@@ -108,6 +116,8 @@
     --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
     --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
     --cat-other: #5c5c5c;
+    --mark: #ffa3e2;
+    --mark-wash: rgba(255, 163, 226, 0.16);
     --div-neg: #6aabf1;
     --div-mid: #383838;
     --div-pos: #f07777;
@@ -136,6 +146,8 @@
   --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
   --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
   --cat-other: #5c5c5c;
+  --mark: #ffa3e2;
+  --mark-wash: rgba(255, 163, 226, 0.16);
   --div-neg: #6aabf1;
   --div-mid: #383838;
   --div-pos: #f07777;

@@ -5,12 +5,17 @@
   One control row (primary curve, group-by, weighting, axis) drives the distribution, summary and
   box-plot cards; the crossplot, correlation matrix and zone table carry their own pickers.
   Everything is scoped by the global filter.
+
+  Linked views: the distribution, raincloud and crossplot are the kit's brushable plots
+  ($lib/plots) - brushing one marks those samples in every view, and each shows the marked
+  subset against the whole (docs/linked-views.md).
 -->
 <script lang="ts">
   import { project } from '$lib/state/project.svelte';
   import { filter } from '$lib/state/filter.svelte';
   import { createQuery } from '$lib/api/query.svelte';
-  import type { HistogramResult, StatisticsResult } from '$lib/api/types.stats';
+  import type { StatisticsResult } from '$lib/api/types.stats';
+  import { histogramQueries } from '$lib/plots/queries.svelte';
   import { fmt } from '$lib/charts/fmt';
   import Select from '$lib/ui/Select.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
@@ -48,20 +53,11 @@
 
   const log = $derived(primaryLog());
 
-  const hist = createQuery<HistogramResult>(() =>
-    st.curve
-      ? {
-          method: 'histogram',
-          params: {
-            curve: st.curve,
-            groupBy: st.groupBy,
-            weighted: st.weighted,
-            ...(discrete ? {} : { log }),
-            filter: filter.value,
-          },
-        }
-      : null,
+  // the histogram, and - while something is marked - the marked subset on the same bins
+  const hq = histogramQueries(() =>
+    st.curve ? { curve: st.curve, groupBy: st.groupBy, weighted: st.weighted, ...(discrete ? {} : { log }), filter: filter.value } : null,
   );
+  const hist = hq.base;
   const stats = createQuery<StatisticsResult>(() =>
     st.curve && !discrete
       ? { method: 'statistics', params: { curves: [st.curve], groupBy: st.groupBy, weighted: st.weighted, filter: filter.value } }
@@ -125,7 +121,7 @@
       <RaincloudCard curve={st.curve} {discrete} {log} />
     </div>
     <div class="span-5">
-      <DistributionCard query={hist} curve={st.curve} groupBy={st.groupBy} {log} />
+      <DistributionCard query={hist} marked={hq.marked} curve={st.curve} />
     </div>
     <div class="span-12">
       <SummaryCard {stats} {hist} curve={st.curve} {discrete} {log} groupBy={st.groupBy} />
