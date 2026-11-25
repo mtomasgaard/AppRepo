@@ -44,7 +44,7 @@ whole simbox and only the back-transform is restricted to the slice.
 | Minor range | perpendicular to the azimuth within the layering; must not exceed the major range |
 | Vertical range | across the layering, in metres of simbox thickness = layers x mean layer thickness of the zone |
 | Dip | degrees the major axis plunges below the layering along the azimuth; default 0 (the simbox already follows the layers) |
-| Percentiles | P10 is the **low** case: 10 % of the values lie below it. P90 is the high case |
+| Percentiles | **P10 = 10 % of the values are lower** (the low case); P90 = 90 % are lower (the high case). This is the cumulative convention of statistics and the **opposite** of the exceedance convention of reserves reporting (SPE-PRMS: P90 = low). Every label says "P10 (low)". Cell-wise P10 / P50 / P90 properties of a realisation set are summaries, not realisations (section 7.10) |
 | Seed | integer. A realisation is identified by (seed, realisation index); see section 8 |
 | Sample weights | along-hole length (`DMD`) for averaging inside a cell; the filter's weighting (`W`: md / tvd / equal) for raw-log statistics; declustering weights (mean 1) for blocked-cell statistics |
 
@@ -64,7 +64,7 @@ averaged:
 |---|---|
 | `method` | `arithmetic` (additive properties: porosity, N/G, bulk volumes), `harmonic` (flow across layers), `geometric` (uncorrelated lognormal permeability), `median`, `rms`, `minimum`, `maximum`. Harmonic and geometric ignore non-positive values. Discrete logs always take the code with the largest length ("most of") |
 | `weighting` | `length` (default): each sample counts with the along-hole length it represents - the "treat log as lines" answer to within one sample spacing, because a sample's whole length goes to the cell its point is in. `equal`: every sample counts once ("as points") |
-| `minSamples`, `minCoverage` | drop cells the well merely clips. Coverage = along-hole length in the cell / cell thickness, capped at 1 |
+| `minSamples`, `minCoverage` | drop cells the well merely clips. Coverage = along-hole length in the cell / cell thickness, capped at 1. For a deviated well the along-hole length exceeds the thickness penetrated, so a corner clip of an inclined well can pass `minCoverage` (Drogon Valysar: 21 cells of A-4 have coverage >= 0.5 by along-hole length but < 0.5 by vertical length); for a lateral neither definition means "fraction of the cell sampled" - use `minSamples` and the filter there |
 | `biasCurve` | bias to a discrete (facies) log: the cell gets its most-of code first and the continuous average uses only the samples of that code, so a sand cell is not diluted by its shale streaks |
 | `zoneMatch` | (default on) a sample is used only if its zone log equals the grid zone of its cell |
 
@@ -186,9 +186,9 @@ The table is built from the **target distribution**, which the user chooses:
 |---|---|---|
 | `blocked` | blocked cells, equal weights | wells are a fair sample (default) |
 | `declustered` | blocked cells, declustering weights | clustered or preferentially placed wells; proposed automatically when a lateral is present |
-| `logs` | the raw log samples behind the blocked cells (their trend removed), weights = filter weight x declustering weight of their cell | cells are much thicker than the scale of heterogeneity one wants the histogram to keep. Reproduces the log-scale spread |
-| `normal` | parametric: `y = (r - shift) / scale` | few data. `mean`, `std` describe the property; omitted, they come from the declustered data |
-| `lognormal` | same in log10 space | `mean`, `std` are the **arithmetic** moments of the property: `σ²_ln = ln(1 + std²/mean²)`, `μ_ln = ln(mean) - σ²_ln/2` |
+| `logs` | the raw log samples behind the blocked cells (their trend removed). The samples of a cell **share that cell's declustering weight**: `w_s = w_cell · W_s / Σ_{s' in cell} W_s'` (`W` the filter weight), so every cell counts once however many samples it holds | cells are much thicker than the scale of heterogeneity one wants the histogram to keep. Reproduces the log-scale spread within cells and the declustering between cells |
+| `normal` | parametric: `N(shift, scale)` for the residual, **truncated to the output range** (below) | few data. `mean`, `std` are the parameters of the law before truncation (in log10 units when `log` is on); omitted, they come from the declustered data |
+| `lognormal` | same in log10 space | `mean`, `std` are the **arithmetic** moments of the property before truncation: `σ²_ln = ln(1 + std²/mean²)`, `μ_ln = ln(mean) - σ²_ln/2` |
 
 Because the *same* table transforms the data forward and the field back, well
 cells are reproduced exactly whatever the choice, and the back-transformed field
@@ -196,6 +196,18 @@ has the target histogram wherever the field is N(0, 1). With `declustered`,
 `logs` or a parametric law the blocked scores themselves are not N(0, 1) under
 equal counting (their mean and standard deviation are reported), which is the
 point: the data are then a biased or smoothed sample of the target.
+
+Why the per-cell normalisation matters: a lateral cell holds the whole length of hole
+that runs through it. On Drogon Valysar a cell of the horizontal well A-4 holds 174
+log samples, a vertical-well cell 6. Weighted by sample (length) A-4 makes 68 % of
+the raw-log target and the target mean is 0.230; with the normalisation each cell
+keeps its declustering weight, A-4's share is its declustered 7.7 %, and the target
+mean is 0.182 (the declustered mean) with a standard deviation of 0.098 (blocked
+cells: 0.094; the extra spread is the within-cell variability the option is for).
+`modeling_data` reports every well's share of each candidate target
+(`blocked.wells[].blockedShare`, `declusteredShare`, `rawSampleShare`) and of the target
+in use (`transform.distribution.wellShares`), so dominance by one well is visible for
+every choice.
 
 With trends and a parametric law the requested moments are those of the whole
 field: the trend is shifted so that its mean over the cells plus `shift` equals
@@ -210,10 +222,24 @@ places in a layer shares about one unit per lattice cell it crosses. Default
 size: the average well spacing, `sqrt(footprint area / number of wells)`. The
 size is not optimised for an extreme of the declustered mean; it is a parameter.
 
-**Output range.** The back-transformed property is clipped to the range of the
-target data (and to the input truncation), unless `outputRange` says otherwise.
-For a table-based distribution widening the output range cannot create values
-beyond the table; use a parametric law for that.
+**Output range.** Every property is kept within an output range `[min, max]`, set
+by `outputRange` or by default as follows, and always within the input truncation:
+
+* table-based targets (`blocked`, `declustered`, `logs`): the range of the target
+  data (the table cannot reach beyond it; the clip only stops a trend from doing so);
+* parametric laws (`normal`, `lognormal`): the **physical range of the curve
+  family** - porosity, water saturation, shale volume and N/G in [0, 1] (when the
+  data are fractions), permeability above 0 with no upper bound - and the data
+  range for other curves. The law is **truncated** to that range, not clipped: in a
+  cell with trend `m` the back-transform is the quantile of `N(shift, scale)`
+  truncated to `[min - m, max - m]` (working units),
+  `r = shift + scale · G⁻¹( G(a) + G(y) (G(b) - G(a)) )`, and the blocked data are
+  scored with the same truncated law, so wells stay exact and no spike forms at a
+  bound. The moments the truncated law actually gives are reported
+  (`distribution.expected`); they differ from the entered `mean` / `std` by the
+  truncation (Drogon Valysar PHIT, `normal` 0.18 / 0.09 truncated at 0: 0.185 /
+  0.085). Before this rule the range was widened to ±4 standard deviations and
+  that law wrote negative porosity into 2.9 % of the cells.
 
 **What kriging returns.** The kriging algorithm estimates in normal-score space
 and back-transforms the estimate. Under the multi-Gaussian model that is the
@@ -284,9 +310,11 @@ a long lateral range - exact. (Without it, a single-layer interval or a dipping
 model lost 3 - 8 % of its variance to clipped negative spectrum values during
 development.) If the lattice would exceed 24 million cells the padding is
 reduced and the result flags `paddingLimited`; negative spectrum values are then
-clipped and their relative variance reported (`spectrumClipped`; 0 whenever the
-padding is not limited, 6 % for a 60 km exponential range on the 7 x 11 km
-Drogon grid). The covariance used downstream is always that of the clipped
+clipped and their relative variance reported (`spectrumClipped`). With full
+padding it is 0 for the spherical model and a few 10⁻⁵ for the exponential and
+gaussian ones (measured 2.9·10⁻⁵ and 5.8·10⁻⁵: the 10⁻³ cut of their tails);
+with limited padding it grows, e.g. 6 % for a 60 km exponential range on the
+7 x 11 km Drogon grid. The covariance used downstream is always that of the clipped
 spectrum, so simulation and conditioning stay consistent with each other.
 
 The white noise is defined per lattice cell by position relative to the box: a
@@ -340,8 +368,11 @@ neighbourhood, path effects (Emery & Peláez 2011).
 
 LogAtlas includes SGS as a **reference implementation**: a per-cell Python loop
 at 10 000 - 25 000 cells per second, refused above 150 000 cells. The tests show the
-two methods agree in data match, mean field and variogram within sampling error
-(with the slight loss of long-lag variance expected of SGS). It is for small
+two methods agree in data match and mean field within sampling error; SGS's
+variogram runs 5 - 11 % low at **intermediate** lags (a 40 x 40 x 10 box, 30 data,
+20 realisations: lag 6 east 0.81 against a model of 0.91 and FFT 0.92; lag 3
+vertical 0.70 against 0.79 and 0.82) - the known effect of its limited
+neighbourhood (Emery & Peláez 2011). It is for small
 models and for comparison, not for production.
 
 ### 7.4 Kriging (`kriging`)
@@ -351,15 +382,22 @@ neighbourhood, computed as in 7.2 without the random field. Ordinary kriging
 with all data estimates one global mean (the generalised-least-squares mean of
 the scores) and krigs the departures. The FFT evaluation was checked against the
 dense textbook solution with the true, non-periodic covariance: maximum
-difference 5·10⁻⁸ (spherical), 1·10⁻⁵ (gaussian), 4·10⁻⁴ (exponential, the 10⁻³
-tail tolerance of the padding).
+difference 5·10⁻⁸ (spherical), 1·10⁻⁵ (gaussian), up to 9·10⁻⁴ (exponential, the
+10⁻³ tail tolerance of the padding; 4·10⁻⁴ and 8.5·10⁻⁴ on two configurations).
 
 Kriging also writes `<name>_kstd`, the kriging standard deviation **in
 normal-score units** (0 at well cells, 1 beyond the range of every well). It is
 exact, `σ² = 1 - c0ᵀ C_dd⁻¹ c0` (plus the Lagrange term for ordinary kriging),
-when n² x cells is affordable (up to 1.5·10¹¹), otherwise it is estimated from
-30 simulated kriging errors (relative standard error of the variance √(2/30));
-the method used is reported.
+when n² x (cells of the zone) is affordable (up to 1.5·10¹¹; about 750 data cells
+on a Drogon-sized zone of 270 000 cells), otherwise it is a Monte-Carlo **estimate** from 200
+simulated kriging errors `z_u - K(z_u at the data)` (simple or ordinary kriging, as
+chosen): relative standard error √(1/400) = **±5 % on the standard deviation per
+cell** (one standard error); about 10 s on Drogon Valysar, cached per data set
+and variogram. The choice depends on the zone and its data only, never on the
+region requested, so a preview slice of the standard deviation is exactly the slice
+of the run (before this rule a one-layer preview could be exact while the run of
+the zone fell back to Monte Carlo, and the two differed by up to 0.6). The method
+and its precision are reported (`variance.label`) and stored with the property.
 
 ### 7.5 Moving average (`movingAverage`)
 
@@ -378,32 +416,92 @@ the interval (or facies) and the primary is built as
 Y₁(x) = ρ · Y₂(x) + sqrt(1 - ρ²) · R(x)
 ```
 
-with `R` a standard Gaussian field, independent of `Y₂`, having the entered
-variogram and conditioned (as in 7.2) to the residual data
-`r_d = (y₁_d - ρ y₂_d) / sqrt(1 - ρ²)` at the well cells. Consequences:
+with `R` a standard Gaussian field, independent of `Y₂`, conditioned (as in 7.2)
+to the residual data `r_d = (y₁_d - ρ y₂_d) / sqrt(1 - ρ²)` at the well cells.
+The covariance of the result is
+
+```
+C₁(h) = ρ² C₂(h) + (1 - ρ²) C_R(h),        cross-covariance C₁₂(h) = ρ C₂(h)
+```
+
+**What the entered variogram means** (`secondary.variogramOf`):
+
+* `property` (default) - the variogram **of the property being modelled**, as a
+  Petrel or RMS user enters it. The residual is given the covariance that makes
+  the result reproduce it,
+
+  ```
+  C_R(h) = ( C₁(h) - ρ² C₂(h) ) / (1 - ρ²)
+  ```
+
+  evaluated on the simbox lattice: `C₁` is the entered model, `C₂` the experimental
+  covariance of the secondary's normal scores over the interval's cells at every
+  lattice lag (all cell pairs, two FFTs), used where at least half of the cells
+  have a partner at that lag and faded linearly to 0 where fewer than a fifth do.
+  The FFT simulation takes `C_R` directly through its spectrum; the lattice is at
+  least twice the box per axis so that every in-box lag of `C₂` is represented.
+  SGS and kriging use the same lattice covariance.
+  **Admissibility.** `C_R` is a covariance only if the entered variogram is
+  compatible with the secondary: `γ₁ >= ρ² γ₂` at every lag and
+  `(γ₁ - ρ² γ₂) / (1 - ρ²)` a valid variogram. A short range entered against a
+  smooth, long-range secondary at a high ρ, or a smooth entered model against a
+  rough secondary, is not. The negative part of the spectrum is then set to 0 -
+  the closest admissible covariance in the least-squares sense. When that adds
+  more than half of the variance, the projection no longer resembles the request
+  and can be so smooth that conditioning becomes unstable (Drogon, permeability
+  per facies on a porosity that is 0 throughout the coal: the secondary is white
+  noise there, and the projected residual blew the coal scores up to a standard
+  deviation of 4); the entered variogram is then used for the residual instead
+  (`residualCovariance: enteredForResidual`, a note says so). Either way the
+  variogram actually obtained, `ρ² γ̂₂ + (1 - ρ²) γ_R`, is reported along the box
+  axes (`secondary.variogram.axes[*].expected`) next to the entered one; when the
+  two differ by more than 0.1 the result says `admissible: false` and a note asks
+  for a longer range or a lower ρ. The sampling noise of `C₂` from one finite
+  field always leaves a few per cent of negative spectrum, even when the entered
+  model equals the secondary's; that is why admissibility is judged on the
+  variogram obtained.
+* `residual` - the entered variogram is that of `R`. The result then follows
+  `ρ² γ₂ + (1 - ρ²) γ_entered`: a 400 m range entered for permeability against a
+  4 000 m porosity at ρ = 0.8 gives permeability an effective range of about
+  3 000 m (Drogon Valysar). Offered for users who want to specify the residual.
+
+Either way the QC shows the curve the result is expected to follow
+(`variograms.result.*.model`, with `entered` beside it), and the experimental
+variogram of the result follows it (Drogon Valysar, the 4 000 m / 400 m case:
+within 0.015 at lags 1 - 8 cells, averaged over four seeds).
+
+Consequences:
 
 * `Var(Y₁) = 1` and `corr(Y₁, Y₂) = ρ` by construction: there is **no variance
-  inflation** and no correction factor to tune. Measured on Drogon and Volve:
-  standard deviation of the simulated scores 1.00 and 1.00, correlation 0.78
-  for ρ = 0.8 and 0.70 for ρ = 0.7.
+  inflation** and no correction factor to tune. Measured on Drogon: standard
+  deviation of the simulated scores 1.00, correlation 0.80 for ρ = 0.8.
 * Well cells are honoured exactly.
-* The spatial covariance of the result is `ρ² C₂ + (1 - ρ²) C_R`: it inherits ρ²
-  of the secondary's structure. The variogram entered is the residual's.
 * In normal-score space this *is* a linear poro-perm transform plus a spatially
   correlated residual.
 
-How this relates to collocated cokriging. Under the first Markov model (MM1,
-Almeida & Journel 1994) the cross-covariance is `ρ C₁`; retaining only the
-collocated secondary datum in a sequential simulation inflates the variance (Xu
-et al. 1992; Babak & Deutsch 2009), which packages counter with a variance
-reduction factor. The decomposition above is the exact conditional simulation
-under the second Markov model (MM2, `C₁₂ = ρ C₂`; Journel 1999; Shmaryan &
-Journel 1999) with an exhaustive secondary, where nothing is approximated. Far
-from wells the two coincide: an MM1 collocated simulation with an exhaustive
-secondary also reduces to `ρ Y₂ + sqrt(1 - ρ²) R`. They differ near wells in how
-the weight shifts between primary data and secondary. The fast collocated
-co-simulation of Petrel's GRFS is described as exact and free of the reduction
-factor as well (Daly et al. 2010); LogAtlas does not claim to be that algorithm.
+**How this differs from collocated cokriging in the commercial packages.**
+Collocated cokriging (Xu et al. 1992) as implemented in Petrel's and RMS's
+kriging / SGS co-kriging options is, as publicly described, a kriging system in
+a local search neighbourhood that uses the primary data and only the secondary
+value at the cell being estimated, with the cross-covariance of the first Markov
+model (MM1, Almeida & Journel 1994): `C₁₂ = ρ C₁`, i.e. the secondary is assumed
+to have the primary's variogram. The user enters the primary's variogram and ρ.
+In a sequential simulation, retaining only the collocated secondary inflates the
+variance (Babak & Deutsch 2009), which packages counter with a variance reduction
+factor. LogAtlas differs in three ways: (1) the cross-covariance is that of the
+second Markov model (MM2, `C₁₂ = ρ C₂`; Journel 1999; Shmaryan & Journel 1999) -
+the secondary's own covariance, measured from the property, not assumed equal to
+the primary's; (2) with the default `property` meaning the primary's entered
+variogram is honoured as in the packages, when the combination allows it;
+(3) nothing is approximated - the decomposition is the exact conditional
+simulation of this model with an exhaustive secondary, so there is no variance
+inflation and no neighbourhood. MM1 and MM2 describe the same law only in the
+intrinsic case `C₁ = C₂ = C_R`; otherwise the two give different results, also far
+from wells (in a sequential collocated cosimulation previously simulated primary
+nodes are always in the neighbourhood, so the estimate is never just `ρ Y₂`).
+The fast collocated co-simulation of Petrel's GRFS is described as exact and
+free of the reduction factor (Daly et al. 2010); LogAtlas does not claim to be
+that algorithm.
 
 **Consistency with the wells.** If ρ differs from the correlation the wells show,
 the residual data do not have unit variance and the wells pull the result
@@ -424,9 +522,25 @@ development: 0.95 instead of 0.80).
 
 With `perFacies.property` (an existing discrete property, or a facies model made
 here) each facies is a separate population: its blocked cells are those whose
-*cell* carries that facies, with their own transform, target distribution,
-variogram (overridable per code) and secondary correlation; each is simulated
-over the whole simbox and the results are merged by the facies of each cell.
+*cell* carries that facies, with their own fitted transform (trends, target
+distribution, normal-score table) and conditioning data; each is simulated over
+the whole simbox and the results are merged by the facies of each cell.
+
+By default every facies uses the job's `transform` settings, `variogram` and
+`secondary`. `perFacies.overrides` sets them per facies code:
+
+```
+perFacies: { property: "FACIES_model",
+             overrides: { "1": { variogram: {...}, transform: {...}, secondary: {property, correlation, variogramOf} },
+                          "0": { secondary: { property: "PHIT_model", correlation: 0.3 } } } }
+```
+
+Each key given **replaces** the job's object of that name for that facies (it is not
+merged field by field: an override `transform` must be complete); keys left out
+fall back to the job's. Codes without an entry use the job's settings. The QC
+reports each group's transform, variogram in effect and secondary
+(`modeling_data` `groups[]`), and the run's `variograms.groups` compares each
+facies' own field with its own expected variogram.
 
 * A facies with fewer than three blocked cells is simulated unconditionally from
   the distribution of all blocked cells (noted in the result).
@@ -465,9 +579,19 @@ fitting.
   Facies 1 is where field 1 is below `G⁻¹(p_1)`; facies 2 is where field 2 is
   below `G⁻¹(p_2 / (1 - p_1))` in what remains; and so on, the last facies
   being the background. Any facies may touch any other and each may have its own
-  variogram. This is a pluri-Gaussian model with a nested binary rule; by
-  default the facies are taken rarest first, so the most abundant is the
-  background.
+  variogram. This is a pluri-Gaussian model with a nested binary rule.
+  **Background facies** (the last one): `truncation.background` when set (or the
+  last code of `truncation.order`); otherwise the facies whose **name denotes the
+  non-reservoir matrix** (floodplain, offshore, shale, mudstone, claystone,
+  overbank, prodelta, background, non-net ...; the most abundant of them if
+  several); otherwise the most abundant facies (declustered). The other facies are
+  cut rarest first. The choice and the rule that made it are reported
+  (`facies.background`; an order that ends with the facies the rule would pick is
+  reported with that rule). Abundance alone is not used first because
+  wells over-sample the reservoir: on Drogon Valysar they see 42 % channel
+  (declustered), and "most abundant = background" made channel sand the matrix of
+  floodplain, crevasse and coal bodies; the name rule picks Floodplain there (and
+  Offshore in Therys).
 
 *Conditioning* is exact, in two steps. At well cells the Gaussian values are only
 known to lie in the interval of their facies. They are drawn from the
@@ -477,11 +601,35 @@ the Cholesky factor of the data covariance) because updating `y` one value at a
 time barely moves when cells along a well are strongly correlated (see Emery et
 al. 2014), and started from a sequential draw that already satisfies every
 constraint. The field is then simulated conditionally on those values as in
-7.2. The sampler was checked against plain rejection sampling (means and
-standard deviations within 0.04). `sweeps` (default 20) is a compromise: the
-facies at the wells are honoured whatever its value; more sweeps bring the
-Gaussian values behind them closer to their exact joint law. Its cost grows as sweeps x n²
-for n well cells (about 0.5 s for 1 200 cells and 20 sweeps, per field).
+7.2.
+
+The sampler cannot be run in a state that gives wrong values:
+
+* **At least 10 sweeps** (`truncation.sweeps`, default 20, 10 - 500). The
+  sequential start alone is biased by up to 0.5 in the scores (the old
+  `sweeps = 0`).
+* **Convergence diagnostic.** Two chains are run from different sequential
+  starts; the Gelman-Rubin `R̂` of every well-cell value is computed from their
+  second halves, and while its maximum exceeds 3 the number of sweeps is doubled
+  (up to 500). The first chain's state is used. Each field reports `gibbs:
+  {sweeps, sweepsRun, rhatMax, rhatMedian, converged}`, and a note says when the
+  sampler did not converge (the facies at the wells are honoured all the same;
+  the Gaussian values behind them, and so the shape of the bodies near the wells,
+  are then not trustworthy).
+* **Gaussian variogram.** A gaussian facies variogram needs a nugget of at least
+  0.05; otherwise the request is refused with that explanation. The correlation
+  of neighbouring well cells is then so close to 1 that the sampler sticks: on
+  eight cells 0.5 m apart with a 6 m vertical range it was off by more than 1
+  standard deviation after 500 sweeps without a nugget (and `R̂` in the
+  hundreds), 0.3 - 0.5 off with a nugget of 0.01, within 0.06 with 0.05.
+
+Checked against exact rejection sampling (1 000 - 3 000 accepted draws, 1 500
+Gibbs draws, default settings): spherical and exponential vertical ranges of 6 -
+17 m on 8 - 16 consecutive well cells, with and without nugget, means within
+0.015 - 0.067 and standard deviations within 0.015 - 0.038; the diagnostic
+declared every one of these converged (most after 20 sweeps, at most 160).
+Cost: two chains x sweeps x n² for n well cells (about 1 s for 1 200 cells and
+20 sweeps, per field; Drogon's 193 cells take a few hundredths of a second).
 
 *Why not sequential indicator simulation.* SIS visits cells one at a time, which
 pure numpy cannot do interactively on 10⁵-10⁶ cells, and it has its own defects
@@ -504,7 +652,11 @@ fluctuate around the target (Drogon Valysar, one realisation: within 0.06).
 Three routes, all giving a property between 0 and 1:
 
 * from a facies property: 1 in cells of the net facies codes, else 0
-  (`modeling_net_to_gross`);
+  (`modeling_net_to_gross`). Its result carries QC (`qc`): per grid zone the net
+  fraction of the model, of the facies log of the wells (length-weighted samples
+  in the zone) and of the model at the cells those samples sit in, and the same
+  per well - a gap between log and model at the wells means the facies property
+  does not honour the log or the net codes are wrong;
 * from a net flag log: the 0/1 curve is upscaled arithmetically - the blocked
   value is the net fraction of the cell - and modelled as a continuous property;
 * from cutoffs (`netCutoffs`): the indicator "all cutoffs met" is formed on the
@@ -512,15 +664,30 @@ Three routes, all giving a property between 0 and 1:
 
 For the continuous routes the blocked data are mostly exact 0s and 1s; the
 normal-score transform keeps those spikes (random despiking), so the model has
-the same share of all-net and all-non-net cells as the wells.
+the same share of all-net and all-non-net cells as the target distribution, short
+by half a sample at each end of the table (30 % zeros and 30 % ones in the table
+gave 29.5 % and 29.6 % in the field: the back-transform interpolates between the
+last table points).
 
 ### 7.10 Realisations and their summaries
 
 Realisation `r` of a job is the run with realisation index `r` (0-based) and the
-same seed. A set of `n` is summarised cell by cell: mean, standard deviation,
-P10, P50, P90 (continuous; numpy's linear-interpolation percentiles), or the
-probability of each facies and the most probable facies. At well cells the
-standard deviation is 0. The first `keep` members can be stored. The spread of
+same seed. A set of `n` is summarised cell by cell: mean, standard deviation
+(the population standard deviation over the `n` realisations, `ddof = 0`), P10,
+P50, P90 (continuous; numpy's linear-interpolation percentiles; P10 = 10 % of the
+realisations lower in that cell, the low case), or the probability of each
+facies and the most probable facies. At well cells the standard deviation is 0.
+The first `keep` members can be stored.
+
+**The summaries are not realisations.** A cell-wise P10 map takes the low value
+of every cell independently; no realisation is low everywhere at once, so the map
+is smoother than any realisation, its spatial continuity is wrong, and its zone
+average is far lower than the low case of the zone average. It must not be used as
+a low / base / high model for volumes or flow: rank the realisations themselves
+(by volume, say) and keep members instead. Every summary property carries
+`meta.label` (e.g. "P10 (low: 10 % of realisations lower) - cell-wise summary of
+the realisations, not a realisation ...") and `meta.summary = true`; the result
+repeats the labels (`labels`) and the warning (`notes`). The spread of
 the realisation means (`stdOfMeans`) is reported: it is the ergodic fluctuation -
 how much the zone average moves between equally valid realisations - and it
 grows with the ratio of range to zone size.
@@ -545,7 +712,7 @@ otherwise receive identical fields).
 |---|---|---|
 | Unreliable logs in high-angle sections | the app's filter: `INCL` and `TVDUNC` cutoffs, exclude-intervals, per-curve exclusions - all applied before scale-up | blocked-cell counts change with the filter |
 | Wrong layer / zone from position uncertainty | `zoneMatch`; `TVDUNC` cutoff | `counts.nZoneMismatch` |
-| Clustered, preferentially placed cells | declustering weights in the target distribution, the trends and the facies proportions; the lateral is detected and the declustered distribution proposed | `wells[].cellsPerLayer`, `declusteredShare`, naive vs declustered mean |
+| Clustered, preferentially placed cells | declustering weights in the target distribution (with `logs`, the samples of a cell share its weight, so a lateral cell counts once), the trends and the facies proportions; the lateral is detected and the declustered distribution proposed | `wells[].cellsPerLayer`, `blockedShare` / `declusteredShare` / `rawSampleShare`, `distribution.wellShares`, naive vs declustered mean |
 | One lateral defining the lateral variogram | same-well pairs excluded from the lateral data variogram; lateral range accepted from data only above the separation the wells resolve | `nSameWellPairs`, `sources`, notes |
 | Cells clipped at a corner | `minSamples`, `minCoverage` | `counts.nCellsDropped` |
 | Honouring versus trusting | the blocked values of a lateral that passes the filter are honoured exactly, like any well. The filter is where trust is expressed | - |
@@ -561,10 +728,18 @@ simulation of alternative well positions).
 * the simulated normal scores: mean and standard deviation over the interval
   (0 and 1 up to ergodic fluctuation and the pull of the wells);
 * experimental variograms of the simulated normal-score field along the simbox
-  I, J and K axes with the model evaluated along the same axes, and the model
-  along its principal directions. These are computed on the conditional
+  I, J and K axes with the model the field is expected to follow evaluated along
+  the same axes (with a secondary: the variogram the co-simulation gives, next to
+  the entered one; per facies: each facies' own field against its own model), and
+  the model along its principal directions. These are computed on the conditional
   realisation, so at long lags they include ergodic fluctuation and the
   influence of the data;
+* co-simulation: whether the entered variogram is reached (`admissible`), the
+  secondary's experimental variogram and the expected one (section 7.6);
+* kriging: the method and precision of the kriging standard deviation
+  (`variance`);
+* facies: the Gibbs sampler's convergence per field (`gibbs`) and the background
+  facies of the hierarchical rule;
 * the data variograms of section 6;
 * per-layer mean of the result against the declustered blocked mean;
 * the fitted transforms: trends, normal-score table, moments;
@@ -617,7 +792,9 @@ works but can stall under load.
 | Filters, exclusions, zone match reach the blocked data | `test_filters_change...`, `test_manual_exclusion...`, `test_zone_match...` | exact counts |
 | Preview = slice of the full run | `test_preview_is_exactly_a_slice_of_the_full_run` | bit-identical, K / I / J slices |
 | Co-simulation: correlation, no variance inflation, independent streams | `test_collocated_cosimulation...` | std 1.00 ± 0.04 |
+| Co-simulation reproduces the ENTERED variogram (`variogramOf: property`); inadmissible combinations projected and the obtained curve reported | `test_cosimulation_residual_makes_the_property...`, `test_cosimulation_with_an_inadmissible...` | within 0.06 of the entered model (the old meaning was off by > 0.08); result within 0.05 of the reported curve; Volve PERM on PHIE at ρ = 0.7 with one variogram: within 0.06 of the entered model |
 | Per-facies, facies rules, proportion curves, truncated-normal sampler | `test_modeling_facies.py` | fractions within 0.06 of the curves |
+| Gibbs sampler = exact rejection sampling; minimum sweeps; R-hat diagnostic flags a stuck chain; gaussian facies variogram without nugget refused | `test_gibbs_sampler_against_exact_rejection_sampling...` | means within 0.06, std within 0.05; sequential start alone off by > 0.3 |
 | Coupled facies -> porosity -> permeability -> N/G realisations | `test_facies_porosity_permeability_ntg_chain...` | - |
 | Realisation summaries, sets, zone-by-zone properties, export round trip | `test_realisations...`, `test_zone_by_zone...`, `test_export_round_trip` | - |
 | Interactive timing on a Drogon-sized zone | `test_interactive_timing...`, `test_drogon_timings...` | preview < 1 s, run < 3 s asserted (measured 0.05 / 0.15 s) |
@@ -635,7 +812,8 @@ delivered geogrid PHIT:
 | LogAtlas, one population, declustered, vertical trend | 0.167 | 0.093 | cannot know the facies proportions |
 | LogAtlas, per facies of the geogrid FACIES | 0.154 | 0.101 | by facies within 0.002 |
 
-A facies model from the wells alone gives 43 - 48 % channel in Valysar against
+A facies model from the wells alone (hierarchical rule, Floodplain the
+background) targets 42 % channel in Valysar - one realisation gave 40 % - against
 31 % in the delivered model: the wells over-represent channel even after
 declustering, and the delivered model used information the wells do not hold.
 That is the honest limit of well-only modelling and the reason proportions can
@@ -643,26 +821,30 @@ be set by hand (`proportions.target`).
 
 **Volve** (Hugin Fm.; 5 wells with porosity logs inside the grid). PHIE from the
 LogAtlas quick-look logs: model mean 0.177, std 0.085 against blocked 0.172,
-0.087. The simulation model's PHIF has mean 0.200, std 0.069: a different
+0.086. The simulation model's PHIF has mean 0.200, std 0.069: a different
 interpretation on a different support (correlation with the blocked logs at the
 well cells is only 0.26), so only the order of magnitude is comparable.
-Permeability co-simulated with the modelled porosity at ρ = 0.7 has simulated
-score correlation 0.70 and standard deviation 1.00.
+Permeability co-simulated with the modelled porosity at ρ = 0.7 (the porosity's
+variogram entered for permeability, `variogramOf: property`) has simulated score
+correlation 0.70 and standard deviation 1.00; the variogram obtained is within
+0.06 of the entered one along the box axes.
 
 ## 14. Mapping to Petrel- and RMS-style workflows
 
 Names are those commonly seen in those packages; they vary by version. Vendor
 help files are not public and were not consulted - this table rests on public
 product descriptions, the cited conference abstract and standard practice.
+"No direct equivalent" means none is known to the author; an entry in brackets
+is a description, not a menu name.
 
 | LogAtlas | Petrel-style | RMS-style |
 |---|---|---|
 | `modeling_data`, `scaleUp` | Scale up well logs | Blocked wells |
 | `scaleUp.method` | Average method (arithmetic, harmonic, geometric, median, RMS, min, max, most of) | same choices |
 | `scaleUp.weighting` length / equal | Treat log as lines / as points | - |
-| `scaleUp.minSamples`, `minCoverage` | min. number of points; "through cell" style rules | - |
+| `scaleUp.minSamples`, `minCoverage` | no direct equivalent (Petrel's cell-assignment methods - simple / through cell / neighbour cell - choose which cells a well blocks, not a minimum) | no direct equivalent |
 | `scaleUp.biasCurve` | facies bias / "use bias" | bias log |
-| `scaleUp.zoneMatch` | (zone index filter on upscaled cells) | zone log matching |
+| `scaleUp.zoneMatch` | no direct equivalent (filter the upscaled cells by zone) | no direct equivalent |
 | `filter` (INCL, TVDUNC, exclusions) | well filters, log editing before upscaling | same |
 | simbox (`modeling_describe`) | simbox | simulation box |
 | `transform` | Data analysis: transformations | transformation sequence |
@@ -671,7 +853,7 @@ product descriptions, the cited conference abstract and standard practice.
 | `transform.verticalTrend` | 1D trend | 1D (vertical) trend |
 | `transform.lateralTrend` | 2D trend (here: polynomial only) | 2D trend |
 | `transform.distribution.source` | normal score from upscaled logs / from raw logs; Distribution tab (standard, normal, lognormal) | normal score; distribution options |
-| `transform.distribution.declusterCell` | (declustering done outside) | - |
+| `transform.distribution.declusterCell` | no direct equivalent (weights prepared outside) | no direct equivalent |
 | `transform.outputRange` | output truncation; min / max | truncate (output) |
 | `variogram.type / nugget` | Type, Nugget (sill 1 for normal scores) | variogram type; standard deviation |
 | `variogram.majorRange / minorRange / verticalRange` | Major, Minor, Vertical range | range parallel / normal to azimuth, vertical range |
@@ -682,13 +864,16 @@ product descriptions, the cited conference abstract and standard practice.
 | `algorithm: sgs` | Sequential Gaussian simulation | - |
 | `algorithm: kriging` | Kriging | prediction |
 | `algorithm: movingAverage` | Moving average | - |
-| `secondary.property`, `correlation` | Co-kriging tab: collocated co-kriging, secondary variable, coefficient | correlation to another parameter |
+| `secondary.property`, `correlation`, `variogramOf: property` | Co-kriging tab, collocated co-kriging with a secondary 3D property and a coefficient: same inputs and same meaning of the variogram (the property's), but MM2 instead of MM1 cross-covariance, exact, no neighbourhood (section 7.6) | (co-simulation with a correlated secondary parameter; same remark) |
+| `secondary.variogramOf: residual` | no direct equivalent | no direct equivalent |
 | `perFacies` | conditioning to a facies property ("Facies" selection per zone) | per-facies jobs |
-| `kind: facies`, `truncation.rule: ordered` | Facies modeling: truncated Gaussian simulation | belts |
-| `truncation.rule: hierarchical` | (truncated Gaussian with independent fields) | hierarchical truncated pluri-Gaussian |
+| `kind: facies`, `truncation.rule: ordered` | Facies modeling: truncated Gaussian simulation (one field, ordered facies) | (truncated Gaussian simulation of ordered facies) |
+| `truncation.rule: hierarchical` (nested-binary pluri-Gaussian) | no direct equivalent | no direct equivalent confirmed (pluri-Gaussian options were not checked) |
+| `truncation.background` | no direct equivalent | no direct equivalent |
 | `proportions` | vertical proportion curves (Data analysis: proportion) | vertical proportion curves |
 | `seed`, realisation index | seed; number of realisations | seed; realisations |
-| `modeling_realizations` summaries | property statistics over realisations / uncertainty workflow | ensemble statistics |
+| `modeling_realizations` summaries | (statistics over realisations) | (statistics over realisations) |
+| P10 = low (10 % of values lower) | the cumulative convention of statistics; volumetric and reserves reporting (SPE-PRMS) uses the exceedance convention, where P90 is the low case - check which one a Petrel / RMS report uses before comparing | same remark |
 | `modeling_export` (ROFF, GRDECL) | import as ROFF / Eclipse keyword | same |
 
 ## 15. Approximations and limits, in one place
@@ -701,24 +886,31 @@ product descriptions, the cited conference abstract and standard practice.
 3. Trends: vertical per layer and polynomial lateral only; additive; residual
    assumed stationary. No 3D trend property. A property can act as a trend
    through `secondary` with a high coefficient.
-4. Normal-score tails do not extrapolate beyond the target data; ties are ranked
-   at random.
+4. Normal-score tails of a table-based target do not extrapolate beyond the target
+   data; ties are ranked at random. Parametric target laws are truncated to the
+   output range (default: the physical range of the curve family, else the data
+   range); their reported moments (`distribution.expected`) include the truncation.
 5. Simulation uses simple kriging with the stationary mean 0 (the median of the
    target distribution, plus trend). The mean is not treated as uncertain.
 6. Unique neighbourhood with at most 8 000 conditioning cells per interval.
 7. Exponential and gaussian models: periodic images are cut at ρ < 10⁻³
-   (kriging differences up to 4·10⁻⁴ in normal-score units). Ranges several
+   (kriging differences up to 9·10⁻⁴ in normal-score units). Ranges several
    times the box need a lattice of twice the reach per axis: an 8 km exponential
    range on Drogon takes 10 million lattice cells and about 0.7 s per
    realisation; beyond 24 million cells the padding is capped, flagged, and the
    long-range covariance is approximate.
 8. Gaussian model without nugget: a numerical nugget of 10⁻⁴ is added.
 9. Kriging back-transforms the estimate (a median); `_kstd` is in normal-score
-   units, exact or Monte Carlo as reported.
-10. Co-simulation is the residual (MM2-type) decomposition, not a collocated
-    cokriging under MM1; the entered variogram is the residual's.
-11. Facies: vertical proportion curves only; Gibbs sampling with a fixed number
-    of sweeps; a facies' variogram is that of its Gaussian field.
+   units, exact or a Monte-Carlo estimate (±5 % per cell) as reported.
+10. Co-simulation is the exact MM2 residual decomposition (cross-covariance
+    `ρ C₂`), not a collocated cokriging under MM1. By default the entered variogram
+    is the property's and is reproduced when the combination with the secondary is
+    admissible; otherwise the closest admissible one is used and reported
+    (`admissible`, expected curve). `variogramOf: residual` keeps the older meaning.
+11. Facies: vertical proportion curves only; Gibbs sampling with at least 10
+    sweeps, extended until two chains agree (`R̂` <= 3) or 500 sweeps, with the
+    diagnostic reported; no gaussian facies variogram with a nugget below 0.05; a
+    facies' variogram is that of its Gaussian field.
 12. Per facies: fewer than three blocked cells -> pooled distribution,
     unconditional.
 13. Declustering: cell declustering per layer with a fixed cell size.
@@ -726,7 +918,8 @@ product descriptions, the cited conference abstract and standard practice.
 15. QC variograms are along the simbox axes and of the normal scores; they are
     not directional variograms of the back-transformed property.
 16. Position uncertainty selects data; it is not simulated.
-17. Percentiles of a realisation set have the sampling error of n realisations.
+17. Percentiles of a realisation set have the sampling error of n realisations;
+    cell-wise summaries are not realisations.
 
 ## 16. Endpoints
 

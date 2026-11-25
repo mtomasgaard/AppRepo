@@ -30,7 +30,9 @@
  *   Azimuth = direction of the major range, degrees clockwise from north.
  * - The simulated variable is a normal score: variogram sill = 1, nugget and nested sills are
  *   fractions of it.
- * - Percentiles: P10 is the LOW case (10 % of the values lie below it), P90 the high case.
+ * - Percentiles: P10 = 10 % of the values are LOWER (the low case), P90 the high case - the opposite
+ *   of the exceedance convention of reserves reporting (SPE-PRMS P90 = low). Label them "P10 (low)".
+ *   Cell-wise P10 / P50 / P90 / mean properties of a realisation set are summaries, NOT realisations.
  * - A grid must be loaded; without xtgeo every method fails with the grid endpoints' message.
  */
 import type { Cutoff, Filter } from './types';
@@ -82,7 +84,7 @@ export interface ScaleUpParams {
   weighting?: 'length' | 'equal';
   /** drop cells with fewer samples (default 1) */
   minSamples?: number;
-  /** drop cells where along-hole length / cell thickness is below this, 0..1 (default 0) */
+  /** drop cells where along-hole length / cell thickness is below this, 0..1 (default 0). Along-hole: a corner clip of a deviated well can pass it; for laterals use minSamples */
   minCoverage?: number;
   /** discrete log to bias to: only the samples of the cell's most-of code are averaged */
   biasCurve?: string | null;
@@ -113,28 +115,51 @@ export interface TransformParams {
     /**
      * the target distribution of the normal-score transform:
      * 'blocked' = blocked cells, one count each (default); 'declustered' = blocked cells with
-     * declustering weights; 'logs' = the raw log samples behind them (keeps log-scale spread);
+     * declustering weights; 'logs' = the raw log samples behind them (keeps log-scale spread;
+     * the samples of a cell share that cell's declustering weight, so every cell counts once
+     * however many samples it holds);
      * 'normal' / 'lognormal' = parametric law with `mean` / `std` (omit both to take them from the data)
      */
     source: DistributionSource;
-    /** parametric laws: mean / standard deviation of the PROPERTY (lognormal: arithmetic moments) */
+    /**
+     * parametric laws: mean / standard deviation of the PROPERTY before truncation (lognormal:
+     * arithmetic moments; 'normal' with `log` on: log10 units). The law is truncated to the
+     * output range; `TransformInfo.distribution.expected` gives the moments it actually has.
+     */
     mean?: number | null;
     std?: number | null;
     /** lateral declustering cell size in metres (default: average well spacing) */
     declusterCell?: number | null;
   };
-  /** output truncation of the back-transformed property (default: the range of the data) */
+  /**
+   * output range of the back-transformed property. Default: table-based targets - the range of
+   * the target data; parametric laws - the physical range of the curve family (porosity, Sw,
+   * Vsh, N/G: [0, 1]; permeability: > 0, no upper bound), else the data range. A parametric law
+   * is TRUNCATED to it (quantiles of the truncated law), never widened beyond it.
+   */
   outputRange?: { min?: number | null; max?: number | null };
 }
 
 export type ModelingAlgorithm = 'grfs' | 'kriging' | 'movingAverage' | 'sgs';
 
-/** Collocated co-simulation / co-kriging with an existing continuous grid property. */
+/**
+ * Co-simulation (or co-kriging) with an exhaustive secondary grid property:
+ * Y1 = rho Y2 + sqrt(1 - rho^2) R in normal-score space, R independent of Y2 and conditioned to
+ * the wells (exact, no variance inflation; cross-covariance rho C2 - the "Markov model 2").
+ */
 export interface SecondaryParams {
   /** a grid property, or the name of a stored realisation set (member r is used for realisation r) */
   property: string;
   /** correlation coefficient of the normal scores, -1..1 */
   correlation: number;
+  /**
+   * what the entered `variogram` means (default 'property'):
+   * 'property' - the variogram of the modelled property, as in Petrel / RMS. The residual gets
+   *   C_R = (C_1 - rho^2 C_2) / (1 - rho^2) (C_2 = the secondary's experimental covariance), so the
+   *   result follows the entered variogram - when that is possible (`SecondaryVariogram.admissible`);
+   * 'residual' - the variogram of R; the property then follows rho^2 gamma_2 + (1 - rho^2) gamma_entered.
+   */
+  variogramOf?: 'property' | 'residual';
 }
 
 export interface FaciesOverride {
@@ -177,7 +202,11 @@ export interface ModelingParams {
   kriging?: {
     /** 'simple' (default; mean 0 in normal-score space) | 'ordinary' (one global mean from the data) */
     type?: 'simple' | 'ordinary';
-    /** kriging variance: 'auto' (default: exact when affordable, else Monte Carlo) | 'exact' | 'monteCarlo' | 'none' */
+    /**
+     * kriging variance: 'auto' (default: exact when n_data^2 x cells of the ZONE is affordable, else
+     * Monte Carlo - decided per zone, so preview and run always use the same method) | 'exact' |
+     * 'monteCarlo' (200 simulated kriging errors, +-5 % on the std per cell) | 'none'
+     */
     variance?: 'auto' | 'exact' | 'monteCarlo' | 'none';
   };
   /** inverse-distance power (default 2) and search radius in units of the variogram ranges (default 2) */
@@ -196,11 +225,23 @@ export interface ModelingParams {
   truncation?: {
     /** 'hierarchical' (default): bodies in a background, any contact; 'ordered': a succession, neighbours only */
     rule?: 'ordered' | 'hierarchical';
-    /** facies codes in truncation order (hierarchical: last = background). Default: rarest first / code order */
+    /**
+     * facies codes in truncation order (hierarchical: last = background). Default: ordered rule - code
+     * order; hierarchical - the background (below) last, the other facies rarest first
+     */
     order?: number[];
-    /** hierarchical rule: variogram per facies code (default: `variogram`) */
+    /**
+     * hierarchical rule: the background facies code. Default: the facies whose name denotes the
+     * non-reservoir matrix (floodplain, offshore, shale, mud, clay, overbank, background, non-net ...),
+     * else the most abundant (declustered). Reported in `FaciesProportions.background`.
+     */
+    background?: number;
+    /** hierarchical rule: variogram per facies code (default: `variogram`). A gaussian facies variogram needs nugget >= 0.05. */
     variograms?: Record<string, VariogramParams>;
-    /** Gibbs sweeps of the well-cell Gaussian values (default 20) */
+    /**
+     * Gibbs sweeps of the well-cell Gaussian values (default 20, allowed 10-500). Two chains are
+     * run and the sweeps doubled while they disagree (R-hat > 3), up to 500: see FieldInfo.gibbs.
+     */
     sweeps?: number;
   };
   /** facies only: vertical proportion curves */
@@ -360,8 +401,18 @@ export interface BlockedSummary {
     nLayers: number;
     /** > 1 for high-angle wells: several cells in one layer */
     cellsPerLayer: number;
-    /** this well's share of the total declustering weight (compare with nCells / counts.nCells) */
+    /**
+     * This well's share (0..1) of each candidate target distribution, so that dominance by one
+     * well is visible whatever `transform.distribution.source` is:
+     * blockedShare - 'blocked' (one count per cell) = nCells / counts.nCells;
+     * declusteredShare - 'declustered', and also 'logs' (the raw samples of a cell share that
+     * cell's declustering weight) and the data moments of 'normal' / 'lognormal';
+     * rawSampleShare - the raw log samples weighted by the filter weighting only (the 'logs'
+     * population of the QC histogram; a horizontal well usually dominates it).
+     */
+    blockedShare: number;
     declusteredShare: number;
+    rawSampleShare: number;
   }[];
 }
 
@@ -386,10 +437,22 @@ export interface TransformInfo {
     residualStd: number;
     /** the normal-score table (<= 200 points, plain arrays): residual vs cumulative probability; null for parametric laws */
     table: { residual: number[]; p: number[] } | null;
+    /**
+     * share (0..1) of each well in the target distribution actually used by this group, largest
+     * first (plain array). 'logs': each cell keeps its declustering weight, shared by its samples.
+     * Null for a parametric law whose mean and std are both given (the data do not enter).
+     */
+    wellShares: { well: string; share: number }[] | null;
+    /**
+     * parametric laws: mean / std (property units) of the law as truncated to the output range,
+     * trends included - what an unconditioned field has. Null for table-based targets.
+     */
+    expected: { mean: number; std: number } | null;
   };
   /** normal scores of the blocked data: mean 0 / std 1 only when the data ARE the target distribution */
   normalScores: { mean: number; std: number; min: number; max: number };
-  outputRange: { min: number; max: number };
+  /** null = unbounded on that side (permeability with a parametric law has no upper bound) */
+  outputRange: { min: number | null; max: number | null };
 }
 
 export interface SecondaryInfo {
@@ -400,6 +463,41 @@ export interface SecondaryInfo {
   n: number;
   /** std of the residual data; near 1 when `correlation` agrees with the wells */
   residualStd: number | null;
+  variogramOf: 'property' | 'residual';
+  /** what the co-simulation does to the variogram: show `expected` against `entered` */
+  variogram: SecondaryVariogram;
+}
+
+/** Variograms of a co-simulation along the simbox I, J, K axes (normal scores). */
+export interface SecondaryVariogram {
+  variogramOf: 'property' | 'residual';
+  /**
+   * 'property' only: the variogram obtained stays within 0.1 of the entered one. False when the
+   * entered variogram cannot be reached with this correlation (it must stay above rho^2 x the
+   * secondary's, and the residual must be a valid variogram); the closest admissible residual
+   * was used and a note says so. Null for 'residual'.
+   */
+  admissible: boolean | null;
+  /** relative variance of the negative residual spectrum that was set to 0 (0 for 'residual') */
+  spectrumClipped: number;
+  /**
+   * the residual covariance used: 'projected' (C_R, negative spectrum clipped), 'enteredForResidual'
+   * (C_R was far from admissible - more than half its variance clipped - so the entered model was
+   * used for R; a note says so), 'residual' (variogramOf 'residual')
+   */
+  residualCovariance: 'projected' | 'enteredForResidual' | 'residual';
+  /** largest |expected - entered| over the axes */
+  maxDeviation: number;
+  axes: Record<'i' | 'j' | 'k', {
+    /** lag (m) along the axis */
+    h: Float32Array;
+    /** the entered model */
+    entered: Float32Array;
+    /** the secondary's experimental variogram (normal scores) */
+    secondary: Float32Array;
+    /** the variogram the modelled property is expected to have */
+    expected: Float32Array;
+  }>;
 }
 
 export interface VariogramLags {
@@ -447,6 +545,12 @@ export interface FaciesProportions {
   /** facies in truncation order: columns of the proportion arrays */
   codes: GridCode[];
   rule: 'ordered' | 'hierarchical';
+  /**
+   * hierarchical rule: the background facies and why it was chosen ('user' = truncation.background,
+   * 'order' = last of truncation.order, 'name' = its name denotes the matrix, 'abundance' = most
+   * abundant, no name matched). Null for the ordered rule.
+   */
+  background: { code: number; name: string; rule: 'user' | 'order' | 'name' | 'abundance' } | null;
   /** fraction of blocked cells per facies: plain, and with declustering weights */
   blockedFraction: Float32Array;
   declusteredFraction: Float32Array;
@@ -513,6 +617,12 @@ export interface FieldInfo {
   nData: number;
   /** numerical nugget added to the data covariance matrix (null when no kriging system was needed) */
   jitter: number | null;
+  /**
+   * facies fields only: convergence of the Gibbs sampler of the well-cell Gaussian values
+   * (null without well cells). `converged` false = the bodies near the wells are not trustworthy;
+   * a note says so. Absent for continuous fields.
+   */
+  gibbs?: { sweeps: number; sweepsRun: number; rhatMax: number; rhatMedian: number; converged: boolean } | null;
 }
 
 export interface PopulationStats {
@@ -538,6 +648,17 @@ export interface DistributionQc {
     /** CDF at every edge */
     cdf: Float32Array;
   }>>;
+}
+
+/** How the kriging standard deviation was obtained. Show `label` next to every kstd map. */
+export interface VarianceInfo {
+  method: 'exact' | 'monteCarlo';
+  /** Monte Carlo: number of simulated kriging errors; null when exact */
+  nSimulations: number | null;
+  /** one standard error of the std, relative (0.05 = +-5 % per cell); 0 when exact */
+  relativeStdError: number;
+  /** e.g. "Monte-Carlo estimate from 200 simulated kriging errors, +-5 % (one standard error) per cell" */
+  label: string;
 }
 
 export interface ModelingPreview {
@@ -566,6 +687,8 @@ export interface ModelingPreview {
   conditioning: Conditioning;
   fields: FieldInfo[];
   varianceMethod: 'exact' | 'monteCarlo' | null;
+  /** kriging with variance: method and precision of `krigingStd` (same as the run's) */
+  variance: VarianceInfo | null;
   notes: string[];
   /** facies: codes in truncation order */
   codes: GridCode[];
@@ -582,8 +705,15 @@ export interface ResultVariogram {
   lagCells: Int32Array;
   gamma: Float32Array;
   nPairs: Int32Array;
-  /** the model along this axis, and its practical range there (m); absent with per-facies models or a secondary */
+  /**
+   * the model the field is expected to follow along this axis (with a secondary: the variogram the
+   * co-simulation gives, = `SecondaryVariogram.axes[*].expected`), and the practical range of the
+   * entered model there (m). Absent only for the merged field of a per-facies model (see
+   * `variograms.groups`).
+   */
   model?: Float32Array;
+  /** with a secondary: the entered model along this axis */
+  entered?: Float32Array;
   range?: number;
 }
 
@@ -616,12 +746,16 @@ export interface ModelingRun {
   variograms?: {
     result: { i: ResultVariogram; j: ResultVariogram; k: ResultVariogram };
     model: { major: ModelCurve; minor: ModelCurve; vertical: ModelCurve };
+    /** per-facies models: each facies' own field (over the whole box; with a secondary over that facies' cells, where the secondary is defined) against its own expected model; [] otherwise */
+    groups: { facies: number | null; result: { i: ResultVariogram; j: ResultVariogram; k: ResultVariogram } }[];
   } | null;
   transforms?: (TransformInfo & { facies: number | null })[];
   secondary?: SecondaryInfo[];
   /** with a secondary: what the simulated normal scores achieved against it */
   secondaryResult?: { normalScoreCorrelation: number | null; normalScoreStd: number | null };
   varianceMethod?: 'exact' | 'monteCarlo' | null;
+  /** kriging with variance: method and precision of `<name>_kstd` */
+  variance?: VarianceInfo | null;
 
   // ---- facies
   facies?: FaciesProportions & {
@@ -646,6 +780,12 @@ export interface ModelingRealizations {
    * Facies: prob_<code> (probability of each facies) and mode (most probable facies).
    */
   summaries: Record<string, string>;
+  /**
+   * summary key -> label to show with it, e.g. p10: "P10 (low: 10 % of realisations lower) - cell-wise
+   * summary of the realisations, not a realisation: ... ; reserves reporting calls this P90 ...".
+   * std is the population standard deviation (ddof = 0).
+   */
+  labels: Record<string, string>;
   /** stored members `<set>_r001` ... (the first `keep`) */
   realizations: string[];
   stats:
@@ -664,6 +804,19 @@ export interface ModelingNetToGross {
   property: string;
   netFraction: number | null;
   nDefined: number;
+  /**
+   * QC: per grid zone, the net fraction of the model against the facies LOG of the wells
+   * (length-weighted samples located in the zone) and against the model at the cells those
+   * samples sit in; the same per well. `curve` is the facies log linked to the facies property
+   * (null when it has none: then `log` / `modelAtWells` are null and `wells` is empty).
+   * A large log vs modelAtWells gap = the facies property does not honour the log, or wrong net codes.
+   */
+  qc: {
+    curve: string | null;
+    netCodes: number[];
+    zones: { zone: string; kRange: [number, number]; nCells: number; model: number | null; log: number | null; modelAtWells: number | null; nSamples: number }[];
+    wells: { well: string; log: number | null; modelAtWells: number | null; nSamples: number }[];
+  };
 }
 
 // =========================================================================== results
@@ -683,6 +836,10 @@ export interface ModelingProperties {
     curve: string | null;
     /** N/G made from a facies property */
     derivedFrom: { facies: string; netCodes: number[] } | null;
+    /** realisation-set summaries: the label to show (see ModelingRealizations.labels); else null */
+    label: string | null;
+    /** a cell-wise summary of a realisation set (mean, std, P10/P50/P90, probability, mode): NOT a realisation */
+    isSummary: boolean;
     /** the intervals modelled into this property so far */
     intervals: {
       interval: string;

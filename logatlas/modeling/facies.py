@@ -49,6 +49,10 @@ from .variogram import ModelingError
 RULES = ("ordered", "hierarchical")
 PROPORTION_MODES = ("curve", "constant", "user")
 _EPS = 1e-6
+MIN_SWEEPS = 10  # fewer Gibbs sweeps leave the sequential start's bias (up to 0.5 in the scores)
+MAX_SWEEPS = 500
+RHAT_LIMIT = 3.0  # max R-hat over the well cells below which the two chains count as mixed
+GAUSSIAN_MIN_NUGGET = 0.05  # a gaussian facies variogram needs at least this nugget (see check_facies_variogram)
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,7 @@ class FaciesSpec:
     user: tuple | None = None  # (rows top->base) x (codes in `order`) proportions for mode 'user'
     target: tuple | None = None  # ((code, fraction), ...) global fractions to honour
     sweeps: int = 20
+    background: int | None = None  # hierarchical rule: the background facies (last in the order)
 
     @classmethod
     def from_dict(cls, truncation: dict | None, proportions: dict | None) -> "FaciesSpec":
@@ -75,6 +80,7 @@ class FaciesSpec:
                 user=tuple(tuple(float(v) for v in row) for row in p["values"]) if p.get("values") else None,
                 target=tuple(sorted((int(k), float(v)) for k, v in p["target"].items())) if p.get("target") else None,
                 sweeps=int(t.get("sweeps") if t.get("sweeps") is not None else 20),
+                background=int(t["background"]) if t.get("background") is not None else None,
             )
         except (TypeError, ValueError, AttributeError) as exc:
             raise ModelingError(f"Bad facies parameters: {exc}") from exc
@@ -84,8 +90,11 @@ class FaciesSpec:
             raise ModelingError(f"proportions.mode must be one of {', '.join(PROPORTION_MODES)}.")
         if spec.mode == "user" and not spec.user:
             raise ModelingError("User proportions need a table: rows from top to base, one column per facies.")
-        if spec.smooth < 0 or spec.prior < 0 or not 0 <= spec.sweeps <= 500:
-            raise ModelingError("proportions.smooth and prior must not be negative; truncation.sweeps is 0-500.")
+        if spec.smooth < 0 or spec.prior < 0 or not MIN_SWEEPS <= spec.sweeps <= MAX_SWEEPS:
+            raise ModelingError(
+                f"proportions.smooth and prior must not be negative; truncation.sweeps is {MIN_SWEEPS}-{MAX_SWEEPS} "
+                f"(fewer sweeps leave the Gaussian values at the wells biased)."
+            )
         return spec
 
 
@@ -154,6 +163,59 @@ def thresholds(p: np.ndarray, rule: str) -> np.ndarray:
     return ndtri(np.clip(q, _EPS, 1 - _EPS))
 
 
+# Facies names that denote the non-reservoir matrix in which bodies sit (matched as words or
+# word starts, case-insensitive): the default background of the hierarchical rule.
+BACKGROUND_WORDS = (
+    "floodplain", "flood plain", "overbank", "offshore", "shale", "mud", "clay", "background", "nonreservoir",
+    "non-reservoir", "non reservoir", "nonnet", "non-net", "non net", "basinal", "marine shale", "prodelta",
+)
+
+
+def background_facies(codes: list[int], names: dict[int, str], weights: dict[int, float],
+                      chosen: int | None = None) -> tuple[int, str]:
+    """The background facies of the hierarchical rule and the rule that chose it.
+
+    1. ``chosen`` (``truncation.background``), when given;
+    2. otherwise the facies whose name denotes a non-reservoir matrix (floodplain, offshore,
+       shale, mudstone, claystone, overbank, background, non-net ...; the most abundant of
+       them if several);
+    3. otherwise the most abundant facies (declustered).
+
+    Rule 2 exists because abundance alone inverts the geology wherever the wells
+    over-sample the reservoir facies: on Drogon Valysar the wells see 42 % channel
+    (declustered), which would make channel sand the background of floodplain bodies."""
+    if chosen is not None:
+        if chosen not in codes:
+            raise ModelingError(f"truncation.background {chosen} is not among the facies codes in the data {codes}.")
+        return int(chosen), "user"
+    import re
+
+    def matrix(name: str) -> bool:
+        low = (name or "").lower()
+        return any(re.search(r"(^|[^a-z])" + re.escape(w), low) for w in BACKGROUND_WORDS)
+
+    named = [c for c in codes if matrix(names.get(c, ""))]
+    pool = named or list(codes)
+    best = max(pool, key=lambda c: (weights.get(c, 0.0), -codes.index(c)))
+    return int(best), ("name" if named else "abundance")
+
+
+def check_facies_variogram(vario, what: str = "The facies variogram") -> None:
+    """Refuse a gaussian variogram with (almost) no nugget for a facies field.
+
+    Its correlation between neighbouring well cells is so close to 1 that the truncated
+    Gaussian values at the wells cannot be sampled: checked against exact rejection
+    sampling, the Gibbs sampler is still off by more than 1 standard deviation after 200
+    sweeps without a nugget and by 0.3 - 0.5 with a nugget of 0.01; with 0.05 it agrees
+    within 0.02 once converged."""
+    if any(st.type == "gaussian" for st in vario.structures) and vario.nugget < GAUSSIAN_MIN_NUGGET:
+        raise ModelingError(
+            f"{what} is gaussian with a nugget below {GAUSSIAN_MIN_NUGGET}: the Gaussian values behind the facies "
+            f"at the wells cannot be sampled reliably with so smooth a field. Use a nugget of at least "
+            f"{GAUSSIAN_MIN_NUGGET}, or a spherical or exponential model."
+        )
+
+
 def n_fields(n_codes: int, rule: str) -> int:
     return 1 if rule == "ordered" else max(n_codes - 1, 1)
 
@@ -203,26 +265,26 @@ def _truncated_normal(a: float, b: float, u: float) -> float:
     return min(max(x, a), b)
 
 
-def sample_truncated(chol: np.ndarray, lo: np.ndarray, hi: np.ndarray, rng: np.random.Generator, sweeps: int = 20) -> np.ndarray:
-    """A draw of ``y ~ N(0, L L')`` subject to ``lo <= y <= hi``.
+class _Chain:
+    """One Gibbs chain for ``y ~ N(0, L L')`` restricted to ``lo <= y <= hi``, run on the
+    whitened variables ``w`` (``y = L w``)."""
 
-    Start: sequential draw ``y_i | y_1..y_{i-1}`` truncated to its interval
-    (always feasible). Then ``sweeps`` Gibbs sweeps over the whitened variables
-    ``w`` (``y = L w``): each ``w_j`` is redrawn from N(0, 1) restricted to the
-    interval that keeps every constraint satisfied. Updating in ``w`` mixes far
-    better than updating ``y`` one at a time when the data are strongly
-    correlated, as cells along a well are.
-    """
-    n = len(lo)
-    w = np.zeros(n)
-    u = rng.random((sweeps + 1, n))
-    for i in range(n):
-        m = float(chol[i, :i] @ w[:i])
-        d = chol[i, i]
-        w[i] = _truncated_normal((lo[i] - m) / d, (hi[i] - m) / d, u[0, i])
-    y = chol @ w
-    for s in range(sweeps):
-        for j in range(n):
+    def __init__(self, chol: np.ndarray, lo: np.ndarray, hi: np.ndarray, rng: np.random.Generator):
+        self.L, self.lo, self.hi, self.rng = chol, lo, hi, rng
+        n = len(lo)
+        self.w = np.zeros(n)
+        u = rng.random(n)
+        for i in range(n):  # sequential start: y_i | y_1..y_{i-1}, truncated (always feasible)
+            m = float(chol[i, :i] @ self.w[:i])
+            d = chol[i, i]
+            self.w[i] = _truncated_normal((lo[i] - m) / d, (hi[i] - m) / d, u[i])
+        self.y = chol @ self.w
+        self.trace: list[np.ndarray] = []
+
+    def sweep(self) -> None:
+        chol, lo, hi, w, y = self.L, self.lo, self.hi, self.w, self.y
+        u = self.rng.random(len(lo))
+        for j in range(len(lo)):
             col = chol[j:, j]
             base = y[j:] - col * w[j]
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -231,6 +293,58 @@ def sample_truncated(chol: np.ndarray, lo: np.ndarray, hi: np.ndarray, rng: np.r
             pos, neg = col > 0, col < 0
             lower = max(float(a[pos].max(initial=-np.inf)), float(b[neg].max(initial=-np.inf)))
             upper = min(float(b[pos].min(initial=np.inf)), float(a[neg].min(initial=np.inf)))
-            w[j] = _truncated_normal(min(lower, w[j]), max(upper, w[j]), u[s + 1, j])
+            w[j] = _truncated_normal(min(lower, w[j]), max(upper, w[j]), u[j])
             y[j:] = base + col * w[j]
-    return np.clip(y, lo, hi)
+        self.trace.append(y.copy())
+
+
+def potential_scale_reduction(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Gelman-Rubin R-hat per variable from two chains ``(m, n)`` (second halves): ~1 when the
+    chains have forgotten their different starts, >> 1 when they are stuck apart."""
+    m = a.shape[0]
+    if m < 2:
+        return np.full(a.shape[1], np.inf)
+    within = 0.5 * (a.var(axis=0, ddof=1) + b.var(axis=0, ddof=1))
+    between = m * np.var(np.stack([a.mean(axis=0), b.mean(axis=0)]), axis=0, ddof=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.sqrt(((m - 1) / m * within + between / m) / within)
+    return np.where(within > 0, r, np.where(between > 0, np.inf, 1.0))
+
+
+def sample_truncated(chol: np.ndarray, lo: np.ndarray, hi: np.ndarray, rng: np.random.Generator, sweeps: int = 20,
+                     diagnostics: dict | None = None) -> np.ndarray:
+    """A draw of ``y ~ N(0, L L')`` subject to ``lo <= y <= hi``.
+
+    Two Gibbs chains over the whitened variables ``w`` (``y = L w``), each started from its
+    own sequential draw ``y_i | y_1..y_{i-1}`` truncated to its interval (always feasible):
+    each ``w_j`` is redrawn from N(0, 1) restricted to the interval that keeps every
+    constraint satisfied. Updating in ``w`` mixes far better than updating ``y`` one at a time
+    when the data are strongly correlated, as cells along a well are.
+
+    Convergence: after ``sweeps`` sweeps (at least :data:`MIN_SWEEPS`) the Gelman-Rubin
+    R-hat of every variable is computed from the second halves of the two chains; while its
+    maximum exceeds :data:`RHAT_LIMIT` the number of sweeps is doubled, up to
+    :data:`MAX_SWEEPS`. The state of the first chain is returned; ``diagnostics`` (a dict)
+    receives ``sweeps`` (requested), ``sweepsRun``, ``rhatMax``, ``rhatMedian`` and
+    ``converged``.
+    """
+    sweeps = max(int(sweeps), MIN_SWEEPS)
+    chains = [_Chain(chol, lo, hi, rng), _Chain(chol, lo, hi, np.random.default_rng(rng.integers(2**63)))]
+    run, target = 0, sweeps
+    while True:
+        while run < target:
+            for c in chains:
+                c.sweep()
+            run += 1
+        half = run // 2
+        r = potential_scale_reduction(np.array(chains[0].trace[half:]), np.array(chains[1].trace[half:]))
+        rmax = float(np.max(r)) if r.size else 1.0
+        if rmax <= RHAT_LIMIT or target >= MAX_SWEEPS:
+            break
+        target = min(2 * target, MAX_SWEEPS)
+    if diagnostics is not None:
+        diagnostics.update({
+            "sweeps": sweeps, "sweepsRun": run, "rhatMax": rmax,
+            "rhatMedian": float(np.median(r)) if r.size else 1.0, "converged": bool(rmax <= RHAT_LIMIT),
+        })
+    return np.clip(chains[0].y, lo, hi)

@@ -159,15 +159,23 @@ class GaussianField:
         # the range is longer than the box (thin zones, long lateral ranges).
         pad = [max(r, 2 * r - n) for r, n in zip(vario.reach(box), self.shape)]
         self.padded, self.padding_limited = padded_shape(self.shape, pad, max_cells)
-        cov = vario.lattice_correlation(box, *(wrapped_lags(n) for n in self.padded))
+        self._set_covariance(vario.lattice_correlation(box, *(wrapped_lags(n) for n in self.padded)))
+
+    def _set_covariance(self, cov: np.ndarray) -> None:
+        """Spectrum of a covariance laid out on the padded periodic lattice (lag 0 at [0, 0, 0]).
+
+        A valid covariance has a non-negative spectrum; the periodic layout can leave small
+        negative values (range long against the padding, or a covariance that is not
+        positive definite). They are set to 0 - the closest covariance with a non-negative
+        spectrum in the least-squares sense - and the result is rescaled to unit variance.
+        Everything downstream uses the covariance actually simulated."""
+        c_before = float(cov[0, 0, 0])
         spec = sf.rfftn(cov, workers=WORKERS).real
-        # A valid covariance has a non-negative spectrum; the periodic layout can leave small
-        # negative values (range long against the padding). Clip them and keep everything
-        # downstream consistent with the covariance that is actually simulated.
         np.maximum(spec, 0.0, out=spec)
         cov = sf.irfftn(spec, s=self.padded, workers=WORKERS)
         c0 = float(cov[0, 0, 0])
-        self.spectrum_clipped = max(c0 - 1.0, 0.0)  # variance added by clipping, before renormalising
+        # variance added by clipping, relative, before renormalising
+        self.spectrum_clipped = max(c0 - c_before, 0.0) / max(abs(c_before), 1e-12)
         self.cov = cov / c0
         self.spec = spec / c0
         self.sqrt_spec = np.sqrt(self.spec).astype(np.float32)
@@ -209,6 +217,92 @@ class GaussianField:
             "paddingLimited": bool(self.padding_limited),
             "spectrumClipped": float(self.spectrum_clipped),
         }
+
+
+def lattice_autocovariance(z: np.ndarray, mask: np.ndarray, padded) -> tuple[np.ndarray, np.ndarray]:
+    """Experimental covariance of ``z`` (mean 0 assumed: normal scores) over the cells of
+    ``mask`` at every lag of the periodic lattice ``padded`` (wrapped layout, lag 0 at
+    [0, 0, 0]), from all cell pairs at that lag (``sum z(x) z(x + h) / n_pairs(h)``), and the
+    number of pairs relative to the number of cells. Two FFTs of the zero-padded box; exact
+    (no wrap-around) for lags shorter than ``padded - shape`` per axis."""
+    shape = z.shape
+    zz = np.zeros(padded)
+    mm = np.zeros(padded)
+    m = np.asarray(mask, dtype=bool)
+    zz[: shape[0], : shape[1], : shape[2]] = np.where(m, z, 0.0)
+    mm[: shape[0], : shape[1], : shape[2]] = m
+    fz = sf.rfftn(zz, workers=WORKERS)
+    fm = sf.rfftn(mm, workers=WORKERS)
+    prod = sf.irfftn((fz * fz.conj()).real, s=padded, workers=WORKERS)
+    pairs = np.rint(sf.irfftn((fm * fm.conj()).real, s=padded, workers=WORKERS))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cov = np.where(pairs >= 1, prod / np.maximum(pairs, 1.0), 0.0)
+    return cov, pairs / max(float(m.sum()), 1.0)
+
+
+class ResidualField(GaussianField):
+    """The residual R of a collocated co-simulation ``Y1 = rho Y2 + sqrt(1 - rho^2) R`` whose
+    covariance is chosen so that Y1 has the ENTERED variogram (the Petrel / RMS meaning):
+
+        C_R = (C_1 - rho^2 C_2) / (1 - rho^2)
+
+    ``C_1`` is the entered model, ``C_2`` the experimental covariance of the secondary's normal
+    scores ``y2`` on the simbox lattice (:func:`lattice_autocovariance`). C_2 is used at the
+    lags where at least half of the cells have a partner and faded linearly to 0 where fewer
+    than a fifth have one (long lags are poorly sampled). When ``C_R`` is not a valid
+    covariance (``C_1`` decays faster than ``rho^2 C_2`` - e.g. a short range entered against
+    a long-range secondary at a high correlation) its negative spectrum is set to 0, the
+    closest admissible covariance, and ``spectrum_clipped`` says by how much; the variogram
+    then obtained is :meth:`expected_gamma`. The lattice is at least twice the box per axis so
+    that every in-box lag of ``C_2`` is represented."""
+
+    def __init__(self, box: SimBox, vario: Variogram, y2: np.ndarray, mask: np.ndarray, rho: float,
+                 max_cells: int = MAX_PADDED_CELLS):
+        self.box = box
+        self.vario = vario
+        self.rho = float(rho)
+        self.shape = tuple(int(n) for n in box.shape)
+        pad = [max(r, 2 * r - n, n) for r, n in zip(vario.reach(box), self.shape)]
+        self.padded, self.padding_limited = padded_shape(self.shape, pad, max_cells)
+        c1 = vario.lattice_correlation(box, *(wrapped_lags(n) for n in self.padded))
+        c2, frac = lattice_autocovariance(np.asarray(y2, dtype=float), mask, self.padded)
+        self.c2 = c2
+        taper = np.clip((frac - 0.2) / 0.3, 0.0, 1.0)
+        r2 = self.rho**2
+        self._set_covariance((c1 - r2 * taper * c2) / (1.0 - r2))
+
+    def expected_gamma(self, axis: int, lags: np.ndarray) -> np.ndarray:
+        """Variogram of Y1 that this residual gives along a box axis at integer ``lags``:
+        ``rho^2 gamma_2 + (1 - rho^2) gamma_R`` (gamma_2 experimental, gamma_R as simulated)."""
+        r2 = self.rho**2
+        idx = [np.zeros(len(lags), dtype=int)] * 3
+        idx[axis] = np.asarray(lags, dtype=int) % self.padded[axis]
+        c2 = self.c2[tuple(idx)] / max(float(self.c2[0, 0, 0]), 1e-12)
+        return r2 * (1.0 - c2) + (1.0 - r2) * (1.0 - self.cov[tuple(idx)])
+
+
+class LatticeCorrelation:
+    """A field's simulated covariance in the interface of :class:`Variogram` that
+    :mod:`.sgs` uses (``reach`` and ``lattice_correlation``), so that sequential simulation
+    can sample a covariance known only on the lattice (the co-simulation residual)."""
+
+    def __init__(self, field: GaussianField):
+        self.cov = field.cov
+        self.padded = field.padded
+        self.structures = field.vario.structures
+
+    def lattice_correlation(self, box, di, dj, dk) -> np.ndarray:
+        i, j, k = (np.asarray(d, dtype=int) % n for d, n in zip((di, dj, dk), self.padded))
+        return self.cov[np.ix_(i, j, k)]
+
+    def reach(self, box, tolerance: float = 1e-3) -> tuple[int, int, int]:
+        out = []
+        for ax, n in enumerate(self.padded):
+            lag = np.abs(wrapped_lags(n))
+            other = tuple(a for a in range(3) if a != ax)
+            big = np.abs(self.cov).max(axis=other) > tolerance
+            out.append(int(lag[big].max()) if big.any() else 0)
+        return tuple(out)
 
 
 class Kriger:
@@ -299,21 +393,28 @@ class Kriger:
         return np.clip(out, 0.0, None)
 
     def variance_cost(self, n_targets: int) -> float:
-        """Rough floating-point operation count of :meth:`variance`."""
+        """Rough floating-point operation count of :meth:`variance` for ``n_targets`` cells."""
         return float(self.n) ** 2 * n_targets
 
-    def variance_monte_carlo(self, n_sims: int, seed) -> np.ndarray:
+    def variance_monte_carlo(self, n_sims: int, seed, ordinary: bool = False) -> np.ndarray:
         """Kriging variance estimated as the mean square of simulated kriging errors
-        ``z_u - SK(z_u at the data)`` over ``n_sims`` unconditional fields. Unbiased;
-        relative standard error of the variance sqrt(2 / n_sims)."""
+        ``z_u - K(z_u at the data)`` over ``n_sims`` unconditional fields (``K`` simple or
+        ordinary kriging). Unbiased; relative standard error of the variance sqrt(2 / n_sims),
+        of the standard deviation sqrt(1 / (2 n_sims)). Cached per (n_sims, seed, ordinary)."""
+        key = (int(n_sims), tuple(_seed(seed)), bool(ordinary))
+        cache = self.__dict__.setdefault("_mc_cache", {})
+        if key in cache:
+            return cache[key]
         acc = np.zeros(self.field.shape)
         i = self.idx
         for r in range(n_sims):
             z = self.field.simulate([*_seed(seed), 7919, r]).astype(float)
             if self.n:
-                z -= self.field.convolve(i, self.solve(z[i[:, 0], i[:, 1], i[:, 2]]))
+                z -= self.estimate(z[i[:, 0], i[:, 1], i[:, 2]], ordinary=ordinary)
             acc += z * z
-        return acc / max(n_sims, 1)
+        cache.clear()  # keep one result per kriging system
+        cache[key] = acc / max(n_sims, 1)
+        return cache[key]
 
 
 def moving_average(

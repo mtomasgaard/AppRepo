@@ -285,3 +285,67 @@ caveat understood) the numbers can be relied on for parameter exploration.
   coefficient; its truncated Gaussian simulation uses a single field with ordered facies) and the public
   literature cited in the note (Almeida & Journel 1994; Journel 1999; Shmaryan & Journel 1999; Deutsch &
   Journel 1998; Chilès & Delfiner 2012).
+
+## Resolution
+
+Fixed on branch `worktree-agent-a21e44d5fc1f3c0e2` (commits named below). Every fix has a test that
+asserts the number that was wrong; the reviewer's scripts were re-run against the fixed code.
+
+* **F1 fixed** (`df567fb`). The `logs` target normalises the filter weights inside each blocked cell,
+  `w_s = w_cell · W_s / Σ W in cell`, so a cell counts once whatever its number of samples. Drogon
+  Valysar PHIT: target mean 0.230 → 0.182 (= declustered), std 0.098 (blocked 0.094: the within-cell
+  spread is kept), A-4 share 68.4 % → 7.7 %. Every well's share of each candidate target
+  (`blockedShare`, `declusteredShare`, `rawSampleShare`) and of the target in use
+  (`distribution.wellShares`) is reported and shown in the view. Test
+  `test_raw_log_target_counts_every_cell_once...`.
+* **F2 fixed** (`5063cdd`). Parametric laws are truncated (quantiles of the truncated law, data scored
+  with the same law) to the output range; default = the curve family's physical range (porosity, Sw,
+  Vsh, N/G [0, 1]; permeability > 0, no upper bound), else the data range; ±4 σ widening removed. Drogon
+  `normal` 0.18 / 0.09: 0 % negative cells (was 2.9 %); the moments the truncated law gives are reported
+  (`distribution.expected`: 0.185 / 0.085, = the analytic truncated normal). Test
+  `test_parametric_law_is_truncated_to_the_physical_range`.
+* **F3 fixed** (`92496c7`, `2f326b6`, `1798001`). Default `secondary.variogramOf: 'property'`: the
+  residual gets `C_R = (C1 − ρ² C2)/(1 − ρ²)` on the lattice (C2 = the secondary's experimental
+  covariance), so the result follows the entered variogram (synthetic: within 0.06; the old meaning was
+  > 0.08 off). Inadmissible combinations are projected (negative spectrum clipped) and flagged
+  (`admissible: false` when the obtained variogram departs by > 0.1, a note); when the projection would
+  add > 50 % of the variance the entered model is used for the residual instead - the projected residual
+  was demonstrably unstable there (Drogon coal, where the secondary is white noise: std of the scores 4).
+  `'residual'` keeps the old meaning. The QC always carries the expected curve (`model`, with `entered`
+  beside it; per facies in `variograms.groups`); on Drogon (4 000 m / 400 m, ρ 0.8) the result follows it
+  within 0.015. Note section 7.6 and the mapping table rewritten (MM1 vs MM2 coincide only in the
+  intrinsic case; how this differs from collocated cokriging). SGS samples the same lattice covariance.
+  Tests `test_cosimulation_residual_makes...`, `test_cosimulation_with_an_inadmissible...`, the
+  co-simulation pipeline test.
+* **F4 fixed** (`2589f8a`). The kriging-variance method is decided from n² × cells of the zone, never
+  from the region requested: preview kstd = run kstd bit for bit with the budget between slice and zone
+  (was up to 0.61 apart). Result field `variance` says which method produced it. Test
+  `test_kriging_std_method_is_chosen_per_zone_so_preview_equals_run`.
+* **F5 fixed** (`7d3e896`). Minimum 10 sweeps (refused below); two chains with Gelman-Rubin R̂, sweeps
+  doubled while max R̂ > 3 (up to 500), diagnostic per field (`gibbs`) and a note when not converged;
+  gaussian facies variogram with nugget < 0.05 refused (nugget 0.01 still left the sampler 0.3 - 0.5 off).
+  Against exact rejection sampling (reviewer's cases, default settings): means within 0.015 - 0.067, std
+  within 0.015 - 0.038, all declared converged; gaussian without nugget: R̂ in the hundreds, flagged.
+  Test `test_gibbs_sampler_against_exact_rejection_sampling...`.
+* **F6 fixed** (`2589f8a`). Monte Carlo kriging variance uses 200 simulated errors (±5 % on the std per
+  cell, one standard error), labelled as an estimate with that precision, cached; ordinary kriging is now
+  simulated with ordinary kriging errors (was simple). About 10 s on Drogon Valysar.
+* **F7 fixed** (`9e18e68`, `5523e99`). Mapping table: no invented names, "no direct equivalent" where
+  true, co-kriging row explains MM1/MM2. Hierarchical background: `truncation.background`, else a facies
+  whose name denotes the matrix (floodplain, offshore, shale, ...), else the most abundant; reported in
+  `facies.background` (Drogon Valysar: Floodplain; Therys: Offshore). Percentiles labelled
+  "P10 (low: 10 % of realisations lower)" with the exceedance-convention remark; summary properties
+  carry `meta.label` / `meta.summary`, the result carries `labels` and the "not realisations" warning;
+  std documented as ddof = 0 (tested).
+* **F8 fixed** (`03545ae`, `2f326b6`). spectrumClipped (few 10⁻⁵ with full padding), exponential kriging
+  tolerance (up to 9·10⁻⁴), coverage of deviated wells and laterals, N/G spike shortfall, SGS low at
+  intermediate lags, MM1/MM2 sentence - all corrected in `docs/modeling.md`; sample-project numbers
+  re-measured after the fixes and the geostatistics merge.
+* Deferred: coverage is still along-hole length / thickness (documented; a TVD-based coverage would change
+  blocked data for every deviated well - a scale-up decision for the user, not a review fix). The IPF of
+  `proportions.target` without active-cell weighting per layer (reviewer: "not demonstrated") was not
+  changed.
+* Disputed: none.
+* Also done at the lead's request: `modeling_net_to_gross` returns QC (`qc`: per zone model / facies log /
+  model at the wells, per well); `docs/modeling.md` 7.7 describes the per-facies overrides exactly;
+  `docs/modeling-STATUS.md` deleted (nothing unique left).

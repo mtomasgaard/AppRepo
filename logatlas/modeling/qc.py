@@ -49,9 +49,12 @@ def model_curves(vario: Variogram, box: SimBox, n: int = 60) -> dict:
     return out
 
 
-def result_variograms(y: np.ndarray, mask: np.ndarray, box: SimBox, vario: Variogram | None) -> dict:
+def result_variograms(y: np.ndarray, mask: np.ndarray, box: SimBox, vario: Variogram | None, expected=None) -> dict:
     """Experimental variograms of the simulated normal-score field along the simbox I, J, K
-    axes, with the model evaluated along the same axes (directly comparable)."""
+    axes, with the model the field is expected to follow evaluated along the same axes
+    (directly comparable). ``expected(axis, lags)`` overrides the model curve (co-simulation:
+    the variogram the residual decomposition actually gives); ``entered`` is then the entered
+    model along the axis."""
     lm = box.lag_matrix()
     steps = (box.dx, box.dy, box.dz)
     out = {}
@@ -67,8 +70,11 @@ def result_variograms(y: np.ndarray, mask: np.ndarray, box: SimBox, vario: Vario
         h = lags * steps[ax]
         entry = {"h": h, "gamma": gamma, "nPairs": count, "lagCells": lags}
         if vario is not None:
-            entry["model"] = vario.gamma(lags[:, None] * lm[:, ax][None, :])
+            entered = vario.gamma(lags[:, None] * lm[:, ax][None, :])
+            entry["model"] = entered if expected is None else expected(ax, lags)
             entry["range"] = vario.axis_ranges(box)[name]
+            if expected is not None:
+                entry["entered"] = entered
         out[name] = entry
     return out
 

@@ -311,7 +311,11 @@
       if (stepId === 'ntg' && s.ntgRoute === 'facies') {
         busy = 'ntg';
         const r = await call<ModelingNetToGross>('modeling_net_to_gross', { facies: faciesOut, netCodes: s.netCodes, name: outName });
-        runNotice = `${r.property}: net fraction ${fmt.pct(r.netFraction)} of ${fmt.int(r.nDefined)} cells (whole grid, from ${faciesOut})`;
+        const zq = r.qc.zones
+          .filter((z) => z.model !== null)
+          .map((z) => `${z.zone} ${fmt.pct(z.model)}${z.log !== null ? ` (facies log ${fmt.pct(z.log)}, model at the wells ${fmt.pct(z.modelAtWells)})` : ''}`)
+          .join('; ');
+        runNotice = `${r.property}: net fraction ${fmt.pct(r.netFraction)} of ${fmt.int(r.nDefined)} cells (whole grid, from ${faciesOut})${zq ? ` - by zone: ${zq}` : ''}`;
       } else {
         busy = 'run';
         const r = await call<ModelingRun>('modeling_run', { params: job, name: outName, realization: modeling.realization });
