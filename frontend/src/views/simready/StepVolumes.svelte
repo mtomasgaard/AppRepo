@@ -91,7 +91,7 @@
       {:else if v?.swKind === 'aboveContact'}
         Sw ({v.properties.sw}) is read as the saturation of the part above the contact: HCPV = PV above contact × (1 − Sw).
       {/if}
-      {#if swState === 'current' && v?.properties.sw === sr.applied?.name}The Sw property follows the contacts and function of steps 1–2.{:else if swState === 'outdated'}The Sw property is outdated — re-apply in step 3 (or switch on “keep in step”).{/if}
+      {#if swState === 'current' && v?.properties.sw === sr.applied?.name}The Sw property follows the contacts and function of steps 1–2.{:else if v?.properties.sw === '(saturation-height model)'}Sw computed live from the contacts and function of steps 1–2 (the {sr.applied?.name} property is {swState === 'outdated' ? 'outdated — re-apply in step 3' : 'being updated'}).{:else if swState === 'outdated'}The Sw property is outdated — re-apply in step 3 (or switch on “keep in step”).{/if}
     </p>
   </Card>
 
@@ -117,6 +117,15 @@
             </div>
           {/each}
         </div>
+        {#if v.simulator}
+          {@const st = v.simulator.total}
+          {@const u = volUnit('hcpv', sr.unit)}
+          <p class="note">
+            Simulator-equivalent (this Sw exported unchanged as SWATINIT, honoured at cell centres above the FWL):
+            HCPV {fmt.num(st.hcpvSimulator * u.factor)} {u.label}{st.relative != null ? ` (${(st.relative * 100).toFixed(2)} % against the volumes above)` : ''}.
+            {#if st.relative != null && Math.abs(st.relative) > 1e-3}The export's default SWATINIT ('conserve') makes the simulator match the volumes above.{/if}
+          </p>
+        {/if}
         {#each v.notes as n, i (i)}<p class="note">{n}</p>{/each}
       </Card>
       <Card title="Volumes" subtitle="Rock volumes in {volUnit('grv', sr.unit).label}, pore volumes in {volUnit('pv', sr.unit).label} (reservoir)" stale={q.vol.stale} class="span-12" flush>
