@@ -64,7 +64,7 @@ averaged:
 |---|---|
 | `method` | `arithmetic` (additive properties: porosity, N/G, bulk volumes), `harmonic` (flow across layers), `geometric` (uncorrelated lognormal permeability), `median`, `rms`, `minimum`, `maximum`. Harmonic and geometric ignore non-positive values. Discrete logs always take the code with the largest length ("most of") |
 | `weighting` | `length` (default): each sample counts with the along-hole length it represents - the "treat log as lines" answer to within one sample spacing, because a sample's whole length goes to the cell its point is in. `equal`: every sample counts once ("as points") |
-| `minSamples`, `minCoverage` | drop cells the well merely clips. Coverage = along-hole length in the cell / cell thickness, capped at 1 |
+| `minSamples`, `minCoverage` | drop cells the well merely clips. Coverage = along-hole length in the cell / cell thickness, capped at 1. For a deviated well the along-hole length exceeds the thickness penetrated, so a corner clip of an inclined well can pass `minCoverage` (Drogon Valysar: 21 cells of A-4 have coverage >= 0.5 by along-hole length but < 0.5 by vertical length); for a lateral neither definition means "fraction of the cell sampled" - use `minSamples` and the filter there |
 | `biasCurve` | bias to a discrete (facies) log: the cell gets its most-of code first and the continuous average uses only the samples of that code, so a sand cell is not diluted by its shale streaks |
 | `zoneMatch` | (default on) a sample is used only if its zone log equals the grid zone of its cell |
 
@@ -310,9 +310,11 @@ a long lateral range - exact. (Without it, a single-layer interval or a dipping
 model lost 3 - 8 % of its variance to clipped negative spectrum values during
 development.) If the lattice would exceed 24 million cells the padding is
 reduced and the result flags `paddingLimited`; negative spectrum values are then
-clipped and their relative variance reported (`spectrumClipped`; 0 whenever the
-padding is not limited, 6 % for a 60 km exponential range on the 7 x 11 km
-Drogon grid). The covariance used downstream is always that of the clipped
+clipped and their relative variance reported (`spectrumClipped`). With full
+padding it is 0 for the spherical model and a few 10⁻⁵ for the exponential and
+gaussian ones (measured 2.9·10⁻⁵ and 5.8·10⁻⁵: the 10⁻³ cut of their tails);
+with limited padding it grows, e.g. 6 % for a 60 km exponential range on the
+7 x 11 km Drogon grid. The covariance used downstream is always that of the clipped
 spectrum, so simulation and conditioning stay consistent with each other.
 
 The white noise is defined per lattice cell by position relative to the box: a
@@ -366,8 +368,11 @@ neighbourhood, path effects (Emery & Peláez 2011).
 
 LogAtlas includes SGS as a **reference implementation**: a per-cell Python loop
 at 10 000 - 25 000 cells per second, refused above 150 000 cells. The tests show the
-two methods agree in data match, mean field and variogram within sampling error
-(with the slight loss of long-lag variance expected of SGS). It is for small
+two methods agree in data match and mean field within sampling error; SGS's
+variogram runs 5 - 11 % low at **intermediate** lags (a 40 x 40 x 10 box, 30 data,
+20 realisations: lag 6 east 0.81 against a model of 0.91 and FFT 0.92; lag 3
+vertical 0.70 against 0.79 and 0.82) - the known effect of its limited
+neighbourhood (Emery & Peláez 2011). It is for small
 models and for comparison, not for production.
 
 ### 7.4 Kriging (`kriging`)
@@ -377,8 +382,8 @@ neighbourhood, computed as in 7.2 without the random field. Ordinary kriging
 with all data estimates one global mean (the generalised-least-squares mean of
 the scores) and krigs the departures. The FFT evaluation was checked against the
 dense textbook solution with the true, non-periodic covariance: maximum
-difference 5·10⁻⁸ (spherical), 1·10⁻⁵ (gaussian), 4·10⁻⁴ (exponential, the 10⁻³
-tail tolerance of the padding).
+difference 5·10⁻⁸ (spherical), 1·10⁻⁵ (gaussian), up to 9·10⁻⁴ (exponential, the
+10⁻³ tail tolerance of the padding; 4·10⁻⁴ and 8.5·10⁻⁴ on two configurations).
 
 Kriging also writes `<name>_kstd`, the kriging standard deviation **in
 normal-score units** (0 at well cells, 1 beyond the range of every well). It is
@@ -632,7 +637,10 @@ Three routes, all giving a property between 0 and 1:
 
 For the continuous routes the blocked data are mostly exact 0s and 1s; the
 normal-score transform keeps those spikes (random despiking), so the model has
-the same share of all-net and all-non-net cells as the wells.
+the same share of all-net and all-non-net cells as the target distribution, short
+by half a sample at each end of the table (30 % zeros and 30 % ones in the table
+gave 29.5 % and 29.6 % in the field: the back-transform interpolates between the
+last table points).
 
 ### 7.10 Realisations and their summaries
 
@@ -848,7 +856,7 @@ is a description, not a menu name.
    target distribution, plus trend). The mean is not treated as uncertain.
 6. Unique neighbourhood with at most 8 000 conditioning cells per interval.
 7. Exponential and gaussian models: periodic images are cut at ρ < 10⁻³
-   (kriging differences up to 4·10⁻⁴ in normal-score units). Ranges several
+   (kriging differences up to 9·10⁻⁴ in normal-score units). Ranges several
    times the box need a lattice of twice the reach per axis: an 8 km exponential
    range on Drogon takes 10 million lattice cells and about 0.7 s per
    realisation; beyond 24 million cells the padding is capped, flagged, and the

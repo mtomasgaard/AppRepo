@@ -84,7 +84,7 @@ export interface ScaleUpParams {
   weighting?: 'length' | 'equal';
   /** drop cells with fewer samples (default 1) */
   minSamples?: number;
-  /** drop cells where along-hole length / cell thickness is below this, 0..1 (default 0) */
+  /** drop cells where along-hole length / cell thickness is below this, 0..1 (default 0). Along-hole: a corner clip of a deviated well can pass it; for laterals use minSamples */
   minCoverage?: number;
   /** discrete log to bias to: only the samples of the cell's most-of code are averaged */
   biasCurve?: string | null;
