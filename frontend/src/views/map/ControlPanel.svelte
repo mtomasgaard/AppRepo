@@ -138,6 +138,10 @@
       </div>
     {/if}
     <Toggle label="Values next to markers" bind:checked={settings.valueLabels} />
+    {#if def.curve}
+      <Toggle label="Colour paths along hole" bind:checked={settings.colourLaterals} />
+      <p class="note">Paints the zone part of each path with {settings.curve || 'the curve'} values along hole: the variation along a lateral that a single marker averages away.</p>
+    {/if}
   </section>
 
   <section>
