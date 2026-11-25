@@ -7,6 +7,7 @@ import type { CurveInfo, TopInfo, ZoneInterval } from '$lib/api/types';
 import { crisp, strokeGappedLine } from '$lib/charts/canvas';
 import { codeColor, curveColor, labelInk, withAlpha, type ChartTheme } from '$lib/charts/colors';
 import { fmt } from '$lib/charts/fmt';
+import type { DepthMap } from './axis';
 import { GEOMETRY_ID, gridFractions, valueToFrac, type Track, type TrackCurve } from './tracks';
 
 /** Log arrays as drawn: `depth` is the array driving the vertical axis (MD or TVDSS). */
@@ -88,6 +89,10 @@ export interface SingleDrawInput {
   exclusions: ExclusionMark[];
   /** depth range being selected for a new exclusion (screen y) */
   selection: [number, number] | null;
+  /** depth axis (identity, or broken into the kept zone intervals); `scale` is in its display units */
+  map: DepthMap;
+  /** per row: 0 = not shown (outside the selected zones); null = every row shown */
+  rowKeep: Uint8Array | null;
 }
 
 export interface ExclusionMark {
@@ -132,7 +137,10 @@ export function veilRows(ctx: CanvasRenderingContext2D, ys: Float32Array, mask: 
 
 export function drawSingle(p: SingleDrawInput) {
   const { ctx, height, theme: t, scale } = p;
-  const y = yOf(scale);
+  /** display coordinate -> px, and depth -> px (NaN for depths cut out of a broken axis) */
+  const yu = yOf(scale);
+  const y = (d: number) => yu(p.map.toU(d));
+  const visible = p.map.visibleDepths(Math.min(scale.top, scale.base), Math.max(scale.top, scale.base));
   const depth = p.data ? (p.axis === 'md' ? p.data.md : p.data.tvdss) : null;
   const n = depth?.length ?? 0;
   const allX0 = p.zoneX;
@@ -140,8 +148,6 @@ export function drawSingle(p: SingleDrawInput) {
 
   // ---- depth grid across the curve tracks
   const step = depthStep(scale);
-  const lo = Math.min(scale.top, scale.base);
-  const hi = Math.max(scale.top, scale.base);
   ctx.lineWidth = 1;
   for (const [k, colour] of [
     [step.minor, withAlpha(t.grid, 0.55)],
@@ -149,11 +155,13 @@ export function drawSingle(p: SingleDrawInput) {
   ] as const) {
     ctx.strokeStyle = colour;
     ctx.beginPath();
-    for (let d = Math.ceil(lo / k) * k; d <= hi; d += k) {
-      const yy = crisp(y(d));
-      for (const pt of p.tracks) {
-        ctx.moveTo(pt.x, yy);
-        ctx.lineTo(pt.x + pt.w, yy);
+    for (const [lo, hi] of visible) {
+      for (let d = Math.ceil(lo / k) * k; d <= hi; d += k) {
+        const yy = crisp(y(d));
+        for (const pt of p.tracks) {
+          ctx.moveTo(pt.x, yy);
+          ctx.lineTo(pt.x + pt.w, yy);
+        }
       }
     }
     ctx.stroke();
@@ -179,16 +187,19 @@ export function drawSingle(p: SingleDrawInput) {
   }
 
   // ---- depth track: primary axis labels with the other depth alongside
-  drawDepthTrack(p, y, step.major);
+  for (const [lo, hi] of visible) drawDepthTrack(p, y, step.major, lo, hi);
 
   // ---- zone track
   ctx.save();
   ctx.beginPath();
   ctx.rect(p.zoneX, 0, p.zoneW, height);
   ctx.clip();
-  for (const iv of p.intervals) {
-    const a = y(p.axis === 'md' ? iv.topMd : iv.topTvdss);
-    const b = y(p.axis === 'md' ? iv.baseMd : iv.baseTvdss);
+  const bands = p.intervals.flatMap((iv) =>
+    p.map.pieces(p.axis === 'md' ? iv.topMd : iv.topTvdss, p.axis === 'md' ? iv.baseMd : iv.baseTvdss).map(([u0, u1]) => ({ iv, u0, u1 })),
+  );
+  for (const { iv, u0, u1 } of bands) {
+    const a = yu(u0);
+    const b = yu(u1);
     const y0 = Math.min(a, b);
     const h = Math.max(1, Math.abs(b - a));
     const fill = p.zoneColor(iv.zone);
@@ -217,7 +228,7 @@ export function drawSingle(p: SingleDrawInput) {
   // ---- curve / discrete tracks
   if (p.data && depth) {
     const ys = new Float32Array(n);
-    for (let i = 0; i < n; i++) ys[i] = y(depth[i]);
+    for (let i = 0; i < n; i++) ys[i] = p.rowKeep && !p.rowKeep[i] ? NaN : y(depth[i]);
     for (const pt of p.tracks) {
       ctx.save();
       ctx.beginPath();
@@ -343,13 +354,47 @@ export function drawSingle(p: SingleDrawInput) {
 
   // ---- cursor
   if (p.cursor !== null) {
-    const yy = crisp(y(p.cursor));
+    const yy = crisp(yu(p.cursor));
     ctx.strokeStyle = t.ink;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(p.depthX, yy);
     ctx.lineTo(allX1, yy);
     ctx.stroke();
+  }
+
+  // ---- breaks of a broken axis: "//" band with the skipped metres written in it
+  for (const g of p.map.gaps()) {
+    const a = yu(g.u0);
+    const b = yu(g.u1);
+    if (b < 0 || a > height) continue;
+    const x0 = p.depthX;
+    ctx.fillStyle = t.surface2;
+    ctx.fillRect(x0, a, allX1 - x0, b - a);
+    ctx.strokeStyle = t.ink2;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, crisp(a));
+    ctx.lineTo(allX1, crisp(a));
+    ctx.moveTo(x0, crisp(b) - 1);
+    ctx.lineTo(allX1, crisp(b) - 1);
+    // the break symbol in the depth and zone tracks
+    const mid = (a + b) / 2;
+    for (const cx of [p.depthX + p.depthW / 2, p.zoneX + p.zoneW / 2]) {
+      ctx.moveTo(cx - 7, mid + 5);
+      ctx.lineTo(cx - 1, mid - 5);
+      ctx.moveTo(cx + 1, mid + 5);
+      ctx.lineTo(cx + 7, mid - 5);
+    }
+    ctx.stroke();
+    if (b - a >= 11) {
+      ctx.font = `10px ${t.fontFamily}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = t.ink2;
+      const x1 = p.tracks.length ? p.tracks[0].x : p.zoneX + p.zoneW;
+      ctx.fillText(`// ${fmt.int(g.skipped)} m not shown`, (x1 + allX1) / 2, mid);
+    }
   }
 
   // ---- track separators
@@ -363,19 +408,20 @@ export function drawSingle(p: SingleDrawInput) {
   ctx.stroke();
 }
 
-function drawDepthTrack(p: SingleDrawInput, y: (d: number) => number, major: number) {
-  const { ctx, theme: t, scale } = p;
-  const lo = Math.min(scale.top, scale.base);
-  const hi = Math.max(scale.top, scale.base);
+function drawDepthTrack(p: SingleDrawInput, y: (d: number) => number, major: number, lo: number, hi: number) {
+  const { ctx, theme: t } = p;
   const other = p.data ? (p.axis === 'md' ? p.data.tvdss : p.data.md) : null;
   const primary = p.data ? (p.axis === 'md' ? p.data.md : p.data.tvdss) : null;
   ctx.textBaseline = 'middle';
   ctx.strokeStyle = t.axis;
   ctx.lineWidth = 1;
   const decimals = major < 1 ? 1 : 0;
+  // keep labels clear of the canvas edges and of the breaks of a broken axis
+  const top = p.map.broken ? Math.max(7, y(lo) + 7) : 7;
+  const bot = p.map.broken ? Math.min(p.height - 7, y(hi) - 7) : p.height - 7;
   for (let d = Math.ceil(lo / major) * major; d <= hi; d += major) {
     const yy = y(d);
-    if (yy < 7 || yy > p.height - 7) continue;
+    if (!(yy >= top && yy <= bot)) continue;
     ctx.beginPath();
     ctx.moveTo(p.depthX + p.depthW - 5, crisp(yy));
     ctx.lineTo(p.depthX + p.depthW, crisp(yy));
@@ -416,7 +462,7 @@ function drawPicks(p: SingleDrawInput, y: (d: number) => number, x0: number, x1:
     }, []);
   for (const pk of picks) {
     const yy = y(pk.d);
-    if (yy < -1 || yy > p.height + 1) continue;
+    if (!Number.isFinite(yy) || yy < -1 || yy > p.height + 1) continue;
     ctx.strokeStyle = t.ink2;
     ctx.lineWidth = 1;
     ctx.setLineDash([6, 3]);
