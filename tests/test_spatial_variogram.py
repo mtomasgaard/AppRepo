@@ -256,3 +256,50 @@ def test_variogram_edge_cases_are_user_errors():
     coincident = project_of([vertical_well(n, 100, 100, 2000, 2050, 0.5, lambda t: np.cos(t / 3)) for n in ("A", "B")])
     res = ok(coincident, "variogram", curve=CURVE, direction="horizontal", lag=10, nLags=3, fit="none")
     assert res["lags"]["nPairs"][0] == 10
+
+
+# ------------------------------------------------- F4: fitting weights and sill
+# Drogon Valysar PHIT, vertical, default lags (the review's case): still rising at the last lags
+W1_H = np.array([0.2, 0.5, 0.9, 1.3, 1.6, 1.9, 2.3, 2.6, 3.0, 3.4, 3.7, 4.0, 4.4, 4.8, 5.2, 5.5, 5.8, 6.2, 6.5, 6.9,
+                 7.3, 7.6, 7.9, 8.3, 8.7])
+W1_N = np.array([1950, 1923, 2826, 1844, 1812, 2658, 1732, 1700, 2490, 1620, 1588, 2322, 1508, 2202, 1428, 1396, 2034,
+                 1316, 1284, 1866, 1204, 1172, 1698, 1092, 1578])
+W1_G = np.array([0.0006, 0.0013, 0.0019, 0.0021, 0.0023, 0.0026, 0.0028, 0.003, 0.0032, 0.0035, 0.0037, 0.004, 0.0043,
+                 0.0046, 0.0047, 0.0049, 0.0051, 0.0054, 0.0056, 0.0059, 0.0063, 0.0067, 0.0072, 0.0077, 0.0083])
+
+
+def test_fit_weights_are_pair_counts():
+    assert vg.fit_weights([10, 20, 30]).tolist() == [10.0, 20.0, 30.0]
+
+
+def test_first_lag_no_longer_decides_the_fit():
+    w = vg.fit_weights(W1_N)
+    assert w[0] / w.sum() < 0.05  # was 0.76 with N/h^2
+    best, _ = vg.fit_best(W1_H, W1_G, W1_N, "best", min_pairs=30)
+    q = best.quality()
+    # with N/h^2: exponential, unweighted R^2 0.80, model 40 % below the data at the last lags
+    assert q["r2Unweighted"] > 0.95 and q["r2"] > 0.95
+    assert abs(vg.tail_misfit(best.model, W1_H, W1_G, W1_N)) < 0.15
+    assert vg.sill_reached(W1_H, W1_G, W1_N) is False
+
+
+def test_sill_reached_on_a_plateau():
+    h = np.linspace(1, 30, 20)
+    m = vg.VariogramModel("spherical", 0.1, 1.0, 10.0)
+    noise = np.random.default_rng(0).normal(0, 0.03, h.size)
+    assert vg.sill_reached(h, m.gamma(h) + noise, np.full(h.size, 100)) is True
+    assert vg.sill_reached(h[:5], m.gamma(h[:5]), np.full(5, 100)) is None
+
+
+def test_still_rising_variogram_is_reported():
+    # a linear drift along depth: the vertical variogram never levels off
+    p = project_of([vertical_well(f"W{i}", 100.0 * i, 0, 2000, 2100, 0.5,
+                                  lambda t, i=i: 0.1 + 0.001 * (t - 2000) + 0.002 * np.sin(t + i)) for i in range(5)])
+    r = ok(p, "variogram", curve=CURVE, zone="Z", lag=2.0, nLags=20)
+    assert r["sillReached"] is False
+    assert any("still rising" in w for w in r["warnings"])
+
+
+def test_empty_lags_are_counted_separately():
+    assert vg.few_pairs_warning([0, 0, 5, 40]) == "fewer than 30 pairs in 1 of 4 lags; 2 of 4 lags are empty"
+    assert vg.few_pairs_warning([40, 50]) is None

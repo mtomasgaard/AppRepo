@@ -589,17 +589,25 @@ def vertical_variogram(
     auto_lag = lag is None
     if auto_lag:
         max_lag = _pilot_vertical_max_lag(prep, coord, native, max_lag, bandwidth)
-        # no pair can be longer than the longest run: lags beyond it would only be empty
-        if spans.size and spans.max() > 0:
-            max_lag = min(max_lag, float(spans.max()))
     lag, n_lags = _lag_setup(max_lag, lag, n_lags, 25)
+    step_given = step
     # fine enough not to smooth the short-scale structure, coarse enough to stay fast
-    step = float(step) if step else max(native, lag / 5, lag * n_lags / 200)
-    if step > lag:
-        warnings.append(f"resampling step {step:.3g} m exceeds the lag {lag:.3g} m; some lags will be empty")
+    step = float(step_given) if step_given else max(native, lag / 5, lag * n_lags / 200)
     bandwidth = float(bandwidth) if bandwidth is not None else max(5.0, 2 * lag)
     edges = lag_edges(lag, n_lags)
     nodes = vertical_nodes(prep, coord, step, bandwidth)
+    if auto_lag:
+        # pairs end where the runs (or the bandwidth along deviated runs) end: shrink the automatic
+        # maximum lag to the last lag class that has pairs, so no trailing lag classes stay empty
+        _, _, n0 = series_variogram(nodes.values, nodes.x, nodes.y, nodes.starts, step, edges, bandwidth)
+        filled = np.flatnonzero(n0 > 0)
+        if filled.size and filled[-1] < n_lags - 1:
+            lag = float(edges[filled[-1] + 1]) / n_lags
+            step = float(step_given) if step_given else max(native, lag / 5, lag * n_lags / 200)
+            edges = lag_edges(lag, n_lags)
+            nodes = vertical_nodes(prep, coord, step, bandwidth)
+    if step > lag:
+        warnings.append(f"resampling step {step:.3g} m exceeds the lag {lag:.3g} m; some lags will be empty")
     if nodes.n_rejected_spread:
         warnings.append(f"{nodes.n_rejected_spread} resampled nodes dropped: high-angle hole (lateral spread > bandwidth)")
     nw = len(nodes.wells)

@@ -290,3 +290,67 @@ def test_values_outside_physical_limits_are_flagged_and_clipped():
     # depth has no physical limit
     d = run(p, variable="top_depth", zone="Z", algorithm="trend", trendOrder=1)["result"]
     assert d["bounds"] is None
+
+
+# ------------------------------------------- F3: assumed models and calibration
+def _few_wells_project(n=7, seed=5):
+    rng = np.random.default_rng(seed)
+    xy = rng.uniform(0, 4000, (n, 2))
+    vals = rng.normal(0.2, 0.03, n)
+    return project_of([
+        vertical_well(f"W{i}", x, y, 2000, 2050, 0.5, lambda t, v=v: np.full(t.size, v))
+        for i, ((x, y), v) in enumerate(zip(xy, vals))
+    ]), vals
+
+
+def test_fallback_model_is_a_warning_and_its_std_is_not_calibrated():
+    p, vals = _few_wells_project()
+    r = run(p, variable="mean", curve=CURVE, zone="Z")["result"]
+    assert r["modelSource"] == "fallback"
+    assert any("ASSUMED model" in w and "not calibrated" in w for w in r["warnings"])
+    assert r["stdCalibrated"] is False and "assumed" in r["stdNote"]
+    # sill = unbiased variance (ddof 1 for ordinary kriging)
+    assert r["model"]["sill"] == pytest.approx(np.var(vals, ddof=1), rel=1e-4)
+
+
+def test_universal_kriging_fallback_sill_uses_ddof_p():
+    p, _ = _few_wells_project(n=7, seed=6)
+    r = run(p, variable="mean", curve=CURVE, zone="Z", trendOrder=1)["result"]
+    pts = np.array([(q["x"], q["y"], q["value"]) for q in r["points"]])
+    resid = pts[:, 2] - kr.fit_trend(pts[:, 0], pts[:, 1], pts[:, 2], 1).fitted
+    assert r["modelSource"] == "fallback"
+    assert r["model"]["sill"] == pytest.approx(resid @ resid / (7 - 3), rel=1e-4)
+
+
+def test_msse_is_interpreted():
+    from logatlas.analysis.spatial import msse_message
+
+    assert "2.3 times too small" in msse_message(5.49)
+    assert "1.5 times too large" in msse_message(0.45)
+    assert msse_message(1.3) is None
+
+
+def test_calibrate_std_scales_the_std_by_sqrt_msse_and_leaves_the_estimate():
+    p, _ = _few_wells_project(n=9, seed=8)
+    a = run(p, variable="mean", curve=CURVE, zone="Z")["result"]
+    b = run(p, variable="mean", curve=CURVE, zone="Z", calibrateStd=True)["result"]
+    msse = a["crossValidation"]["summary"]["msse"]
+    assert b["calibration"]["msseBefore"] == pytest.approx(msse)
+    assert b["calibration"]["stdFactor"] == pytest.approx(np.sqrt(msse))
+    assert b["crossValidation"]["summary"]["msse"] == pytest.approx(1.0)
+    assert b["model"]["sill"] == pytest.approx(a["model"]["sill"] * msse)
+    assert b["range"] == pytest.approx(a["range"])
+    pa = [q["std"] * np.sqrt(msse) for q in a["crossValidation"]["points"]]
+    assert [q["std"] for q in b["crossValidation"]["points"]] == pytest.approx(pa)
+    assert b["stdCalibrated"] is True
+
+
+def test_supplied_model_with_wrong_scale_is_flagged():
+    p, vals = _few_wells_project(n=9, seed=8)
+    r = run(p, variable="mean", curve=CURVE, zone="Z",
+            model={"type": "spherical", "nugget": 0.1, "sill": 1.0, "range": 2000, "units": "nscore"})["result"]
+    text = " ".join(r["warnings"])
+    assert "nscore units" in text and "times the variance" in text
+    ok = run(p, variable="mean", curve=CURVE, zone="Z",
+             model={"type": "spherical", "nugget": 0, "sill": float(np.var(vals, ddof=1)), "range": 2000})["result"]
+    assert not any("times the variance" in w for w in ok["warnings"])
