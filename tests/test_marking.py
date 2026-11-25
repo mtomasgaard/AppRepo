@@ -290,3 +290,21 @@ def test_table_rows_evaluates_well_clauses_on_the_long_table(api):
     mk = Marking.from_dict({"groups": [group("wells", {"kind": "wells", "wells": ["W2", "W4"]})]})
     m = mk.mask(table_rows(s, {z.name: z.code for z in api.project.zones}))
     assert set(s.loc[m, "WELL"].astype(str)) == {"W2", "W4"} and m.sum() == (s["WELL"].isin(["W2", "W4"])).sum()
+
+
+def test_crossplot_takes_a_depth_axis_and_a_box_on_it_marks_by_depth(api):
+    """The dock's depth plot: a curve against TVDSS (or MD), brushed like any crossplot."""
+    flt = {"zones": ["Middle"]}
+    res = call(api, "crossplot", x="PHIT", y="TVDSS", filter=flt)
+    assert res["x"]["curve"] == "PHIT" and res["y"] == {"curve": "TVDSS", "unit": "m", "log": False}
+    nd = res["points"]["y"]["$nd"]
+    tvdss = np.frombuffer(base64.b64decode(nd["b64"]), dtype="<f4")
+    s = api.project.samples(["PHIT"], Filter.from_dict(flt)).dropna(subset=["PHIT"])
+    assert res["nTotal"] == len(s) and tvdss.min() >= s["TVDSS"].min() - 1e-3 and tvdss.max() <= s["TVDSS"].max() + 1e-3
+    assert call(api, "crossplot", x="MD", y="PHIT", filter=flt)["x"]["curve"] == "MD"
+    assert "Unknown curve" in fail(api, "crossplot", x="PHIT", y="DEPTH")
+    # a box drawn on that plot: the upper half of the depth range, any porosity
+    mid = float((s["TVDSS"].min() + s["TVDSS"].max()) / 2)
+    box = {"kind": "polygon", "x": "PHIT", "y": "TVDSS", "points": [[0, 0], [1, 0], [1, mid], [0, mid]]}
+    marked = call(api, "marking_intervals", marking={"groups": [group("xy:PHIT|TVDSS", box)]}, filter=flt)
+    assert marked["nMarked"] == int((s["TVDSS"] <= mid).sum()) > 0

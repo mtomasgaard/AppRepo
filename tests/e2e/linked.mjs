@@ -9,6 +9,7 @@
  *   cd frontend && npm run e2e                          (runs after the smoke test)
  *   node tests/e2e/linked.mjs --sample volve --theme dark --size 1100x700
  *   node tests/e2e/linked.mjs --shots tests/e2e/out/linked     (also writes a PNG per workflow)
+ *   --brush 0.6     where on the value axis the histogram brush starts (0..1, default 0.72)
  *
  * The sample is copied to a temporary folder first: "Exclude as intervals" saves a sidecar
  * file beside the project, and the bundled sample must stay as it is.
@@ -33,6 +34,7 @@ const sample = args.sample ?? 'drogon';
 const theme = args.theme === 'dark' ? 'dark' : 'light';
 const [width, height] = String(args.size ?? '1480x940').split('x').map(Number);
 const shots = args.shots ? resolve(String(args.shots)) : null;
+const brushFrom = Math.min(0.9, Math.max(0.05, Number(args.brush ?? 0.72)));
 if (shots) mkdirSync(shots, { recursive: true });
 
 const failures = [];
@@ -112,9 +114,9 @@ try {
   check((await state()).dock.open, 'the Plots button opens the dock');
   const hist = page.locator('section.panel[aria-label^="Distribution"] svg[role="img"]');
   const hb = await hist.boundingBox();
-  // the high tail: from 72 % of the value axis to beyond its right end (an open-ended range)
+  // the high tail: from part-way along the value axis to beyond its right end (an open-ended range)
   const hx = (f) => hb.x + 48 + f * (hb.width - 48 - 14);
-  await drag([[hx(0.72), hb.y + hb.height * 0.45], [hx(0.85), hb.y + hb.height * 0.5], [hb.x + hb.width + 30, hb.y + hb.height * 0.5]]);
+  await drag([[hx(brushFrom), hb.y + hb.height * 0.45], [hx((brushFrom + 1) / 2), hb.y + hb.height * 0.5], [hb.x + hb.width + 30, hb.y + hb.height * 0.5]]);
   st = await state();
   const curve = st.marking.label.split(' ')[0];
   check(st.marking.active && /≥/.test(st.marking.label), `a drag on the histogram marks an open-ended range ("${st.marking.label}")`);

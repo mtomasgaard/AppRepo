@@ -28,7 +28,6 @@
 
   const t = $derived(marking.totals);
   const shown = $derived(dock.open ? dock.visible(fit) : []);
-  const share = $derived(t && t.mdPass > 0 ? t.mdMarked / t.mdPass : null);
 
   let menu = $state(false);
   let asIntervals = $state(false);
@@ -74,12 +73,12 @@
     {#if marking.active}
       <span class="sw" aria-hidden="true"></span>
       {#if t}
-        <span class="count num" title="{fmt.int(t.nMarked)} samples in {fmt.plural(t.nWells, 'well')} marked · {fmt.metres(t.mdMarked)} of hole{share != null ? ` · ${fmt.pct(share)} of the filtered length` : ''}">
+        <span class="count num" title="{fmt.int(t.nMarked)} samples in {fmt.plural(t.nWells, 'well')} marked · {fmt.metres(t.mdMarked)} of hole · {fmt.plural(t.nRuns, 'separate stretch', 'separate stretches')}">
           {#if narrow}
             <strong>{fmt.int(t.nMarked)}</strong> marked in {fmt.plural(t.nWells, 'well')}
           {:else}
             <strong>{fmt.int(t.nMarked)}</strong> {t.nMarked === 1 ? 'sample' : 'samples'} in {fmt.plural(t.nWells, 'well')} marked
-            <span class="more">· {fmt.metres(t.mdMarked)}{share != null ? ` · ${fmt.pct(share)} of the filtered length` : ''}</span>
+            <span class="more">· {fmt.metres(t.mdMarked)} of hole</span>
           {/if}
         </span>
       {:else if marking.error}
