@@ -204,12 +204,14 @@ export interface VerticalVariogramResult extends VariogramCommon {
 /** Horizontal: pseudo-blocks = DMD-weighted average per (well zone run, proportional layer,
  *  `horizontalStep` chunk of lateral travel) at the mean X,Y of its samples. Pairs only between
  *  blocks of the SAME zone and layer. Automatic lag: (half the maximum pair separation) / nLags.
- *  High-angle runs take their layer position from zone top/base interpolated from the steep
- *  complete wells (inverse distance). This is an approximation whose error grows with the distance
- *  from the steep wells and mixes supports (vertical-well blocks = one layer at one X,Y; horizontal
- *  blocks = `horizontalStep` m of lateral travel). Samples falling outside the interpolated top/base
- *  are put in the top/bottom layer and COUNTED in a warning (Drogon Valysar: 43 % of the samples,
- *  Volve Hugin: 55 %). */
+ *  Runs that cross the zone once, top to base, at a low apparent inclination use their own top and
+ *  base. Other runs (laterals, high-angle crossings) take the zone top/base interpolated (inverse
+ *  distance) from those wells, shifted to pass through the boundary crossing the run itself makes
+ *  (its entry or exit pick). This is an approximation whose error grows with the distance from the
+ *  reference wells and mixes supports (vertical-well blocks = one layer at one X,Y; horizontal
+ *  blocks = `horizontalStep` m of lateral travel). Samples still outside that frame, or of runs with
+ *  no reference and no crossing, are LEFT OUT and counted in a warning - never forced into the
+ *  top/bottom layer (Drogon Valysar: 0 % left out, was 43 % clipped; Volve Hugin: 12 %, was 55 %). */
 export interface HorizontalVariogramResult extends VariogramCommon {
   direction: 'horizontal';
   nLayers: number;
