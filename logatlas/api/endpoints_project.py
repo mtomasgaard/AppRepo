@@ -544,3 +544,46 @@ def export_csv(api, columns: list, rows: list, defaultName: str = "export.csv", 
     except OSError as exc:
         raise ApiError(f"Could not write {target}: {exc}") from exc
     return {"path": str(target)}
+
+
+@endpoint
+def export_file(api, defaultName: str, dataBase64: str, path: str | None = None, fileTypes: list | None = None):
+    """Write binary content (a PNG snapshot, an archive...) chosen by the UI to disk.
+
+    ``dataBase64`` is the file content, base64-encoded (a ``data:`` URL prefix is accepted).
+    Without ``path`` a save dialog is shown when available, otherwise the file goes to the
+    user's Downloads (or home) folder under a unique name. Browser downloads do not work
+    inside the desktop webview, so every "save" in the UI comes through here or ``export_csv``.
+    Returns ``{path: null}`` when the dialog was cancelled.
+    """
+    import base64
+    import binascii
+
+    name = re.sub(r"[^\w.\- ]+", "_", str(defaultName)).strip() or "export.bin"
+    payload = dataBase64.split(",", 1)[1] if dataBase64.startswith("data:") and "," in dataBase64 else dataBase64
+    try:
+        content = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError("The file content is not valid base64.") from None
+    if path is None:
+        if api.window is not None:
+            picked = pick_path(api, kind="save", defaultName=name, fileTypes=fileTypes)["paths"]
+            if not picked:
+                return {"path": None}
+            target = Path(picked[0])
+        else:
+            d = _downloads_dir()
+            target = d / name
+            i = 2
+            while target.exists():
+                target = d / f"{Path(name).stem} ({i}){Path(name).suffix}"
+                i += 1
+    else:
+        target = Path(path).expanduser()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    except OSError as exc:
+        raise ApiError(f"Could not write {target}: {exc}") from exc
+    return {"path": str(target), "bytes": len(content)}
+

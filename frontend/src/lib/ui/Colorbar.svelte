@@ -78,6 +78,7 @@
   }
   .unit {
     color: var(--ink-2);
+    margin-left: 0.35em; /* the template's leading space inside the span is collapsed */
   }
   .barwrap {
     position: relative;

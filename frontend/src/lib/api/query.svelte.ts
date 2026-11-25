@@ -9,7 +9,7 @@
  *
  * - Re-runs whenever anything the spec function reads changes (deep: params are
  *   serialised, so mutating a nested array counts) and only when the serialised
- *   request actually differs.
+ *   request actually differs - or another project was opened.
  * - Latest wins: responses of superseded requests are dropped.
  * - Keeps the previous `data` while a new request is loading (`stale` is true then),
  *   so charts hold their frame at reduced opacity instead of flashing.
@@ -21,6 +21,7 @@
  * `data` is stored with $state.raw: never mutate it, it is not deeply reactive.
  */
 import { call, toApiError, type ApiCallError } from './client';
+import { project } from '$lib/state/project.svelte';
 
 export interface QuerySpec {
   method: string;
@@ -70,7 +71,9 @@ export function createQuery<T>(
       loading = false;
       return;
     }
-    const key = s.method + '\u0000' + JSON.stringify(s.params ?? {});
+    // the project generation is part of the request identity: opening another project
+    // re-sends every query, including those whose params happen to be unchanged
+    const key = project.generation + '\u0000' + s.method + '\u0000' + JSON.stringify(s.params ?? {});
     if (key === lastKey && t === lastTick) return;
     lastKey = key;
     lastTick = t;
