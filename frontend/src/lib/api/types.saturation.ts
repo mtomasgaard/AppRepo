@@ -233,6 +233,12 @@ export interface SatSetup {
       permeabilityCurves: string[];
       /** discrete logs usable as rock types (zone logs excluded) */
       discreteCurves: string[];
+      /**
+       * Porosity basis read from the curves' names and descriptions ('total' | 'effective' | null =
+       * unknown). The default porosity is the one on the same basis as the default Sw curve: an Sw is a
+       * fraction of the pore volume it was computed with (Archie without a shale term counts as total).
+       */
+      porosityBasis: { sw: 'total' | 'effective' | null; porosity: 'total' | 'effective' | null };
     };
     /** grid properties the grid endpoints use when none is named; null when no grid / no match */
     grid: { porosity: string | null; permeability: string | null; discrete: string[] };
@@ -450,6 +456,8 @@ export interface SatFitResult {
     withoutCutoffs: SwStats | null;
     groupsWithout: { code: number; label: string; fluid: string; n: number; params: SatParams | null; ok: boolean }[];
   } | null;
+  /** the Sw curve and the porosity curve are on different porosity bases (total vs effective) */
+  warnings: string[];
 }
 
 // ------------------------------------------------------------------ sat_well_profile
@@ -588,6 +596,12 @@ interface SatGridPreviewBase {
   permeability: string | null;
   /** always describes Sw, whatever `output` is */
   summary: SatGridSummary;
+  /**
+   * Things to know about this saturation: total / effective porosity mismatch between the Sw curve, the
+   * fitted porosity curve and the grid porosity; gas-cap treatment (see ContactsSpec.gasCapSw); Sw below
+   * 0.05 on the grid with Swirr = 0.
+   */
+  warnings: string[];
 }
 
 /** One K layer: same geometry as grid_layer (one quad per column with a value). */
@@ -638,6 +652,12 @@ export interface SatGridApplyResult {
   created: string[];
   summary: SatGridSummary;
   grid: GridSummary;
+  /**
+   * Things to know about this saturation: total / effective porosity mismatch between the Sw curve, the
+   * fitted porosity curve and the grid porosity; gas-cap treatment (see ContactsSpec.gasCapSw); Sw below
+   * 0.05 on the grid with Swirr = 0.
+   */
+  warnings: string[];
 }
 
 export interface SatGridWellsParams extends SatGridInputs {

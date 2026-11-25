@@ -65,3 +65,24 @@ Rebuild everything with `python scripts/prepare_samples.py --fetch --only volve`
 * **Grid** (`grid/`, optional): Eclipse corner-point geometry with the 2013 ACTNUM, and the
   PORO (PHIF_NW), PERMX (KLOGH_NW) and SWL (SWIRR_NW) properties converted unchanged to ROFF
   with xtgeo. Rebuild with `python scripts/fetch_sample_grids.py`.
+
+## Caveats for saturation-height fitting and volumes
+
+The quick-look curves are good enough to exercise the workflow, not to book volumes:
+
+* **SW is on a total-porosity basis.** It is Archie on PHIT with no shale term, so it is a fraction of
+  the *total* pore volume: pair it with PHIT (LogAtlas does so by default), never with PHIE. Above
+  3200 m TVDSS the log hydrocarbon pore thickness is 9 % lower with PHIE x (1 - SW) than with
+  PHIT x (1 - SW) (mean VSH 0.27). The shipped grid porosity PHIF is *effective*: grid volumes on
+  PHIF need an effective-porosity Sw (Simandoux, Indonesia or Waxman-Smits converted to the effective
+  basis), or a total-porosity grid property; LogAtlas warns when a total-basis function is applied with
+  PHIF. On 15/9-19 SR SW is Equinor's CPI curve and PHIE is CPI PHIF, so the basis of that well may differ.
+* **Fluid density 1.0 g/cm3 in the oil leg.** PHIT from density assumes water-filled pores; light oil
+  in the flushed zone makes the true porosity somewhat lower than PHIT in the oil leg (no hydrocarbon
+  correction was made).
+* **KLOGH is a gas-permeability transform.** It is fitted on horizontal core *gas* permeability
+  (CKHG, not Klinkenberg-corrected) against *core* porosity, but applied to log PHIE: two porosity
+  definitions are mixed, and liquid permeability is overstated, most at low permeability where the
+  Klinkenberg correction is largest.
+* **Rw** comes from the lowest apparent water resistivity, which assumes clean, fully water-bearing
+  sand was logged.

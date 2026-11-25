@@ -69,22 +69,87 @@ def _family(project, family: str) -> list[str]:
     return [c for c, m in project.curves.items() if m.family == family]
 
 
+# Words that place a curve on a total- or effective-porosity basis (name + description, lower case).
+# Sw: shaly-sand models that work in effective porosity, versus Archie without a shale term and the
+# total-porosity models. Porosity: the usual names and descriptions.
+_SW_EFFECTIVE = ("effective", "phie", "phif", "simandoux", "indonesia")
+_SW_TOTAL = ("total", "phit", "archie", "waxman", "dual water", "dual-water")
+_PHI_EFFECTIVE = ("effective", "phie", "phif")
+_PHI_TOTAL = ("total", "phit")
+
+
+def porosity_basis(name: str, description: str = "", sw: bool = False) -> str | None:
+    """'total', 'effective' or None (unknown) for a porosity or (``sw=True``) a water-saturation curve.
+
+    A water saturation is a fraction of the pore volume it was computed with, so hydrocarbon pore
+    volume is ``phi (1 - Sw)`` only when both are on the same basis. Archie without a shale term is
+    read as total-porosity based (that is how it is normally run in shaly sand, and the Volve
+    quick-look is); Simandoux / Indonesia as effective. Effective words are tested first.
+    """
+    text = f"{name} {description}".lower()
+    eff, tot = (_SW_EFFECTIVE, _SW_TOTAL) if sw else (_PHI_EFFECTIVE, _PHI_TOTAL)
+    if any(w in text for w in eff):
+        return "effective"
+    if any(w in text for w in tot):
+        return "total"
+    return None
+
+
+def _curve_basis(project, curve: str | None, sw: bool = False) -> str | None:
+    meta = project.curves.get(curve or "")
+    return porosity_basis(meta.name, meta.description, sw) if meta is not None else None
+
+
 def default_curves(project) -> dict:
-    """Curves a saturation-height study would normally start from, by curve family."""
+    """Curves a saturation-height study would normally start from, by curve family.
+
+    The default porosity is the one on the same basis (total / effective) as the default Sw
+    curve when both can be told from their names and descriptions; otherwise a porosity that
+    is also modelled on the grid comes first.
+    """
     grid = project.grid
     linked = [p.curve for p in grid.props.values() if p.curve] if grid is not None else []
     porosity = _family(project, "porosity")
     porosity.sort(key=lambda c: c not in linked)  # a porosity that is also modelled on the grid first
+    sw = (_family(project, "sw") or [None])[0]
+    sw_basis = _curve_basis(project, sw, sw=True)
+    if sw_basis is not None:
+        porosity.sort(key=lambda c: _curve_basis(project, c) != sw_basis)  # stable: same basis first
+    phi = (porosity or [None])[0]
+    phi_basis = _curve_basis(project, phi)
     discrete = [c for c, m in project.curves.items() if m.kind == "discrete" and m.family not in ("zone",)]
     return {
-        "sw": (_family(project, "sw") or [None])[0],
-        "porosity": (porosity or [None])[0],
+        "sw": sw,
+        "porosity": phi,
         "permeability": (_family(project, "perm") or [None])[0],
         "swCurves": _family(project, "sw"),
         "porosityCurves": porosity,
         "permeabilityCurves": _family(project, "perm"),
         "discreteCurves": discrete,
+        "porosityBasis": {"sw": sw_basis, "porosity": phi_basis},
     }
+
+
+def basis_warnings(project, sw_curve: str | None, porosity_curve: str | None, grid_porosity: str | None = None) -> list[str]:
+    """Total / effective porosity mismatches between the Sw curve, the porosity curve it is fitted with and
+    (optionally) the grid porosity the function is applied with. Unknown bases are not flagged."""
+    notes = []
+    sw_b = _curve_basis(project, sw_curve, sw=True)
+    fit_b = _curve_basis(project, porosity_curve)
+    if sw_b and fit_b and sw_b != fit_b:
+        notes.append(f"The Sw curve {sw_curve} is on a {sw_b}-porosity basis but is paired with {fit_b} porosity "
+                     f"{porosity_curve}: phi (1 - Sw) is then not the hydrocarbon pore volume. Pair Sw with the "
+                     "porosity it was computed with.")
+    grid = project.grid
+    if grid_porosity and grid is not None and grid_porosity in grid.props:
+        prop = grid.props[grid_porosity]
+        grid_b = _curve_basis(project, prop.curve) if prop.curve else porosity_basis(prop.name)
+        want = sw_b or fit_b
+        if want and grid_b and grid_b != want:
+            notes.append(f"Grid porosity {grid_porosity} is {grid_b} porosity, but the saturation function describes Sw "
+                         f"on a {want}-porosity basis: grid hydrocarbon volumes need a porosity on the same basis "
+                         "(or an Sw model on the grid porosity's basis).")
+    return notes
 
 
 def default_grid_properties(project, porosity_curve: str | None, perm_curve: str | None) -> dict:
@@ -163,7 +228,9 @@ def _setup_dict(api, setup: Setup) -> dict:
         "origin": setup.origin,
         "savedTo": setup.path,
         "notes": list(setup.notes),
-        "warnings": setup.contacts.check_against(project, grid) + gas_cap_notes(setup.contacts, setup.model),
+        "warnings": setup.contacts.check_against(project, grid) + gas_cap_notes(setup.contacts, setup.model)
+        + (basis_warnings(project, (setup.model.source or {}).get("swCurve"), (setup.model.source or {}).get("porosityCurve"))
+           if setup.model is not None else []),
         "functions": describe_functions(),
         "defaults": {"curves": curves, "grid": default_grid_properties(project, curves["porosity"], curves["permeability"])},
         "zones": [z.name for z in project.zones],
@@ -260,6 +327,7 @@ def sat_fit(api, swCurve: str | None = None, porosityCurve: str | None = None, p
                           "labels": [{"code": c, "name": n} for c, n in sorted(out["table"].labels.items())]}
     result["fit"] = spec.options.to_dict()
     result["filterEffect"] = sa.filter_effect(project, cm, spec, flt, out) if given is None else None
+    result["warnings"] = basis_warnings(project, spec.sw_curve, spec.phi_curve)
     return result
 
 
@@ -330,6 +398,25 @@ def _grid_inputs(api, model: SaturationModel, porosity, permeability) -> tuple[s
     return phi, perm
 
 
+LOW_SW = 0.05  # a grid Sw below this with Swirr = 0 means the function runs toward Sw = 0 high in the column
+
+
+def _grid_warnings(api, model: SaturationModel, contacts: ContactModel, porosity: str, res: dict) -> list[str]:
+    """What to know about an applied saturation: porosity basis, gas cap treatment, very low Sw."""
+    project = api.require_project()
+    src = model.source or {}
+    notes = basis_warnings(project, src.get("swCurve"), src.get("porosityCurve"), porosity)
+    notes += gas_cap_notes(contacts, model)
+    sw = res["sw"][res["active"]]
+    sw = sw[np.isfinite(sw)]
+    no_swirr = [g.label for g in model.groups if g.params is not None and g.params.get("swirr", 1.0) == 0.0]
+    if sw.size and float(sw.min()) < LOW_SW and no_swirr:
+        notes.append(f"Sw reaches {float(sw.min()):.3f} on the grid with Swirr = 0 ({', '.join(no_swirr)}): the power law "
+                     "runs toward Sw = 0 high in the column. Check the fit with Swirr fitted or set; an exported J table "
+                     "starts at Swirr (= the simulator's connate Sw, SWL).")
+    return notes
+
+
 def _output(result: dict, output: str) -> np.ndarray:
     if output == "so":
         return (1.0 - result["sw"] - result["sg"]).astype(np.float32)
@@ -378,6 +465,7 @@ def sat_grid_preview(api, k: int | None = None, section: dict | None = None, out
     base = {
         "output": output, "integration": integration, "origin": list(grid.origin),
         "porosity": phi, "permeability": perm, "summary": ga.summarise(res, grid),
+        "warnings": _grid_warnings(api, m, cm, phi, res),
     }
     if k is not None:
         lm = layer_map(grid, GridProp("preview", full), sel[2].start, sel[2].stop, "mean")
@@ -434,7 +522,8 @@ def sat_grid_apply(api, name: str = "SW_SHF", porosity: str | None = None, perme
         grid.add_property(pname, values, meta={**meta, "quantity": key, **({"swlHeight": swlHeight} if key == "swl" else {})})
         created.append(pname)
     api.invalidate()
-    return {"created": created, "summary": ga.summarise(res, grid), "grid": grid.summary()}
+    return {"created": created, "summary": ga.summarise(res, grid), "grid": grid.summary(),
+            "warnings": _grid_warnings(api, m, cm, phi, res)}
 
 
 @endpoint(cache=True)
