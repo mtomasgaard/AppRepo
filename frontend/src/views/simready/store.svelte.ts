@@ -245,6 +245,9 @@ class SimStore {
     const props = project.summary?.grid?.properties ?? [];
     const has = (n: string | null) => !!n && props.some((p) => p.name === n);
     if (!has(this.gridPorosity)) this.gridPorosity = s.defaults.grid.porosity;
+    if (!has(this.volPorosity)) this.volPorosity = this.gridPorosity;
+    const swRole = this.roles.SWATINIT;
+    if (!has(this.volSw) && typeof swRole === 'string' && has(swRole)) this.volSw = swRole;
     if (!has(this.gridPermeability)) this.gridPermeability = s.defaults.grid.permeability;
     if (!has(this.gridRockType)) {
       const linked = props.find((p) => p.kind === 'discrete' && p.curve && p.curve === this.rockCurve);
@@ -350,6 +353,8 @@ class SimStore {
     const r = quiet ? await run().catch((e) => ((this.actionError = toApiError(e)), null)) : await this.#run('Applying saturation', run);
     if (r) {
       this.applied = { name, outputs, swlHeight, key, fwl: this.fluid.fwl };
+      this.volSw = name;
+      if (!this.volPorosity) this.volPorosity = this.gridPorosity;
       if (!this.roles.SWATINIT || this.roles.SWATINIT === name) this.roles.SWATINIT = name;
       if (outputs.swl) this.roles.SWL = outputs.swl;
       await project.refreshSummary();

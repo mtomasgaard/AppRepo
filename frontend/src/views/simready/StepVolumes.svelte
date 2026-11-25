@@ -107,7 +107,7 @@
       {/each}
     </div>
     <div class="view-grid">
-      <Card title="{gas ? 'Free GIIP' : 'STOIIP'} by {groupOpts.find((g) => g.value === sr.volGroupBy)?.label.toLowerCase()}" subtitle="{fmt.int(v.totals.nCells)} cells; {v.regions.map((r) => `${r.name}: FWL ${fmt.num(r.fwl)}${r.owc != null ? `, OWC ${fmt.num(r.owc)}` : ''}${r.goc != null ? `, GOC ${fmt.num(r.goc)}` : ''}, Bo ${r.bo}`).join(' · ')}" stale={q.vol.stale} class="span-5">
+      <Card title="{gas ? 'Free GIIP' : 'STOIIP'} by {groupOpts.find((g) => g.value === sr.volGroupBy)?.label.toLowerCase()}" subtitle="{fmt.int(v.totals.nCells)} cells; {v.regions.map((r) => `${r.name}: FWL ${fmt.num(r.fwl)}${r.owc != null ? `, OWC ${fmt.num(r.owc)}` : ''}${r.goc != null ? `, GOC ${fmt.num(r.goc)}` : ''}, Bo ${r.bo}`).join(' · ')}" stale={q.vol.stale} class="span-12">
         <div class="bars">
           {#each rows as r, i (r.name)}
             <div class="bar">
@@ -119,7 +119,7 @@
         </div>
         {#each v.notes as n, i (i)}<p class="note">{n}</p>{/each}
       </Card>
-      <Card title="Volumes" subtitle="Rock volumes in {volUnit('grv', sr.unit).label}, pore volumes in {volUnit('pv', sr.unit).label} (reservoir)" stale={q.vol.stale} class="span-7" flush>
+      <Card title="Volumes" subtitle="Rock volumes in {volUnit('grv', sr.unit).label}, pore volumes in {volUnit('pv', sr.unit).label} (reservoir)" stale={q.vol.stale} class="span-12" flush>
         <DataTable
           rows={allRows}
           rowKey="name"
@@ -213,7 +213,7 @@
   }
   .bar {
     display: grid;
-    grid-template-columns: 110px 1fr auto;
+    grid-template-columns: 140px minmax(0, 560px) auto;
     gap: var(--space-2);
     align-items: center;
     font-size: var(--fs-sm);

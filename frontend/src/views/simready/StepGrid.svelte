@@ -178,7 +178,7 @@
         width="220px"
       />
       {#if sr.rockBy === 'curve'}
-        <Select label="Rock type ({sr.rockCurve})" value={sr.gridRockType ?? ''} options={discOpts} onchange={(v) => (sr.gridRockType = v)} width="180px" />
+        <Select label="Rock type ({sr.rockCurve})" value={sr.gridRockType ?? ''} options={discOpts} onchange={(v) => (sr.gridRockType = v)} width="150px" />
       {/if}
       <Segmented
         label="Sw in a cell"
@@ -254,7 +254,7 @@
             <p class="state">
               <b>{sr.applied?.name}</b> is {swState === 'current' ? 'current: it matches the set-up' : swState === 'updating' ? 'being updated to the set-up' : 'outdated: contacts or function changed since'}.
             </p>
-            <Toggle label="Keep it in step with contact and function changes" bind:checked={sr.autoApply} />
+            <Toggle label="Keep in step with the set-up" bind:checked={sr.autoApply} />
           {/if}
           {#if sr.actionError}<ErrorNotice error={sr.actionError} compact />{/if}
         </div>
