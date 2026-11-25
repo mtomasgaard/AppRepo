@@ -581,11 +581,11 @@ session adds about 0.4 s to locate all samples in the grid):
 |---|---|---|
 | preview after a variogram change | 0.05 - 0.09 s | 0.06 - 0.09 s |
 | preview of another slice, nothing changed | 0.02 s | 0.02 s |
-| full zone with QC | 0.14 - 0.16 s | 0.09 s |
+| full zone with QC | 0.14 - 0.16 s | 0.09 - 0.11 s |
 | facies, four codes | 0.05 s | - |
 | per-facies porosity, four facies | 0.23 - 0.29 s | - |
-| 50 realisations with summaries | 3.9 - 4.2 s | 3.2 s |
-| kriging with exact variance | 2.0 - 2.3 s | 3.6 s |
+| 50 realisations with summaries | 3.9 - 4.2 s | 3.2 - 4.2 s |
+| kriging with exact variance | 2.0 - 2.3 s | 3.6 - 4.8 s |
 
 Caches: sample location (grid and well paths only), blocked cells (filter and
 scale-up), fitted transforms, covariance spectrum (per variogram), Cholesky

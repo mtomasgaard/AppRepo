@@ -1,8 +1,8 @@
 # Modelling engine - status (Phase A)
 
 Branch `worktree-agent-a78057f3fc787770e`, last merged with `claude/admiring-gauss-mhtdnd`
-(main) at the "raincloud endpoint" commit. Full suite after that merge: `239 passed`
-(61 of them `tests/test_modeling_*.py`). Nothing is known to fail.
+(main) at the "raincloud endpoint" commit. Full suite after that merge: `241 passed in 53.72s`
+(63 of them `tests/test_modeling_*.py`). Nothing is known to fail.
 
 ## Implemented and verified by tests
 
@@ -60,8 +60,11 @@ Branch `worktree-agent-a78057f3fc787770e`, last merged with `claude/admiring-gau
 ## Still to do
 
 * Phase B: the Modelling view (not started; proposal in the Phase A report).
-* An edge-case sweep on Drogon (`scratchpad/me/edge_cases.py`) was running when this was written;
-  anything it turns up is not yet fixed.
+* Nothing else is open in Phase A. An edge-case sweep of 40 parameter combinations on Drogon
+  (model types, nested structures, dip, single-layer and cross-zone K ranges, one well, trends,
+  every distribution and scale-up option, facies rules in all three zones) ran without a crash;
+  it exposed one defect, since fixed and tested: ranges longer than the box lost 3 - 8 % of
+  their variance to an invalid periodic covariance (the lattice is now two reaches long).
 
 ## Requests outside my files
 
