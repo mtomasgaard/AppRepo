@@ -160,14 +160,16 @@ def interpolate_map(
 @endpoint(cache=True)
 def declustering(
     api, curve: str, zone: str | None = None, filter: dict | None = None, cellSizes: list[float] | None = None,
-    level: str | None = None, nOffsets: int = 5, bins: int = 30,
+    level: str | None = None, nOffsets: int = 5, bins: int = 30, cellChoice: str = "spacing",
 ):
     """Cell declustering: naive vs declustered mean over cell sizes, chosen size, per-well weights."""
     project = api.require_project()
     if curve not in project.curves:
         raise ApiError(f"Unknown curve {curve!r}.")
     with _user_errors():
-        res = spatial.declustering(project, curve, Filter.from_dict(filter), zone, cellSizes, level, int(nOffsets), int(bins))
+        res = spatial.declustering(
+            project, curve, Filter.from_dict(filter), zone, cellSizes, level, int(nOffsets), int(bins), cellChoice
+        )
     res["cellSizes"] = res["cellSizes"].tolist()
     res["declusteredMeans"] = res["declusteredMeans"].tolist()
     res["histogram"] = {k: np.asarray(v).tolist() for k, v in res["histogram"].items()}

@@ -62,11 +62,16 @@ def test_morans_i_random_vs_structured():
 def test_declustering_moves_mean_towards_truth():
     p, true_mean = clustered_project()
     for level in ("well", "sample"):
+        # default rule: cell size = nominal spacing of the sparse area (stable, conservative)
         r = ok(p, "declustering", curve=CURVE, zone="Z", level=level)
         naive, dec = r["naive"]["mean"], r["declustered"]["mean"]
         assert naive > 0.7  # cluster in the high (east) end
-        assert abs(dec - true_mean) < 0.5 * abs(naive - true_mean)
-        assert r["choice"] == "min"
+        assert r["choice"] == "spacing"
+        assert abs(dec - true_mean) < 0.6 * abs(naive - true_mean)
+        assert r["meanSpread"]["min"] == pytest.approx(min(r["declusteredMeans"]))
+        # the classic extreme-of-the-curve rule corrects more when clustering is evident
+        e = ok(p, "declustering", curve=CURVE, zone="Z", level=level, cellChoice="extreme")
+        assert e["choice"] == "min" and abs(e["declustered"]["mean"] - true_mean) < 0.5 * abs(naive - true_mean)
         assert len(r["cellSizes"]) == len(r["declusteredMeans"]) == 25
         assert sum(w["declusteredFraction"] for w in r["wells"]) == pytest.approx(1.0)
         east = [w for w in r["wells"] if int(w["well"][1:]) >= 15]  # the clustered wells
@@ -190,3 +195,22 @@ def test_trend_p_value_is_labelled_indicative():
     assert r["moranResiduals"]["expected"] < -1 / 8  # plane residuals: below the raw-data -1/(n-1)
     big = ok(trend_project(n_wells=40), "lateral_trend", variable="mean", curve=CURVE, zone="Z")
     assert big["pValueIndicative"] is False
+
+
+def test_declustering_cell_size_does_not_chase_noise():
+    """F7: with few unclustered wells the declustered mean must stay close to the naive mean and warn.
+    Picking the extreme of the noisy curve moved it by ~0.16 data standard deviations on average."""
+    rng = np.random.default_rng(2)
+    shifts_spacing, shifts_extreme = [], []
+    for s in range(40):
+        xy = rng.uniform(0, 5000, (9, 2))
+        vals = rng.normal(0.2, 0.03, 9)
+        p = project_of([vertical_well(f"W{i}", x, y, 2000, 2020, 0.5, lambda t, v=v: np.full(t.size, v))
+                        for i, ((x, y), v) in enumerate(zip(xy, vals))])
+        r = ok(p, "declustering", curve=CURVE, zone="Z")
+        e = ok(p, "declustering", curve=CURVE, zone="Z", cellChoice="extreme")
+        shifts_spacing.append(abs(r["declustered"]["mean"] - r["naive"]["mean"]) / 0.03)
+        shifts_extreme.append(abs(e["declustered"]["mean"] - e["naive"]["mean"]) / 0.03)
+        assert any("cannot be told apart" in w for w in r["warnings"])
+    assert np.mean(shifts_spacing) < 0.6 * np.mean(shifts_extreme)
+    assert np.mean(shifts_spacing) < 0.1
