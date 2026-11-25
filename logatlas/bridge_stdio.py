@@ -18,7 +18,7 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from .api import Api
+from .api import Api, warm_up
 
 
 def serve(api: Api | None = None, stdin=None, stdout=None) -> None:
@@ -28,6 +28,7 @@ def serve(api: Api | None = None, stdin=None, stdout=None) -> None:
     # Anything endpoint code prints must not corrupt the protocol stream.
     if stdout is None:
         sys.stdout = sys.stderr
+    warm_up()
     write_lock = threading.Lock()
 
     def respond(req_id, envelope: str) -> None:

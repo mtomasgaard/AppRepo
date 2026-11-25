@@ -25,17 +25,18 @@
   {#if title}<span class="ttl">{title}</span>{/if}
   {#each items as it (it.label)}
     {#if ontoggle}
-      <button
-        type="button"
-        role="listitem"
-        class="item btn"
-        class:off={hidden?.has(it.label)}
-        aria-pressed={!hidden?.has(it.label)}
-        onclick={() => ontoggle(it.label)}
-      >
-        <span class="sw {shape}" style:background={it.color}></span>{it.label}
-        {#if it.hint}<span class="hint num">{it.hint}</span>{/if}
-      </button>
+      <span role="listitem">
+        <button
+          type="button"
+          class="item btn"
+          class:off={hidden?.has(it.label)}
+          aria-pressed={!hidden?.has(it.label)}
+          onclick={() => ontoggle(it.label)}
+        >
+          <span class="sw {shape}" style:background={it.color}></span>{it.label}
+          {#if it.hint}<span class="hint num">{it.hint}</span>{/if}
+        </button>
+      </span>
     {:else}
       <span class="item" role="listitem">
         <span class="sw {shape}" style:background={it.color}></span>{it.label}

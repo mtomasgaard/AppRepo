@@ -234,3 +234,14 @@ def test_stdio_bridge_protocol():
     assert by_id["b"]["result"] == {"sum": 7}
     assert by_id[None]["error"]["kind"] == "protocol"
     assert by_id[4]["ok"] is False
+
+
+@endpoint(name="_test_method_param")
+def _method_param(api, method: str = "kriging"):
+    return {"method": method}
+
+
+def test_endpoint_may_take_a_param_named_method():
+    api = Api()
+    assert api.invoke("_test_method_param", method="idw") == {"method": "idw"}
+    assert json.loads(api.call("_test_method_param", json.dumps({"method": "idw"})))["result"] == {"method": "idw"}

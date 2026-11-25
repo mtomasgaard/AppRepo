@@ -135,15 +135,19 @@ def lateral_trend(
 @endpoint(cache=True)
 def interpolate_map(
     api, variable: str, zone: str, curve: str | None = None, filter: dict | None = None, net: list[dict] | None = None,
-    method: str = "kriging", model: dict | None = None, grid: dict | None = None, power: float = 2.0,
+    algorithm: str = "kriging", model: dict | None = None, grid: dict | None = None, power: float = 2.0,
     neighbours: int | None = None, trendOrder: int = 0, crossValidate: bool = True, maxDistance: float | None = None,
     hullMargin: float | None = None, mergeDistance: float | None = None, requireComplete: bool = True,
 ):
-    """Map one value per well onto a regular grid (kriging / IDW / nearest / trend) with LOO cross-validation."""
+    """Map one value per well onto a regular grid (kriging / IDW / nearest / trend) with LOO cross-validation.
+
+    The interpolation method is named ``algorithm`` (not ``method``): ``Api.invoke(method, **params)``
+    cannot receive a parameter called ``method``.
+    """
     project = api.require_project()
     with _user_errors():
         res = spatial.interpolate(
-            project, zone, variable, Filter.from_dict(filter), curve, _cutoffs(net), method, model, grid,
+            project, zone, variable, Filter.from_dict(filter), curve, _cutoffs(net), algorithm, model, grid,
             float(power), neighbours, int(trendOrder), crossValidate, maxDistance, hullMargin, mergeDistance,
             requireComplete,
         )

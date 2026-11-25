@@ -88,6 +88,8 @@
         {#each zones as z, i (z.name)}
           {@const y = i * ROW}
           {@const on = hover?.z.name === z.name}
+          <!-- focusable so keyboard users get the same readout as hover -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
           <g
             role="listitem"
             tabindex="0"

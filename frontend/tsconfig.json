@@ -12,7 +12,6 @@
     "isolatedModules": true,
     "allowImportingTsExtensions": false,
     "types": ["svelte"],
-    "baseUrl": ".",
     "paths": { "$lib/*": ["src/lib/*"], "$views/*": ["src/views/*"] }
   },
   "include": ["src/**/*.ts", "src/**/*.svelte"]

@@ -6,6 +6,6 @@ pywebview JS bridge, the stdio bridge used by tests) funnels through
 ``Api.call(method, params_json) -> json string``.
 """
 
-from .core import Api, ApiError, endpoint, list_endpoints
+from .core import Api, ApiError, endpoint, list_endpoints, warm_up
 
-__all__ = ["Api", "ApiError", "endpoint", "list_endpoints"]
+__all__ = ["Api", "ApiError", "endpoint", "list_endpoints", "warm_up"]

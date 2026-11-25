@@ -468,31 +468,62 @@ def fit_directional(
     return s * f, s, ranges, at_bound, float(2 * best.cost)
 
 
-def fit_ellipse(azimuths_deg, ranges, weights=None):
-    """Fit a centred ellipse to directional ranges.
+def ellipse_range(azimuth_deg, major_azimuth_deg: float, major_range: float, ratio: float):
+    """Range of a geometric-anisotropy ellipse in direction ``azimuth_deg``."""
+    t = np.radians(np.asarray(azimuth_deg, dtype=float) - major_azimuth_deg)
+    return major_range / np.sqrt(np.cos(t) ** 2 + (np.sin(t) / ratio) ** 2)
 
-    Solves ``u^T M u = 1 / r^2`` for the symmetric 2x2 matrix M by weighted
-    least squares (u = unit vector of each azimuth). Returns
-    ``(major_azimuth_deg in [0, 180), major_range, minor_range)`` or None when
-    M is not positive definite (ranges inconsistent with an ellipse).
+
+def fit_anisotropic(
+    curves: list[tuple[np.ndarray, np.ndarray, np.ndarray]], azimuths_deg, model_type: str = "spherical",
+    min_pairs: int = 10, sill_hint: float | None = None, start_azimuths=(),
+):
+    """Fit ONE geometric-anisotropy model (nugget, sill, major range, ratio, major
+    azimuth) to all directional variograms at once: direction k is modelled
+    with the ellipse range in its azimuth. More robust than fitting an ellipse
+    through independently fitted ranges, because poorly informed directions
+    are constrained by the others.
+
+    Returns ``(VariogramModel, wsse)`` or None. ``azimuth`` is in [0, 180).
     """
-    az = np.radians(np.asarray(azimuths_deg, dtype=float))
-    r = np.asarray(ranges, dtype=float)
-    ok = np.isfinite(r) & (r > 0)
-    if ok.sum() < 3:
+    az = np.asarray(azimuths_deg, dtype=float)
+    sels = [_fit_selection(h, g, n, min_pairs, None) for h, g, n in curves]
+    use = [k for k, sel in enumerate(sels) if sel.sum() >= 2]
+    if len(use) < 3:
         return None
-    ux, uy = np.sin(az[ok]), np.cos(az[ok])
-    a = np.column_stack([ux * ux, 2 * ux * uy, uy * uy])
-    b = 1.0 / r[ok] ** 2
-    w = np.ones(ok.sum()) if weights is None else np.sqrt(np.asarray(weights, dtype=float)[ok])
-    coef, *_ = np.linalg.lstsq(a * w[:, None], b * w, rcond=None)
-    m = np.array([[coef[0], coef[1]], [coef[1], coef[2]]])
-    evals, evecs = np.linalg.eigh(m)
-    if evals[0] <= 0:
-        return None
-    major_vec = evecs[:, 0]  # smallest eigenvalue -> longest range
-    major_az = math.degrees(math.atan2(major_vec[0], major_vec[1])) % 180.0
-    return major_az, float(1 / math.sqrt(evals[0])), float(1 / math.sqrt(evals[1]))
+    hs = [np.asarray(curves[k][0], float)[sels[k]] for k in use]
+    gs = [np.asarray(curves[k][1], float)[sels[k]] for k in use]
+    ws = [fit_weights(hs[i], np.asarray(curves[k][2])[sels[k]]) for i, k in enumerate(use)]
+    wtot = sum(w.sum() for w in ws)
+    sws = [np.sqrt(w / wtot) for w in ws]
+    hmax = max(float(h.max()) for h in hs)
+    hmin = min(float(h.min()) for h in hs)
+    gmax = max(float(g.max()) for g in gs)
+    s_hi = 2.5 * max(gmax, sill_hint or 0.0, 1e-12)
+    a_lo, a_hi = 0.25 * hmin, 3.0 * hmax
+    az_use = az[use]
+
+    def resid(p):
+        s, f, a, ratio, phi = p
+        r = ellipse_range(az_use, phi, a, ratio)
+        return np.concatenate(
+            [sws[i] * (s * f + s * (1 - f) * structure(model_type, hs[i], r[i]) - gs[i]) for i in range(len(use))]
+        )
+
+    tail = float(np.mean(np.concatenate([g[-max(1, len(g) // 3):] for g in gs])))
+    starts = list(dict.fromkeys([float(a) % 180 for a in start_azimuths] + [0.0, 45.0, 90.0, 135.0]))
+    best = None
+    for phi0 in starts:
+        for a0 in (0.4 * hmax, hmax):
+            p0 = [min(max(tail, 1e-12), s_hi * 0.99), 0.1, min(max(a0, a_lo * 1.01), a_hi * 0.99), 0.5, phi0]
+            res = optimize.least_squares(
+                resid, p0, bounds=([0, 0, a_lo, 0.02, phi0 - 90], [s_hi, 1, a_hi, 1, phi0 + 90]), method="trf"
+            )
+            if best is None or res.cost < best.cost:
+                best = res
+    s, f, a, ratio, phi = (float(v) for v in best.x)
+    model = VariogramModel(model_type, s * f, s, a, azimuth=phi % 180.0, ratio=ratio)
+    return model, float(2 * best.cost), a >= a_hi * 0.98
 
 
 # ------------------------------------------------------------------ lags

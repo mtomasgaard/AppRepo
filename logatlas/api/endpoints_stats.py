@@ -8,7 +8,6 @@ long arrays with ``nd()``. Wire types: ``frontend/src/lib/api/types.stats.ts``.
 
 from __future__ import annotations
 
-import numpy as np
 
 from ..analysis import stats as st
 from ..analysis import trends

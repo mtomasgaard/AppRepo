@@ -26,7 +26,7 @@ from .kriging import (
 )
 from .variogram import (
     MODEL_TYPES, VariogramModel, bin_pairs, direction_mask, evaluate_model, few_pairs_warning, fit_best,
-    fit_directional, fit_ellipse, lag_edges, model_curve, normal_score, point_pairs, series_variogram,
+    fit_anisotropic, fit_directional, lag_edges, model_curve, normal_score, point_pairs, series_variogram,
     variogram_map_bins,
 )
 from .zones import well_zone_table, zone_values
@@ -506,6 +506,33 @@ def _zone_filter(flt: Filter, zone: str | None) -> Filter:
     return Filter(**{**flt.__dict__, "zones": [zone]})
 
 
+def _pilot_vertical_max_lag(prep, coord, native: float, max_lag: float, bandwidth: float | None) -> float:
+    """Data-driven default maximum lag for a vertical variogram.
+
+    A fine pilot variogram (one class per resampling step) finds the first
+    separation where gamma reaches 90 % of the data variance; the default
+    maximum lag is 3x that, so the structure fills the plot. Falls back to
+    ``max_lag`` (half the typical run length) when no sill is reached.
+    """
+    step = max(native, max_lag / 200)
+    bw = bandwidth if bandwidth is not None else max(5.0, 0.1 * max_lag)
+    nodes = vertical_nodes(prep, coord, step, bw)
+    k = int(max_lag / step)
+    if k < 4:
+        return max_lag
+    edges = lag_edges(step, k)
+    _, g, n = series_variogram(nodes.values, nodes.x, nodes.y, nodes.starts, step, edges, bw)
+    vals = nodes.values[np.isfinite(nodes.values)]
+    var = float(np.var(vals)) if vals.size > 1 else 0.0
+    if var <= 0:
+        return max_lag
+    g = pd.Series(np.where(n > 0, g, np.nan)).rolling(3, center=True, min_periods=1).mean().to_numpy()
+    reach = np.flatnonzero(g >= 0.9 * var)
+    if not reach.size:
+        return max_lag
+    return float(min(max_lag, max(3.0 * (reach[0] + 0.5) * step, 10 * native)))
+
+
 def vertical_variogram(
     project: Project, curve: str, flt: Filter, zone: str | None = None, coordinate: str = "tvdss",
     transform: str = "none", standardize: bool = False, lag: float | None = None, n_lags: int | None = None,
@@ -520,9 +547,18 @@ def vertical_variogram(
     coord = vertical_coordinate(prep, coordinate)
     spans = pd.Series(coord).groupby(prep.frame["RUN"].to_numpy()).agg(lambda c: c.max() - c.min()).to_numpy()
     native = float(np.median(prep.frame["DMD"].to_numpy()))
-    max_lag = 0.5 * float(np.percentile(spans, 90)) if spans.size else 0.0
-    lag, n_lags = _lag_setup(max(max_lag, 4 * native), lag, n_lags, 20)
-    step = float(step) if step else max(native, lag / 4)
+    # half the run length at the median of the data (span-weighted median), so short
+    # unzoned fragments do not drive the lag
+    order = np.argsort(spans)
+    cum = np.cumsum(spans[order])
+    max_lag = 0.5 * float(spans[order][np.searchsorted(cum, 0.5 * cum[-1])]) if spans.size and cum[-1] > 0 else 0.0
+    max_lag = max(max_lag, 4 * native)
+    auto_lag = lag is None
+    if auto_lag:
+        max_lag = _pilot_vertical_max_lag(prep, coord, native, max_lag, bandwidth)
+    lag, n_lags = _lag_setup(max_lag, lag, n_lags, 25)
+    # fine enough not to smooth the short-scale structure, coarse enough to stay fast
+    step = float(step) if step else max(native, lag / 10, lag * n_lags / 400)
     if step > lag:
         warnings.append(f"resampling step {step:.3g} m exceeds the lag {lag:.3g} m; some lags will be empty")
     bandwidth = float(bandwidth) if bandwidth is not None else max(5.0, 2 * lag)
@@ -684,18 +720,24 @@ def anisotropy(
                 "modelCurve": model_curve(m, float(edges[-1])) if m else None,
             }
         )
-    good = [k for k, d in enumerate(directions) if d["range"] is not None and not d["rangeAtBound"] and d["nLagsWith30Pairs"] >= 3]
-    if fitted is not None:
-        weights = np.array([d["nPairs"] for d in directions], float)
-        res = fit_ellipse(np.array(azimuths)[good], ranges[good], weights[good]) if len(good) >= 3 else None
-        if res is None:
-            reasons.append(
-                "directional ranges are not consistent with an ellipse" if len(good) >= 3
-                else f"only {len(good)} directions have a resolved range and >= 3 lags with 30+ pairs (need 3)"
-            )
-        else:
-            az_major, r_major, r_minor = res
-            ellipse = {"majorAzimuth": az_major, "majorRange": r_major, "minorRange": r_minor, "ratio": r_minor / r_major}
+    supported = [k for k, d in enumerate(directions) if d["nLagsWith30Pairs"] >= 3]
+    if len(supported) < 3:
+        reasons.append(f"only {len(supported)} directions have >= 3 lags with 30+ pairs (need 3)")
+    order = np.argsort(-np.nan_to_num(ranges, nan=-1.0))
+    aniso = fit_anisotropic(
+        curves, azimuths, model_type, min_pairs=min_pairs, sill_hint=variance / scale if scale else None,
+        start_azimuths=[azimuths[k] for k in order[:2]],
+    )
+    if aniso is None:
+        reasons.append("too few directions with usable lags to fit an anisotropic model")
+    else:
+        am, _, major_at_bound = aniso
+        ellipse = {
+            "majorAzimuth": am.azimuth, "majorRange": am.range, "minorRange": am.range * am.ratio, "ratio": am.ratio,
+            "nugget": am.nugget, "sill": am.sill, "type": am.type,
+        }
+        if major_at_bound:
+            reasons.append("major range hit its fitting limit: continuity exceeds the lags analysed")
     bounded = [directions[k]["azimuth"] for k in range(len(directions)) if directions[k]["rangeAtBound"]]
     if bounded:
         reasons.append("range not resolved (hit fitting limit) at azimuth(s) " + ", ".join(f"{a:g}" for a in bounded))
@@ -834,7 +876,7 @@ def interpolate(
         warnings.append("too few wells for cross-validation")
     shown = est[np.isfinite(est)]
     return {
-        "variable": variable, "zone": zone, "curve": curve, "method": method, "grid": spec.to_dict(),
+        "variable": variable, "zone": zone, "curve": curve, "algorithm": method, "grid": spec.to_dict(),
         "estimate": est, "std": std,
         "points": [
             {"well": w, "x": float(a), "y": float(b), "value": float(c), "n": int(k)}

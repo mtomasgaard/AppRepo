@@ -37,6 +37,7 @@
 </script>
 
 <script lang="ts" generics="R extends Record<string, any>">
+  import { untrack } from 'svelte';
   import { fmt } from '$lib/charts/fmt';
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import { project } from '$lib/state/project.svelte';
@@ -71,8 +72,8 @@
     caption,
   }: Props = $props();
 
-  let sortKey = $state<string | null>(initialSort?.key ?? null);
-  let sortDir = $state<'asc' | 'desc'>(initialSort?.dir ?? 'asc');
+  let sortKey = $state<string | null>(untrack(() => initialSort?.key ?? null));
+  let sortDir = $state<'asc' | 'desc'>(untrack(() => initialSort?.dir ?? 'asc'));
   let exporting = $state(false);
   let exportMsg = $state<string | null>(null);
   let exportErr = $state<ApiCallError | null>(null);

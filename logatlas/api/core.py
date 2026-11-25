@@ -92,6 +92,13 @@ def _discover() -> None:
         _DISCOVERED = True
 
 
+def warm_up() -> threading.Thread:
+    """Import the endpoint modules in the background so the first UI call does not pay for it."""
+    thread = threading.Thread(target=_discover, name="logatlas-warmup", daemon=True)
+    thread.start()
+    return thread
+
+
 def list_endpoints() -> dict[str, dict]:
     _discover()
     return {
@@ -129,8 +136,11 @@ class Api:
         return self.project
 
     # --------------------------------------------------------------- dispatch
-    def invoke(self, method: str, **params: Any) -> Any:
-        """Python-level call returning the raw (un-encoded) result. Raises on error."""
+    def invoke(self, method: str, /, **params: Any) -> Any:
+        """Python-level call returning the raw (un-encoded) result. Raises on error.
+
+        ``method`` is positional-only so endpoints may themselves take a ``method`` parameter.
+        """
         _discover()
         ep = _REGISTRY.get(method)
         if ep is None:

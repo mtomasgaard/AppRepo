@@ -14,7 +14,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .api import Api
+from .api import Api, warm_up
 
 WEB_INDEX = Path(__file__).resolve().parent / "web" / "index.html"
 
@@ -70,6 +70,7 @@ def run(project: str | None = None, sample: str | None = None, debug: bool = Fal
 
     api = Api()
     api.state["startup"] = {"project": project, "sample": sample}
+    warm_up()
     create_window(api)
     # debug=True enables the webview inspector, which on some backends listens on a local
     # debugging port - it is strictly opt-in.

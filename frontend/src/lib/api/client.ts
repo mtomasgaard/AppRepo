@@ -110,7 +110,7 @@ export function decodeNd(nd: { dtype: NdDtype; shape: number[]; b64: string }): 
   if (!Ctor) throw new ApiCallError('protocol', `unknown $nd dtype ${nd.dtype}`);
   const bytes = b64ToBytes(nd.b64);
   // fresh buffer, offset 0 -> always aligned for the element size
-  const arr = new Ctor(bytes.buffer, bytes.byteOffset, bytes.byteLength / Ctor.BYTES_PER_ELEMENT);
+  const arr = new Ctor(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength / Ctor.BYTES_PER_ELEMENT);
   Object.defineProperty(arr, 'shape', { value: nd.shape, enumerable: false });
   return arr;
 }

@@ -103,8 +103,8 @@
       marginBottom: 34,
       marginLeft: 52,
       ...opts,
-      width: ctx.width,
-      height: ctx.height,
+      width: opts.width ?? ctx.width,
+      height: opts.height ?? ctx.height,
       style: {
         fontFamily: t.fontFamily,
         fontSize: '11px',
