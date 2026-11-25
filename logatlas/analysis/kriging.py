@@ -19,6 +19,9 @@ from .variogram import VariogramModel
 
 
 # ------------------------------------------------------------------- grid
+MAX_GRID_CELLS = 4_000_000
+
+
 @dataclass
 class GridSpec:
     x0: float  # centre of the first (south-west) cell
@@ -45,8 +48,9 @@ def make_grid(
 ) -> GridSpec:
     """Regular grid covering the data extent plus ``padding`` metres on each side.
 
-    Square cells. Priority: ``cell_size``; else ``nx`` / ``ny`` (cells along x /
-    y; the other follows from the aspect ratio); else ``max_cells`` along the
+    Priority: ``cell_size`` (square cells); else both ``nx`` and ``ny`` (exact
+    counts, cells may be rectangular); else one of them (square cells, the
+    other count follows from the aspect ratio); else ``max_cells`` along the
     longer side. Default padding is 10 % of the longer extent (>= 100 m).
     """
     x = np.asarray(x, dtype=float)
@@ -57,23 +61,20 @@ def make_grid(
         padding = max(0.1 * longest, 100.0)
     xmin, xmax, ymin, ymax = xmin - padding, xmax + padding, ymin - padding, ymax + padding
     w, h = xmax - xmin, ymax - ymin
+    if nx and ny and cell_size is None:  # exact cell counts: cells may be rectangular
+        gnx, gny = int(nx), int(ny)
+        cx, cy = w / gnx, h / gny
+        if gnx * gny > MAX_GRID_CELLS:
+            raise ValueError("requested grid is too large (> 4 million cells)")
+        return GridSpec(xmin + cx / 2, ymin + cy / 2, cx, cy, gnx, gny)
     if cell_size is None:
-        if nx:
-            cell_size = w / int(nx)
-        elif ny:
-            cell_size = h / int(ny)
-        else:
-            cell_size = max(w, h) / max_cells
+        cell_size = w / int(nx) if nx else h / int(ny) if ny else max(w, h) / max_cells
     cell_size = float(cell_size)
     if not cell_size > 0:
         raise ValueError("grid cell size must be positive")
-    gnx = int(nx) if nx and not ny else max(1, int(math.ceil(w / cell_size - 1e-9)))
-    gny = int(ny) if ny and not nx else max(1, int(math.ceil(h / cell_size - 1e-9)))
-    if nx and ny:
-        gnx, gny = int(nx), int(ny)
-        cx, cy = w / gnx, h / gny
-        return GridSpec(xmin + cx / 2, ymin + cy / 2, cx, cy, gnx, gny)
-    if gnx * gny > 4_000_000:
+    gnx = int(nx) if nx else max(1, int(math.ceil(w / cell_size - 1e-9)))
+    gny = int(ny) if ny else max(1, int(math.ceil(h / cell_size - 1e-9)))
+    if gnx * gny > MAX_GRID_CELLS:
         raise ValueError("requested grid is too large (> 4 million cells)")
     # centre the grid on the padded extent
     x0 = (xmin + xmax) / 2 - (gnx - 1) * cell_size / 2

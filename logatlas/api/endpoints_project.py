@@ -245,7 +245,8 @@ def well_logs(api, well: str, curves: list | None = None, maxSamples: int | None
     w = _require_well(project, well)
     df = w.data
     if curves is None:
-        names = w.curve_names
+        hidden = set(_zone_curves(project))
+        names = [c for c in w.curve_names if c not in hidden]
     else:
         names = [c for c in curves if c in df.columns and c not in RESERVED_COLUMNS]
     rng = (float(mdRange[0]), float(mdRange[1])) if mdRange and len(mdRange) == 2 else None

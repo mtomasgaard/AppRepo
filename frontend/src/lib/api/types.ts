@@ -189,7 +189,7 @@ export interface ZoneInterval {
 /** `well_logs` params. */
 export interface WellLogsParams {
   well: string;
-  /** canonical curve names; omit for every curve of the well */
+  /** canonical curve names; omit for every log curve of the well (zone logs only when named explicitly) */
   curves?: string[];
   /** default 6000; decimation keeps per-bucket min & max of continuous curves */
   maxSamples?: number | null;
