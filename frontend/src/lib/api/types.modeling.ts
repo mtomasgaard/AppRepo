@@ -30,7 +30,9 @@
  *   Azimuth = direction of the major range, degrees clockwise from north.
  * - The simulated variable is a normal score: variogram sill = 1, nugget and nested sills are
  *   fractions of it.
- * - Percentiles: P10 is the LOW case (10 % of the values lie below it), P90 the high case.
+ * - Percentiles: P10 = 10 % of the values are LOWER (the low case), P90 the high case - the opposite
+ *   of the exceedance convention of reserves reporting (SPE-PRMS P90 = low). Label them "P10 (low)".
+ *   Cell-wise P10 / P50 / P90 / mean properties of a realisation set are summaries, NOT realisations.
  * - A grid must be loaded; without xtgeo every method fails with the grid endpoints' message.
  */
 import type { Cutoff, Filter } from './types';
@@ -223,8 +225,17 @@ export interface ModelingParams {
   truncation?: {
     /** 'hierarchical' (default): bodies in a background, any contact; 'ordered': a succession, neighbours only */
     rule?: 'ordered' | 'hierarchical';
-    /** facies codes in truncation order (hierarchical: last = background). Default: rarest first / code order */
+    /**
+     * facies codes in truncation order (hierarchical: last = background). Default: ordered rule - code
+     * order; hierarchical - the background (below) last, the other facies rarest first
+     */
     order?: number[];
+    /**
+     * hierarchical rule: the background facies code. Default: the facies whose name denotes the
+     * non-reservoir matrix (floodplain, offshore, shale, mud, clay, overbank, background, non-net ...),
+     * else the most abundant (declustered). Reported in `FaciesProportions.background`.
+     */
+    background?: number;
     /** hierarchical rule: variogram per facies code (default: `variogram`). A gaussian facies variogram needs nugget >= 0.05. */
     variograms?: Record<string, VariogramParams>;
     /**
@@ -528,6 +539,12 @@ export interface FaciesProportions {
   /** facies in truncation order: columns of the proportion arrays */
   codes: GridCode[];
   rule: 'ordered' | 'hierarchical';
+  /**
+   * hierarchical rule: the background facies and why it was chosen ('user' = truncation.background,
+   * 'order' = last of truncation.order, 'name' = its name denotes the matrix, 'abundance' = most
+   * abundant, no name matched). Null for the ordered rule.
+   */
+  background: { code: number; name: string; rule: 'user' | 'order' | 'name' | 'abundance' } | null;
   /** fraction of blocked cells per facies: plain, and with declustering weights */
   blockedFraction: Float32Array;
   declusteredFraction: Float32Array;
@@ -757,6 +774,12 @@ export interface ModelingRealizations {
    * Facies: prob_<code> (probability of each facies) and mode (most probable facies).
    */
   summaries: Record<string, string>;
+  /**
+   * summary key -> label to show with it, e.g. p10: "P10 (low: 10 % of realisations lower) - cell-wise
+   * summary of the realisations, not a realisation: ... ; reserves reporting calls this P90 ...".
+   * std is the population standard deviation (ddof = 0).
+   */
+  labels: Record<string, string>;
   /** stored members `<set>_r001` ... (the first `keep`) */
   realizations: string[];
   stats:
@@ -794,6 +817,10 @@ export interface ModelingProperties {
     curve: string | null;
     /** N/G made from a facies property */
     derivedFrom: { facies: string; netCodes: number[] } | null;
+    /** realisation-set summaries: the label to show (see ModelingRealizations.labels); else null */
+    label: string | null;
+    /** a cell-wise summary of a realisation set (mean, std, P10/P50/P90, probability, mode): NOT a realisation */
+    isSummary: boolean;
     /** the intervals modelled into this property so far */
     intervals: {
       interval: string;

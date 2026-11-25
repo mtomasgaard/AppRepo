@@ -65,6 +65,7 @@ class FaciesSpec:
     user: tuple | None = None  # (rows top->base) x (codes in `order`) proportions for mode 'user'
     target: tuple | None = None  # ((code, fraction), ...) global fractions to honour
     sweeps: int = 20
+    background: int | None = None  # hierarchical rule: the background facies (last in the order)
 
     @classmethod
     def from_dict(cls, truncation: dict | None, proportions: dict | None) -> "FaciesSpec":
@@ -79,6 +80,7 @@ class FaciesSpec:
                 user=tuple(tuple(float(v) for v in row) for row in p["values"]) if p.get("values") else None,
                 target=tuple(sorted((int(k), float(v)) for k, v in p["target"].items())) if p.get("target") else None,
                 sweeps=int(t.get("sweeps") if t.get("sweeps") is not None else 20),
+                background=int(t["background"]) if t.get("background") is not None else None,
             )
         except (TypeError, ValueError, AttributeError) as exc:
             raise ModelingError(f"Bad facies parameters: {exc}") from exc
@@ -159,6 +161,43 @@ def thresholds(p: np.ndarray, rule: str) -> np.ndarray:
         rest = 1.0 - np.concatenate([np.zeros((p.shape[0], 1)), np.cumsum(p, axis=1)[:, :-2]], axis=1)
         q = p[:, :-1] / np.maximum(rest, 1e-12)
     return ndtri(np.clip(q, _EPS, 1 - _EPS))
+
+
+# Facies names that denote the non-reservoir matrix in which bodies sit (matched as words or
+# word starts, case-insensitive): the default background of the hierarchical rule.
+BACKGROUND_WORDS = (
+    "floodplain", "flood plain", "overbank", "offshore", "shale", "mud", "clay", "background", "nonreservoir",
+    "non-reservoir", "non reservoir", "nonnet", "non-net", "non net", "basinal", "marine shale", "prodelta",
+)
+
+
+def background_facies(codes: list[int], names: dict[int, str], weights: dict[int, float],
+                      chosen: int | None = None) -> tuple[int, str]:
+    """The background facies of the hierarchical rule and the rule that chose it.
+
+    1. ``chosen`` (``truncation.background``), when given;
+    2. otherwise the facies whose name denotes a non-reservoir matrix (floodplain, offshore,
+       shale, mudstone, claystone, overbank, background, non-net ...; the most abundant of
+       them if several);
+    3. otherwise the most abundant facies (declustered).
+
+    Rule 2 exists because abundance alone inverts the geology wherever the wells
+    over-sample the reservoir facies: on Drogon Valysar the wells see 42 % channel
+    (declustered), which would make channel sand the background of floodplain bodies."""
+    if chosen is not None:
+        if chosen not in codes:
+            raise ModelingError(f"truncation.background {chosen} is not among the facies codes in the data {codes}.")
+        return int(chosen), "user"
+    import re
+
+    def matrix(name: str) -> bool:
+        low = (name or "").lower()
+        return any(re.search(r"(^|[^a-z])" + re.escape(w), low) for w in BACKGROUND_WORDS)
+
+    named = [c for c in codes if matrix(names.get(c, ""))]
+    pool = named or list(codes)
+    best = max(pool, key=lambda c: (weights.get(c, 0.0), -codes.index(c)))
+    return int(best), ("name" if named else "abundance")
 
 
 def check_facies_variogram(vario, what: str = "The facies variogram") -> None:

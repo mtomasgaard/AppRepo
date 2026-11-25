@@ -49,6 +49,23 @@ ADMISSIBLE_DEVIATION = 0.05  # co-simulation: largest |gamma obtained - gamma en
 MAX_REALIZATION_BYTES = 1.5e9  # the stack of realisations kept in memory for the percentiles
 FIELD_CACHE_CELLS = 40_000_000
 
+# Cell-wise summaries of a realisation set. Percentiles count from the LOW end: P10 is the value
+# 10 % of the realisations are below. Reserves reporting (SPE-PRMS) and many volumetrics tools
+# use the opposite, exceedance convention (P90 = low). None of these maps is a realisation.
+_NOT_A_REALISATION = ("cell-wise summary of the realisations, not a realisation: smoother than any of them, "
+                      "not a low / base / high model for volumes or flow")
+SUMMARY_LABELS = {
+    "mean": f"Mean - {_NOT_A_REALISATION}",
+    "std": f"Standard deviation (population, ddof = 0) - {_NOT_A_REALISATION}",
+    "p10": "P10 (low: 10 % of realisations lower) - " + _NOT_A_REALISATION
+           + "; reserves reporting calls this P90 (exceedance convention)",
+    "p50": f"P50 (median: 50 % of realisations lower) - {_NOT_A_REALISATION}",
+    "p90": "P90 (high: 90 % of realisations lower) - " + _NOT_A_REALISATION
+           + "; reserves reporting calls this P10 (exceedance convention)",
+    "mode": f"Most probable facies - {_NOT_A_REALISATION}",
+    "probability": "Probability of the facies over the realisations - a cell-wise summary, not a realisation",
+}
+
 
 class _LRU:
     def __init__(self, size: int):
@@ -94,6 +111,7 @@ class FaciesPrep:
     p: np.ndarray  # (nk, n_codes) target proportions
     t: np.ndarray  # thresholds
     variograms: list[Variogram]  # one per Gaussian field
+    background: dict | None = None  # hierarchical rule: {code, name, rule}
 
 
 @dataclass
@@ -286,7 +304,14 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
     weights, cell = _weights(box, scaled, p.transform.decluster_cell)
     notes: list[str] = []
     if p.kind == "facies":
-        return Prepared(box, scaled, weights, cell, location, [], _prepare_facies(session, p, box, scaled, weights), notes)
+        fp = _prepare_facies(session, p, box, scaled, weights)
+        if fp.background is not None:
+            why = {"user": "set by truncation.background", "order": "last in truncation.order",
+                   "name": "its name denotes the non-reservoir matrix",
+                   "abundance": "the most abundant facies (declustered); no facies name denotes a matrix"}[fp.background["rule"]]
+            notes.append(f"hierarchical rule: background facies {fp.background['name']} ({why}); set truncation.background "
+                         "to choose another")
+        return Prepared(box, scaled, weights, cell, location, [], fp, notes)
 
     sl = tuple(slice(o, o + n) for o, n in zip(box.offset, box.shape))
     bi, bj, bk = (cells[c].to_numpy() for c in ("bi", "bj", "bk"))
@@ -388,16 +413,26 @@ def _prepare_facies(session: Session, p: Params, box: SimBox, scaled: Scaled, we
     code = cells["VALUE"].to_numpy().astype(int)
     present, counts = np.unique(code, return_counts=True)
     spec = p.facies
+    meta = session.project.curves.get(p.curve)
+    names = {int(c): (meta.codes.get(int(c)) if meta else None) or str(c) for c in present}
+    background = None
     if spec.order is not None:
         order = list(spec.order)
         missing = [int(c) for c in present if c not in order]
         if missing:
             raise ModelingError(f"truncation.order lacks facies code(s) {missing} present in the blocked data.")
+        if spec.background is not None and spec.rule == "hierarchical" and order[-1] != spec.background:
+            raise ModelingError("truncation.order must end with truncation.background (the background is the last facies).")
+        if spec.rule == "hierarchical":
+            background = {"code": int(order[-1]), "rule": "order"}
     elif spec.rule == "ordered":
         order = [int(c) for c in present]
-    else:  # rarest first, the most abundant facies is the background
-        wsum = np.array([weights[code == c].sum() for c in present])
-        order = [int(c) for c in present[np.argsort(wsum, kind="stable")]]
+    else:  # the background by the documented rule, the other facies rarest first
+        wsum = {int(c): float(weights[code == c].sum()) for c in present}
+        bg, rule = fc.background_facies([int(c) for c in present], names, wsum, spec.background)
+        rest = sorted((int(c) for c in present if int(c) != bg), key=lambda c: wsum[c])
+        order = rest + [bg]
+        background = {"code": bg, "rule": rule}
     if len(order) < 2:
         raise ModelingError("Facies simulation needs at least two facies codes in the blocked data.")
     lut = {c: i for i, c in enumerate(order)}
@@ -408,10 +443,11 @@ def _prepare_facies(session: Session, p: Params, box: SimBox, scaled: Scaled, we
     variograms = [p.variogram] if spec.rule == "ordered" else [p.facies_variograms.get(c, p.variogram) for c in order[:n_f]]
     for c, v in zip(order, variograms):
         fc.check_facies_variogram(v, "The facies variogram" if spec.rule == "ordered" else f"The variogram of facies {c}")
-    meta = session.project.curves.get(p.curve)
     names = {int(c): (meta.codes.get(int(c)) if meta else None) or str(c) for c in order}
     idx = np.column_stack([cells["bi"].to_numpy(), cells["bj"].to_numpy(), bk])
-    return FaciesPrep(order, names, index, idx, weights, prop, fc.thresholds(prop, spec.rule), variograms)
+    if background is not None:
+        background["name"] = names[background["code"]]
+    return FaciesPrep(order, names, index, idx, weights, prop, fc.thresholds(prop, spec.rule), variograms, background)
 
 
 # ------------------------------------------------------------------- simulation
@@ -634,6 +670,7 @@ def data_analysis(session: Session, p: Params) -> dict:
         out["facies"] = {
             "codes": [{"code": cd, "name": f.names[cd]} for cd in f.codes],
             "rule": p.facies.rule,
+            "background": f.background,
             "blockedFraction": glob, "declusteredFraction": decl,
             "k": np.arange(box.shape[2]) + box.offset[2] + 1,
             "proportions": f.p,
@@ -754,6 +791,7 @@ def _qc(session: Session, prep: Prepared, p: Params, sim: Sim, elapsed: float) -
         out["facies"] = {
             "codes": [{"code": cd, "name": f.names[cd]} for cd in f.codes],
             "rule": p.facies.rule,
+            "background": f.background,
             "resultFraction": glob,
             "targetFraction": (f.p * n_layer[:, None]).sum(axis=0) / max(n_layer.sum(), 1),
             "blockedFraction": np.bincount(f.index, minlength=len(f.codes)) / len(f.index),
@@ -826,7 +864,7 @@ def _base_array(model, name: str, discrete: bool) -> np.ndarray:
 
 def write_property(session: Session, p: Params, name: str, box_values: np.ndarray, prep: Prepared, *, role: str = "property",
                    set_name: str | None = None, realization: int | None = None, extra: dict | None = None,
-                   discrete: bool | None = None, link_curve: bool = True):
+                   discrete: bool | None = None, link_curve: bool = True, label: str | None = None):
     """Write the interval's values into grid property ``name`` (other intervals are kept)."""
     model, box = session.model, prep.box
     name = str(name).strip()
@@ -845,6 +883,7 @@ def write_property(session: Session, p: Params, name: str, box_values: np.ndarra
     }
     meta = {
         "source": "modeling", "kind": "facies" if discrete else "continuous", "role": role, "set": set_name, "realization": realization, "curve": p.curve, "intervals": intervals,
+        "label": label, "summary": role in SUMMARY_LABELS or role == "probability",
     }
     codes = prep.facies.names if (discrete and prep.facies is not None) else None
     if discrete and name in model.props:
@@ -914,12 +953,19 @@ def realizations(session: Session, p: Params, name: str, n: int, keep: int = 0) 
             old.values[sl][act] = np.nan
             old.meta["intervals"] = intervals
 
+    labels: dict[str, str] = {}
+
     def put(suffix: str, flat: np.ndarray, role: str, discrete: bool = False) -> str:
+        label = SUMMARY_LABELS[role]
+        if role == "probability":
+            code = int(suffix.split("_", 1)[1])
+            label = f"Probability of {prep.facies.names.get(code, code)} - " + label.split(" - ", 1)[1]
+        labels[suffix] = label
         full = np.full(box.shape, np.nan, dtype=np.float32)
         full[act] = flat
         pname = f"{name}_{suffix}"
         write_property(session, p, pname, full, prep, role=role, set_name=name, discrete=discrete, link_curve=False,
-                       extra={"nRealizations": n})
+                       extra={"nRealizations": n}, label=label)
         return pname
 
     summaries = {}
@@ -946,7 +992,12 @@ def realizations(session: Session, p: Params, name: str, n: int, keep: int = 0) 
         }
     result = {
         "set": name, "kind": p.kind, "interval": p.interval, "n": n, "seed": p.seed,
-        "summaries": summaries, "realizations": kept, "stats": stats, "notes": list(prep.notes),
+        "summaries": summaries, "labels": labels, "realizations": kept, "stats": stats,
+        "notes": list(prep.notes) + [
+            "The summaries are cell-wise statistics of the realisations, not realisations: a P10 / P50 / P90 map is "
+            "smoother than any realisation and must not be used as a low / base / high model for volumes or flow "
+            "(use the realisations themselves, ranked by their volume). P10 = 10 % of the realisations lower "
+            "(the low case), the opposite of the exceedance convention of reserves reporting."],
         "ms": round((time.perf_counter() - t0) * 1000, 1),
     }
     return result

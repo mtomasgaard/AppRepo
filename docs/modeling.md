@@ -44,7 +44,7 @@ whole simbox and only the back-transform is restricted to the slice.
 | Minor range | perpendicular to the azimuth within the layering; must not exceed the major range |
 | Vertical range | across the layering, in metres of simbox thickness = layers x mean layer thickness of the zone |
 | Dip | degrees the major axis plunges below the layering along the azimuth; default 0 (the simbox already follows the layers) |
-| Percentiles | P10 is the **low** case: 10 % of the values lie below it. P90 is the high case |
+| Percentiles | **P10 = 10 % of the values are lower** (the low case); P90 = 90 % are lower (the high case). This is the cumulative convention of statistics and the **opposite** of the exceedance convention of reserves reporting (SPE-PRMS: P90 = low). Every label says "P10 (low)". Cell-wise P10 / P50 / P90 properties of a realisation set are summaries, not realisations (section 7.10) |
 | Seed | integer. A realisation is identified by (seed, realisation index); see section 8 |
 | Sample weights | along-hole length (`DMD`) for averaging inside a cell; the filter's weighting (`W`: md / tvd / equal) for raw-log statistics; declustering weights (mean 1) for blocked-cell statistics |
 
@@ -552,9 +552,18 @@ fitting.
   Facies 1 is where field 1 is below `G⁻¹(p_1)`; facies 2 is where field 2 is
   below `G⁻¹(p_2 / (1 - p_1))` in what remains; and so on, the last facies
   being the background. Any facies may touch any other and each may have its own
-  variogram. This is a pluri-Gaussian model with a nested binary rule; by
-  default the facies are taken rarest first, so the most abundant is the
-  background.
+  variogram. This is a pluri-Gaussian model with a nested binary rule.
+  **Background facies** (the last one): `truncation.background` when set (or the
+  last code of `truncation.order`); otherwise the facies whose **name denotes the
+  non-reservoir matrix** (floodplain, offshore, shale, mudstone, claystone,
+  overbank, prodelta, background, non-net ...; the most abundant of them if
+  several); otherwise the most abundant facies (declustered). The other facies are
+  cut rarest first. The choice and the rule that made it are reported
+  (`facies.background`, and a note). Abundance alone is not used first because
+  wells over-sample the reservoir: on Drogon Valysar they see 42 % channel
+  (declustered), and "most abundant = background" made channel sand the matrix of
+  floodplain, crevasse and coal bodies; the name rule picks Floodplain there (and
+  Offshore in Therys).
 
 *Conditioning* is exact, in two steps. At well cells the Gaussian values are only
 known to lie in the interval of their facies. They are drawn from the
@@ -628,10 +637,22 @@ the same share of all-net and all-non-net cells as the wells.
 ### 7.10 Realisations and their summaries
 
 Realisation `r` of a job is the run with realisation index `r` (0-based) and the
-same seed. A set of `n` is summarised cell by cell: mean, standard deviation,
-P10, P50, P90 (continuous; numpy's linear-interpolation percentiles), or the
-probability of each facies and the most probable facies. At well cells the
-standard deviation is 0. The first `keep` members can be stored. The spread of
+same seed. A set of `n` is summarised cell by cell: mean, standard deviation
+(the population standard deviation over the `n` realisations, `ddof = 0`), P10,
+P50, P90 (continuous; numpy's linear-interpolation percentiles; P10 = 10 % of the
+realisations lower in that cell, the low case), or the probability of each
+facies and the most probable facies. At well cells the standard deviation is 0.
+The first `keep` members can be stored.
+
+**The summaries are not realisations.** A cell-wise P10 map takes the low value
+of every cell independently; no realisation is low everywhere at once, so the map
+is smoother than any realisation, its spatial continuity is wrong, and its zone
+average is far lower than the low case of the zone average. It must not be used as
+a low / base / high model for volumes or flow: rank the realisations themselves
+(by volume, say) and keep members instead. Every summary property carries
+`meta.label` (e.g. "P10 (low: 10 % of realisations lower) - cell-wise summary of
+the realisations, not a realisation ...") and `meta.summary = true`; the result
+repeats the labels (`labels`) and the warning (`notes`). The spread of
 the realisation means (`stdOfMeans`) is reported: it is the ergodic fluctuation -
 how much the zone average moves between equally valid realisations - and it
 grows with the ratio of range to zone size.
@@ -767,15 +788,17 @@ score correlation 0.70 and standard deviation 1.00.
 Names are those commonly seen in those packages; they vary by version. Vendor
 help files are not public and were not consulted - this table rests on public
 product descriptions, the cited conference abstract and standard practice.
+"No direct equivalent" means none is known to the author; an entry in brackets
+is a description, not a menu name.
 
 | LogAtlas | Petrel-style | RMS-style |
 |---|---|---|
 | `modeling_data`, `scaleUp` | Scale up well logs | Blocked wells |
 | `scaleUp.method` | Average method (arithmetic, harmonic, geometric, median, RMS, min, max, most of) | same choices |
 | `scaleUp.weighting` length / equal | Treat log as lines / as points | - |
-| `scaleUp.minSamples`, `minCoverage` | min. number of points; "through cell" style rules | - |
+| `scaleUp.minSamples`, `minCoverage` | no direct equivalent (Petrel's cell-assignment methods - simple / through cell / neighbour cell - choose which cells a well blocks, not a minimum) | no direct equivalent |
 | `scaleUp.biasCurve` | facies bias / "use bias" | bias log |
-| `scaleUp.zoneMatch` | (zone index filter on upscaled cells) | zone log matching |
+| `scaleUp.zoneMatch` | no direct equivalent (filter the upscaled cells by zone) | no direct equivalent |
 | `filter` (INCL, TVDUNC, exclusions) | well filters, log editing before upscaling | same |
 | simbox (`modeling_describe`) | simbox | simulation box |
 | `transform` | Data analysis: transformations | transformation sequence |
@@ -784,7 +807,7 @@ product descriptions, the cited conference abstract and standard practice.
 | `transform.verticalTrend` | 1D trend | 1D (vertical) trend |
 | `transform.lateralTrend` | 2D trend (here: polynomial only) | 2D trend |
 | `transform.distribution.source` | normal score from upscaled logs / from raw logs; Distribution tab (standard, normal, lognormal) | normal score; distribution options |
-| `transform.distribution.declusterCell` | (declustering done outside) | - |
+| `transform.distribution.declusterCell` | no direct equivalent (weights prepared outside) | no direct equivalent |
 | `transform.outputRange` | output truncation; min / max | truncate (output) |
 | `variogram.type / nugget` | Type, Nugget (sill 1 for normal scores) | variogram type; standard deviation |
 | `variogram.majorRange / minorRange / verticalRange` | Major, Minor, Vertical range | range parallel / normal to azimuth, vertical range |
@@ -795,14 +818,16 @@ product descriptions, the cited conference abstract and standard practice.
 | `algorithm: sgs` | Sequential Gaussian simulation | - |
 | `algorithm: kriging` | Kriging | prediction |
 | `algorithm: movingAverage` | Moving average | - |
-| `secondary.property`, `correlation`, `variogramOf: property` | Co-kriging with a secondary 3D property and a correlation coefficient (collocated co-kriging): same inputs and same meaning of the variogram, but MM2 instead of MM1 cross-covariance and exact (section 7.6) | co-simulation / correlation to a secondary parameter (same remark) |
+| `secondary.property`, `correlation`, `variogramOf: property` | Co-kriging tab, collocated co-kriging with a secondary 3D property and a coefficient: same inputs and same meaning of the variogram (the property's), but MM2 instead of MM1 cross-covariance, exact, no neighbourhood (section 7.6) | (co-simulation with a correlated secondary parameter; same remark) |
 | `secondary.variogramOf: residual` | no direct equivalent | no direct equivalent |
 | `perFacies` | conditioning to a facies property ("Facies" selection per zone) | per-facies jobs |
-| `kind: facies`, `truncation.rule: ordered` | Facies modeling: truncated Gaussian simulation | belts |
-| `truncation.rule: hierarchical` | (truncated Gaussian with independent fields) | hierarchical truncated pluri-Gaussian |
+| `kind: facies`, `truncation.rule: ordered` | Facies modeling: truncated Gaussian simulation (one field, ordered facies) | (truncated Gaussian simulation of ordered facies) |
+| `truncation.rule: hierarchical` (nested-binary pluri-Gaussian) | no direct equivalent | no direct equivalent confirmed (pluri-Gaussian options were not checked) |
+| `truncation.background` | no direct equivalent | no direct equivalent |
 | `proportions` | vertical proportion curves (Data analysis: proportion) | vertical proportion curves |
 | `seed`, realisation index | seed; number of realisations | seed; realisations |
-| `modeling_realizations` summaries | property statistics over realisations / uncertainty workflow | ensemble statistics |
+| `modeling_realizations` summaries | (statistics over realisations) | (statistics over realisations) |
+| P10 = low (10 % of values lower) | the cumulative convention of statistics; volumetric and reserves reporting (SPE-PRMS) uses the exceedance convention, where P90 is the low case - check which one a Petrel / RMS report uses before comparing | same remark |
 | `modeling_export` (ROFF, GRDECL) | import as ROFF / Eclipse keyword | same |
 
 ## 15. Approximations and limits, in one place
@@ -812,14 +837,13 @@ product descriptions, the cited conference abstract and standard practice.
 2. Samples are assigned to cells by their point; "lines" is approximated by
    length weights. A cell crossed between two samples without containing one is
    not blocked.
-3. Parametric target laws are truncated to the output range (default: the physical
-   range of the curve family, else the data range); their reported moments
-   (`distribution.expected`) include the truncation.
-3a. Trends: vertical per layer and polynomial lateral only; additive; residual
+3. Trends: vertical per layer and polynomial lateral only; additive; residual
    assumed stationary. No 3D trend property. A property can act as a trend
    through `secondary` with a high coefficient.
 4. Normal-score tails of a table-based target do not extrapolate beyond the target
-   data; ties are ranked at random.
+   data; ties are ranked at random. Parametric target laws are truncated to the
+   output range (default: the physical range of the curve family, else the data
+   range); their reported moments (`distribution.expected`) include the truncation.
 5. Simulation uses simple kriging with the stationary mean 0 (the median of the
    target distribution, plus trend). The mean is not treated as uncertain.
 6. Unique neighbourhood with at most 8 000 conditioning cells per interval.
@@ -848,7 +872,8 @@ product descriptions, the cited conference abstract and standard practice.
 15. QC variograms are along the simbox axes and of the normal scores; they are
     not directional variograms of the back-transformed property.
 16. Position uncertainty selects data; it is not simulated.
-17. Percentiles of a realisation set have the sampling error of n realisations.
+17. Percentiles of a realisation set have the sampling error of n realisations;
+    cell-wise summaries are not realisations.
 
 ## 16. Endpoints
 

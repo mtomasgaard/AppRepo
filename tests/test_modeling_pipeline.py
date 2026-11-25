@@ -396,6 +396,15 @@ def test_realisations_summaries_and_sets(case):
     assert sets["PHISET"]["realizations"] == r["realizations"] and set(sets["PHISET"]["summaries"]) == {"mean", "std", "p10", "p50", "p90"}
     members = [p_["name"] for p_ in listing["properties"] if p_["set"] == "PHISET"]
     assert len(members) == 8 and all(model.props[m].meta["set"] == "PHISET" for m in members)
+    # F7: unambiguous percentile labels, and the summaries flagged as not being realisations
+    assert r["labels"]["p10"].startswith("P10 (low: 10 % of realisations lower)") and "not a realisation" in r["labels"]["p10"]
+    assert "exceedance" in r["labels"]["p90"] and "ddof = 0" in r["labels"]["std"]
+    assert any("not realisations" in n for n in r["notes"])
+    flags = {p_["name"]: (p_["isSummary"], p_["label"]) for p_ in listing["properties"] if p_["set"] == "PHISET"}
+    assert flags["PHISET_p90"][0] and flags["PHISET_p90"][1] == r["labels"]["p90"] and flags["PHISET_r001"] == (False, None)
+    # std is the population standard deviation of the realisations (ddof = 0)
+    stack = np.stack([arr(api.invoke("modeling_preview", params=p, axis="k", index=2, realization=k)["values"]) for k in range(24)])
+    np.testing.assert_allclose(get("PHISET_std")[:, :, 1].ravel(), stack.std(axis=0).ravel(), atol=1e-5)
     # the mean of many realisations approaches the kriging estimate (both back-transformed medians aside)
     api.invoke("modeling_run", params=params(algorithm="kriging", kriging={"variance": "none"}), name="PHI_K2")
     assert np.corrcoef(get("PHISET_mean").ravel(), get("PHI_K2").ravel())[0, 1] > 0.9

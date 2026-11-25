@@ -41,6 +41,8 @@ def listing(model, qc_names=()) -> dict:
             "name": p.name, "kind": "facies" if p.discrete else "continuous", "role": m.get("role"),
             "set": m.get("set"), "realization": m.get("realization"), "curve": m.get("curve"),
             "derivedFrom": m.get("derivedFrom"),
+            "label": m.get("label"),
+            "isSummary": bool(m.get("summary")),
             "intervals": [
                 {"interval": label, "kRange": v.get("kRange"), "algorithm": v.get("algorithm"), "seed": v.get("seed"),
                  "created": v.get("created"), "nRealizations": v.get("nRealizations")}
