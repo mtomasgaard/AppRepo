@@ -42,39 +42,28 @@ engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 * Verification: `python -m pytest`, `npm run e2e`, `tests/desktop_smoke.py` (real pywebview window,
   asserts no listening TCP socket).
 
-## In progress when this note was written
+## In progress when this note was last updated
 
-Two Fable agents were building backends in their own worktrees; **their work up to that moment is
-merged here** (packages below import and their tests pass), but they had not delivered final
-reports, so treat both as unreviewed:
-
-* `logatlas/modeling/` + `logatlas/api/endpoints_modeling.py` + `types.modeling.ts` +
-  `docs/modeling.md`: scale-up of logs, transforms and trends, variogram in the simbox, Gaussian
-  random function simulation / kriging / SGS, facies, porosity, permeability, N/G, realisations,
-  QC. Endpoints `modeling_*`. Brief: scratch file `modeling_engine.md` (content summarised in
-  request 4-5 above).
-* `logatlas/saturation/`, `logatlas/simready/` + endpoints `sat_*`, `simready_*` + types:
-  contacts and regions, J-function family and BVW saturation-height fits from logs, grid Sw,
-  derived properties (Kv/Kh), volumetrics, readiness checks, Eclipse / ROFF export.
-
-If a later session finds worktree branches `worktree-agent-a78057f3fc787770e` (modelling) or
-`worktree-agent-a18a98902bbb7deba` (saturation) with commits not on this branch, merge them; if
-those branches are gone, what is here is all there is. Each agent was asked to keep a
-`docs/modeling-STATUS.md` / `docs/saturation-STATUS.md` with its own state.
+* **Both engines are merged and tested**: `logatlas/modeling/` (finished, methods note
+  `docs/modeling.md`) and `logatlas/saturation/` + `logatlas/simready/` (code, endpoints, types and
+  tests finished; its Fable agent was cut off by a usage limit before writing the methods notes
+  `docs/saturation.md` and `docs/simulation-ready.md` - its own status is `docs/saturation-STATUS.md`).
+* **Two Opus view agents** are building `frontend/src/views/modeling/` (facies, porosity,
+  permeability, N/G with live preview) and `frontend/src/views/simready/` (contacts, saturation
+  height, grid Sw, derived properties, volumes, checks, export). Both views are registered in
+  `frontend/src/views/index.ts` with placeholders; the agents work on worktree branches and commit
+  as they go - look for `worktree-agent-*` branches with commits not on this branch and merge them.
+* **Four Opus reviewers** are auditing the theory, each writing to `docs/review/<area>.md`
+  (geostatistics, property-modelling, saturation-volumetrics, well-data-statistics) and saving as
+  they go. Their findings still have to be fixed.
 
 ## Still to do
 
-1. Finish and review the two engines above (final reports, methods notes `docs/modeling.md`,
-   `docs/saturation.md`, `docs/simulation-ready.md`).
-2. **Modelling view** (new view id, e.g. `modeling`, registered in `frontend/src/views/index.ts`):
-   a stepper - scale-up -> facies -> porosity -> permeability / N/G -> contacts and saturation
-   (J-function) -> volumetrics -> readiness checks and export - with an interactive preview
-   (change a parameter, see the layer / section and QC plots update). Results are grid properties,
-   so Map, 3D and Grid QC can already show them.
-3. **Opus expert review** of every workflow for theoretical soundness, by area: geostatistics and
-   simulation; petrophysics, saturation height and volumetrics; well-data handling (zonation,
-   thickness, horizontal wells, weighting, upscaling / blocking); end-to-end numerical checks on
-   the samples. Then fix the findings.
+1. Merge the two views when finished; rebuild the bundle (`cd frontend && npm run build`); smoke test.
+2. Fix the reviewers' `error` and `misleading` findings (and decide on the `gap`s); keep the review
+   reports in `docs/review/` with a note on what was fixed.
+3. Methods notes for saturation height and the simulation hand-over (`docs/saturation.md`,
+   `docs/simulation-ready.md`), written from the code and `docs/saturation-STATUS.md`.
 4. Grid backend refinements requested by the Grid QC view: per-zone std / percentiles in
    `grid_compare.byZone`, I/J/K and zone on its `pairs`, per-well zone agreement, and
    `grid_vertical_profile` blocked means honouring the filter; `grid_layer` taking a list of zones.
