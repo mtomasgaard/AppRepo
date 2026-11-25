@@ -33,6 +33,8 @@ of the work and what is left. Delete it when the list at the bottom is empty.
     When done, provide screenshots of each page for me to review."
 11. "Make all the workflows so that I can go back and edit a parameter and then rerun to instantly
     see the effect (eg edit porosity modeling and see volume calculations directly afterwards)."
+12. "I think we have to do one subagent at the time actually. Just let them finish now, but do one at
+    the time for the rest." (This replaces "max 2 parallel" in request 10.)
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 
@@ -59,7 +61,7 @@ Modelling and Simulation model views; four expert reviews (`docs/review/*.md`); 
 **geostatistics** and **saturation / volumetrics / hand-over** (each report ends with a
 "## Resolution" section listing what was fixed, deferred or disputed).
 
-Agents were cut off by a usage limit and are being resumed **two at a time** (request 10). Each
+Agents were cut off by a usage limit. From now on run **one agent at a time** (request 12). Each
 works on a `worktree-agent-*` branch and commits as it goes - merge any such branch that has commits
 not on this branch:
 
