@@ -391,7 +391,7 @@ def sat_grid_preview(api, k: int | None = None, section: dict | None = None, out
     return {
         **base, "kind": "section", "axis": axis, "index": index + 1, "n": int(v.size),
         "quads": nd(sec["quads"], "f4"), "values": nd(v, "f4"), "along": nd(sec["along"], "i4"), "k": nd(sec["k"], "i4"),
-        "length": sec["length"], "valueRange": [float(v.min()), float(v.max())] if v.size else None,
+        "length": sec["length"], "valueRange": [float(v.min()), float(v.max())] if v.size else [None, None],
     }
 
 

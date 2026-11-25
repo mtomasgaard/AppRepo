@@ -245,7 +245,7 @@ def op_regions(grid: GridModel, params: dict, contacts=None, saturation_model=No
         for i, code in enumerate(order, start=1):
             values[rock == code] = i
             codes[i] = labels[code]
-        if (values == len(order) + 1).any():
+        if ((values == len(order) + 1) & grid.active).any():
             codes[len(order) + 1] = "No function"
         meta["rockType"] = saturation_model.rock_typing.to_dict()
     elif source == "boxes":
