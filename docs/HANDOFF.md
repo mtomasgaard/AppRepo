@@ -29,6 +29,10 @@ of the work and what is left. Delete it when the list at the bottom is empty.
    Deploy fable agent to look into these things and implement it thoughtfully as this may
    restructure the app."
 
+10. "We need to go easier on parallel agents, to avoid hitting the session limit. Max 2 parallel.
+    When done, provide screenshots of each page for me to review."
+11. "Make all the workflows so that I can go back and edit a parameter and then rerun to instantly
+    see the effect (eg edit porosity modeling and see volume calculations directly afterwards)."
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 
@@ -55,20 +59,30 @@ Modelling and Simulation model views; four expert reviews (`docs/review/*.md`); 
 **geostatistics** and **saturation / volumetrics / hand-over** (each report ends with a
 "## Resolution" section listing what was fixed, deferred or disputed).
 
-Still running when this was written (each on a `worktree-agent-*` branch, committing as it goes -
-merge any such branch that has commits not on this branch):
+Agents were cut off by a usage limit and are being resumed **two at a time** (request 10). Each
+works on a `worktree-agent-*` branch and commits as it goes - merge any such branch that has commits
+not on this branch:
 
-* fix agent for `docs/review/well-data-statistics.md` (horizontal-well thickness, vertical trends,
-  zonation of climbing wells, sample weighting, units ...);
-* fix agent for `docs/review/property-modelling.md` (target-distribution weights, bounded parametric
-  laws, co-simulation variogram semantics, kriging-std method, facies Gibbs sampler ...);
-* a Fable agent on request 9 (linked views: a shared *marking* across plots, map, 3D and logs, a
-  plot dock in the spatial views, shared brushable charts; design note to be `docs/linked-views.md`).
+* `worktree-agent-ab4adfb8c53038111` - fixes for `docs/review/well-data-statistics.md`
+  (horizontal-well thickness, vertical trends, zonation of climbing wells, sample weighting, units);
+  essentially complete, finishing UI text and the Resolution section.
+* `worktree-agent-a21e44d5fc1f3c0e2` - fixes for `docs/review/property-modelling.md` (F1-F8 done;
+  finishing N/G QC, view adaptation, Resolution section).
+* `worktree-agent-ada68b8e6a65e4a9d` - request 9, linked views (Fable): design note
+  `docs/linked-views.md`, marking engine and store, brushable kit plots, marking bar and plot dock
+  done; marking in map / 3D / logs in progress. To be resumed after the two fix agents.
+* Not started: request 11, the live workflow chain. Its brief (to give to one Opus agent) is
+  summarised in request 11: a recipe + dependency graph per computed grid property
+  (facies -> porosity -> permeability -> N/G -> Sw -> derived -> volumes), `workflow_status` /
+  `workflow_update`, recipes persisted in a sidecar so the model can be rebuilt after reopening, and a
+  model summary strip shared by the Modelling and Simulation model views showing headline numbers
+  (pore volume, HCPV, STOIIP) with the change since the previous run.
 
 ## Still to do
 
-1. Merge the three branches above when finished; after each: `cd frontend && npm run build`,
-   `npm run check`, `python -m pytest -q`, `node tests/e2e/smoke.mjs`.
+1. Merge the branches above when finished; after each: `cd frontend && npm run build`,
+   `npm run check`, `python -m pytest -q`, `node tests/e2e/smoke.mjs`. Then do request 11.
+   When everything is in: send the user a screenshot of every page (request 10).
 2. Check that the two review reports still open have a "## Resolution" section, and that the
    deferred items across all four are acceptable or get done (notably: a better stratigraphic
    layering frame for high-angle wells in the horizontal variogram, which needs the zone-crossing
