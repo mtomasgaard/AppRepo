@@ -8,6 +8,11 @@
   import type { Snippet } from 'svelte';
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import type { WellLogs } from '$lib/api/types';
+  import type { FilterIntervals } from '$lib/api/types.quality';
+  import { createQuery } from '$lib/api/query.svelte';
+  import { quality } from '$lib/state/quality.svelte';
+  import Toggle from '$lib/ui/Toggle.svelte';
+  import { filterIsActive, mdPassMask } from './quality';
   import { setupCanvas, crisp } from '$lib/charts/canvas';
   import { chartTheme, curveColor, labelInk, withAlpha, zoneColor, type ChartTheme } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
@@ -26,7 +31,7 @@
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
   import Select from '$lib/ui/Select.svelte';
   import { datumLabel, hangWells, orderWells, zoneExtents, type Hang } from './correlation';
-  import { depthStep, drawCurveTrack, ellipsize, logValue, nearestRow, yOf } from './draw';
+  import { capture, depthStep, drawCurveTrack, ellipsize, logValue, nearestRow, veilRows, yOf } from './draw';
   import { logs, type WellOrder } from './store.svelte';
   import { defaultCurve, gridFractions, valueToFrac, type TrackCurve } from './tracks';
 
@@ -38,7 +43,7 @@
   const ZONE_W = 22;
   const BAND_GAP = 44;
   const MIN_PANEL = 104;
-  const HEAD_H = 40;
+  const HEAD_H = 54;
   const READ_ROW = 15;
   const MAX_SAMPLES = 3000;
 
@@ -107,6 +112,29 @@
     return () => clearTimeout(timer);
   });
   const shownWells = $derived(ordered.filter((w) => data.has(w)));
+
+  // ------------------------------------------------------------ what the analyses use
+  const showFilter = $derived(logs.showFilterPref ?? filterIsActive());
+  const intervalsQ = createQuery<FilterIntervals>(() =>
+    showFilter && shownWells.length
+      ? { method: 'filter_intervals', params: { filter: filter.value, wells: [...shownWells] } }
+      : null,
+  );
+  /** per well, per shown row: 1 = used by the analyses */
+  const passMasks = $derived.by(() => {
+    const m = new Map<string, Uint8Array>();
+    if (!showFilter || !intervalsQ.data) return m;
+    for (const w of intervalsQ.data.wells) {
+      const d = data.get(w.name);
+      if (d) m.set(w.name, mdPassMask(d.md, w.pass));
+    }
+    return m;
+  });
+  /** laterals: a TVDSS / flattened panel folds the log and is easily misread */
+  const isSteep = (w: string) => {
+    const t = quality.wellType(w);
+    return t === 'horizontal' || t === 'highAngle';
+  };
 
   // ------------------------------------------------------------ datum
   const datumOptions = $derived.by(() => {
@@ -262,13 +290,14 @@
       cutoffs: filter.value.cutoffs ?? [],
       h: bodyH,
       datum: flattened,
+      masks: passMasks,
     };
     for (const c of curves) curveColor(c);
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(() => {
       if (!canvas || !input.v) return;
       const ctx = setupCanvas(canvas, input.panels.width, input.h);
-      paint(ctx, input.t, input.v, input.h, input.zc, input.sc, input.curves, input.cursor, input.cutoffs, input.datum);
+      paint(ctx, input.t, input.v, input.h, input.zc, input.sc, input.curves, input.cursor, input.cutoffs, input.datum, input.masks);
     });
     return () => cancelAnimationFrame(raf);
   });
@@ -284,6 +313,7 @@
     cur: number | null,
     cutoffs: { curve: string; min?: number | null; max?: number | null }[],
     isFlat: boolean,
+    masks: Map<string, Uint8Array>,
   ) {
     const scale = { top: v.top, base: v.base, height: H };
     const y = yOf(scale);
@@ -429,6 +459,13 @@
         ctx.restore();
       });
 
+      // sections the analyses do not use (global filter, data-quality rules, exclusions)
+      const mask = masks.get(P.well);
+      if (mask && cs.length) {
+        ctx.fillStyle = withAlpha(t.surface, 0.72);
+        veilRows(ctx, ys, mask, P.x + ZONE_W, P.x + P.w);
+      }
+
       // borders: track separators and panel frame (highlighted well in ink, 2px)
       ctx.strokeStyle = t.axis;
       ctx.lineWidth = 1;
@@ -561,6 +598,7 @@
     <Select label="Order" hideLabel value={corr.order} options={orderOptions} width="190px" onchange={(v) => logs.setCorr({ order: v })} />
     <Select label="Datum" hideLabel value={corr.datum} options={datumOptions} width="230px" onchange={(v) => { logs.setCorr({ datum: v }); win = null; }} />
     <Button size="sm" icon="refresh" onclick={fitAll} disabled={!extents}>Fit all</Button>
+    <Toggle label="Show filter" checked={showFilter} onchange={(c) => (logs.showFilterPref = c)} />
     <span class="grow"></span>
     {#if corr.wells}
       <Button size="sm" variant="ghost" onclick={() => logs.setCorr({ wells: null })}>Use filter wells</Button>
@@ -573,6 +611,7 @@
     {#if !corr.wells && nLoggedInFilter > MAX_DEFAULT}<span>· first {MAX_DEFAULT} of {nLoggedInFilter} logged wells in the filter (choose others in Wells)</span>{/if}
     <span>· {flattened ? `flattened on ${datumLabel(corr.datum)} – depth in m below the datum (TVDSS)` : 'TVDSS, m'}</span>
     {#if nInferred}<span class="warn"><Icon name="warning" size={12} /> {nInferred} hung at an inferred datum (dashed amber line; hover the well name)</span>{/if}
+    {#if showFilter && intervalsQ.data}<span title="Samples of these wells used by the analyses under the global filter; the rest is dimmed">· {fmt.pct(intervalsQ.data.nTotal ? intervalsQ.data.nPass / intervalsQ.data.nTotal : NaN)} of samples pass the filter</span>{/if}
     {#if [...data.values()].some((d) => d.decimated)}<span>· curves decimated to ≤ {fmt.int(MAX_SAMPLES)} rows per well (min/max kept)</span>{/if}
   </div>
 
@@ -601,6 +640,7 @@
                 onclick={() => (ui.highlightedWell = P.well)}
               >
                 <span class="wname">{P.well}</span>
+                {#if isSteep(P.well)}<span class="flag" title="High-angle / horizontal well: in TVDSS the lateral folds onto a few metres, so curves and zone tops overlap. Check it in the single-well view (MD)."><Icon name="warning" size={12} />{quality.wellType(P.well) === 'horizontal' ? 'horizontal' : 'high-angle'}</span>{/if}
                 {#if hg?.inferred}<span class="flag"><Icon name="warning" size={12} />datum inferred</span>
                 {:else if (project.well(P.well)?.nSamples ?? 0) === 0}<span class="flag plain">no logs</span>{/if}
               </button>
@@ -615,7 +655,7 @@
             onpointerdown={(e) => {
               if (!view) return;
               drag = { y: local(e).y, top: view.top, base: view.base };
-              canvas!.setPointerCapture(e.pointerId);
+              capture(canvas!, e.pointerId);
             }}
             onpointerup={() => (drag = null)}
             onpointerleave={() => { if (!drag) cursor = null; }}

@@ -11,6 +11,8 @@
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import { createQuery } from '$lib/api/query.svelte';
   import type { WellLogs, ZoneInterval } from '$lib/api/types';
+  import type { Exclusion, FilterIntervals } from '$lib/api/types.quality';
+  import { quality, WELL_TYPES } from '$lib/state/quality.svelte';
   import { setupCanvas, crisp } from '$lib/charts/canvas';
   import { chartTheme, codeColor, curveColor, withAlpha, zoneColor } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
@@ -27,7 +29,9 @@
   import Select from '$lib/ui/Select.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
   import Icon from '$lib/ui/Icon.svelte';
-  import { drawSingle, logValue, nearestRow, sameScale, yOf, type LogArrays, type PlacedTrack } from './draw';
+  import { capture, drawSingle, logValue, nearestRow, sameScale, yOf, type ExclusionMark, type LogArrays, type PlacedTrack } from './draw';
+  import ExclusionForm from './ExclusionForm.svelte';
+  import { GEOMETRY_CURVES, mdPassMask, filterIsActive, steepIntervals } from './quality';
   import { logs, type DepthAxis } from './store.svelte';
   import TrackHeader from './TrackHeader.svelte';
   import { DEPTH_W, MIN_TRACK_W, ZONE_W, trackFor, type Track } from './tracks';
@@ -72,10 +76,14 @@
   }
   const info = $derived(logs.well ? project.well(logs.well) : undefined);
   const hasLogs = $derived((info?.nSamples ?? 0) > 0);
+  const wellType = $derived(logs.well ? quality.wellType(logs.well) : 'unknown');
+  const typeLabel = (t: string) => WELL_TYPES.find((w) => w.type === t)?.label ?? null;
+  /** log curves of the well plus the derived geometry curves (INCL, TVDUNC) every well carries */
+  const fetchCurves = $derived([...(info?.curves ?? []), ...GEOMETRY_CURVES]);
 
   // ------------------------------------------------------------ data
   const overview = createQuery<WellLogs>(() =>
-    logs.well ? { method: 'well_logs', params: { well: logs.well, maxSamples: OVERVIEW_SAMPLES } } : null,
+    logs.well ? { method: 'well_logs', params: { well: logs.well, curves: fetchCurves, maxSamples: OVERVIEW_SAMPLES } } : null,
   );
   const ov = $derived(overview.data && overview.data.well === logs.well ? overview.data : undefined);
 
@@ -169,11 +177,12 @@
     const a = Math.floor((mdr[0] - span * 0.5) / q) * q;
     const b = Math.ceil((mdr[1] + span * 0.5) / q) * q;
     const maxSamples = Math.min(20000, Math.max(600, Math.round((want * (b - a)) / 200) * 200));
+    const curves = fetchCurves;
     const id = ++detailSeq;
     const timer = setTimeout(async () => {
       detailLoading = true;
       try {
-        const r = await call<WellLogs>('well_logs', { well, mdRange: [a, b], maxSamples });
+        const r = await call<WellLogs>('well_logs', { well, curves, mdRange: [a, b], maxSamples });
         if (id !== detailSeq) return;
         detail = { well, range: [a, b], density: maxSamples / (b - a), data: r };
         detailError = null;
@@ -206,56 +215,144 @@
     return s.zones.map((z) => z.name).filter((z) => seen.has(z));
   });
 
-  // ------------------------------------------------------------ global filter mask
-  const pass = $derived.by<Uint8Array | null>(() => {
-    if (!logs.showFilter || !arrays) return null;
-    const f = filter.value;
-    const n = arrays.md.length;
-    const out = new Uint8Array(n).fill(1);
-    if (f.zones) {
-      const codes = new Set(f.zones.map((z) => project.zone(z)?.code).filter((c) => c !== undefined));
-      for (let i = 0; i < n; i++) if (!codes.has(arrays.zone[i])) out[i] = 0;
-    }
-    for (const c of f.cutoffs ?? []) {
-      const v = arrays.curves[c.curve];
-      for (let i = 0; i < n; i++) {
-        const x = v ? v[i] : NaN;
-        if (!(x === x) || (c.min != null && x < c.min) || (c.max != null && x > c.max)) out[i] = 0;
-      }
-    }
-    return out;
-  });
-  const passShare = $derived.by(() => {
-    if (!pass || !pass.length) return null;
-    let k = 0;
-    for (const p of pass) k += p;
-    return k / pass.length;
-  });
+  // ------------------------------------------------------------ global filter: what the analyses use
+  /** dimming is on by default whenever a cutoff or data-quality rule removes samples */
+  const showFilter = $derived(logs.showFilterPref ?? filterIsActive());
+  const intervalsQ = createQuery<FilterIntervals>(() =>
+    logs.well && showFilter ? { method: 'filter_intervals', params: { filter: filter.value, wells: [logs.well] } } : null,
+  );
+  const fiWell = $derived(intervalsQ.data?.wells.find((w) => w.name === logs.well));
+  /** per shown row: 1 = the sample passes the filter (exact: from the backend's passing MD runs) */
+  const pass = $derived<Uint8Array | null>(showFilter && arrays && fiWell ? mdPassMask(arrays.md, fiWell.pass) : null);
+  const passShare = $derived(showFilter && fiWell && fiWell.nTotal ? fiWell.nPass / fiWell.nTotal : null);
   const cutoffCurves = $derived(new Set((filter.value.cutoffs ?? []).map((c) => c.curve)));
 
   // ------------------------------------------------------------ layout
   let areaW = $state(0);
   let areaH = $state(0);
+  /** geometry track shown automatically for wells whose path is not vertical */
+  const showGeometry = $derived(logs.showGeometryPref ?? (wellType !== 'vertical' && wellType !== 'unknown'));
   const tracks = $derived(logs.tracks);
-  const present = $derived(new Set(info?.curves ?? []));
-  const maxCurves = $derived(Math.max(1, ...tracks.map((t) => t.curves.length)));
+  const allTracks = $derived(showGeometry ? [logs.geomTrack, ...tracks] : tracks);
+  const present = $derived(new Set([...(info?.curves ?? []), ...GEOMETRY_CURVES]));
+  const maxCurves = $derived(Math.max(1, ...allTracks.map((t) => t.curves.length)));
   const headH = $derived(
-    Math.max(60, ...tracks.map((t) => t.curves.length * CURVE_ROW + (t.crossover ? 16 : 0) + 18)),
+    Math.max(60, ...allTracks.map((t) => t.curves.length * CURVE_ROW + (t.crossover ? 16 : 0) + 18)),
   );
   const readH = $derived(Math.max(2, maxCurves) * READ_ROW + 14);
   const bodyH = $derived(Math.max(120, areaH - headH - readH));
   const placed = $derived.by(() => {
     const avail = Math.max(0, areaW - OV_W - GAP);
     const rest = avail - DEPTH_W - ZONE_W;
-    const sumW = tracks.reduce((a, t) => a + t.weight, 0) || 1;
+    const sumW = allTracks.reduce((a, t) => a + t.weight, 0) || 1;
     let x = DEPTH_W + ZONE_W;
     const out: PlacedTrack[] = [];
-    for (const t of tracks) {
+    for (const t of allTracks) {
       const w = Math.floor(Math.max(MIN_TRACK_W * t.weight, (rest * t.weight) / sumW));
       out.push({ track: t, x, w });
       x += w;
     }
     return { tracks: out, width: Math.max(x, DEPTH_W + ZONE_W) };
+  });
+
+  // ------------------------------------------------------------ manual exclusions
+  /** exclusions of this well, with their index in quality.exclusions (for edit / remove) */
+  const wellExclusions = $derived(
+    quality.exclusions.map((ex, index) => ({ ex, index })).filter((e) => e.ex.well === logs.well),
+  );
+  /** screen-y spans of an MD interval: direct on an MD axis, via the shown rows on a TVDSS axis */
+  function spansOf(mdMin: number, mdMax: number): [number, number][] {
+    if (!view) return [];
+    const y = yOf({ top: view.top, base: view.base, height: bodyH });
+    if (logs.axis === 'md' || !arrays) return [[y(mdMin), y(mdMax)]];
+    const out: [number, number][] = [];
+    let cur: [number, number] | null = null;
+    for (let i = 0; i < arrays.md.length; i++) {
+      const inside = arrays.md[i] >= mdMin && arrays.md[i] <= mdMax;
+      if (inside) {
+        const yy = y(arrays.tvdss[i]);
+        if (cur) cur = [Math.min(cur[0], yy), Math.max(cur[1], yy)];
+        else cur = [yy, yy];
+      } else if (cur) {
+        out.push(cur);
+        cur = null;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  let hoverEx = $state<number | null>(null);
+  const exMarks = $derived.by<(ExclusionMark & { index: number })[]>(() =>
+    wellExclusions.map(({ ex, index }) => {
+      const ids = ex.curves.length
+        ? new Set(placed.tracks.filter((pt) => pt.track.curves.some((tc) => ex.curves.includes(tc.curve))).map((pt) => pt.track.id))
+        : null;
+      const scope = ex.curves.length ? ` (${ex.curves.join(', ')})` : '';
+      return {
+        index,
+        spans: spansOf(ex.mdMin, ex.mdMax),
+        trackIds: ids,
+        label: `${ex.reason || 'Excluded'}${scope}`,
+        hover: hoverEx === index,
+      };
+    }),
+  );
+  function exclusionAt(x: number, y: number): number | null {
+    for (const m of exMarks) {
+      const inTrack = placed.tracks.some((pt) => x >= pt.x && x < pt.x + pt.w && (!m.trackIds || m.trackIds.has(pt.track.id)));
+      if (!inTrack) continue;
+      if (m.spans.some(([a, b]) => y >= Math.min(a, b) - 2 && y <= Math.max(a, b) + 2)) return m.index;
+    }
+    return null;
+  }
+
+  /** open form: a new interval from a depth selection, or an existing exclusion */
+  let form = $state<{ initial: Exclusion; index: number | null } | null>(null);
+  let excludeMode = $state(false);
+  let selection = $state<[number, number] | null>(null);
+  function openNew(mdMin: number, mdMax: number) {
+    if (!logs.well) return;
+    form = { initial: { well: logs.well, mdMin, mdMax, reason: '', curves: [] }, index: null };
+  }
+  function openEdit(index: number) {
+    const ex = quality.exclusions[index];
+    if (ex) form = { initial: { ...ex, curves: [...ex.curves] }, index };
+  }
+
+  // one-click helper: the filter's inclination limit (or 60 deg) as explicit intervals of this well
+  const steepLimit = $derived(filter.maxInclination ?? 60);
+  let steepBusy = $state(false);
+  let steepMsg = $state<string | null>(null);
+  async function excludeSteep() {
+    if (!logs.well || !extentMd) return;
+    steepBusy = true;
+    steepMsg = null;
+    try {
+      const pieces = await steepIntervals(logs.well, steepLimit, extentMd[0], extentMd[1]);
+      if (!pieces.length) {
+        steepMsg = `No section of ${logs.well} is steeper than ${steepLimit}°.`;
+        return;
+      }
+      const reason = `High-angle section (> ${steepLimit}°)`;
+      const added = pieces.map(([a, b]) => ({ well: logs.well!, mdMin: a, mdMax: b, reason, curves: [] }));
+      const ok = await quality.setExclusions([...quality.exclusions, ...added]);
+      steepMsg = ok ? `Excluded ${added.length} interval${added.length === 1 ? '' : 's'} steeper than ${steepLimit}°.` : null;
+    } catch (e) {
+      steepMsg = toApiError(e).message;
+    } finally {
+      steepBusy = false;
+    }
+  }
+  const extentMd = $derived.by<[number, number] | null>(() => {
+    if (!ov || !ov.md.length) return null;
+    return [ov.md[0], ov.md[ov.md.length - 1]];
+  });
+  const maxInclShown = $derived.by(() => {
+    const v = ov?.curves.INCL;
+    if (!v) return info?.maxInclination ?? 0;
+    let m = 0;
+    for (const x of v) if (x > m) m = x;
+    return m;
   });
 
   function updateTrack(i: number, t: Track) {
@@ -299,7 +396,9 @@
   }
   function onMove(e: PointerEvent) {
     const p = local(e);
-    if (drag && view) {
+    if (selection) {
+      selection = [selection[0], Math.max(0, Math.min(bodyH, p.y))];
+    } else if (drag && view) {
       const dy = p.y - drag.y;
       if (Math.abs(dy) > 3) drag.moved = true;
       const k = (drag.base - drag.top) / bodyH;
@@ -308,17 +407,40 @@
     cursor = depthAtY(p.y);
     const inZone = p.x >= DEPTH_W && p.x < DEPTH_W + ZONE_W;
     hoverZone = inZone ? (zoneIntervalAt(cursor)?.zone ?? null) : null;
+    hoverEx = drag || selection ? null : exclusionAt(p.x, p.y);
   }
   function onDown(e: PointerEvent) {
     if (!view || e.button !== 0) return;
     const p = local(e);
+    capture(canvas!, e.pointerId);
+    // "Exclude interval" mode or shift-drag: select a depth range instead of panning
+    if (excludeMode || e.shiftKey) {
+      selection = [p.y, p.y];
+      return;
+    }
     drag = { y: p.y, x: p.x, top: view.top, base: view.base, moved: false };
-    canvas!.setPointerCapture(e.pointerId);
   }
   function onUp() {
-    if (drag && !drag.moved && drag.x >= DEPTH_W && drag.x < DEPTH_W + ZONE_W) {
-      const iv = zoneIntervalAt(depthAtY(drag.y));
-      if (iv) fitRun(iv);
+    if (selection) {
+      const [a, b] = selection;
+      selection = null;
+      if (Math.abs(b - a) >= 4) {
+        const d0 = depthAtY(Math.min(a, b));
+        const d1 = depthAtY(Math.max(a, b));
+        const mdr = mdRangeOf(d0, d1);
+        if (mdr) openNew(mdr[0], mdr[1]);
+        excludeMode = false;
+      }
+      return;
+    }
+    if (drag && !drag.moved) {
+      if (drag.x >= DEPTH_W && drag.x < DEPTH_W + ZONE_W) {
+        const iv = zoneIntervalAt(depthAtY(drag.y));
+        if (iv) fitRun(iv);
+      } else {
+        const hit = exclusionAt(drag.x, drag.y);
+        if (hit !== null) openEdit(hit);
+      }
     }
     drag = null;
   }
@@ -392,6 +514,8 @@
       cutoffs: filter.value.cutoffs ?? [],
       cursor,
       hoverZone,
+      exMarks,
+      selection,
       zc: new Map(s.zones.map((z) => [z.name, zoneColor(z.name)])),
       extent,
     };
@@ -423,6 +547,8 @@
           cutoffs: input.cutoffs,
           cursor: input.cursor,
           hoverZone: input.hoverZone,
+          exclusions: input.exMarks,
+          selection: input.selection,
         });
       }
       if (ovCanvas && input.extent && input.scale) drawOverview(input.extent, input.scale, input.theme, input.zc);
@@ -471,6 +597,7 @@
       tvdss: ok ? arrays.tvdss[i] : logs.axis === 'tvdss' ? cursor : NaN,
       zone: iv?.zone ?? null,
       pass: ok && pass ? pass[i] === 1 : null,
+      excluded: ok ? (wellExclusions.find((e) => arrays.md[i] >= e.ex.mdMin && arrays.md[i] <= e.ex.mdMax)?.ex ?? null) : null,
     };
   });
   function valueAt(curve: string): number {
@@ -480,7 +607,7 @@
   }
 
   const discreteLegends = $derived(
-    tracks
+    allTracks
       .filter((t) => t.kind === 'discrete')
       .map((t) => {
         const c = project.curve(t.curves[0].curve);
@@ -547,7 +674,21 @@
     <Select label="Fit zone" hideLabel bind:value={zonePick} options={zoneOptions} disabled={!wellZones.length}
       onchange={(z) => z && fitZone(z)} width="150px" />
     <Toggle label="Picks" bind:checked={logs.showPicks} />
-    <Toggle label="Show filter" bind:checked={logs.showFilter} disabled={!hasLogs} />
+    <Toggle
+      label="Show filter"
+      checked={showFilter}
+      onchange={(c) => (logs.showFilterPref = c)}
+    />
+    <Toggle label="Geometry" checked={showGeometry} onchange={(c) => (logs.showGeometryPref = c)} />
+    <Button
+      size="sm"
+      icon="minus"
+      variant={excludeMode ? 'primary' : 'default'}
+      aria-pressed={excludeMode}
+      title="Drag over a depth range to exclude it from the analyses (or shift-drag at any time)"
+      onclick={() => (excludeMode = !excludeMode)}
+      disabled={!quality.available || !ov}
+    >{excludeMode ? 'Drag a depth range…' : 'Exclude interval'}</Button>
     <span class="grow"></span>
     <Select label="Add track" hideLabel bind:value={addPick} options={addOptions} onchange={(v) => v && addTrack(v)} width="150px" />
     <IconButton icon="layers" label="Reset track layout" onclick={() => logs.resetLayout()} />
@@ -561,10 +702,11 @@
         <div class="cur" title={logs.well ?? ''}>
           <span class="lbl">Well {wellIdx + 1} of {wells.length}</span>
           <strong>{logs.well ?? '–'}</strong>
+          {#if typeLabel(wellType)}<span class="wtype" class:steep={wellType === 'highAngle' || wellType === 'horizontal'}>{typeLabel(wellType)}</span>{/if}
         </div>
         <IconButton icon="chevronRight" label="Next well" onclick={() => step(1)} />
       </div>
-      <WellPicker {wells} selected={logs.well} {inFilter} onselect={choose} />
+      <WellPicker {wells} selected={logs.well} {inFilter} onselect={choose} typeOf={(n) => quality.wellType(n)} />
     </aside>
 
     <section class="plotcol">
@@ -579,7 +721,7 @@
             <span>picks only – no log curves</span>
           {/if}
           {#if view}<span>· {fmt.range(view.top, view.base, 'm')} {logs.axis === 'md' ? 'MD' : 'TVDSS'}</span>{/if}
-          {#if passShare !== null}<span>· {fmt.pct(passShare)} of shown samples pass the filter</span>{/if}
+          {#if passShare !== null && fiWell}<span title="Samples of this well used by the analyses under the global filter (zones, cutoffs, data-quality rules, exclusions); the rest is dimmed">· {fmt.pct(passShare)} of the well's samples pass the filter ({fmt.int(fiWell.nPass)} of {fmt.int(fiWell.nTotal)})</span>{/if}
           {#if info.maxInclination != null && info.maxInclination > 10}<span>· max incl. {fmt.deg(info.maxInclination)}</span>{/if}
           {#if highAngle}<span class="warn"><Icon name="warning" size={12} /> high-angle well: a TVDSS axis folds the log</span>{/if}
           {#if exportMsg}<span>· {exportMsg}</span>{/if}
@@ -594,7 +736,7 @@
             <canvas
               bind:this={ovCanvas}
               aria-label="Depth overview: drag to move the visible window"
-              onpointerdown={(e) => { ovDrag = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); ovPoint(e); }}
+              onpointerdown={(e) => { ovDrag = true; capture(e.currentTarget as HTMLElement, e.pointerId); ovPoint(e); }}
               onpointermove={(e) => ovDrag && ovPoint(e)}
               onpointerup={() => (ovDrag = false)}
             ></canvas>
@@ -612,17 +754,19 @@
                   <span class="unit">click a band to zoom</span>
                 </div>
                 {#each placed.tracks as pt, i (pt.track.id)}
+                  {@const isGeom = showGeometry && i === 0}
+                  {@const k = showGeometry ? i - 1 : i}
                   <TrackHeader
                     track={pt.track}
                     width={pt.w}
                     {present}
                     curves={s.curves}
                     {cutoffCurves}
-                    first={i === 0}
-                    last={i === placed.tracks.length - 1}
-                    onchange={(t) => updateTrack(i, t)}
-                    onremove={() => removeTrack(i)}
-                    onmove={(d) => moveTrack(i, d)}
+                    first={isGeom || k === 0}
+                    last={isGeom || k === tracks.length - 1}
+                    onchange={(t) => (isGeom ? (logs.geomTrack = t) : updateTrack(k, t))}
+                    onremove={() => (isGeom ? (logs.showGeometryPref = false) : removeTrack(k))}
+                    onmove={(d) => !isGeom && moveTrack(k, d)}
                   />
                 {/each}
               </div>
@@ -630,13 +774,15 @@
                 <canvas
                   bind:this={canvas}
                   class:dragging={!!drag}
+                  class:selecting={excludeMode || !!selection}
+                  class:onex={hoverEx !== null && !excludeMode}
                   tabindex="0"
-                  aria-label="Log tracks of {logs.well}: wheel to zoom, drag to pan, arrow keys / PageUp / PageDown / + / - from the keyboard"
+                  aria-label="Log tracks of {logs.well}: wheel to zoom, drag to pan, shift-drag to exclude an interval, click an excluded band to edit it, arrow keys / PageUp / PageDown / + / - from the keyboard"
                   use:wheel
                   onpointermove={onMove}
                   onpointerdown={onDown}
                   onpointerup={onUp}
-                  onpointerleave={() => { if (!drag) { cursor = null; hoverZone = null; } }}
+                  onpointerleave={() => { if (!drag && !selection) { cursor = null; hoverZone = null; hoverEx = null; } }}
                   onkeydown={onKey}
                 ></canvas>
                 {#if ov && !hasLogs}
@@ -658,7 +804,8 @@
                 <div class="cell" style:width="{ZONE_W}px">
                   {#if readout}
                     <span class="rv zone"><span class="chip" style:background={readout.zone ? zoneColor(readout.zone) : 'transparent'}></span><b>{readout.zone ?? 'no zone'}</b></span>
-                    {#if readout.pass !== null}<span class="rv"><i>{readout.pass ? 'passes filter' : 'fails filter'}</i></span>{/if}
+                    {#if readout.excluded}<span class="rv" title={readout.excluded.reason}><i>excluded{readout.excluded.curves.length ? ` (${readout.excluded.curves.join(', ')})` : ''}</i></span>
+                    {:else if readout.pass !== null}<span class="rv"><i>{readout.pass ? 'passes filter' : 'fails filter'}</i></span>{/if}
                   {/if}
                 </div>
                 {#each placed.tracks as pt (pt.track.id)}
@@ -684,7 +831,43 @@
           </div>
           <LoadingVeil show={overview.loading && !ov} />
         {/if}
+        {#if form && logs.well}
+          <div class="formwrap">
+            <ExclusionForm
+              well={logs.well}
+              initial={form.initial}
+              index={form.index}
+              curves={info?.curves ?? []}
+              onclose={() => (form = null)}
+            />
+          </div>
+        {/if}
       </div>
+      {#if quality.available && ov}
+        <div class="exstrip">
+          <span class="ltitle">Excluded</span>
+          {#if !wellExclusions.length}
+            <span class="muted">nothing in this well – use “Exclude interval” or shift-drag over the tracks</span>
+          {/if}
+          {#each wellExclusions as { ex, index } (index)}
+            <span class="expill" class:hl={hoverEx === index}>
+              <button type="button" class="exedit" title="Edit this exclusion" onclick={() => openEdit(index)} onmouseenter={() => (hoverEx = index)} onmouseleave={() => (hoverEx = null)}>
+                <b class="num">{fmt.num(ex.mdMin)}–{fmt.num(ex.mdMax)} m</b>
+                <span>{ex.reason || 'no reason'}{ex.curves.length ? ` · ${ex.curves.join(', ')}` : ''}</span>
+              </button>
+              <IconButton icon="x" size="sm" label="Remove this exclusion" onclick={() => quality.removeExclusion(index)} disabled={quality.saving} />
+            </span>
+          {/each}
+          {#if maxInclShown > steepLimit}
+            <Button size="sm" variant="ghost" icon="plus" onclick={excludeSteep} disabled={steepBusy || quality.saving}
+              title="Turn the inclination limit into explicit exclusions of this well (saved with the project)">
+              Exclude section steeper than {steepLimit}°
+            </Button>
+          {/if}
+          {#if steepMsg}<span class="muted">{steepMsg}</span>{/if}
+          {#if !filter.applyExclusions && wellExclusions.length}<span class="muted">· not applied (Data quality setting)</span>{/if}
+        </div>
+      {/if}
       {#if discreteLegends.length || detailError}
         <div class="legends">
           {#each discreteLegends as l (l.curve)}
@@ -850,6 +1033,65 @@
   }
   .canvaswrap canvas.dragging {
     cursor: grabbing;
+  }
+  .canvaswrap canvas.selecting {
+    cursor: row-resize;
+  }
+  .canvaswrap canvas.onex {
+    cursor: pointer;
+  }
+  .formwrap {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 20;
+  }
+  .wtype {
+    margin-top: 2px;
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    color: var(--ink-2);
+    font-size: var(--fs-xs);
+    line-height: 16px;
+  }
+  .wtype.steep {
+    border-color: var(--ink-2);
+    color: var(--ink);
+  }
+  .exstrip {
+    display: flex;
+    align-items: center;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    padding-left: 34px;
+    font-size: var(--fs-sm);
+  }
+  .expill {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+  }
+  .expill.hl {
+    border-color: var(--ink-2);
+  }
+  .exedit {
+    display: inline-flex;
+    gap: 6px;
+    padding: 2px 6px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    cursor: pointer;
+    font-size: var(--fs-sm);
+  }
+  .exedit b {
+    color: var(--ink);
+    font-weight: 600;
   }
   .canvaswrap canvas:focus-visible {
     box-shadow: inset 0 0 0 2px var(--accent);
