@@ -473,11 +473,15 @@ def _facies_fields(session: Session, prep: Prepared, p: Params, realization: int
         kr = session.kriger(fld, f.idx[use])
         seed = _stream(p, realization, 1000 + level)
         key = (fld.key, level, seed, f.idx[use].tobytes(), lo[use].tobytes(), hi[use].tobytes(), p.facies.sweeps)
-        yd = session._truncated.get(
-            key,
-            lambda: fc.sample_truncated(kr.L, lo[use], hi[use], np.random.default_rng([s % 2**32 for s in seed] + [3]), p.facies.sweeps)
-            if kr.n else np.zeros(0),
-        )
+
+        def draw(kr=kr, lo=lo[use], hi=hi[use], seed=seed) -> np.ndarray:
+            """Gaussian values of the well cells: N(0, C_dd) truncated to their facies intervals."""
+            if not kr.n:
+                return np.zeros(0)
+            rng = np.random.default_rng([s % 2**32 for s in seed] + [3])
+            return fc.sample_truncated(kr.L, lo, hi, rng, p.facies.sweeps)
+
+        yd = session._truncated.get(key, draw)
         fields.append(kr.condition(session.unconditional(fld, seed), yd))
         infos.append({"facies": f.codes[level] if p.facies.rule == "hierarchical" else None, **fld.info(), "nData": int(kr.n), "jitter": kr.jitter})
     return fields, infos

@@ -14,7 +14,7 @@ from scipy.special import ndtri
 
 from ..analysis.variogram import MODEL_TYPES, fit_variogram
 from . import qc as qcm
-from .engine import Session, prepare
+from .engine import Session, prepare, resolve_property
 from .facies import PROPORTION_MODES, RULES
 from .params import ALGORITHMS, KRIGING_TYPES, parse
 from .properties import is_modeling
@@ -85,11 +85,14 @@ def defaults(session: Session, d: dict) -> dict:
 
     ``d`` needs ``curve`` (or ``netCutoffs``) and ``zone`` / ``kRange`` (optional when the
     grid has one zone); ``filter``, ``kind``, ``scaleUp`` and ``perFacies`` are taken over.
+    The data are analysed as one population even with ``perFacies`` (a facies alone rarely
+    has the data for a variogram); per-facies settings are then refined as overrides.
     """
     project, model = session.project, session.model
-    seed_params = {
-        k: d[k] for k in ("curve", "netCutoffs", "zone", "kRange", "filter", "kind", "scaleUp", "perFacies") if d.get(k) is not None
-    }
+    seed_params = {k: d[k] for k in ("curve", "netCutoffs", "zone", "kRange", "filter", "kind", "scaleUp") if d.get(k) is not None}
+    per_facies = d.get("perFacies") or None
+    if per_facies:
+        resolve_property(model, str(per_facies.get("property")), 0)
     # a provisional variogram lets the parameters parse; it is replaced below
     seed_params["variogram"] = {"type": "spherical", "nugget": 0.0, "majorRange": 1000.0, "minorRange": 1000.0, "verticalRange": 5.0}
     p = parse(seed_params, project, model)
@@ -144,8 +147,8 @@ def defaults(session: Session, d: dict) -> dict:
         # vertical trend: proposed when layer means explain a clear share of the variance
         tr = g.transform
         ok = tr.valid
-        bk = cells["bk"].to_numpy()[ok] if len(prep.groups) == 1 else None
-        if bk is not None and ok.sum() > box.shape[2] + 5:
+        bk = cells["bk"].to_numpy()[ok]
+        if ok.sum() > box.shape[2] + 5:
             work = tr.working(cells["VALUE"].to_numpy(dtype=float))[ok]
             w = prep.weights[ok]
             layer_w = np.bincount(bk, w, box.shape[2])
@@ -155,14 +158,19 @@ def defaults(session: Session, d: dict) -> dict:
             n, k = int(ok.sum()), int((layer_w > 0).sum())
             r2_adj = 1.0 - (within / total) * (n - 1) / max(n - k, 1) if total > 0 else 0.0
             diagnostics["verticalTrendR2"] = r2_adj
-            if r2_adj > 0.15 and n_wells >= 3:
+            if r2_adj > 0.15 and n_wells >= 3 and not per_facies:
                 transform["verticalTrend"] = {"mode": "data", "smooth": 2}
                 notes.append(f"layer means explain {r2_adj:.0%} of the variance (adjusted): a vertical trend is proposed")
+            elif r2_adj > 0.15 and per_facies:
+                notes.append(
+                    f"layer means explain {r2_adj:.0%} of the variance of all blocked cells; with a facies model "
+                    "much of that is the facies succession, so no vertical trend is proposed within facies"
+                )
         seed_params["transform"] = transform
         p = parse(seed_params, project, model)
         prep = prepare(session, p)
         g = prep.groups[0]
-        well = cells["WELL"].to_numpy()[g.transform.valid] if len(prep.groups) == 1 else np.zeros(len(g.idx), dtype=int)
+        well = cells["WELL"].to_numpy()[g.transform.valid]
         dv = qcm.data_variograms(g.idx, g.y, well, box, None)
         vfit = _fit_range(dv["vertical"], 10)
         if vfit is not None:
@@ -208,6 +216,8 @@ def defaults(session: Session, d: dict) -> dict:
                 suggestions["secondary"].append({"property": prop.name, "dataCorrelation": r, "n": int(okv.sum())})
         suggestions["secondary"].sort(key=lambda s: -abs(s["dataCorrelation"]))
     out_params["variogram"] = variogram
+    if per_facies:
+        out_params["perFacies"] = per_facies
     if not prep.scaled.counts.get("nCells"):
         raise ModelingError(f"No blocked data for {p.label} in {p.interval}.")
     return {

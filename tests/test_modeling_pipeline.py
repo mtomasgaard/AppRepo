@@ -218,6 +218,52 @@ def test_kriging_and_moving_average(case):
         api.invoke("modeling_realizations", params=params(algorithm="kriging"), name="X", n=5)
 
 
+def test_sgs_through_the_api_and_result_keys(case):
+    """The reference SGS honours the wells and the histogram like the FFT method; the result
+    objects carry the keys documented in types.modeling.ts."""
+    api, _, model, _ = case
+    r = api.invoke("modeling_run", params=params(algorithm="sgs", seed=2), name="PHI_SGS")
+    b = blocked(api, params())
+    np.testing.assert_array_equal(model.props["PHI_SGS"].values[b["i"] - 1, b["j"] - 1, b["k"] - 1], b["value"].astype(np.float32))
+    f = api.invoke("modeling_run", params=params(seed=2), name="PHI_FFT")
+    for key in ("mean", "std"):
+        assert r["distribution"]["populations"]["result"]["stats"][key] == pytest.approx(
+            f["distribution"]["populations"]["result"]["stats"][key], rel=0.2)
+    gs, gf = (arr(x["variograms"]["result"]["i"]["gamma"]) for x in (r, f))
+    assert np.abs(gs - gf)[:6].max() < 0.25
+    run_keys = {"kind", "property", "extraProperties", "realization", "interval", "algorithm", "seed", "simbox", "blocked",
+                "conditioning", "fields", "notes", "ms", "distribution", "verticalTrend", "normalScores", "variograms",
+                "transforms", "secondary", "varianceMethod"}
+    assert set(f) == run_keys
+    assert set(f["simbox"]) == {"zone", "dimensions", "nCells", "nActive", "iRange", "jRange", "kRange", "dx", "dy", "dz",
+                                "extent", "iAzimuth", "jAzimuth", "thickness"}
+    assert set(f["blocked"]) == {"interval", "scaleUp", "location", "counts", "declusterCell", "wells"}
+    assert set(f["variograms"]["result"]["k"]) == {"h", "lagCells", "gamma", "nPairs", "model", "range"}
+    assert set(f["transforms"][0]) == {"facies", "log", "truncate", "nData", "nDropped", "workingMoments", "verticalTrend",
+                                       "lateralTrend", "distribution", "normalScores", "outputRange"}
+    pv = api.invoke("modeling_preview", params=params())
+    assert set(pv) == {"kind", "interval", "algorithm", "seed", "realization", "axis", "index", "axes", "shape", "start",
+                       "values", "valueRange", "stats", "wellCells", "krigingStd", "conditioning", "fields",
+                       "varianceMethod", "notes", "codes", "fractions", "distribution", "ms"}
+    d = api.invoke("modeling_data", params=params())
+    assert set(d) == {"kind", "curve", "interval", "simbox", "blocked", "notes", "cells", "wells", "groups"}
+    assert set(d["groups"][0]) == {"facies", "nCells", "nData", "transform", "variogram", "secondary", "variograms"}
+    assert set(d["groups"][0]["variograms"]["data"]) == {"n", "decimated", "vertical", "lateral", "nSameWellPairs"}
+    fr = api.invoke("modeling_run", params=params("FAC"), name="FAC_KEYS")
+    assert set(fr) == {"kind", "property", "extraProperties", "realization", "interval", "algorithm", "seed", "simbox",
+                       "blocked", "conditioning", "fields", "notes", "ms", "facies"}
+    assert set(fr["facies"]) == {"codes", "rule", "resultFraction", "targetFraction", "blockedFraction",
+                                 "declusteredFraction", "k", "resultProportions", "targetProportions"}
+    fd = api.invoke("modeling_data", params=params("FAC"))
+    assert set(fd["facies"]) == {"codes", "rule", "blockedFraction", "declusteredFraction", "k", "proportions", "nBlockedPerLayer"}
+    df = api.invoke("modeling_defaults", curve="PHI", zone="Upper", perFacies={"property": "TRUE_FAC"})
+    assert set(df) == {"params", "sources", "notes", "diagnostics", "suggestions", "simbox", "interval", "kind"}
+    assert df["params"]["perFacies"] == {"property": "TRUE_FAC"} and df["params"]["transform"]["verticalTrend"]["mode"] == "none"
+    api.invoke("modeling_preview", params=df["params"])
+    with pytest.raises(ApiError, match="no property"):
+        api.invoke("modeling_defaults", curve="PHI", zone="Upper", perFacies={"property": "NOPE"})
+
+
 def test_collocated_cosimulation_reproduces_the_correlation_without_variance_inflation(case):
     """y1 = rho y2 + sqrt(1 - rho^2) R: unit variance for any rho (no inflation, no correction
     factor), correlation rho where the wells agree with it; where they do not, the data win
@@ -406,7 +452,7 @@ def test_interactive_timing_on_a_drogon_sized_zone():
     p = {"curve": "PHI", "zone": "Upper", "variogram": {**VARIO, "majorRange": 2000.0, "minorRange": 1000.0, "verticalRange": 8.0}}
     api.invoke("modeling_preview", params=p)  # cold: sample location, blocking, first spectrum
     best_preview, best_run = np.inf, np.inf
-    for n, major in enumerate((2100.0, 2300.0, 2500.0)):
+    for major in (2100.0, 2300.0, 2500.0):
         p["variogram"]["majorRange"] = major
         t = time.perf_counter()
         api.invoke("modeling_preview", params=p)
