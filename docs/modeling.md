@@ -383,9 +383,16 @@ tail tolerance of the padding).
 Kriging also writes `<name>_kstd`, the kriging standard deviation **in
 normal-score units** (0 at well cells, 1 beyond the range of every well). It is
 exact, `σ² = 1 - c0ᵀ C_dd⁻¹ c0` (plus the Lagrange term for ordinary kriging),
-when n² x cells is affordable (up to 1.5·10¹¹), otherwise it is estimated from
-30 simulated kriging errors (relative standard error of the variance √(2/30));
-the method used is reported.
+when n² x (cells of the zone) is affordable (up to 1.5·10¹¹; about 750 data cells
+on a Drogon-sized zone of 270 000 cells), otherwise it is a Monte-Carlo **estimate** from 200
+simulated kriging errors `z_u - K(z_u at the data)` (simple or ordinary kriging, as
+chosen): relative standard error √(1/400) = **±5 % on the standard deviation per
+cell** (one standard error); about 10 s on Drogon Valysar, cached per data set
+and variogram. The choice depends on the zone and its data only, never on the
+region requested, so a preview slice of the standard deviation is exactly the slice
+of the run (before this rule a one-layer preview could be exact while the run of
+the zone fell back to Monte Carlo, and the two differed by up to 0.6). The method
+and its precision are reported (`variance.label`) and stored with the property.
 
 ### 7.5 Moving average (`movingAverage`)
 
@@ -743,7 +750,7 @@ product descriptions, the cited conference abstract and standard practice.
    long-range covariance is approximate.
 8. Gaussian model without nugget: a numerical nugget of 10⁻⁴ is added.
 9. Kriging back-transforms the estimate (a median); `_kstd` is in normal-score
-   units, exact or Monte Carlo as reported.
+   units, exact or a Monte-Carlo estimate (±5 % per cell) as reported.
 10. Co-simulation is the residual (MM2-type) decomposition, not a collocated
     cokriging under MM1; the entered variogram is the residual's.
 11. Facies: vertical proportion curves only; Gibbs sampling with a fixed number

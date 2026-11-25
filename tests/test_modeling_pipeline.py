@@ -218,6 +218,35 @@ def test_kriging_and_moving_average(case):
         api.invoke("modeling_realizations", params=params(algorithm="kriging"), name="X", n=5)
 
 
+def test_kriging_std_method_is_chosen_per_zone_so_preview_equals_run(case, monkeypatch):
+    """F4 / F6 of the review: the variance method used to be chosen from the number of cells
+    REQUESTED, so a one-layer preview was exact while the run of the zone fell back to Monte
+    Carlo and the two kriging std maps differed. Now the zone decides, in both."""
+    api, _, model, _ = case
+    p = params(algorithm="kriging")
+    n = blocked(api, p)["i"].size
+    box = api.invoke("modeling_data", params=p)["simbox"]
+    ni, nj, _ = box["dimensions"]
+    # budget between one layer and the zone: before the fix preview = exact, run = Monte Carlo
+    monkeypatch.setattr(eng, "EXACT_VARIANCE_BUDGET", n * n * ni * nj * 1.5)
+    r = api.invoke("modeling_run", params=p, name="KSTD_MC")
+    pv = api.invoke("modeling_preview", params=p, axis="k", index=3)
+    assert r["varianceMethod"] == pv["varianceMethod"] == "monteCarlo"
+    assert r["variance"]["nSimulations"] == eng.MONTE_CARLO_SIMS and r["variance"]["relativeStdError"] == pytest.approx(0.05)
+    k0 = model.props["KSTD_MC_kstd"].values[:, :, 2]
+    j0, i0 = pv["start"][1] - 1, pv["start"][0] - 1
+    sl = k0[i0:i0 + pv["shape"][0], j0:j0 + pv["shape"][1]]
+    np.testing.assert_array_equal(arr(pv["krigingStd"]).reshape(pv["shape"]), sl)
+    # the Monte-Carlo estimate agrees with the exact one within its stated precision
+    monkeypatch.setattr(eng, "EXACT_VARIANCE_BUDGET", 1e30)
+    ex = api.invoke("modeling_preview", params=p, axis="k", index=3)
+    assert ex["varianceMethod"] == "exact" and ex["variance"]["relativeStdError"] == 0.0
+    a, b = arr(pv["krigingStd"]), arr(ex["krigingStd"])
+    far = np.isfinite(b) & (b > 0.3)
+    rel = (a[far] - b[far]) / b[far]
+    assert abs(rel.mean()) < 0.02 and rel.std() < 0.08  # stated one-standard-error precision: 5 %
+
+
 def test_sgs_through_the_api_and_result_keys(case):
     """The reference SGS honours the wells and the histogram like the FFT method; the result
     objects carry the keys documented in types.modeling.ts."""
@@ -233,7 +262,7 @@ def test_sgs_through_the_api_and_result_keys(case):
     assert np.abs(gs - gf)[:6].max() < 0.25
     run_keys = {"kind", "property", "extraProperties", "realization", "interval", "algorithm", "seed", "simbox", "blocked",
                 "conditioning", "fields", "notes", "ms", "distribution", "verticalTrend", "normalScores", "variograms",
-                "transforms", "secondary", "varianceMethod"}
+                "transforms", "secondary", "varianceMethod", "variance"}
     assert set(f) == run_keys
     assert set(f["simbox"]) == {"zone", "dimensions", "nCells", "nActive", "iRange", "jRange", "kRange", "dx", "dy", "dz",
                                 "extent", "iAzimuth", "jAzimuth", "thickness"}
@@ -244,7 +273,7 @@ def test_sgs_through_the_api_and_result_keys(case):
     pv = api.invoke("modeling_preview", params=params())
     assert set(pv) == {"kind", "interval", "algorithm", "seed", "realization", "axis", "index", "axes", "shape", "start",
                        "values", "valueRange", "stats", "wellCells", "krigingStd", "conditioning", "fields",
-                       "varianceMethod", "notes", "codes", "fractions", "distribution", "ms"}
+                       "varianceMethod", "variance", "notes", "codes", "fractions", "distribution", "ms"}
     d = api.invoke("modeling_data", params=params())
     assert set(d) == {"kind", "curve", "interval", "simbox", "blocked", "notes", "cells", "wells", "groups"}
     assert set(d["groups"][0]) == {"facies", "nCells", "nData", "transform", "variogram", "secondary", "variograms"}

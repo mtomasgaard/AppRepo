@@ -40,8 +40,10 @@ from .variogram import ModelingError, Variogram
 
 FULL = (slice(None), slice(None), slice(None))
 MIN_GROUP_DATA = 3  # fewer blocked cells than this in a facies: pooled distribution, no conditioning
-EXACT_VARIANCE_BUDGET = 1.5e11  # n_data^2 x n_targets beyond which kriging variance goes Monte Carlo
-MONTE_CARLO_SIMS = 30
+EXACT_VARIANCE_BUDGET = 1.5e11  # n_data^2 x cells of the zone beyond which kriging variance goes Monte Carlo
+# Monte-Carlo kriging variance: relative standard error of the variance sqrt(2 / n), of the
+# standard deviation sqrt(1 / (2 n)) = 5 % per cell with 200 simulated kriging errors.
+MONTE_CARLO_SIMS = 200
 MAX_REALIZATIONS = 500
 MAX_REALIZATION_BYTES = 1.5e9  # the stack of realisations kept in memory for the percentiles
 FIELD_CACHE_CELLS = 40_000_000
@@ -428,6 +430,27 @@ def _normal_field(session: Session, p: Params, box: SimBox, g: Group, realizatio
     return z, fld, kr
 
 
+def variance_method(p: Params, kr: Kriger, g: Group) -> str:
+    """'exact' or 'monteCarlo' for the kriging variance of group ``g``: the requested mode, or
+    for 'auto' exact when n_data^2 x (cells the group fills in the whole zone) is affordable."""
+    if p.kriging_variance != "auto":
+        return p.kriging_variance
+    return "exact" if kr.variance_cost(int(g.mask.sum())) <= EXACT_VARIANCE_BUDGET else "monteCarlo"
+
+
+def variance_info(mode: str | None) -> dict | None:
+    """How the kriging standard deviation was obtained (``VarianceInfo`` in types.modeling.ts)."""
+    if mode is None:
+        return None
+    if mode == "exact":
+        return {"method": "exact", "nSimulations": None, "relativeStdError": 0.0,
+                "label": "exact kriging standard deviation"}
+    rse = float(np.sqrt(1.0 / (2.0 * MONTE_CARLO_SIMS)))
+    return {"method": "monteCarlo", "nSimulations": MONTE_CARLO_SIMS, "relativeStdError": rse,
+            "label": f"Monte-Carlo estimate from {MONTE_CARLO_SIMS} simulated kriging errors, "
+                     f"+-{100 * rse:.0f} % (one standard error) per cell"}
+
+
 def _region_shape(box: SimBox, sl: tuple) -> tuple:
     return tuple(len(range(*s.indices(n))) for s, n in zip(sl, box.shape))
 
@@ -453,7 +476,7 @@ def simulate(session: Session, prep: Prepared, p: Params, realization: int = 0, 
     want_var = variance and p.algorithm == "kriging" and p.kriging_variance != "none"
     if want_var:
         kstd = np.full(shape, np.nan, dtype=np.float32)
-    info: dict = {"fields": [], "varianceMethod": None}
+    info: dict = {"fields": [], "varianceMethod": None, "variance": None}
     sim_at, data_at = [], []
     for slot, g in enumerate(prep.groups):
         z, fld, kr = _normal_field(session, p, box, g, realization, slot)
@@ -467,17 +490,18 @@ def simulate(session: Session, prep: Prepared, p: Params, realization: int = 0, 
         if want_var:
             targets = np.argwhere(m)
             starts = np.array([s.indices(n)[0] for s, n in zip(sl, box.shape)])
-            mode = p.kriging_variance
-            if mode == "auto":
-                mode = "exact" if kr.variance_cost(len(targets)) <= EXACT_VARIANCE_BUDGET else "monteCarlo"
+            # The method depends on the zone and its data only - never on the size of the
+            # region requested - so that a preview slice is exactly the slice of the run.
+            mode = variance_method(p, kr, g)
             if mode == "exact":
                 var = kr.variance(targets + starts, ordinary=p.kriging_type == "ordinary")
             else:
-                var = kr.variance_monte_carlo(MONTE_CARLO_SIMS, _stream(p, 0, slot))[sl][m]
+                var = kr.variance_monte_carlo(MONTE_CARLO_SIMS, _stream(p, 0, slot), ordinary=p.kriging_type == "ordinary")[sl][m]
             if g.y2 is not None:
                 var = (1.0 - g.rho**2) * var
             kstd[m] = np.sqrt(var)
             info["varianceMethod"] = mode
+            info["variance"] = variance_info(mode)
     for g in prep.groups:  # the well cells carry the blocked values exactly
         inside, rel = _in_region(g.idx, sl, box)
         if inside.any():
@@ -662,6 +686,7 @@ def _qc(session: Session, prep: Prepared, p: Params, sim: Sim, elapsed: float) -
             "normalScoreStd": float(prim[ok].std()) if ok.any() else None,
         }
     out["varianceMethod"] = sim.info.get("varianceMethod")
+    out["variance"] = sim.info.get("variance")
     return out
 
 
@@ -718,7 +743,8 @@ def run(session: Session, p: Params, name: str, realization: int = 0) -> dict:
     prop = write_property(session, p, name, sim.values, prep)
     extras = []
     if sim.kstd is not None:
-        write_property(session, p, f"{name}_kstd", sim.kstd, prep, role="krigingStd", discrete=False, link_curve=False)
+        write_property(session, p, f"{name}_kstd", sim.kstd, prep, role="krigingStd", discrete=False, link_curve=False,
+                       extra={"variance": sim.info.get("variance")})
         extras.append(f"{name}_kstd")
     result = _qc(session, prep, p, sim, time.perf_counter() - t0)
     result.update({"property": prop.name, "extraProperties": extras, "realization": realization})
@@ -875,6 +901,7 @@ def preview(session: Session, p: Params, axis: str = "k", index: int | None = No
         "conditioning": sim.conditioning,
         "fields": sim.info["fields"],
         "varianceMethod": sim.info.get("varianceMethod"),
+        "variance": sim.info.get("variance"),
         "notes": list(prep.notes),
         "codes": [{"code": c, "name": prep.facies.names[c]} for c in prep.facies.codes] if p.kind == "facies" else [],
         "fractions": None,

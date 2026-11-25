@@ -299,21 +299,28 @@ class Kriger:
         return np.clip(out, 0.0, None)
 
     def variance_cost(self, n_targets: int) -> float:
-        """Rough floating-point operation count of :meth:`variance`."""
+        """Rough floating-point operation count of :meth:`variance` for ``n_targets`` cells."""
         return float(self.n) ** 2 * n_targets
 
-    def variance_monte_carlo(self, n_sims: int, seed) -> np.ndarray:
+    def variance_monte_carlo(self, n_sims: int, seed, ordinary: bool = False) -> np.ndarray:
         """Kriging variance estimated as the mean square of simulated kriging errors
-        ``z_u - SK(z_u at the data)`` over ``n_sims`` unconditional fields. Unbiased;
-        relative standard error of the variance sqrt(2 / n_sims)."""
+        ``z_u - K(z_u at the data)`` over ``n_sims`` unconditional fields (``K`` simple or
+        ordinary kriging). Unbiased; relative standard error of the variance sqrt(2 / n_sims),
+        of the standard deviation sqrt(1 / (2 n_sims)). Cached per (n_sims, seed, ordinary)."""
+        key = (int(n_sims), tuple(_seed(seed)), bool(ordinary))
+        cache = self.__dict__.setdefault("_mc_cache", {})
+        if key in cache:
+            return cache[key]
         acc = np.zeros(self.field.shape)
         i = self.idx
         for r in range(n_sims):
             z = self.field.simulate([*_seed(seed), 7919, r]).astype(float)
             if self.n:
-                z -= self.field.convolve(i, self.solve(z[i[:, 0], i[:, 1], i[:, 2]]))
+                z -= self.estimate(z[i[:, 0], i[:, 1], i[:, 2]], ordinary=ordinary)
             acc += z * z
-        return acc / max(n_sims, 1)
+        cache.clear()  # keep one result per kriging system
+        cache[key] = acc / max(n_sims, 1)
+        return cache[key]
 
 
 def moving_average(

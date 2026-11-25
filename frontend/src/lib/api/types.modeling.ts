@@ -188,7 +188,11 @@ export interface ModelingParams {
   kriging?: {
     /** 'simple' (default; mean 0 in normal-score space) | 'ordinary' (one global mean from the data) */
     type?: 'simple' | 'ordinary';
-    /** kriging variance: 'auto' (default: exact when affordable, else Monte Carlo) | 'exact' | 'monteCarlo' | 'none' */
+    /**
+     * kriging variance: 'auto' (default: exact when n_data^2 x cells of the ZONE is affordable, else
+     * Monte Carlo - decided per zone, so preview and run always use the same method) | 'exact' |
+     * 'monteCarlo' (200 simulated kriging errors, +-5 % on the std per cell) | 'none'
+     */
     variance?: 'auto' | 'exact' | 'monteCarlo' | 'none';
   };
   /** inverse-distance power (default 2) and search radius in units of the variogram ranges (default 2) */
@@ -573,6 +577,17 @@ export interface DistributionQc {
   }>>;
 }
 
+/** How the kriging standard deviation was obtained. Show `label` next to every kstd map. */
+export interface VarianceInfo {
+  method: 'exact' | 'monteCarlo';
+  /** Monte Carlo: number of simulated kriging errors; null when exact */
+  nSimulations: number | null;
+  /** one standard error of the std, relative (0.05 = +-5 % per cell); 0 when exact */
+  relativeStdError: number;
+  /** e.g. "Monte-Carlo estimate from 200 simulated kriging errors, +-5 % (one standard error) per cell" */
+  label: string;
+}
+
 export interface ModelingPreview {
   kind: 'continuous' | 'facies';
   interval: string;
@@ -599,6 +614,8 @@ export interface ModelingPreview {
   conditioning: Conditioning;
   fields: FieldInfo[];
   varianceMethod: 'exact' | 'monteCarlo' | null;
+  /** kriging with variance: method and precision of `krigingStd` (same as the run's) */
+  variance: VarianceInfo | null;
   notes: string[];
   /** facies: codes in truncation order */
   codes: GridCode[];
@@ -655,6 +672,8 @@ export interface ModelingRun {
   /** with a secondary: what the simulated normal scores achieved against it */
   secondaryResult?: { normalScoreCorrelation: number | null; normalScoreStd: number | null };
   varianceMethod?: 'exact' | 'monteCarlo' | null;
+  /** kriging with variance: method and precision of `<name>_kstd` */
+  variance?: VarianceInfo | null;
 
   // ---- facies
   facies?: FaciesProportions & {
