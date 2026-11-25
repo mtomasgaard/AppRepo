@@ -169,6 +169,13 @@ class Api:
         self._state_lock = _ReadWriteLock()
 
     # ------------------------------------------------------------------ state
+    @property
+    def generation(self) -> int:
+        """Counter that changes whenever the project or anything derived from it may have
+        changed (new project, grid loaded, exclusions edited...). Endpoint modules that keep
+        their own caches compare it to know when to drop them."""
+        return self._generation
+
     def set_project(self, project) -> None:
         """Make ``project`` current and drop cached results.
 

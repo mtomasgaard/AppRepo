@@ -54,7 +54,7 @@ def _session(api):
     model = project.grid
     if model is None:
         raise ApiError("No 3D grid is loaded. Load one first (grid_load).")
-    generation = getattr(api, "_generation", 0)
+    generation = api.generation
     state = api.state.get("modeling")
     if state is None or state["session"].project is not project or state["session"].model is not model:
         state = {"session": Session(project, model), "generation": generation, "lock": threading.RLock()}
@@ -73,7 +73,7 @@ def _session(api):
 def _changed(api, state) -> None:
     """Our own change to the grid: refresh cached grid responses, keep the session."""
     api.invalidate()
-    state["generation"] = getattr(api, "_generation", 0)
+    state["generation"] = api.generation
 
 
 def _modeling(fn):

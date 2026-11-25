@@ -19,8 +19,9 @@ dependencies = [
 [project.optional-dependencies]
 # Desktop window. On Linux pick a GUI toolkit: `pip install "pywebview[qt]"` or `"pywebview[gtk]"`.
 desktop = ["pywebview>=5.0"]
-# 3D grids (ROFF / EGRID / GRDECL) and RMS surfaces.
-grid = ["xtgeo>=4.0"]
+# 3D grids (ROFF / EGRID / GRDECL), property modelling, saturation height and export.
+# threadpoolctl lets the modelling engine cap BLAS threads (large speed-up on busy machines).
+grid = ["xtgeo>=4.0", "threadpoolctl>=3.1"]
 dev = ["pytest>=8"]
 all = ["logatlas[desktop,grid,dev]"]
 
