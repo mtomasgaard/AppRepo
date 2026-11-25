@@ -186,7 +186,7 @@ The table is built from the **target distribution**, which the user chooses:
 |---|---|---|
 | `blocked` | blocked cells, equal weights | wells are a fair sample (default) |
 | `declustered` | blocked cells, declustering weights | clustered or preferentially placed wells; proposed automatically when a lateral is present |
-| `logs` | the raw log samples behind the blocked cells (their trend removed), weights = filter weight x declustering weight of their cell | cells are much thicker than the scale of heterogeneity one wants the histogram to keep. Reproduces the log-scale spread |
+| `logs` | the raw log samples behind the blocked cells (their trend removed). The samples of a cell **share that cell's declustering weight**: `w_s = w_cell · W_s / Σ_{s' in cell} W_s'` (`W` the filter weight), so every cell counts once however many samples it holds | cells are much thicker than the scale of heterogeneity one wants the histogram to keep. Reproduces the log-scale spread within cells and the declustering between cells |
 | `normal` | parametric: `y = (r - shift) / scale` | few data. `mean`, `std` describe the property; omitted, they come from the declustered data |
 | `lognormal` | same in log10 space | `mean`, `std` are the **arithmetic** moments of the property: `σ²_ln = ln(1 + std²/mean²)`, `μ_ln = ln(mean) - σ²_ln/2` |
 
@@ -196,6 +196,18 @@ has the target histogram wherever the field is N(0, 1). With `declustered`,
 `logs` or a parametric law the blocked scores themselves are not N(0, 1) under
 equal counting (their mean and standard deviation are reported), which is the
 point: the data are then a biased or smoothed sample of the target.
+
+Why the per-cell normalisation matters: a lateral cell holds the whole length of hole
+that runs through it. On Drogon Valysar a cell of the horizontal well A-4 holds 174
+log samples, a vertical-well cell 6. Weighted by sample (length) A-4 makes 68 % of
+the raw-log target and the target mean is 0.230; with the normalisation each cell
+keeps its declustering weight, A-4's share is its declustered 7.7 %, and the target
+mean is 0.182 (the declustered mean) with a standard deviation of 0.098 (blocked
+cells: 0.094; the extra spread is the within-cell variability the option is for).
+`modeling_data` reports every well's share of each candidate target
+(`blocked.wells[].blockedShare`, `declusteredShare`, `rawSampleShare`) and of the target
+in use (`transform.distribution.wellShares`), so dominance by one well is visible for
+every choice.
 
 With trends and a parametric law the requested moments are those of the whole
 field: the trend is shifted so that its mean over the cells plus `shift` equals
@@ -545,7 +557,7 @@ otherwise receive identical fields).
 |---|---|---|
 | Unreliable logs in high-angle sections | the app's filter: `INCL` and `TVDUNC` cutoffs, exclude-intervals, per-curve exclusions - all applied before scale-up | blocked-cell counts change with the filter |
 | Wrong layer / zone from position uncertainty | `zoneMatch`; `TVDUNC` cutoff | `counts.nZoneMismatch` |
-| Clustered, preferentially placed cells | declustering weights in the target distribution, the trends and the facies proportions; the lateral is detected and the declustered distribution proposed | `wells[].cellsPerLayer`, `declusteredShare`, naive vs declustered mean |
+| Clustered, preferentially placed cells | declustering weights in the target distribution (with `logs`, the samples of a cell share its weight, so a lateral cell counts once), the trends and the facies proportions; the lateral is detected and the declustered distribution proposed | `wells[].cellsPerLayer`, `blockedShare` / `declusteredShare` / `rawSampleShare`, `distribution.wellShares`, naive vs declustered mean |
 | One lateral defining the lateral variogram | same-well pairs excluded from the lateral data variogram; lateral range accepted from data only above the separation the wells resolve | `nSameWellPairs`, `sources`, notes |
 | Cells clipped at a corner | `minSamples`, `minCoverage` | `counts.nCellsDropped` |
 | Honouring versus trusting | the blocked values of a lateral that passes the filter are honoured exactly, like any well. The filter is where trust is expressed | - |

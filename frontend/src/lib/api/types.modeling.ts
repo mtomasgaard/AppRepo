@@ -113,7 +113,9 @@ export interface TransformParams {
     /**
      * the target distribution of the normal-score transform:
      * 'blocked' = blocked cells, one count each (default); 'declustered' = blocked cells with
-     * declustering weights; 'logs' = the raw log samples behind them (keeps log-scale spread);
+     * declustering weights; 'logs' = the raw log samples behind them (keeps log-scale spread;
+     * the samples of a cell share that cell's declustering weight, so every cell counts once
+     * however many samples it holds);
      * 'normal' / 'lognormal' = parametric law with `mean` / `std` (omit both to take them from the data)
      */
     source: DistributionSource;
@@ -360,8 +362,18 @@ export interface BlockedSummary {
     nLayers: number;
     /** > 1 for high-angle wells: several cells in one layer */
     cellsPerLayer: number;
-    /** this well's share of the total declustering weight (compare with nCells / counts.nCells) */
+    /**
+     * This well's share (0..1) of each candidate target distribution, so that dominance by one
+     * well is visible whatever `transform.distribution.source` is:
+     * blockedShare - 'blocked' (one count per cell) = nCells / counts.nCells;
+     * declusteredShare - 'declustered', and also 'logs' (the raw samples of a cell share that
+     * cell's declustering weight) and the data moments of 'normal' / 'lognormal';
+     * rawSampleShare - the raw log samples weighted by the filter weighting only (the 'logs'
+     * population of the QC histogram; a horizontal well usually dominates it).
+     */
+    blockedShare: number;
     declusteredShare: number;
+    rawSampleShare: number;
   }[];
 }
 
@@ -386,6 +398,12 @@ export interface TransformInfo {
     residualStd: number;
     /** the normal-score table (<= 200 points, plain arrays): residual vs cumulative probability; null for parametric laws */
     table: { residual: number[]; p: number[] } | null;
+    /**
+     * share (0..1) of each well in the target distribution actually used by this group, largest
+     * first (plain array). 'logs': each cell keeps its declustering weight, shared by its samples.
+     * Null for a parametric law whose mean and std are both given (the data do not enter).
+     */
+    wellShares: { well: string; share: number }[] | null;
   };
   /** normal scores of the blocked data: mean 0 / std 1 only when the data ARE the target distribution */
   normalScores: { mean: number; std: number; min: number; max: number };

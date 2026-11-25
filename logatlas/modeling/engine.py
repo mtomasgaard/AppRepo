@@ -278,6 +278,7 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
     cell_key = (bi * box.shape[1] + bj) * box.shape[2] + bk
     order = np.argsort(cell_key)
     raw_cell = order[np.searchsorted(cell_key[order], raw_key)]  # blocked cell of every raw sample
+    well_of_cell = cells["WELL"].to_numpy()
 
     def group(code, mask, sel) -> Group:
         o = p.overrides.get(code, {}) if code is not None else {}
@@ -292,12 +293,17 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
                 "distribution of all blocked cells"
             )
         in_use = use[raw_cell]
+        # Raw samples carry their filter weight W and the row of their blocked cell; the 'logs'
+        # target normalises W inside each cell so that every cell keeps exactly its
+        # declustering weight (a lateral cell holding 170 samples counts as one cell).
+        cell_row = np.cumsum(use) - 1
         raw_d = {
             "bi": raw["bi"].to_numpy()[in_use], "bj": raw["bj"].to_numpy()[in_use], "bk": raw["bk"].to_numpy()[in_use],
-            "value": raw["VALUE"].to_numpy()[in_use],
-            "w": raw["W"].to_numpy()[in_use] * weights[raw_cell[in_use]],
+            "value": raw["VALUE"].to_numpy()[in_use], "W": raw["W"].to_numpy(dtype=float)[in_use],
+            "cell": cell_row[raw_cell[in_use]], "well": raw["WELL"].to_numpy()[in_use],
         }
-        tr = Transform(tspec, box, bi[use], bj[use], bk[use], values[use], weights[use], raw_d)
+        tr = Transform(tspec, box, bi[use], bj[use], bk[use], values[use], weights[use], raw_d,
+                       wells=well_of_cell[use], well_names=scaled.wells)
         if use is sel:
             ok = tr.valid
             idx = np.column_stack([bi[use][ok], bj[use][ok], bk[use][ok]])

@@ -144,7 +144,7 @@ def test_raw_log_target_keeps_log_scale_variability():
     rep = 12
     raw = {
         "bi": np.repeat(bi, rep), "bj": np.repeat(bj, rep), "bk": np.repeat(bk, rep),
-        "value": np.repeat(cell_mean, rep) + rng.normal(0, 0.04, 200 * rep), "w": np.ones(200 * rep),
+        "value": np.repeat(cell_mean, rep) + rng.normal(0, 0.04, 200 * rep), "W": np.full(200 * rep, 0.15),
     }
     blocked = raw["value"].reshape(200, rep).mean(axis=1)
     tr = Transform(spec(distribution={"source": "logs"}), BOX, bi, bj, bk, blocked, np.ones(200), raw)
@@ -153,6 +153,34 @@ def test_raw_log_target_keeps_log_scale_variability():
     field = tr.backward(np.random.default_rng(5).standard_normal(BOX.shape))
     assert field.std() == pytest.approx(raw["value"].std(), rel=0.06)
     assert field.std() > blocked.std() * 1.2
+
+
+def test_raw_log_target_counts_every_cell_once_whatever_its_number_of_samples():
+    """F1 of the review: a lateral cell holding 150 log samples must weigh as one cell (its
+    declustering weight), not as 150 samples, or one horizontal well takes over the target."""
+    rng, bi, bj, bk = cells(100, seed=3)
+    lateral = np.arange(100) < 20  # 20 cells of a horizontal well in good rock
+    per_cell = np.where(lateral, 150, 6)
+    cell_of = np.repeat(np.arange(100), per_cell)
+    level = np.where(lateral, 0.30, 0.15)
+    raw = {
+        "bi": bi[cell_of], "bj": bj[cell_of], "bk": bk[cell_of],
+        "value": level[cell_of] + rng.normal(0, 0.01, cell_of.size), "W": np.full(cell_of.size, 0.15),
+        "well": np.where(lateral[cell_of], 1, 0),
+    }
+    blocked = np.bincount(cell_of, raw["value"]) / per_cell
+    w = np.where(lateral, 0.5, 1.125)  # declustering weights, mean 1: the lateral cells are down-weighted
+    tr = Transform(spec(distribution={"source": "logs"}), BOX, bi, bj, bk, blocked, w, raw,
+                   wells=lateral.astype(int), well_names=["V", "H"])
+    want = np.average(level, weights=w)  # 0.30 x 10 / 100 + 0.15 x 90 / 100 = 0.165
+    assert tr.target_moments[0] == pytest.approx(want, abs=0.002)
+    # before the fix the samples weighed W x w_cell: (3000 x 0.5 x 0.30 + 480 x 1.125 x 0.15) / ... = 0.26
+    assert np.average(raw["value"], weights=raw["W"] * w[cell_of]) > 0.25
+    shares = {e["well"]: e["share"] for e in tr.describe()["distribution"]["wellShares"]}
+    assert shares["H"] == pytest.approx(0.10, abs=1e-9) and shares["V"] == pytest.approx(0.90, abs=1e-9)
+    field = tr.backward(np.random.default_rng(1).standard_normal(BOX.shape))
+    assert field.mean() == pytest.approx(want, abs=0.006)
+    np.testing.assert_allclose(tr.backward_at(tr.y, bi, bj, bk), blocked, atol=1e-6)
 
 
 def test_parametric_distributions():

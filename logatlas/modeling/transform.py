@@ -192,14 +192,18 @@ class Transform:
 
     Parameters: ``box``; blocked cells ``bi, bj, bk`` with property ``values``
     and declustering ``weights``; optionally the raw samples behind them
-    (``raw`` = dict with ``bi, bj, bk, value, w``) for the 'logs' distribution.
+    (``raw`` = dict with ``bi, bj, bk, value, W`` - ``W`` the filter weight,
+    optionally ``well``) for the 'logs' distribution; optionally ``wells`` (well
+    id of every blocked cell) and ``well_names`` to report each well's share of
+    the target distribution.
 
     After construction: ``valid`` flags the cells that survive the transform
     (a log transform drops non-positive values) and ``y`` holds their normal
     scores (NaN where invalid).
     """
 
-    def __init__(self, spec: TransformSpec, box: SimBox, bi, bj, bk, values, weights, raw: dict | None = None):
+    def __init__(self, spec: TransformSpec, box: SimBox, bi, bj, bk, values, weights, raw: dict | None = None,
+                 wells=None, well_names=None):
         self.spec = spec
         self.box = box
         ni, nj, nk = box.shape
@@ -262,6 +266,8 @@ class Transform:
         self.shift, self.scale = 0.0, 1.0
         y = np.full(values.size, np.nan)
         target_values, target_weights = resid[v], np.ones(self.n)
+        cell_wells = None if wells is None else np.asarray(wells)
+        target_wells = None if cell_wells is None else cell_wells[v]
         dist = spec.distribution
         if dist in ("blocked", "declustered"):
             if dist == "declustered":
@@ -272,10 +278,25 @@ class Transform:
             if raw is None or not len(raw["value"]):
                 raise ModelingError("The raw-log target distribution needs the log samples behind the blocked cells.")
             rw = self.working(np.asarray(raw["value"], dtype=float))
-            ok = np.isfinite(rw)
-            rb = [np.asarray(raw[c], dtype=np.int64)[ok] for c in ("bi", "bj", "bk")]
-            target_values = rw[ok] - self._trend[rb[0], rb[1], rb[2]]
-            target_weights = np.asarray(raw["w"], dtype=float)[ok]
+            rb = [np.asarray(raw[c], dtype=np.int64) for c in ("bi", "bj", "bk")]
+            # blocked cell of every raw sample
+            cell_key = (bi * nj + bj) * nk + bk
+            raw_key = (rb[0] * nj + rb[1]) * nk + rb[2]
+            order = np.argsort(cell_key, kind="stable")
+            pos = np.clip(np.searchsorted(cell_key[order], raw_key), 0, max(len(cell_key) - 1, 0))
+            cell = order[pos]
+            ok = np.isfinite(rw) & (cell_key[cell] == raw_key)
+            sample_w = np.asarray(raw["W"] if "W" in raw else raw["w"], dtype=float)[ok]
+            cell = cell[ok]
+            # Per-cell normalisation: the samples of a cell share that cell's declustering weight,
+            # w_s = w_cell * W_s / sum(W in cell). Without it a cell weighs as much as the length of
+            # hole inside it, and one horizontal well (a lateral cell holds ~75 m of hole, a
+            # vertical-well cell ~1 m) would dominate the target distribution.
+            per_cell = np.bincount(cell, sample_w, len(cell_key))
+            target_weights = weights[cell] * sample_w / np.maximum(per_cell[cell], 1e-300)
+            target_values = rw[ok] - self._trend[rb[0][ok], rb[1][ok], rb[2][ok]]
+            if cell_wells is not None:
+                target_wells = np.asarray(raw["well"])[ok] if "well" in raw else cell_wells[cell]
             self.table = NormalScoreTable(target_values, target_weights)
             y[v] = self.table.forward(resid[v])
         else:  # parametric
@@ -296,6 +317,19 @@ class Transform:
                 raise ModelingError("The data have no variability; give the distribution a standard deviation.")
             y[v] = (resid[v] - self.shift) / self.scale
         self.y = y
+        self.well_shares = None
+        if target_wells is not None:
+            share_w = target_weights
+            if self.table is None:  # parametric: the data enter only through the declustered moments
+                share_w = w if (spec.mean is None or spec.std is None) else None
+            if share_w is not None and share_w.sum() > 0:
+                ids, inv = np.unique(target_wells, return_inverse=True)
+                tot = np.bincount(inv.ravel(), share_w) / share_w.sum()
+                names = list(well_names) if well_names is not None else None
+                self.well_shares = sorted(
+                    ({"well": names[int(i)] if names is not None else str(i), "share": float(t)} for i, t in zip(ids, tot)),
+                    key=lambda e: -e["share"],
+                )
         self.target_n = int(target_values.size)
         self.target_moments = (
             _weighted_moments(target_values, target_weights) if self.table is not None else (self.shift, self.scale)
@@ -393,6 +427,7 @@ class Transform:
                 "residualMean": self.target_moments[0],
                 "residualStd": self.target_moments[1],
                 "table": table,
+                "wellShares": self.well_shares,
             },
             "normalScores": {
                 "mean": float(yv.mean()), "std": float(yv.std()),
