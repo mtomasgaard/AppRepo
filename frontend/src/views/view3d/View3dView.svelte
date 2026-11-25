@@ -14,7 +14,9 @@
   import type { Trajectories, WellsCurve } from '$lib/api/types';
   import type { FilterIntervals } from '$lib/api/types.quality';
   import { quality } from '$lib/state/quality.svelte';
-  import type { GridMesh, GridMeshParams, GridSummary } from '$lib/api/types.grid';
+  import type { GridMeshParams, GridSummary } from '$lib/api/types.grid';
+  import ZoneChips from '$lib/ui/ZoneChips.svelte';
+  import { createMeshLoader } from './gridmesh.svelte';
   import {
     categorical,
     chartTheme,
@@ -102,20 +104,55 @@
   });
   const showGrid = $derived(!!grid && prefs.gridShow);
 
-  const meshParams = $derived.by<GridMeshParams>(() => {
+  /**
+   * "Follow zone filter": the grid zones matching the filter's zones (by name or project
+   * zone code), merged into contiguous K blocks (one grid_mesh request each). null = not
+   * following (the panel's zone / K controls apply); blocks null = the whole grid.
+   */
+  const gridFollow = $derived.by(() => {
+    if (!grid || !prefs.gridFollow) return null;
+    if (!filter.zones || !grid.zones.length) return { blocks: null, shown: [] as string[], missing: [] as string[], unzoned: !grid.zones.length };
+    const sel = new Set(filter.activeZones);
+    const match = grid.zones.filter((gz) => sel.has(gz.name) || (gz.code !== null && activeCodes.has(gz.code)));
+    const missing = filter.activeZones.filter(
+      (z) => !match.some((gz) => gz.name === z || (gz.code !== null && gz.code === zoneCode.get(z))),
+    );
+    const blocks: [number, number][] = [];
+    for (const gz of [...match].sort((a, b) => a.k0 - b.k0)) {
+      const last = blocks[blocks.length - 1];
+      if (last && gz.k0 <= last[1] + 1) last[1] = Math.max(last[1], gz.k1);
+      else blocks.push([gz.k0, gz.k1]);
+    }
+    return { blocks, shown: match.map((gz) => gz.name), missing, unzoned: false };
+  });
+
+  const meshParams = $derived.by<GridMeshParams[]>(() => {
     const p: GridMeshParams = {};
     if (gridProp) p.property = gridProp.name;
-    if (prefs.gridZone && !prefs.gridZone.startsWith('#')) p.zone = prefs.gridZone;
-    else if (prefs.kRange) p.kRange = [...prefs.kRange];
+    if (!gridFollow) {
+      if (prefs.gridZone && !prefs.gridZone.startsWith('#')) p.zone = prefs.gridZone;
+      else if (prefs.kRange) p.kRange = [...prefs.kRange];
+    }
     if (prefs.iRange) p.iRange = [...prefs.iRange];
     if (prefs.jRange) p.jRange = [...prefs.jRange];
     if (gridProp?.kind === 'continuous' && (prefs.gridMin !== null || prefs.gridMax !== null))
       p.valueRange = [prefs.gridMin, prefs.gridMax];
     if (gridProp?.kind === 'discrete' && prefs.gridCodes) p.codes = prefs.gridCodes.map(Number);
-    return p;
+    if (gridFollow?.blocks) return gridFollow.blocks.map((k) => ({ ...p, kRange: [...k] as [number, number] }));
+    return [p];
   });
-  const meshQ = createQuery<GridMesh>(() => (showGrid ? { method: 'grid_mesh', params: meshParams } : null), {
-    debounceMs: 250,
+  const meshQ = createMeshLoader(() => (showGrid ? meshParams : null));
+  /** TVDSS range of the grid shell on screen (drives the depth window and the box) */
+  const gridZRange = $derived.by<[number, number] | null>(() => {
+    const m = meshQ.data;
+    if (!showGrid || !m || !m.nFaces) return null;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 2; i < m.vertices.length; i += 3) {
+      const z = m.vertices[i];
+      if (z < lo) lo = z;
+      if (z > hi) hi = z;
+    }
+    return Number.isFinite(lo) ? [lo, hi] : null;
   });
 
   async function loadGrid() {
@@ -263,6 +300,27 @@
     return runs.some(([a, b]) => md >= a - RUN_TOL && md <= b + RUN_TOL);
   }
 
+  /**
+   * What part of the paths is drawn: 'zones' = only inside the filter's zones; 'window' =
+   * the zones' depth range with context above / below; 'full' = whole paths. Automatic:
+   * 'zones' whenever the zone filter is narrower than all zones.
+   */
+  const zonesNarrowed = $derived(!!filter.zones && filter.activeZones.length < summary.zones.length);
+  const pathScope = $derived(prefs.pathScope ?? (zonesNarrowed ? 'zones' : 'window'));
+  const zonesOnly = $derived(pathScope === 'zones');
+  /** deepest selected zone (its base gets markers too) */
+  const deepestCode = $derived(filter.activeZones.length ? zoneCode.get(filter.activeZones[filter.activeZones.length - 1])! : -1);
+
+  /** keep only the parts of pieces inside the selected zones (zones-only scope) */
+  function inZones(pieces: PathPiece[]): PathPiece[] {
+    if (!zonesOnly) return pieces;
+    return pieces.flatMap((p) =>
+      splitPiece(p, [], (_md, zone) => (activeCodes.has(zone) ? 'in' : 'out'))
+        .filter((q) => q.cls === 'in')
+        .map((q) => q.piece),
+    );
+  }
+
   /** depth window: the zones in scope +- a margin (or the whole paths) */
   const depthWindow = $derived.by(() => {
     let top = Infinity, base = -Infinity, zTop = Infinity, zBase = -Infinity;
@@ -278,15 +336,17 @@
         }
       }
     }
-    if (showGrid && grid) {
-      zTop = Math.min(zTop, grid.bounds.zmin);
-      zBase = Math.max(zBase, grid.bounds.zmax);
-      top = Math.min(top, grid.bounds.zmin);
-      base = Math.max(base, grid.bounds.zmax);
+    const gz = gridZRange;
+    if (gz) {
+      zTop = Math.min(zTop, gz[0]);
+      zBase = Math.max(zBase, gz[1]);
+      top = Math.min(top, gz[0]);
+      base = Math.max(base, gz[1]);
     }
     if (!Number.isFinite(top)) return null;
-    if (prefs.fullPaths || !Number.isFinite(zTop)) return { top, base, zoned: false };
-    const margin = Math.max(0.1 * (zBase - zTop), 15);
+    if (pathScope === 'full' || !Number.isFinite(zTop)) return { top, base, zoned: false };
+    // zones only: the box hugs what is drawn; window: room for context above and below
+    const margin = zonesOnly ? Math.max(0.03 * (zBase - zTop), 3) : Math.max(0.1 * (zBase - zTop), 15);
     return { top: Math.max(top, zTop - margin), base: Math.min(base, zBase + margin), zoned: true };
   });
 
@@ -303,9 +363,11 @@
     const win = depthWindow;
     if (!win) return [];
     return trajWells
-      .map((w) => ({ name: w.name, pieces: clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top, win.base) }))
+      .map((w) => ({ name: w.name, pieces: inZones(clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top, win.base)) }))
       .filter((g) => g.pieces.length > 0);
   });
+  /** selected wells hidden because they do not reach the selected zones */
+  const nOutsideZones = $derived(zonesOnly ? trajWells.length - clipped.length : 0);
 
   /**
    * Selected wells, each path split into what the filter uses (or context outside the
@@ -337,15 +399,36 @@
     if (!win || !prefs.showUnused) return [];
     return pathWells
       .filter((w) => !shownWells.has(w.name))
-      .map((w) => ({ name: w.name, pieces: [], demoted: clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top, win.base), runs: [] }))
+      .map((w) => ({ name: w.name, pieces: [], demoted: inZones(clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top, win.base)), runs: [] }))
       .filter((g) => g.demoted.length > 0);
   });
   const nDemoted = $derived(wellGeoms.filter((g) => g.demoted.length).length + unselectedGeoms.length);
 
+  /**
+   * Zone tops of the selected zones (from the unsplit paths, so the entry into the top
+   * selected zone is kept in zones-only scope), plus the base of the deepest selected zone.
+   */
   const entries = $derived.by<ZoneEntry[]>(() => {
+    const win = depthWindow;
+    if (!win) return [];
     const out: ZoneEntry[] = [];
-    for (const g of clipped)
-      for (const p of g.pieces) out.push(...zoneEntries(g.name, p.md, p.x, p.y, p.tvdss, p.zone).filter((e) => activeCodes.has(e.zone)));
+    for (const w of trajWells) {
+      if (zonesOnly && !clipped.some((c) => c.name === w.name)) continue;
+      for (const p of clipPath(w.md, w.x, w.y, w.tvdss, w.zone, win.top - 1, win.base + 1)) {
+        out.push(...zoneEntries(w.name, p.md, p.x, p.y, p.tvdss, p.zone).filter((e) => activeCodes.has(e.zone)));
+        for (let i = 1; i < p.md.length; i++)
+          if (p.zone[i - 1] === deepestCode && p.zone[i] !== deepestCode)
+            out.push({
+              well: w.name,
+              zone: deepestCode,
+              base: true,
+              md: (p.md[i] + p.md[i - 1]) / 2,
+              x: (p.x[i] + p.x[i - 1]) / 2,
+              y: (p.y[i] + p.y[i - 1]) / 2,
+              tvdss: (p.tvdss[i] + p.tvdss[i - 1]) / 2,
+            });
+      }
+    }
     return out;
   });
 
@@ -362,7 +445,7 @@
           ymin = Math.min(ymin, p.y[i]);
           ymax = Math.max(ymax, p.y[i]);
         }
-    if (showGrid && grid) {
+    if (gridZRange && grid) {
       xmin = Math.min(xmin, grid.bounds.xmin);
       xmax = Math.max(xmax, grid.bounds.xmax);
       ymin = Math.min(ymin, grid.bounds.ymin);
@@ -381,7 +464,7 @@
   const core = $derived.by(() => {
     const e = extent;
     if (!e) return null;
-    if (showGrid && grid) return { ...e, xmin: grid.bounds.xmin, xmax: grid.bounds.xmax, ymin: grid.bounds.ymin, ymax: grid.bounds.ymax };
+    if (gridZRange && grid) return { ...e, xmin: grid.bounds.xmin, xmax: grid.bounds.xmax, ymin: grid.bounds.ymin, ymax: grid.bounds.ymax };
     const centres = clipped.map((g) => {
       let sxv = 0, syv = 0, n = 0;
       for (const p of g.pieces)
@@ -642,7 +725,7 @@
       scene.setLayer('surfaces', null);
       return;
     }
-    const r = buildSurfaces(frame, entries, surfaceZones, zoneCss);
+    const r = buildSurfaces(frame, entries.filter((e) => !e.base), surfaceZones, zoneCss);
     scene.setLayer('surfaces', r.group);
     surfaceStats = r.stats;
   });
@@ -723,7 +806,7 @@
   let fittedKey = '';
   let lastVe = 0;
   $effect(() => {
-    const key = `${project.generation}|${prefs.fullPaths}|${showGrid}`;
+    const key = `${project.generation}|${pathScope}|${showGrid}|${filter.activeZones.join(',')}`;
     if (!scene || !extent || !stageSize.width) return;
     if (key === fittedKey) return;
     const first = fittedKey === '' || !fittedKey.startsWith(`${project.generation}|`);
@@ -1001,7 +1084,7 @@
       ? (() => {
           const coloured = new Set(colouredZones());
           const items = filter.activeZones.filter((z) => coloured.has(z)).map((z) => ({ label: z, color: zoneCss(zoneCode.get(z)!) }));
-          if (filter.activeZones.some((z) => !coloured.has(z)) || prefs.colorMode === 'zone')
+          if (filter.activeZones.some((z) => !coloured.has(z)) || (prefs.colorMode === 'zone' && !zonesOnly))
             items.push({ label: prefs.colorMode === 'zone' ? 'Other / no zone' : 'Other zones', color: theme.other });
           return items;
         })()
@@ -1010,6 +1093,9 @@
   const pathLegend = $derived([
     ...(nDemoted
       ? [{ label: 'Not used by the filter', color: withAlpha(theme.other, 0.45), hint: fmt.plural(nDemoted, 'well') }]
+      : []),
+    ...(nOutsideZones
+      ? [{ label: 'Hidden: outside the selected zones', color: 'transparent', hint: fmt.plural(nOutsideZones, 'well') }]
       : []),
     ...(uncertaintyStrips.length ? [{ label: '±1σ TVD uncertainty, ≥ 60° sections', color: withAlpha(theme.ink2, 0.4) }] : []),
   ]);
@@ -1151,13 +1237,15 @@
       </div>
     {:else if traj.error}
       <div class="cover"><ErrorNotice error={traj.error} onretry={traj.refetch} /></div>
-    {:else if traj.data && !wellGeoms.length && !showGrid}
+    {:else if traj.data && !wellGeoms.length && !gridZRange && !(showGrid && meshQ.loading)}
       <div class="cover">
         <EmptyState
-          title={filter.activeWells.length ? 'No well paths to show' : 'No wells selected'}
-          message={filter.activeWells.length
-            ? 'None of the selected wells has a trajectory with coordinates. Select other wells in the filter.'
-            : 'Select wells in the filter bar to see them in 3D.'}
+          title={!filter.activeWells.length ? 'No wells selected' : nOutsideZones ? 'No well reaches the selected zones' : 'No well paths to show'}
+          message={!filter.activeWells.length
+            ? 'Select wells in the filter bar to see them in 3D.'
+            : nOutsideZones
+              ? `None of the ${fmt.plural(trajWells.length, 'selected well')} penetrates ${filter.activeZones.join(', ')}. Add zones, or show the depth window with context.`
+              : 'None of the selected wells has a trajectory with coordinates. Select other wells in the filter.'}
           icon="well"
         />
       </div>
@@ -1185,6 +1273,8 @@
     {autoVe}
     {ve}
     codeColor={gridCodeCss}
+    {pathScope}
+    {gridFollow}
   />
 </div>
 
