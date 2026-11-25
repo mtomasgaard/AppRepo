@@ -5,8 +5,9 @@ __pycache__/
 .pytest_cache/
 node_modules/
 frontend/dist/
-# raw downloads and large optional sample grids are fetched by scripts, not committed
+# raw downloads and the large sample grids are rebuilt by scripts/fetch_sample_grids.py, not committed
 data/_raw/
+data/*/grid/
 .DS_Store
 tests/e2e/out/
 # agent worktrees

@@ -71,6 +71,8 @@ class GridProp:
     codes: dict[int, str] = field(default_factory=dict)
     curve: str | None = None  # canonical well-log curve this property models
     file: str | None = None
+    origin: str = "file"  # 'file' = read from disk; 'computed' = made in this session (modelling, calculator)
+    meta: dict[str, Any] = field(default_factory=dict)  # provenance of a computed property (method, parameters...)
 
 
 @dataclass
@@ -132,6 +134,73 @@ class GridModel:
     def add_prop(self, p: GridProp) -> None:
         self._check_prop_shape(p)
         self.props[p.name] = p
+
+    def add_property(
+        self,
+        name: str,
+        values: np.ndarray,
+        *,
+        discrete: bool = False,
+        codes: dict[int, str] | None = None,
+        curve: str | None = None,
+        meta: dict[str, Any] | None = None,
+        replace: bool = True,
+    ) -> GridProp:
+        """Register a property computed in this session (modelling result, derived property).
+
+        ``values`` has the grid's shape ``(ncol, nrow, nlay)``; NaN (or a masked
+        cell) means undefined, and inactive cells are blanked. The property is
+        then available to every grid endpoint (layers, mesh, comparison, export)
+        exactly like one read from a file. ``meta`` records how it was made.
+        """
+        name = str(name).strip()
+        if not name:
+            raise GridError("A property needs a name.")
+        if name in self.props and not replace:
+            raise GridError(f"The grid already has a property {name!r}.")
+        arr = np.ma.filled(np.ma.asarray(values, dtype=np.float32), np.nan)
+        prop = GridProp(
+            name, np.array(arr, dtype=np.float32), discrete=bool(discrete), codes=dict(codes or {}),
+            curve=curve, file=None, origin="computed", meta=dict(meta or {}),
+        )
+        self.add_prop(prop)
+        return prop
+
+    def remove_property(self, name: str) -> None:
+        """Forget a property (files on disk are never touched)."""
+        self.prop(name)
+        del self.props[name]
+
+    def export_property(self, name: str, path: str, fmt: str | None = None) -> str:
+        """Write a property to ``path`` as ROFF (binary, for RMS / Petrel) or GRDECL (Eclipse
+        keyword include). ``fmt`` defaults from the extension (.roff, else grdecl). The keyword /
+        parameter name is the property name; Eclipse keywords are upper-cased and cut to 8
+        characters. Undefined and inactive cells are written as 0 in GRDECL."""
+        xtgeo = require_xtgeo()
+        prop = self.prop(name)
+        fmt = (fmt or ("roff" if str(path).lower().endswith(".roff") else "grdecl")).lower()
+        if fmt not in ("roff", "grdecl"):
+            raise GridError(f"Unknown export format {fmt!r}: use 'roff' or 'grdecl'.")
+        out_name = name if fmt == "roff" else "".join(ch for ch in name.upper() if ch.isalnum() or ch == "_")[:8]
+        if not out_name:
+            raise GridError(f"Property name {name!r} cannot be written as an Eclipse keyword.")
+        defined = np.isfinite(prop.values) & self.active
+        if prop.discrete:
+            data = np.ma.masked_array(np.where(defined, prop.values, 0).astype(np.int32), mask=~defined)
+            gp = xtgeo.GridProperty(
+                self.xgrid, name=out_name, values=data, discrete=True,
+                codes={int(k): str(v) for k, v in prop.codes.items()} or None,
+            )
+        else:
+            data = np.ma.masked_array(np.where(defined, prop.values, 0.0).astype(np.float64), mask=~defined)
+            gp = xtgeo.GridProperty(self.xgrid, name=out_name, values=data, discrete=False)
+        if fmt == "grdecl":
+            # Eclipse wants a value in every cell: fill what is undefined with 0
+            gp.values = np.ma.filled(gp.values, 0)
+            gp.to_file(str(path), fformat="grdecl", name=out_name)
+        else:
+            gp.to_file(str(path), fformat="roff", name=out_name)
+        return str(path)
 
     def prop(self, name: str) -> GridProp:
         p = self.props.get(name)
@@ -270,6 +339,7 @@ def prop_info(p: GridProp, active: np.ndarray) -> dict:
         "kind": "discrete" if p.discrete else "continuous",
         "curve": p.curve,
         "file": p.file,
+        "origin": p.origin,
         "nDefined": int(v.size),
         "min": float(v.min()) if v.size else None,
         "max": float(v.max()) if v.size else None,
