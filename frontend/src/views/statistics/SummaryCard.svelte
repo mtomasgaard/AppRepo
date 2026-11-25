@@ -3,6 +3,9 @@
   (P10-P90 whisker, P25-P75 box, median tick, mean dot) on one shared scale, so the groups'
   distributions compare at a glance. Discrete primary curve: proportions per code with a thin
   segmented bar. CSV export of every number.
+
+  Linked views: while something is marked, a "Marked samples" row gives the same statistics
+  for the marked subset (the `statistics` endpoint with the filter narrowed to the marking).
 -->
 <script lang="ts">
   import type { Query } from '$lib/api/query.svelte';
@@ -27,8 +30,10 @@
     discrete: boolean;
     log: boolean;
     groupBy: string;
+    /** statistics of the marked subset (ungrouped); null when nothing is marked */
+    marked?: StatisticsResult | null;
   }
-  let { stats, hist, curve, discrete, log }: Props = $props();
+  let { stats, hist, curve, discrete, log, marked = null }: Props = $props();
 
   const sd = $derived(!discrete ? stats.data : undefined);
   const hd = $derived(discrete && hist.data?.kind === 'discrete' ? (hist.data as HistogramDiscreteResult) : undefined);
@@ -41,6 +46,8 @@
     color: string;
     well?: string;
     all: boolean;
+    /** the marked subset (linked views) */
+    mk?: boolean;
     s?: SummaryStats;
     fr?: number[];
     nTotal?: number;
@@ -50,7 +57,10 @@
     if (sd) {
       const c = sd.curves[0]?.name ?? curve;
       const g = sd.groups.map((gr) => ({ key: gr.key, label: gr.label, well: gr.well, color: groupColor(gr, sd.groupBy, c), all: false, s: gr.stats[c] }));
-      return [...g, { key: 'all', label: sd.groupBy === 'none' ? 'All samples' : 'All groups', color: theme.ink2, all: true, s: sd.overall.stats[c] }];
+      const out: Row[] = [...g, { key: 'all', label: sd.groupBy === 'none' ? 'All samples' : 'All groups', color: theme.ink2, all: true, s: sd.overall.stats[c] }];
+      const ms = marked?.overall.stats[c];
+      if (ms) out.push({ key: 'marked', label: 'Marked samples', color: theme.ink2, all: true, mk: true, s: ms });
+      return out;
     }
     if (hd) {
       const g = hd.groups.map((gr) => ({ key: gr.key, label: gr.label, well: gr.well, color: groupColor(gr, hd.groupBy, hd.curve), all: false, fr: gr.fraction, nTotal: gr.nTotal, weight: sum(gr.weights) }));
@@ -232,7 +242,7 @@
               tabindex={r.well ? 0 : undefined}
             >
               <td class="left name">
-                {#if !r.all}<span class="sw" style:background={r.color}></span>{/if}{r.label}
+                {#if r.mk}<span class="sw mk"></span>{:else if !r.all}<span class="sw" style:background={r.color}></span>{/if}{r.label}
                 {#if s && s.n > 0 && s.n < MIN_N}<span class="flag" title="Too few samples for stable statistics">n &lt; {MIN_N}</span>{/if}
               </td>
               <td class="glyph">
@@ -400,6 +410,11 @@
     border-radius: 2px;
     margin-right: 8px;
     vertical-align: -1px;
+  }
+  .sw.mk {
+    width: 4px;
+    border-radius: 2px;
+    background: var(--mark);
   }
   .flag {
     margin-left: 6px;

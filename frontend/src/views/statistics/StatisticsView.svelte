@@ -13,6 +13,7 @@
 <script lang="ts">
   import { project } from '$lib/state/project.svelte';
   import { filter } from '$lib/state/filter.svelte';
+  import { marking } from '$lib/state/marking.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import type { StatisticsResult } from '$lib/api/types.stats';
   import { histogramQueries } from '$lib/plots/queries.svelte';
@@ -63,6 +64,16 @@
       ? { method: 'statistics', params: { curves: [st.curve], groupBy: st.groupBy, weighted: st.weighted, filter: filter.value } }
       : null,
   );
+
+  /** the same summary for the marked subset (linked views): the filter narrowed to the marking */
+  const markedStats = createQuery<StatisticsResult>(
+    () =>
+      st.curve && !discrete && marking.value
+        ? { method: 'statistics', params: { curves: [st.curve], groupBy: 'none', weighted: st.weighted, filter: marking.keepFilter(filter.value) } }
+        : null,
+    { debounceMs: 40 },
+  );
+  const markedSummary = $derived(marking.active && markedStats.data?.curves[0]?.name === st.curve ? markedStats.data : null);
 
   // headline numbers for the control row
   const head = $derived.by(() => {
@@ -124,7 +135,7 @@
       <DistributionCard query={hist} marked={hq.marked} curve={st.curve} />
     </div>
     <div class="span-12">
-      <SummaryCard {stats} {hist} curve={st.curve} {discrete} {log} groupBy={st.groupBy} />
+      <SummaryCard {stats} {hist} curve={st.curve} {discrete} {log} groupBy={st.groupBy} marked={markedSummary} />
     </div>
     <div class="span-7" bind:this={crossplotEl}>
       <CrossplotCard />

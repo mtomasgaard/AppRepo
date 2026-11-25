@@ -760,12 +760,15 @@
 
   // -------------------------------------------------------------- layout
   let rootW = $state(0);
+  let rootH = $state(0);
   const narrow = $derived(rootW > 0 && rootW < 1180);
+  /** little height (plot dock open, small window): the legend keeps to what the map needs to be read */
+  const short = $derived(rootH > 0 && rootH < 520);
   const resultsOpen = $derived(settings.resultsOpen ?? !narrow);
   const highlight = (w: string | null) => (ui.highlightedWell = w);
 </script>
 
-<div class="mapview" class:narrow use:resize={(sz) => (rootW = sz.width)}>
+<div class="mapview" class:narrow use:resize={(sz) => ((rootW = sz.width), (rootH = sz.height))}>
   <ControlPanel
     {globalCuts}
     {grid}
@@ -842,8 +845,10 @@
           </div>
         {/if}
         <div class="keys">
-          <span class="key"><span class="sw dot filled"></span>value</span>
-          <span class="key"><span class="sw dot hollow"></span>no value (see tooltip)</span>
+          {#if !short}
+            <span class="key"><span class="sw dot filled"></span>value</span>
+            <span class="key"><span class="sw dot hollow"></span>no value (see tooltip)</span>
+          {/if}
           {#if hiddenWells.length}<span class="key note">{fmt.plural(hiddenWells.length, 'well')} outside the selected zones hidden</span>{/if}
           {#if anyExcluded}<span class="key"><span class="sw line excl"></span>excluded by data-quality filter</span>{/if}
           {#if showAlongHole && laterals.length}<span class="key"><span class="sw line grad"></span>{settings.curve} along hole</span>{/if}
@@ -855,14 +860,14 @@
             <span class="key"><span class="sw ring"></span>marked share of the well</span>
           </div>
         {/if}
-        {#if settings.showTrajectories && filterZonesColoured.length && !narrow}
+        {#if settings.showTrajectories && filterZonesColoured.length && !narrow && !short}
           <div class="keys">
             {#each filterZonesColoured as z (z)}
               <span class="key"><span class="sw line" style:background={zoneColor(z)}></span>{z}</span>
             {/each}
           </div>
         {/if}
-        {#if s.crs && !narrow}<div class="crs">{s.crs}</div>{/if}
+        {#if s.crs && !narrow && !short}<div class="crs">{s.crs}</div>{/if}
       </div>
 
       <div class="rtoggle">

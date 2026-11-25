@@ -980,6 +980,22 @@
     return { kind: 'map', wx, wy };
   }
 
+  // e2e hook: where a well is on screen (client coordinates), so tests can click it for real
+  $effect(() => {
+    const hook = {
+      locate: (well: string): [number, number] | null => {
+        const a = anchors.get(well);
+        if (!a) return null;
+        const r = canvas.getBoundingClientRect();
+        return [r.left + toX(view, a.x), r.top + toY(view, a.y)];
+      },
+    };
+    (window as unknown as { __map?: typeof hook }).__map = hook;
+    return () => {
+      delete (window as unknown as { __map?: typeof hook }).__map;
+    };
+  });
+
   // ------------------------------------------------------- marking gestures
   /** the Mark tool is armed: a plain drag draws a lasso, a click on a well marks it */
   let markTool = $state(false);

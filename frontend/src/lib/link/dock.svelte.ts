@@ -20,8 +20,8 @@ export const MAX_DOCK_H = 560;
 
 class DockState {
   open = $state(false);
-  /** height of the plot area, px (the user drags the dock's top edge) */
-  height = $state(292);
+  /** height of the plot area, px, once the user has dragged the dock's top edge; null = automatic */
+  height = $state<number | null>(null);
   /** panels switched on, oldest first: when not all fit, the most recent are shown */
   order = $state<PanelId[]>(['dist', 'xplot']);
 
@@ -84,6 +84,12 @@ class DockState {
   }
   setHeight(h: number, max = MAX_DOCK_H) {
     this.height = Math.round(Math.max(MIN_DOCK_H, Math.min(max, h)));
+  }
+  /** plot-area height for a window `windowH` px tall: the user's, else about a third of the window */
+  heightFor(windowH: number): number {
+    const max = Math.min(MAX_DOCK_H, Math.round(windowH * 0.55));
+    const auto = Math.min(300, Math.round(windowH * 0.34));
+    return Math.max(MIN_DOCK_H, Math.min(this.height ?? auto, max));
   }
 }
 

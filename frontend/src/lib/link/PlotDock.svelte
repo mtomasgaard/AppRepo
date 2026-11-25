@@ -27,9 +27,10 @@
   const fit = $derived(Math.max(1, Math.floor(width / MIN_PANEL_W)));
   const open = $derived(dockable && dock.open);
   const shown = $derived(open ? dock.visible(fit) : []);
-  /** never more than about half of the window */
-  const maxH = $derived(Math.min(MAX_DOCK_H, Math.round(window.innerHeight * 0.55)));
-  const height = $derived(Math.max(MIN_DOCK_H, Math.min(dock.height, maxH)));
+  /** about a third of the window by default, never more than about half of it */
+  let windowH = $state(window.innerHeight);
+  const maxH = $derived(Math.min(MAX_DOCK_H, Math.round(windowH * 0.55)));
+  const height = $derived(dock.heightFor(windowH));
 
   // drag the top edge to resize
   let resizing = $state<{ y: number; h: number } | null>(null);
@@ -47,6 +48,8 @@
     dock.setHeight(height + step, maxH);
   }
 </script>
+
+<svelte:window bind:innerHeight={windowH} />
 
 <section class="dock" class:open bind:clientWidth={width} aria-label="Marking and plots">
   {#if open}
@@ -68,7 +71,7 @@
       onkeydown={onGripKey}
     ></div>
   {/if}
-  <MarkingBar {dockable} {fit} />
+  <MarkingBar {dockable} {fit} narrow={width < 1000} />
   {#if open}
     <div class="panels" style:height="{height}px">
       {#each shown as id (id)}

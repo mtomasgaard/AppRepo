@@ -61,7 +61,9 @@ const UNMARKED_RADIUS = 0.55;
 const UNMARKED_KEEP = 0.5;
 const MARKED_RADIUS = 1.3;
 /** silhouette around a marked tube, as a fraction of the base radius */
-const MARK_OUTLINE = 0.55;
+const MARK_OUTLINE = 0.42;
+/** sides of the marked tubes and of their silhouette (the two must match: their end rings are joined) */
+const MARK_RADIAL = 10;
 
 /** linear-rgb mix of a colour toward gray: what is not used loses its hue */
 function desaturate(c: [number, number, number], gray: [number, number, number], keep = 0.3): [number, number, number] {
@@ -95,16 +97,44 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
   const marking = !!st.marking;
   // marked parts wear a silhouette in the marking colour: a slightly larger tube seen from
   // inside (back faces only), so the tube's own colour stays what it was
-  const outline = new THREE.MeshBasicMaterial({ color: new THREE.Color().setStyle(st.markColor ?? '#000'), side: THREE.BackSide });
+  const markCss = new THREE.Color().setStyle(st.markColor ?? '#000');
+  const outline = new THREE.MeshBasicMaterial({ color: markCss, side: THREE.BackSide });
+  const collar = new THREE.MeshBasicMaterial({ color: markCss, side: THREE.DoubleSide });
   let outlined = false;
-  const silhouette = (g: THREE.Group, pts: Float32Array, radius: number | Float32Array, n: number) => {
+  /**
+   * `inner` is the marked tube just built from `pts`. The silhouette tube has no ends of its
+   * own, so each end is closed with a flat ring from the tube's rim to the silhouette's rim:
+   * from any direction a marked stretch then reads as the tube inside a collar.
+   */
+  const silhouette = (g: THREE.Group, pts: Float32Array, radius: number | Float32Array, n: number, inner: THREE.BufferGeometry) => {
     const extra = st.radius * MARK_OUTLINE;
     const r = typeof radius === 'number' ? radius + extra : radius.map((v) => v + extra);
-    const geo = tubeGeometry(pts, r, new Float32Array(n * 3), 10);
-    if (geo) {
-      g.add(new THREE.Mesh(geo, outline));
-      outlined = true;
+    const geo = tubeGeometry(pts, r, new Float32Array(n * 3), MARK_RADIAL);
+    if (!geo) return;
+    g.add(new THREE.Mesh(geo, outline));
+    outlined = true;
+    const pi = inner.getAttribute('position');
+    const po = geo.getAttribute('position');
+    if (pi.count !== po.count) return;
+    const rings = pi.count / MARK_RADIAL;
+    const pos: number[] = [];
+    const idx: number[] = [];
+    for (const ring of [0, rings - 1]) {
+      const base = pos.length / 3;
+      for (let s = 0; s < MARK_RADIAL; s++) {
+        const a = ring * MARK_RADIAL + s;
+        pos.push(pi.getX(a), pi.getY(a), pi.getZ(a), po.getX(a), po.getY(a), po.getZ(a));
+      }
+      for (let s = 0; s < MARK_RADIAL; s++) {
+        const a = base + 2 * s;
+        const b = base + 2 * ((s + 1) % MARK_RADIAL);
+        idx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
     }
+    const cap = new THREE.BufferGeometry();
+    cap.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    cap.setIndex(idx);
+    g.add(new THREE.Mesh(cap, collar));
   };
   for (const w of wells) {
     const isHi = st.highlighted === w.name;
@@ -133,10 +163,10 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
       const pts = scenePoints(f, p.x, p.y, p.tvdss);
       const r = pathR * (st.mode === 'curve' ? 1 : MARKED_RADIUS);
       // marked parts stay solid whatever the focus well is: the marking is about samples, not wells
-      const geo = tubeGeometry(pts, r, pathColor(p, 1), 10);
+      const geo = tubeGeometry(pts, r, pathColor(p, 1), MARK_RADIAL);
       if (geo) g.add(new THREE.Mesh(geo, wellMaterial(false)));
       // under logs the silhouette goes around the (thicker) logged run instead
-      if (st.mode !== 'curve') silhouette(g, pts, r, p.md.length);
+      if (geo && st.mode !== 'curve') silhouette(g, pts, r, p.md.length, geo);
     }
     for (const p of w.demoted) {
       const n = p.md.length;
@@ -173,14 +203,17 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
         }
         const pts = scenePoints(f, r.x, r.y, r.tvdss);
         const lit = marking && !!r.marked;
-        const geo = tubeGeometry(pts, rad, col, 10);
+        const geo = tubeGeometry(pts, rad, col, MARK_RADIAL);
         if (geo) g.add(new THREE.Mesh(geo, wellMaterial(dim && !lit)));
-        if (lit) silhouette(g, pts, rad, n);
+        if (geo && lit) silhouette(g, pts, rad, n, geo);
       }
     }
     group.add(g);
   }
-  if (!outlined) outline.dispose();
+  if (!outlined) {
+    outline.dispose();
+    collar.dispose();
+  }
   return group;
 }
 

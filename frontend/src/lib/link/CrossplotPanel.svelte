@@ -51,24 +51,28 @@
   );
   const d = $derived(q.data && q.data.x.curve === x && q.data.y.curve === y ? q.data : null);
 
+  let panelW = $state(0);
+  const narrow = $derived(panelW > 0 && panelW < 540);
+  const selW = $derived(narrow ? '84px' : '104px');
+
   const HEAD = 34;
   const plotHeight = $derived(Math.max(120, height - HEAD - 20));
 </script>
 
-<section class="panel" style:height="{height}px" aria-label={depth ? `${x} against depth` : `Crossplot of ${y} against ${x}`}>
+<section class="panel" style:height="{height}px" bind:clientWidth={panelW} aria-label={depth ? `${x} against depth` : `Crossplot of ${y} against ${x}`}>
   <header>
     {#if depth}
-      <Select label="Curve" hideLabel bind:value={dock.depthCurve} options={curveOpts} onchange={(v) => (dock.depthLog = isLogCurve(v))} width="112px" />
+      <Select label="Curve" hideLabel bind:value={dock.depthCurve} options={curveOpts} onchange={(v) => (dock.depthLog = isLogCurve(v))} width={selW} />
       <span class="vs">against</span>
       <Segmented label="Depth axis" size="sm" bind:value={dock.depthAxis} options={[{ value: 'TVDSS', label: 'TVDSS' }, { value: 'MD', label: 'MD' }]} />
     {:else}
-      <Select label="X" hideLabel bind:value={dock.x} options={curveOpts} onchange={(v) => (dock.logX = isLogCurve(v))} width="104px" />
+      <Select label="X" hideLabel bind:value={dock.x} options={curveOpts} onchange={(v) => (dock.logX = isLogCurve(v))} width={selW} />
       <span class="vs">×</span>
-      <Select label="Y" hideLabel bind:value={dock.y} options={curveOpts} onchange={(v) => (dock.logY = isLogCurve(v))} width="104px" />
+      <Select label="Y" hideLabel bind:value={dock.y} options={curveOpts} onchange={(v) => (dock.logY = isLogCurve(v))} width={selW} />
     {/if}
-    <Select label="Colour" hideLabel bind:value={dock.colorBy} options={colorOpts} width="110px" />
+    <Select label="Colour" hideLabel bind:value={dock.colorBy} options={colorOpts} width={narrow ? '96px' : '110px'} />
     <Segmented label="Marking tool" size="sm" bind:value={dock.tool} options={[{ value: 'lasso', label: 'Lasso' }, { value: 'box', label: 'Box' }]} />
-    <span class="n num" class:stale={q.stale}>{d ? `n = ${fmt.int(d.nTotal)}${d.decimated ? ` · ${fmt.compact(d.nShown)} shown` : ''}` : ''}</span>
+    {#if !narrow}<span class="n num" class:stale={q.stale}>{d ? `n = ${fmt.int(d.nTotal)}${d.decimated ? ` · ${fmt.compact(d.nShown)} shown` : ''}` : ''}</span>{/if}
   </header>
   <div class="body" class:stale={q.stale}>
     {#if q.error && !d}

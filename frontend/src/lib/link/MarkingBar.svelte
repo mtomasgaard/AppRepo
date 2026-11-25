@@ -21,8 +21,10 @@
     dockable: boolean;
     /** how many plots fit side by side */
     fit: number;
+    /** little room: shorter status text */
+    narrow?: boolean;
   }
-  let { dockable, fit }: Props = $props();
+  let { dockable, fit, narrow = false }: Props = $props();
 
   const t = $derived(marking.totals);
   const shown = $derived(dock.open ? dock.visible(fit) : []);
@@ -72,9 +74,13 @@
     {#if marking.active}
       <span class="sw" aria-hidden="true"></span>
       {#if t}
-        <span class="count num">
-          <strong>{fmt.int(t.nMarked)}</strong> {t.nMarked === 1 ? 'sample' : 'samples'} in {fmt.plural(t.nWells, 'well')} marked
-          <span class="more">· {fmt.metres(t.mdMarked)}{share != null ? ` · ${fmt.pct(share)} of the filtered length` : ''}</span>
+        <span class="count num" title="{fmt.int(t.nMarked)} samples in {fmt.plural(t.nWells, 'well')} marked · {fmt.metres(t.mdMarked)} of hole{share != null ? ` · ${fmt.pct(share)} of the filtered length` : ''}">
+          {#if narrow}
+            <strong>{fmt.int(t.nMarked)}</strong> marked in {fmt.plural(t.nWells, 'well')}
+          {:else}
+            <strong>{fmt.int(t.nMarked)}</strong> {t.nMarked === 1 ? 'sample' : 'samples'} in {fmt.plural(t.nWells, 'well')} marked
+            <span class="more">· {fmt.metres(t.mdMarked)}{share != null ? ` · ${fmt.pct(share)} of the filtered length` : ''}</span>
+          {/if}
         </span>
       {:else if marking.error}
         <span class="count">{marking.error.message}</span>
@@ -94,7 +100,7 @@
       <span class="count done">{marking.lastAction.text}</span>
       <Button size="sm" variant="ghost" icon="refresh" onclick={() => marking.undo()} disabled={marking.busy}>Undo</Button>
     {:else}
-      <span class="idle">Nothing marked<span class="more"> · drag in a plot{dockable ? ', or Shift-click wells here,' : ''} to mark samples in every view</span></span>
+      <span class="idle" title="Drag in a plot{dockable ? ', or Shift-click wells / Shift-drag a lasso in this view,' : ''} to mark samples: they are highlighted in every view, and nothing is removed from the analyses until you say so">Nothing marked{#if !narrow}<span class="more"> · drag in a plot{dockable ? ', or Shift-click wells here,' : ''} to mark samples in every view</span>{/if}</span>
     {/if}
   </div>
 
@@ -244,7 +250,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     flex: 0 1 auto;
-    min-width: 60px;
+    min-width: 72px;
   }
   .count strong {
     font-weight: 600;
@@ -265,7 +271,7 @@
     display: flex;
     gap: 4px;
     min-width: 0;
-    flex: 0 2 auto;
+    flex: 1 1 0;
     overflow: hidden;
   }
   .chip {
@@ -278,7 +284,7 @@
     background: var(--mark-wash);
     color: var(--ink);
     white-space: nowrap;
-    min-width: 0;
+    min-width: 44px;
     flex: 0 1 auto;
   }
   .chip.inv {
@@ -290,6 +296,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 220px;
+    min-width: 0;
   }
   .x {
     display: grid;

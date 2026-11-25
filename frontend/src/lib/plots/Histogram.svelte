@@ -369,7 +369,8 @@
               >
                 <rect x="0" y={top + fh / 2 - 15} width="10" height="10" rx="2" fill={f.color} />
                 <text class="fname" x="16" y={top + fh / 2 - 6}>{f.label.length > 17 ? f.label.slice(0, 16) + '…' : f.label}</text>
-                <text class="fn" x="16" y={top + fh / 2 + 10}>n = {fmt.int(f.stats.n)}{m ? ` · ${fmt.int(m.block.stats.n)} marked` : ''}</text>
+                <text class="fn" x="16" y={top + fh / 2 + 10}>n = {fmt.int(f.stats.n)}</text>
+                {#if m && fh >= 60}<text class="fn" x="16" y={top + fh / 2 + 24}>{fmt.int(m.block.stats.n)} marked</text>{/if}
               </g>
             {:else}
               {#each yTicks as t (t)}

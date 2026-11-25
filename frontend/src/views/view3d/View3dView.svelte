@@ -577,7 +577,20 @@
       return;
     }
     scene = s;
-    const hook = { prefs, scene: s, preset: (p: CameraPreset) => s.preset(p, true) };
+    const hook = {
+      prefs,
+      scene: s,
+      preset: (p: CameraPreset) => s.preset(p, true),
+      /** e2e: fit the camera to one well's drawn path */
+      frameWell: (name: string) => {
+        const g = lassoPaths.find((w) => w.name === name);
+        if (!g) return false;
+        const box = new THREE.Box3();
+        for (const p of g.pieces) for (let i = 0; i < p.md.length; i++) box.expandByPoint(new THREE.Vector3(sx(frame, p.x[i]), sy(frame, p.y[i]), sz(frame, p.tvdss[i])));
+        s.frame(box.expandByScalar(tubeRadius * 4));
+        return true;
+      },
+    };
     (window as unknown as { __view3d?: typeof hook }).__view3d = hook;
     return () => {
       s.dispose();

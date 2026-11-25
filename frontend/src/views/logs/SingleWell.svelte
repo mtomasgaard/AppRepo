@@ -854,6 +854,14 @@
       onclick={() => { excludeMode = !excludeMode; if (excludeMode) markMode = false; }}
       disabled={!quality.available || !ov}
     >{excludeMode ? 'Drag a depth range…' : 'Exclude interval'}</Button>
+  </div>
+
+  <div class="chiprow">
+    {#if wellZones.length}<ZoneChips zones={wellZones} compact label="Zones in this well" />{/if}
+    {#if zoneOnly && keptMap && keptMap.segs.length > 1}
+      <span class="muted segs">{keptMap.segs.length} intervals shown, {fmt.int(keptMap.gaps().reduce((a, g) => a + g.skipped, 0))} m between them not shown</span>
+    {/if}
+    <span class="grow"></span>
     <Button
       size="sm"
       icon="plus"
@@ -863,14 +871,6 @@
       onclick={() => { markMode = !markMode; if (markMode) excludeMode = false; }}
       disabled={!ov || !hasLogs}
     >{markMode ? 'Drag to mark…' : 'Mark interval'}</Button>
-  </div>
-
-  <div class="chiprow">
-    {#if wellZones.length}<ZoneChips zones={wellZones} compact label="Zones in this well" />{/if}
-    {#if zoneOnly && keptMap && keptMap.segs.length > 1}
-      <span class="muted segs">{keptMap.segs.length} intervals shown, {fmt.int(keptMap.gaps().reduce((a, g) => a + g.skipped, 0))} m between them not shown</span>
-    {/if}
-    <span class="grow"></span>
     <Select label="Add track" hideLabel bind:value={addPick} options={addOptions} onchange={(v) => v && addTrack(v)} width="150px" />
     <IconButton icon="layers" label="Reset track layout" onclick={() => logs.resetLayout()} />
     <IconButton icon="download" label="Export visible interval as CSV (full resolution)" onclick={exportCsv} disabled={!hasLogs || exporting} />

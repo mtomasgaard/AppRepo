@@ -115,7 +115,8 @@ export function describeGroup(g: MarkGroup): string {
     const first = g.include[0];
     const same = g.include.every((c) => c.kind === first.kind);
     if (same && first.kind === 'range') text = `${first.curve}: ${g.include.length} ranges`;
-    else if (same && first.kind === 'polygon') text = `${g.include.length} ${describeClause(first)}s`;
+    else if (same && first.kind === 'polygon')
+      text = first.x === 'X' && first.y === 'Y' ? `${g.include.length} map areas` : `${g.include.length} areas on ${first.y} × ${first.x}`;
     else text = `${describeClause(first)} + ${g.include.length - 1} more`;
   }
   if (g.exclude.length) text += ` except ${g.exclude.length === 1 ? describeClause(g.exclude[0]) : `${g.exclude.length} parts`}`;

@@ -47,17 +47,25 @@
   const q = $derived(rain ? rc : hq.base);
   const n = $derived(rain ? rd?.overall.stats.n : hc ? hc.overall.stats.n : hd?.overall.nTotal);
 
+  let panelW = $state(0);
+  const narrow = $derived(panelW > 0 && panelW < 540);
+
   const HEAD = 34;
   /** plot height that fits: panel minus its header, the chart's own axis band and one foot line */
   const plotHeight = $derived(Math.max(70, height - HEAD - 12 - 38 - 26));
 </script>
 
-<section class="panel" style:height="{height}px" aria-label="Distribution of {dock.curve}">
+<section class="panel" style:height="{height}px" bind:clientWidth={panelW} aria-label="Distribution of {dock.curve}">
   <header>
-    <Select label="Curve" hideLabel bind:value={dock.curve} options={curveOptions} width="150px" />
+    <Select label="Curve" hideLabel bind:value={dock.curve} options={curveOptions} width={narrow ? '118px' : '150px'} />
     {#if !discrete}
-      <Segmented label="Chart" size="sm" bind:value={dock.distKind}
-        options={[{ value: 'hist', label: 'Histogram' }, { value: 'cdf', label: 'CDF' }, { value: 'raincloud', label: 'Raincloud' }]} />
+      {#if narrow}
+        <Select label="Chart" hideLabel bind:value={dock.distKind} width="108px"
+          options={[{ value: 'hist', label: 'Histogram' }, { value: 'cdf', label: 'CDF' }, { value: 'raincloud', label: 'Raincloud' }]} />
+      {:else}
+        <Segmented label="Chart" size="sm" bind:value={dock.distKind}
+          options={[{ value: 'hist', label: 'Histogram' }, { value: 'cdf', label: 'CDF' }, { value: 'raincloud', label: 'Raincloud' }]} />
+      {/if}
     {/if}
     {#if hasZones}
       <Segmented label="Grouping" size="sm" bind:value={dock.distGroup} options={[{ value: 'none', label: 'All' }, { value: 'zone', label: 'By zone' }]} />
@@ -101,6 +109,9 @@
     color: var(--ink-2);
     font-size: var(--fs-xs);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
   .n.stale {
     opacity: 0.55;
