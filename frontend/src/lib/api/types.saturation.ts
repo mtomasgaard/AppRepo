@@ -562,7 +562,10 @@ export interface SatGridInputs {
   rockTypeProperty?: string;
   /**
    * 'cell' (default): pore-volume-weighted cell average - Sw integrated along vertical lines sampled across
-   * the cell, split exactly at FWL / OWC / GOC. 'centre': Sw at the cell-centre depth.
+   * the cell, split exactly at FWL / OWC / GOC; bulk x phi x (1 - Sw) is then the cell's exact hydrocarbon
+   * pore volume. 'centre': Sw at the cell-centre depth (what a simulator honours from SWATINIT).
+   * A cell average exported unchanged as SWATINIT loses, in the simulator, the hydrocarbon of FWL-cut cells
+   * whose centre is below the FWL; simready_export's default swatinitMode 'conserve' corrects for that.
    */
   integration?: 'cell' | 'centre';
   model?: SaturationModelSpec;
