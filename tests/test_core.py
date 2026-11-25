@@ -291,12 +291,12 @@ def test_path_geometry_inclination_and_uncertainty():
     assert np.all(np.diff(unc) >= -1e-12)  # never shrinks along the hole
     # vertical section: only the depth term (0.05% of TVD)
     assert unc[md == 1000][0] == pytest.approx(0.0005 * 1000, rel=1e-6)
-    # end of the lateral: 0.15 deg x ~1191 m horizontal displacement, plus the depth term in quadrature
+    # end of the lateral: 0.2 deg (default) x ~1191 m horizontal displacement, plus the depth term in quadrature
     hd = 300.0 / (math.pi / 2) + 1000.0
     tvd = 2000 + 300.0 / (math.pi / 2)
-    expected = math.hypot(math.radians(0.15) * hd, 0.0005 * tvd)
+    expected = math.hypot(math.radians(0.2) * hd, 0.0005 * tvd)
     assert unc[-1] == pytest.approx(expected, rel=1e-3)
-    assert 3.0 < unc[-1] < 3.5
+    assert 4.0 < unc[-1] < 4.5
     assert path_geometry([], [], [], [])[0].size == 0
 
 

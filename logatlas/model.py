@@ -37,8 +37,40 @@ GEOMETRY_CURVES = ("INCL", "TVDUNC")
 WEIGHTINGS = ("md", "tvd", "equal")
 
 # Defaults of the first-order survey error model behind TVDUNC (see `path_geometry`).
-DEFAULT_INCLINATION_SIGMA_DEG = 0.15
+# 0.2 deg (1 sigma) is an indicative figure for basic MWD surveys with sag correction:
+# in the ISCWSA MWD model the inclination terms that drive the vertical error at high
+# angle (BHA sag ~0.2 deg, plus misalignment and accelerometer bias) add up to roughly
+# 0.2-0.25 deg; 5e-4 is close to the MWD depth scale factor (~5.6e-4, systematic).
+DEFAULT_INCLINATION_SIGMA_DEG = 0.2
 DEFAULT_DEPTH_SIGMA_FRACTION = 0.0005
+# Extra 1-sigma position error of a well path that is only approximated (straight lines
+# between pick coordinates, or an assumed vertical hole): this fraction of the along-hole
+# distance to the nearest control point (pick with coordinates / wellhead). Calibrated on
+# Volve 15/9-F-12, the one well with both a survey and pick coordinates: the pick-built
+# path departs from the survey path by up to ~10 % of the distance to the nearest pick
+# in TVD (see docs/review/well-data-statistics.md, M2).
+APPROX_PATH_SIGMA_FRACTION = 0.1
+APPROXIMATE_TRAJECTORIES = ("approximated from picks", "vertical")
+
+# A zone run counts as a thickness measurement only when the well crosses from the zone
+# above to the zone below (or back) with an apparent inclination - the angle from vertical
+# of the straight line from entry to exit - of at most this many degrees. Above it the
+# TVD difference between entry and exit is dominated by structure along the path.
+MAX_THICKNESS_INCLINATION = 60.0
+# A gap between consecutive samples longer than this many times the local sampling step
+# is a break in the log, not a stretch the neighbouring samples represent (see
+# `sample_thickness`).
+SAMPLE_GAP_FACTOR = 3.0
+
+# How a zone run crosses its zone (see `Project.zone_intervals`).
+CROSSINGS = ("top_to_base", "base_to_top", "partial")
+THICKNESS_STATUSES = ("ok", "open_top", "open_base", "partial", "high_angle", "multiple_crossings")
+ZONE_INTERVAL_COLUMNS = [
+    "well", "zone", "zone_code", "run", "top_md", "base_md", "top_tvdss", "base_tvdss", "md_thickness",
+    "tvd_thickness", "x", "y", "open_top", "open_base", "i0", "i1",
+    "entry_x", "entry_y", "entry_tvdss", "exit_x", "exit_y", "exit_tvdss", "entry_side", "exit_side",
+    "crossing", "offset", "apparent_incl", "thickness_status",
+]
 
 
 @dataclass
@@ -83,6 +115,13 @@ class Well:
     data: pd.DataFrame = field(default_factory=pd.DataFrame)
     tops: list[Top] = field(default_factory=list)
     meta: dict[str, Any] = field(default_factory=dict)
+    # Stratigraphic position of the *unzoned* samples (ZONE == -1), one value per row of
+    # ``data``, in units of the project zone order: k - 0.5 = above zone k (below zone k-1),
+    # k + 0.5 = below zone k; NaN = unknown. Set by the zonation (above the first pick,
+    # below a "Base" pick, excluded zone-log labels such as Above/Below); values at zoned
+    # rows are ignored. Lets a zone run tell whether an unzoned neighbour lies above or
+    # below it (see `Project.zone_intervals`).
+    unzoned_rank: np.ndarray | None = None
 
     @property
     def curve_names(self) -> list[str]:
@@ -192,10 +231,20 @@ class Filter:
         return [c.curve for c in self.cutoffs] + list(self.discrete)
 
 
-def sample_thickness(md: np.ndarray) -> np.ndarray:
-    """Along-hole length represented by each sample (half the gap to each neighbour).
+def sample_thickness(md: np.ndarray, gap_factor: float = SAMPLE_GAP_FACTOR) -> np.ndarray:
+    """Along-hole length represented by each sample: half the interval to each neighbour.
 
-    Use as weights for thickness-weighted averages; robust to irregular sampling.
+    Use as weights for thickness-weighted averages; this takes care of different
+    or irregular sampling rates. A *gap* is different: rows physically missing
+    from a log (a spliced run, a file holding only valid rows) must not be
+    represented by the two samples beside them. An interval longer than
+    ``gap_factor`` times the local sampling step (the median of the 11
+    surrounding intervals, so a change of sampling rate is followed) is treated
+    as a break: each sample beside it represents half the local step on that
+    side, as it would in continuous logging. Without that cap a 100 m gap in a
+    0.5 m log gave each edge sample 50 m of weight.
+
+    A single sample represents 1 m (an arbitrary but harmless convention).
     """
     md = np.asarray(md, dtype=float)
     n = md.size
@@ -204,10 +253,15 @@ def sample_thickness(md: np.ndarray) -> np.ndarray:
     if n == 1:
         return np.ones(1)
     d = np.diff(md)
+    half = d / 2
+    if n > 2 and gap_factor and gap_factor > 0:
+        ref = pd.Series(np.where(d > 0, d, np.nan)).rolling(11, center=True, min_periods=1).median().to_numpy()
+        gap = np.isfinite(ref) & (d > gap_factor * ref)
+        half = np.where(gap, ref / 2, half)
     w = np.empty(n)
-    w[0] = d[0] / 2
-    w[-1] = d[-1] / 2
-    w[1:-1] = (d[:-1] + d[1:]) / 2
+    w[0] = half[0]
+    w[-1] = half[-1]
+    w[1:-1] = half[:-1] + half[1:]
     return w
 
 
@@ -221,6 +275,8 @@ def path_geometry(
     inclination_sigma_deg: float = DEFAULT_INCLINATION_SIGMA_DEG,
     depth_sigma_fraction: float = DEFAULT_DEPTH_SIGMA_FRACTION,
     window: float = 10.0,
+    control_md: np.ndarray | None = None,
+    approx_sigma_fraction: float = APPROX_PATH_SIGMA_FRACTION,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Inclination (degrees from vertical) and indicative TVD uncertainty along a well path.
 
@@ -229,19 +285,30 @@ def path_geometry(
     densely sampled files. 0 = straight down, 90 = horizontal, > 90 = climbing.
 
     ``TVDUNC`` is a first-order, 1-sigma estimate of how well the vertical
-    position is known, combining the two terms that dominate survey error
-    models (ISCWSA-style) for the vertical component, both treated as
-    systematic along the well:
+    position is known *relative to a perfect reference* (survey ellipses are
+    usually quoted at 2 or 2.79 sigma), combining the two terms that dominate
+    survey error models (ISCWSA-style) for the vertical component, both treated
+    as systematic along the well:
 
     * inclination error: ``radians(inclination_sigma_deg) x horizontal displacement``
-      - about 2.6 m per km of lateral for 0.15 degrees;
+      - about 3.5 m per km of lateral for the default 0.2 degrees;
     * along-hole depth error: ``depth_sigma_fraction x vertical depth below the datum``.
 
     The horizontal displacement is the along-path horizontal distance, started
     at the closure distance from the wellhead when the path does not start
-    there (trimmed logs). It is a screening number for "how far can I trust
-    the stratigraphic position of this sample", not a substitute for the
-    survey contractor's error ellipsoids.
+    there (trimmed logs). The depth-reference error, depth stretch and the
+    lateral components are not modelled.
+
+    ``control_md`` marks a path that is only *approximated* (straight lines
+    between pick coordinates, or an assumed vertical hole): it lists the MDs
+    where the position is known (the control points). Such a path gets a third,
+    independent term, ``approx_sigma_fraction x along-hole distance to the
+    nearest control point``, because the straight-line path can be tens of
+    metres off the real one between picks.
+
+    It is a screening number for "how far can I trust the stratigraphic
+    position of this sample" - compare it with the zone and layer thickness -
+    not a substitute for the survey contractor's error ellipsoids.
     """
     md = np.asarray(md, dtype=float)
     x = np.asarray(x, dtype=float)
@@ -270,6 +337,14 @@ def path_geometry(
         hd = np.interp(md, m, start + np.r_[0.0, np.cumsum(step)])
     depth = np.clip(np.nan_to_num(z, nan=0.0) + kb, 0.0, None)
     unc = np.hypot(math.radians(inclination_sigma_deg) * hd, depth_sigma_fraction * depth)
+    if control_md is not None:
+        cm = np.sort(np.asarray(control_md, dtype=float)[np.isfinite(control_md)])
+        if cm.size:
+            j = np.searchsorted(cm, md)
+            lo = cm[np.clip(j - 1, 0, cm.size - 1)]
+            hi = cm[np.clip(j, 0, cm.size - 1)]
+            dist = np.minimum(np.abs(md - lo), np.abs(md - hi))
+            unc = np.hypot(unc, approx_sigma_fraction * np.nan_to_num(dist, nan=0.0))
     return incl, unc
 
 
@@ -301,6 +376,7 @@ class Project:
         return {
             "inclinationDeg": float(user.get("inclinationDeg", DEFAULT_INCLINATION_SIGMA_DEG)),
             "depthFraction": float(user.get("depthFraction", DEFAULT_DEPTH_SIGMA_FRACTION)),
+            "approxFraction": float(user.get("approxFraction", APPROX_PATH_SIGMA_FRACTION)),
         }
 
     def update_geometry_curves(self) -> None:
@@ -310,16 +386,21 @@ class Project:
         position-uncertainty settings. Registers the two curves in ``self.curves``.
         """
         settings = self.position_uncertainty_settings()
+        n_approx = 0
         for well in self.wells.values():
             df = well.data
             if df.empty:
                 continue
+            control = self.path_control_points(well)
+            n_approx += control is not None
             incl, unc = path_geometry(
                 df["MD"].to_numpy(), df["X"].to_numpy(), df["Y"].to_numpy(), df["TVDSS"].to_numpy(),
                 kb=well.kb if math.isfinite(well.kb) else 0.0,
                 wellhead=(well.x, well.y),
                 inclination_sigma_deg=settings["inclinationDeg"],
                 depth_sigma_fraction=settings["depthFraction"],
+                control_md=control,
+                approx_sigma_fraction=settings["approxFraction"],
             )
             df["INCL"] = incl
             df["TVDUNC"] = unc
@@ -333,8 +414,28 @@ class Project:
                 "Indicative 1-sigma vertical position uncertainty (derived): "
                 f"{settings['inclinationDeg']:g} deg inclination error x horizontal displacement, "
                 f"plus {settings['depthFraction'] * 100:g}% of vertical depth"
+                + (
+                    f"; wells whose path is only approximated ({n_approx}) add "
+                    f"{settings['approxFraction'] * 100:g}% of the along-hole distance to the nearest known point"
+                    if n_approx else ""
+                )
             ),
         )
+
+    def path_control_points(self, well: Well) -> np.ndarray | None:
+        """MDs where an *approximated* well path is actually known, else None.
+
+        The loaders record the path source in ``well.meta["trajectory"]``; for a
+        path built from pick coordinates the control points are the trajectory's
+        stations (wellhead + picks), for an assumed vertical hole only the
+        wellhead (MD 0).
+        """
+        if well.meta.get("trajectory") not in APPROXIMATE_TRAJECTORIES:
+            return None
+        traj = (self.meta.get("trajectories") or {}).get(well.name)
+        if well.meta.get("trajectory") == "vertical" or traj is None or not getattr(traj, "md", np.zeros(0)).size:
+            return np.zeros(1)
+        return np.asarray(traj.md, dtype=float)
 
     # ------------------------------------------------------------------ zones
     def zone_by_name(self, name: str) -> Zone | None:
@@ -443,26 +544,79 @@ class Project:
             res = res.dropna(subset=curves, how=dropna).reset_index(drop=True)
         return res
 
+    def stratigraphic_rank(self, well: Well) -> np.ndarray:
+        """Position of every sample of ``well`` in the zone order (0 = shallowest zone).
+
+        Zoned samples get the index of their zone in ``self.zones``; unzoned
+        samples get ``well.unzoned_rank`` (k - 0.5 = above zone k, k + 0.5 =
+        below it) where the zonation knows it, else NaN.
+        """
+        zone = well.data["ZONE"].to_numpy()
+        order = {z.code: float(i) for i, z in enumerate(self.zones)}
+        rank = pd.Series(zone).map(order).to_numpy(dtype=float, copy=True)
+        extra = well.unzoned_rank
+        if extra is not None and len(extra) == zone.size:
+            unz = np.isnan(rank)
+            rank[unz] = np.asarray(extra, dtype=float)[unz]
+        return rank
+
     # ---------------------------------------------------------- zone intervals
-    def zone_intervals(self, wells: Iterable[str] | None = None) -> pd.DataFrame:
-        """One row per contiguous run of a zone along each well.
+    def zone_intervals(
+        self, wells: Iterable[str] | None = None, max_inclination: float = MAX_THICKNESS_INCLINATION
+    ) -> pd.DataFrame:
+        """One row per contiguous run of a zone along each well, and how the well crosses it.
 
         A deviated or horizontal well can enter the same zone more than once;
         each entry is a separate row (``run`` counts them per well and zone).
 
-        Columns: ``well, zone, zone_code, run, top_md, base_md, top_tvdss,
-        base_tvdss, md_thickness, tvd_thickness, x, y, open_top, open_base, i0,
-        i1`` where ``x, y`` is the along-hole midpoint of the interval and
-        ``i0, i1`` are the row slice ``[i0, i1)`` into ``Well.data``.
+        Columns:
+
+        * ``well, zone, zone_code, run``; ``i0, i1``: the row slice ``[i0, i1)``
+          into ``Well.data``.
+        * ``top_md, base_md`` / ``top_tvdss, base_tvdss``: where the run starts
+          and ends along the hole (shallower MD first) - the *entry* and *exit*,
+          which are the zone top and base only for a ``top_to_base`` crossing.
+          ``entry_x, entry_y, entry_tvdss, exit_x, exit_y, exit_tvdss`` give the
+          same two points in space.
+        * ``md_thickness``: along-hole length of the run.
+        * ``tvd_thickness``: vertical span of the run, ``|exit - entry|`` in
+          TVDSS. It is a zone thickness only when ``thickness_status`` is "ok".
+        * ``x, y``: along-hole midpoint of the run.
+        * ``open_top`` / ``open_base``: the run is cut by the start / end of
+          the well's data (historical names: the data start / end inside the zone).
+        * ``entry_side`` / ``exit_side``: which boundary the well crosses at
+          the entry / exit - "top" when the zone on the other side is above in
+          the stratigraphic order, "base" when it is below, "open" at the
+          start / end of the data, "unknown" for an unzoned neighbour whose
+          position the zonation does not know.
+        * ``crossing``: "top_to_base", "base_to_top" (a well climbing through
+          the zone) or "partial" (entered and left through the same boundary,
+          or cut by the data / an unknown neighbour).
+        * ``offset``: horizontal distance (m) between entry and exit;
+          ``apparent_incl``: angle from vertical (deg) of the straight line
+          from entry to exit.
+        * ``thickness_status``: "ok" for a full crossing with ``apparent_incl
+          <= max_inclination``; else "high_angle" (full crossing, too
+          oblique), "partial", "open_top" / "open_base" (the top / base of the
+          zone is not reached in this run).
+
+        A full crossing's ``tvd_thickness`` is the vertical thickness *along
+        the well path*, not corrected for dip: for a straight crossing at
+        inclination I, at azimuth b to the dip direction of beds dipping d, the
+        true vertical thickness is ``TVD x (1 - tan I cos b tan d)``, i.e. the
+        error is about ``offset x tan(dip)``. This is why oblique crossings are
+        rejected rather than used.
 
         A zone boundary falls between two samples; it is placed at a well pick
-        (``Well.tops``) lying between them when there is one, else halfway.
-        ``open_top`` / ``open_base`` flag runs cut by the start / end of the
-        well's data (not fully penetrated - thickness is a minimum).
-        ``tvd_thickness`` is the vertical thickness along the well path, which
-        equals stratigraphic thickness only for flat beds.
+        (``Well.tops``) lying between them and named after one of the two zones
+        (its top, or "<zone> Base") - next to unzoned rock any pick there -
+        else halfway. An unrelated pick (e.g. a fault) never moves a boundary
+        between two zones.
         """
+        from .io.zonation import base_of, strip_top  # local: io imports this module
+
         names = self.zone_names()
+        order = {z.code: float(i) for i, z in enumerate(self.zones)}
         rows: list[dict] = []
         for wn, well in self.wells.items():
             if wells is not None and wn not in wells:
@@ -475,15 +629,29 @@ class Project:
             tvd = df["TVDSS"].to_numpy(dtype=float)
             x = df["X"].to_numpy(dtype=float)
             y = df["Y"].to_numpy(dtype=float)
-            pick_md = np.sort(np.array([t.md for t in well.tops if math.isfinite(t.md)], dtype=float))
+            rank = self.stratigraphic_rank(well)
+            picks = [(t.md, strip_top(t.name), base_of(t.name)) for t in well.tops if math.isfinite(t.md)]
 
             def boundary(i: int) -> float:
-                """MD of the boundary between samples i-1 and i."""
+                """MD of the boundary between samples i-1 and i: a pick of either zone, else halfway."""
                 lo, hi = md[i - 1], md[i]
-                j = np.searchsorted(pick_md, lo, side="left")
-                if j < pick_md.size and pick_md[j] <= hi:
-                    return float(pick_md[j])
-                return float((lo + hi) / 2)
+                sides = [names.get(int(zone[i - 1])), names.get(int(zone[i]))]
+                near = [(m, top, base) for m, top, base in picks if lo <= m <= hi]
+                hits = [m for m, top, base in near if top in sides or base in sides]
+                if not hits and None in sides:  # boundary to unzoned rock: any pick there (e.g. a plain "Base")
+                    hits = [m for m, _, _ in near]
+                return float(min(hits)) if hits else float((lo + hi) / 2)
+
+            def side(i: int, own: float) -> str:
+                if i < 0 or i >= zone.size:
+                    return "open"
+                r = rank[i]
+                if not np.isfinite(r) or r == own:
+                    return "unknown"
+                return "top" if r < own else "base"
+
+            def at(m: float) -> tuple[float, float, float]:
+                return float(np.interp(m, md, x)), float(np.interp(m, md, y)), float(np.interp(m, md, tvd))
 
             starts = np.flatnonzero(np.r_[True, zone[1:] != zone[:-1]])
             ends = np.r_[starts[1:], zone.size]
@@ -493,11 +661,28 @@ class Project:
                 if code == NO_ZONE or code not in names:
                     continue
                 seen[code] = seen.get(code, 0) + 1
+                own = order[code]
                 top_md = boundary(i0) if i0 > 0 else float(md[0])
                 base_md = boundary(i1) if i1 < zone.size else float(md[-1])
                 mid_md = (top_md + base_md) / 2
-                top_tvd = float(np.interp(top_md, md, tvd))
-                base_tvd = float(np.interp(base_md, md, tvd))
+                ex, ey, ez = at(top_md)
+                xx, xy, xz = at(base_md)
+                entry, exit_ = side(i0 - 1, own), side(i1, own)
+                if {entry, exit_} == {"top", "base"}:
+                    crossing = "top_to_base" if entry == "top" else "base_to_top"
+                else:
+                    crossing = "partial"
+                offset = float(math.hypot(xx - ex, xy - ey))
+                dz = abs(xz - ez)
+                incl = float(math.degrees(math.atan2(offset, dz))) if (offset > 0 or dz > 0) else 0.0
+                if crossing != "partial":
+                    status = "ok" if incl <= max_inclination else "high_angle"
+                elif entry == exit_ and entry in ("top", "base"):
+                    status = "partial"
+                elif "top" in (entry, exit_):
+                    status = "open_base"
+                else:
+                    status = "open_top"
                 rows.append(
                     {
                         "well": wn,
@@ -506,26 +691,26 @@ class Project:
                         "run": seen[code],
                         "top_md": float(top_md),
                         "base_md": float(base_md),
-                        "top_tvdss": top_tvd,
-                        "base_tvdss": base_tvd,
+                        "top_tvdss": ez,
+                        "base_tvdss": xz,
                         "md_thickness": float(base_md - top_md),
-                        "tvd_thickness": float(abs(base_tvd - top_tvd)),
+                        "tvd_thickness": float(dz),
                         "x": float(np.interp(mid_md, md, x)),
                         "y": float(np.interp(mid_md, md, y)),
                         "open_top": bool(i0 == 0),
                         "open_base": bool(i1 == zone.size),
                         "i0": int(i0),
                         "i1": int(i1),
+                        "entry_x": ex, "entry_y": ey, "entry_tvdss": ez,
+                        "exit_x": xx, "exit_y": xy, "exit_tvdss": xz,
+                        "entry_side": entry, "exit_side": exit_,
+                        "crossing": crossing,
+                        "offset": offset,
+                        "apparent_incl": incl,
+                        "thickness_status": status,
                     }
                 )
-        return pd.DataFrame(
-            rows,
-            columns=[
-                "well", "zone", "zone_code", "run", "top_md", "base_md", "top_tvdss",
-                "base_tvdss", "md_thickness", "tvd_thickness", "x", "y", "open_top",
-                "open_base", "i0", "i1",
-            ],
-        )
+        return pd.DataFrame(rows, columns=ZONE_INTERVAL_COLUMNS)
 
     # ------------------------------------------------------------------ misc
     def bounds(self) -> dict[str, float]:

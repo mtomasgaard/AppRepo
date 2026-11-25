@@ -252,7 +252,7 @@ def test_blocked_wells_exact():
 
 def test_blocked_dmd_weighting():
     """Irregular sampling: the blocked value is the DMD-weighted mean, not the sample mean."""
-    md = np.array([0.0, 0.2, 0.4, 1.9])  # all four in cell K=0 (z 1500.2 .. 1501.9)
+    md = np.array([0.0, 0.2, 0.4, 0.9])  # all four in cell K=0 (z 1500.2 .. 1501.9); 0.5 m step is not a gap
     z = 1500.0 + md + 0.0
     z[0] = 1500.1
     x = X0 + 5.0
@@ -262,7 +262,7 @@ def test_blocked_dmd_weighting():
     prj = project([Well("W", x, y, data=data)])
     m = model_with(zones=ZONES)
     c = gw.block_wells(m, prj, ["PHIT"]).cells
-    w = np.array([0.1, 0.2, 0.85, 0.75])  # half-gaps to neighbours
+    w = np.array([0.1, 0.2, 0.35, 0.25])  # half-intervals to neighbours
     assert c["PHIT"].iloc[0] == pytest.approx(np.sum(w * v) / w.sum())
 
 

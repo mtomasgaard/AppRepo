@@ -42,7 +42,9 @@ from .surveys import TrajectoryRecord, classify_trajectory_columns, read_traject
 from .tables import find_column, numeric_columns, read_table
 from .tops import read_tops, read_wellheads
 from .trajectory import Trajectory, from_control_points, minimum_curvature, vertical
-from .zonation import base_of, stratigraphic_order, zone_names_from_logs, zones_from_log, zones_from_picks
+from .zonation import (
+    base_of, stratigraphic_order, unzoned_rank_from_log, zonation_from_picks, zone_names_from_logs, zones_from_log,
+)
 
 log = logging.getLogger(__name__)
 
@@ -688,6 +690,7 @@ def apply_zonation(project: Project, source: str = "tops", curve: str | None = N
     (``curve``, alias-resolved, default ZONELOG); labels in ``exclude`` become -1.
     """
     exclude = [str(e) for e in exclude]
+    notes: list[str] = []
     if source == "tops":
         rows = [(w.name, t.name, t.md) for w in project.wells.values() for t in w.tops]
         if not rows:
@@ -697,7 +700,11 @@ def apply_zonation(project: Project, source: str = "tops", curve: str | None = N
         order = stratigraphic_order(picks)
         for w in project.wells.values():
             p = picks[picks["well"] == w.name]
-            w.data["ZONE"] = zones_from_picks(w.data["MD"].to_numpy(), p, order).astype(np.int32)
+            codes, rank, well_notes = zonation_from_picks(w.data["MD"].to_numpy(), p, order, w.data["TVDSS"].to_numpy())
+            w.data["ZONE"] = codes.astype(np.int32)
+            w.unzoned_rank = rank
+            # a top crossed from inside its own zone: the pick-naming convention decides these, worth a check
+            notes += [f"{w.name}: {n}" for n in well_notes]
     elif source == "curve":
         src = project.meta.get("sources")
         aliases = AliasTable(src.manifest.get("aliases") if isinstance(src, Sources) else None)
@@ -713,8 +720,10 @@ def apply_zonation(project: Project, source: str = "tops", curve: str | None = N
         for w in project.wells.values():
             if cname in w.data:
                 w.data["ZONE"] = zones_from_log(w.data[cname].to_numpy(), codes, order).astype(np.int32)
+                w.unzoned_rank = unzoned_rank_from_log(w.data[cname].to_numpy(), codes, order)
             else:
                 w.data["ZONE"] = NO_ZONE
+                w.unzoned_rank = None
         curve = cname
     else:
         raise ValueError(f"unknown zonation source {source!r} (use 'tops' or 'curve')")
@@ -722,6 +731,6 @@ def apply_zonation(project: Project, source: str = "tops", curve: str | None = N
     manifest = sources.manifest if isinstance(sources, Sources) else {}
     colors = {**(manifest.get("zoneColors") or {}), **{z.name: z.color for z in project.zones if z.color}}
     project.zones = [Zone(i, n, colors.get(n)) for i, n in enumerate(order)]
-    project.meta["zonation"] = {"source": source, "curve": curve, "exclude": exclude}
+    project.meta["zonation"] = {"source": source, "curve": curve, "exclude": exclude, "notes": notes}
     # the manifest's focus zones that exist in this zonation
     project.meta["focusZones"] = [z for z in (manifest.get("focusZones") or []) if z in order]
