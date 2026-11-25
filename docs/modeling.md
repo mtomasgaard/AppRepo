@@ -629,7 +629,11 @@ fluctuate around the target (Drogon Valysar, one realisation: within 0.06).
 Three routes, all giving a property between 0 and 1:
 
 * from a facies property: 1 in cells of the net facies codes, else 0
-  (`modeling_net_to_gross`);
+  (`modeling_net_to_gross`). Its result carries QC (`qc`): per grid zone the net
+  fraction of the model, of the facies log of the wells (length-weighted samples
+  in the zone) and of the model at the cells those samples sit in, and the same
+  per well - a gap between log and model at the wells means the facies property
+  does not honour the log or the net codes are wrong;
 * from a net flag log: the 0/1 curve is upscaled arithmetically - the blocked
   value is the net fraction of the cell - and modelled as a continuous property;
 * from cutoffs (`netCutoffs`): the indicator "all cutoffs met" is formed on the

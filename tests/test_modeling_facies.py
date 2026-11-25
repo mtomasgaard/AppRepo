@@ -290,6 +290,14 @@ def test_facies_porosity_permeability_ntg_chain_with_coupled_realisations(case):
     v = model.props["NTG_FAC"].values[:, :, :6]
     np.testing.assert_array_equal(v, (f1 == 1).astype(np.float32))
     assert ntg["netFraction"] == pytest.approx(float((f1 == 1).mean()))
+    # the N/G result carries QC: per zone, model vs the facies log of the wells and the model at the well cells
+    qc = ntg["qc"]
+    assert qc["curve"] == "FAC" and qc["netCodes"] == [1] and [z["zone"] for z in qc["zones"]] == ["Upper", "Lower"]
+    up = qc["zones"][0]
+    assert up["model"] == pytest.approx(float((f1 == 1).mean())) and up["nSamples"] > 0
+    # the facies realisation honours the blocked facies, so at the well cells model and log agree closely
+    assert up["modelAtWells"] == pytest.approx(up["log"], abs=0.08)
+    assert qc["zones"][1]["model"] is None and len(qc["wells"]) >= 8
     flag = api.invoke("modeling_run", params=params("NET"), name="NTG_FLAG")
     assert flag["kind"] == "continuous"
     cut = api.invoke("modeling_run", params={"netCutoffs": [{"curve": "PHI", "min": 0.16}], "zone": "Upper", "variogram": VARIO}, name="NTG_CUT")

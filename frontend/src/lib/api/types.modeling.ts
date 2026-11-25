@@ -798,6 +798,19 @@ export interface ModelingNetToGross {
   property: string;
   netFraction: number | null;
   nDefined: number;
+  /**
+   * QC: per grid zone, the net fraction of the model against the facies LOG of the wells
+   * (length-weighted samples located in the zone) and against the model at the cells those
+   * samples sit in; the same per well. `curve` is the facies log linked to the facies property
+   * (null when it has none: then `log` / `modelAtWells` are null and `wells` is empty).
+   * A large log vs modelAtWells gap = the facies property does not honour the log, or wrong net codes.
+   */
+  qc: {
+    curve: string | null;
+    netCodes: number[];
+    zones: { zone: string; kRange: [number, number]; nCells: number; model: number | null; log: number | null; modelAtWells: number | null; nSamples: number }[];
+    wells: { well: string; log: number | null; modelAtWells: number | null; nSamples: number }[];
+  };
 }
 
 // =========================================================================== results
