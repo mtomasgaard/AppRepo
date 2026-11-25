@@ -144,17 +144,22 @@ def simready_poroperm_fit(api, porosityCurve: str, permeabilityCurve: str, by: s
 @endpoint(cache=True)
 @_user_errors
 def simready_volumetrics(api, porosity: str, ntg: str | float | None = None, sw: str | None = None, sg: str | None = None,
-                         groupBy: list | None = None, contactRule: str = "partial", polygon: list | None = None,
-                         mask: str | None = None, realisations: list | None = None, contacts: dict | None = None):
+                         groupBy: list | None = None, contactRule: str = "partial", swKind: str = "auto",
+                         polygon: list | None = None, mask: str | None = None, realisations: list | None = None,
+                         contacts: dict | None = None):
     """In-place volumes per group and in total: GRV, NRV, PV, HCPV, STOIIP, GIIP.
 
     ``groupBy`` lists 'zone', 'region' (fluid regions) and / or discrete property names.
+    ``contactRule``: 'partial' (geometric fraction of cells above the contact) or 'centre'.
+    ``swKind``: whether Sw is a whole-cell average ('cellAverage', as written by sat_grid_apply)
+    or the saturation of the part above the contact ('aboveContact'); 'auto' reads it from the
+    property's provenance.
     With ``realisations`` (``[{label?, porosity?, ntg?, sw?, sg?}]``, each overriding the base
     names) the totals of every case and their statistics are added under ``realisations``.
     """
     grid = _grid(api)
     cm = _contacts(api, contacts)
-    kwargs = {"group_by": groupBy, "contact_rule": contactRule, "polygon": polygon, "mask": mask}
+    kwargs = {"group_by": groupBy, "contact_rule": contactRule, "polygon": polygon, "mask": mask, "sw_kind": swKind}
     try:
         result = vol.volumetrics(grid, cm, porosity, ntg, sw, sg, **kwargs)
         if realisations:

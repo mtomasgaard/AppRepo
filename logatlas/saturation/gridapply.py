@@ -12,15 +12,19 @@ offered:
     centres happen to fall.
 
 ``"cell"`` (default)
-    The pore-volume-weighted mean Sw of the cell: Sw is integrated over the
-    height range of each of the four corner pillars (top corner to bottom
-    corner) and the pillars are averaged by thickness, which also handles
-    dipping cells cut obliquely by a contact. The part of a pillar below the
-    contact contributes Sw = 1 exactly; the gas and the oil interval above it
-    are each integrated by Gauss-Legendre quadrature (``n_points`` nodes per
-    interval), so the kinks at FWL / OWC and at the GOC never fall inside a
-    quadrature interval. Porosity and permeability are constant within a cell,
-    so the height average is the pore-volume average.
+    The pore-volume-weighted mean Sw of the cell. Sw is integrated along
+    vertical lines through the cell - a 2 x 2 Gauss pattern in the cell's
+    plane, 4 x 4 in cells cut by a contact - whose top and bottom depths are
+    interpolated bilinearly from the corners, and the lines are averaged by
+    their thickness. Sampling across the cell matters as much as sampling
+    its thickness: in a dipping layer the height above the FWL changes more
+    from one side of a cell to the other than from its top to its base. The
+    part of a line below the contact contributes Sw = 1 exactly; the gas and
+    the oil interval above it are each integrated by Gauss-Legendre
+    quadrature (``n_points`` nodes per interval), so the kinks at FWL / OWC
+    and at the GOC never fall inside a quadrature interval. Porosity and
+    permeability are constant within a cell, so this volume average is the
+    pore-volume average.
 
 The cell-average Sw is what makes ``bulk volume x porosity x (1 - Sw)`` the
 hydrocarbon pore volume of the cell without any separate contact rule.
@@ -90,6 +94,18 @@ def _gauss(n: int) -> tuple[np.ndarray, np.ndarray]:
     return 0.5 * (x + 1.0), 0.5 * w
 
 
+def _line_pattern(n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Bilinear corner weights ``(n*n, 4)`` and quadrature weights ``(n*n,)`` of an n x n Gauss
+    pattern of vertical lines through a cell (corner order (i,j), (i+1,j), (i,j+1), (i+1,j+1))."""
+    nodes, weights = _gauss(n)
+    shapes, wts = [], []
+    for u, wu in zip(nodes, weights):
+        for v, wv in zip(nodes, weights):
+            shapes.append([(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v])
+            wts.append(wu * wv)
+    return np.array(shapes), np.array(wts)
+
+
 def saturation_core(
     contacts: ContactModel,
     model: SaturationModel,
@@ -114,56 +130,59 @@ def saturation_core(
     needs_perm = model.fn.needs_perm
     centre = zc.mean(axis=1)
     col_c = contacts.column(centre, region)
-    sw_c = model.sw(codes, col_c, phi, perm if needs_perm else None)
-    sg_c = np.where(col_c.phase == GAS, 1.0 - sw_c, 0.0)
+    sw = model.sw(codes, col_c, phi, perm if needs_perm else None)
+    sg = np.where(col_c.phase == GAS, 1.0 - sw, 0.0)
     if integration == "centre" or n == 0:
-        return sw_c, sg_c
+        return sw, sg
 
     regs = contacts.resolved()
     water_top = np.array([math.nan if r.water_top is None else r.water_top for r in regs])[region]
     gas_top = np.array([r.gas_top for r in regs])[region]
-    zt = zc[:, :4].astype(float)
-    zb = zc[:, 4:].astype(float)
-    thick = np.clip(zb - zt, 0.0, None)
-    total = thick.sum(axis=1)
+    zt_all = zc[:, :4].astype(float)
+    zb_all = zc[:, 4:].astype(float)
+    shallowest, deepest = zt_all.min(axis=1), zb_all.max(axis=1)
     # only cells that can hold hydrocarbon need the integral; the rest keep the centre value (1 or NaN)
-    work = np.isfinite(sw_c) & (total > 1e-6) & (zt.min(axis=1) < water_top) & (phi > 0)
-    if needs_perm:
-        work &= perm > 0
-    if not work.any():
-        return sw_c, sg_c
-    wi = np.flatnonzero(work)
-    zt, zb, tot = zt[wi], zb[wi], total[wi]
-    wt, gt = water_top[wi][:, None], gas_top[wi][:, None]
-    reg4 = np.repeat(region[wi], 4)
-    code4 = np.repeat(codes[wi], 4)
-    phi4 = np.repeat(phi[wi], 4)
-    perm4 = np.repeat(perm[wi], 4) if needs_perm else None
+    with np.errstate(invalid="ignore"):
+        work = np.isfinite(sw) & (deepest - shallowest > 1e-6) & (shallowest < water_top) & (phi > 0)
+        if needs_perm:
+            work &= perm > 0
+        cut = work & (((water_top > shallowest) & (water_top < deepest)) | ((gas_top > shallowest) & (gas_top < deepest)))
     nodes, weights = _gauss(n_points)
-    hc = np.zeros(wi.size)
-    hc_gas = np.zeros(wi.size)
-    # (start, end) of the gas interval and of the oil interval of every pillar, both above the Sw = 1 depth
-    gas_end = np.minimum(np.minimum(zb, gt), wt)
-    oil_start = np.maximum(zt, gt)
-    oil_end = np.minimum(zb, wt)
-    for start, end, is_gas in ((zt, gas_end, True), (oil_start, oil_end, False)):
-        length = np.clip(end - start, 0.0, None)
-        if not (length > 0).any():
+    for subset, n_lines in ((work & ~cut, 2), (cut, 4)):
+        wi = np.flatnonzero(subset)
+        if wi.size == 0:
             continue
-        acc = np.zeros(length.shape)
-        for xi, om in zip(nodes, weights):
-            z = (start + xi * length).ravel()
-            col = contacts.column(z, reg4)
-            sw = model.sw(code4, col, phi4, perm4)
-            acc += om * (1.0 - sw.reshape(length.shape))
-        part = (acc * length).sum(axis=1)
-        hc += part
-        if is_gas:
-            hc_gas += part
-    sw = sw_c.copy()
-    sg = sg_c.copy()
-    sw[wi] = 1.0 - hc / tot
-    sg[wi] = hc_gas / tot
+        shapes, line_w = _line_pattern(n_lines)
+        n_l = line_w.size
+        zt = zt_all[wi] @ shapes.T  # (cells, lines)
+        zb = zb_all[wi] @ shapes.T
+        total = (np.clip(zb - zt, 0.0, None) * line_w).sum(axis=1)
+        wt, gt = water_top[wi][:, None], gas_top[wi][:, None]
+        reg_l = np.repeat(region[wi], n_l)
+        code_l = np.repeat(codes[wi], n_l)
+        phi_l = np.repeat(phi[wi], n_l)
+        perm_l = np.repeat(perm[wi], n_l) if needs_perm else None
+        hc = np.zeros(wi.size)
+        hc_gas = np.zeros(wi.size)
+        # the gas interval and the oil interval of every line, both above the Sw = 1 depth
+        gas_end = np.minimum(np.minimum(zb, gt), wt)
+        oil_start = np.maximum(zt, gt)
+        oil_end = np.minimum(zb, wt)
+        for start, stop, is_gas in ((zt, gas_end, True), (oil_start, oil_end, False)):
+            length = np.clip(stop - start, 0.0, None)
+            if not (length > 0).any():
+                continue
+            acc = np.zeros(length.shape)
+            for xi, om in zip(nodes, weights):
+                col = contacts.column((start + xi * length).ravel(), reg_l)
+                acc += om * (1.0 - model.sw(code_l, col, phi_l, perm_l).reshape(length.shape))
+            part = (acc * length * line_w).sum(axis=1)
+            hc += part
+            if is_gas:
+                hc_gas += part
+        ok = total > 1e-9
+        sw[wi[ok]] = 1.0 - hc[ok] / total[ok]
+        sg[wi[ok]] = hc_gas[ok] / total[ok]
     return sw, sg
 
 

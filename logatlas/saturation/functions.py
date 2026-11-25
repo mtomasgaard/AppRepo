@@ -57,7 +57,7 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.optimize import least_squares
+from scipy.optimize import least_squares, minimize_scalar
 
 from .errors import SaturationError
 
@@ -269,6 +269,19 @@ class PowerLaw(SaturationFunction):
                 best = res
         if best is None:
             return [], None, 0
+        if len(candidates) > 1:  # refine between the neighbouring grid values
+            step = candidates[1] - candidates[0]
+            centre = best[0]["swirr"]
+
+            def miss(s: float) -> float:
+                res = self._loglog(x, sw, w, float(s), opts)
+                return 1.0 if res is None else 1.0 - res[1]
+
+            opt = minimize_scalar(miss, bounds=(max(0.0, centre - step), min(candidates[-1], centre + step)),
+                                  method="bounded", options={"xatol": 1e-5})
+            fine = self._loglog(x, sw, w, float(opt.x), opts)
+            if fine is not None and fine[1] > best[1]:
+                best = fine
         p, r2, n = best
         starts = [p]
         if opts.swirr is None and p["swirr"] > 0:

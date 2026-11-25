@@ -6,7 +6,7 @@ Definitions (per cell, summed per group):
 GRV         bulk volume above the contact                        m3
 NRV         GRV x N/G                                            m3
 PV          NRV x porosity                                       m3 (rm3)
-HCPV        bulk x N/G x porosity x (1 - Sw)                     rm3
+HCPV        hydrocarbon pore volume, see below                   rm3
 HCPV oil    HCPV below the GOC      HCPV gas   HCPV above it     rm3
 STOIIP      HCPV oil / Bo                                        Sm3
 GIIP free   HCPV gas / Bg                                        Sm3
@@ -19,17 +19,32 @@ given (OWC / GWC) and the free-water level otherwise. Cells are counted as
 follows (``contactRule``):
 
 ``"partial"`` (default)
-    GRV, NRV and PV use the geometric fraction of each cell above the
-    contact. HCPV uses the cell's Sw as it is - a cell-average Sw from the
-    saturation-height model already accounts for the part of the cell in the
-    water leg - and only requires that some part of the cell is above the
-    contact. The gas share of a cell's hydrocarbon is the gas saturation
-    property when one is given, else the share of the above-contact part that
-    lies above the GOC.
+    GRV, NRV and PV use the geometric fraction of each cell above the contact.
 ``"centre"``
     A cell counts in full when its centre is above the contact and not at all
-    otherwise, for every quantity; gas when the centre is above the GOC. This
-    is the rule of simple cell-centre volumetrics and of a cell-centre Sw.
+    otherwise, for every quantity; gas when the centre is above the GOC. The
+    rule of simple cell-centre volumetrics.
+
+What the water-saturation property means in a cell cut by the contact decides
+how HCPV is formed (``swKind``):
+
+``"aboveContact"``
+    Sw is the saturation of the hydrocarbon-bearing part of the cell (the
+    usual meaning of an imported or cell-centre Sw):
+    ``HCPV = PV above contact x (1 - Sw)``.
+``"cellAverage"``
+    Sw is the average over the whole cell, water leg included, as written by
+    the saturation-height application with ``integration = "cell"``:
+    ``HCPV = bulk x N/G x porosity x (1 - Sw)`` for every cell reaching above
+    the contact. Applying the above-contact fraction again would count the
+    water leg twice.
+``"auto"`` (default)
+    ``cellAverage`` when the property's provenance says it is one, else
+    ``aboveContact``.
+
+The gas share of a cell's hydrocarbon is the gas-saturation property when one
+is given (a cell average), else the share of the above-contact part of the
+cell that lies above the GOC.
 
 Without a free-water level in a region nothing there is "above contact":
 GRV to HCPV are zero and the row is flagged.
@@ -52,6 +67,7 @@ from ..saturation.contacts import ContactModel
 from ..saturation.physics import SCF_PER_SM3, STB_PER_SM3
 from .geometry import bulk_volumes, column_centres, fraction_above, points_in_polygon
 
+SW_KINDS = ("auto", "cellAverage", "aboveContact")
 QUANTITIES = ("bulk", "grv", "nrv", "pv", "hcpv", "hcpvOil", "hcpvGas", "stoiip", "giipFree", "giipSolution",
               "giip", "condensate")
 
@@ -68,8 +84,11 @@ def cell_volumes(
     sw: str | None = None,
     sg: str | None = None,
     contact_rule: str = "partial",
+    sw_kind: str = "auto",
 ) -> dict[str, np.ndarray]:
     """Per-cell contributions to every quantity (arrays of the grid's shape, 0 where inactive)."""
+    if sw_kind not in SW_KINDS:
+        raise GridError(f"swKind must be one of {', '.join(SW_KINDS)}.")
     act = grid.active
     bulk = np.where(act, bulk_volumes(grid), 0.0)
     region = contacts.cell_regions(grid)
@@ -96,14 +115,16 @@ def cell_volumes(
     if sw is None:
         out.update({k: zero for k in QUANTITIES[4:]})
         out["region"] = region
+        out["swKind"] = None
         return out
     swv = grid.prop(sw).values.astype(np.float64)
     shc = np.where(np.isfinite(swv), np.clip(1.0 - swv, 0.0, 1.0), 0.0)
     pore = bulk * net0 * phi0
-    if contact_rule == "centre":
-        hcpv = pore * f_above * shc
-    else:
+    cell_average = sw_kind == "cellAverage" or (sw_kind == "auto" and is_cell_average(grid, sw))
+    if cell_average and contact_rule == "partial":
         hcpv = pore * (f_above > 0) * shc
+    else:
+        hcpv = pore * f_above * shc
     if sg is not None:
         sgv = grid.prop(sg).values.astype(np.float64)
         gas = pore * (f_above > 0) * np.clip(np.where(np.isfinite(sgv), sgv, 0.0), 0.0, shc)
@@ -120,7 +141,14 @@ def cell_volumes(
     out["giip"] = out["giipFree"] + out["giipSolution"]
     out["condensate"] = out["giipFree"] * rv
     out["region"] = region
+    out["swKind"] = "cellAverage" if cell_average else "aboveContact"
     return out
+
+
+def is_cell_average(grid: GridModel, name: str) -> bool:
+    """True when property ``name`` was written by the saturation-height application as a cell average."""
+    meta = grid.prop(name).meta or {}
+    return meta.get("method") == "saturation-height function" and meta.get("integration") == "cell"
 
 
 def _group_arrays(grid: GridModel, contacts: ContactModel, group_by: list[str], region: np.ndarray):
@@ -159,6 +187,7 @@ def volumetrics(
     contact_rule: str = "partial",
     polygon: Any = None,
     mask: str | None = None,
+    sw_kind: str = "auto",
 ) -> dict:
     """Volumes per group and in total. ``group_by`` lists ``"zone"``, ``"region"`` (fluid
     regions) and / or discrete property names; rows are their combinations that hold cells.
@@ -168,8 +197,9 @@ def volumetrics(
     ACTNUM-style mask from the property calculator).
     """
     group_by = list(dict.fromkeys(group_by if group_by is not None else (["zone"] if grid.zones else [])))
-    cells = cell_volumes(grid, contacts, porosity, ntg, sw, sg, contact_rule)
+    cells = cell_volumes(grid, contacts, porosity, ntg, sw, sg, contact_rule, sw_kind)
     region = cells.pop("region")
+    used_kind = cells.pop("swKind")
     keep = grid.active.copy()
     if polygon is not None:
         cx, cy = column_centres(grid)
@@ -207,6 +237,7 @@ def volumetrics(
     return {
         "groupBy": group_by,
         "contactRule": contact_rule,
+        "swKind": used_kind,
         "properties": {"porosity": porosity, "ntg": ntg, "sw": sw, "sg": sg},
         "rows": rows,
         "totals": totals,

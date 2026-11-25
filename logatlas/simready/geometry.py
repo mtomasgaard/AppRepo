@@ -13,16 +13,20 @@ that large map coordinates cost no precision. (Verified against xtgeo's
 
 Fraction above a contact
 ------------------------
-The share of a cell's bulk volume above a horizontal depth ``zc`` is
-evaluated on a 3 x 3 Gauss-Legendre pattern of vertical lines through the
-cell, with top and bottom depths interpolated bilinearly from the corners::
+A cell wholly above a horizontal depth ``zc`` counts 1, a cell wholly below
+counts 0. For a cell the contact cuts, the share of its bulk volume above
+``zc`` is evaluated on a 12 x 12 pattern of vertical lines through the cell,
+with top and bottom depths interpolated bilinearly from the corners::
 
-    f = sum_q w_q * clip(zc - top_q, 0, thickness_q) / sum_q w_q * thickness_q
+    f = sum_q clip(zc - top_q, 0, thickness_q) / sum_q thickness_q
 
-This is exact for cells with vertical pillars and planar top and bottom
-(tilted or not), and a close approximation for the gently inclined pillars of
-real grids. The alternative ``"centre"`` rule counts a cell in full when its
-centre is above the contact, and not at all otherwise.
+The lines sample the cell uniformly in its own (i, j) coordinates, which
+treats the pillars as vertical and the cell as having the same map area at
+every depth: exact for flat or tilted box-like cells in the limit of many
+lines (the 12 x 12 midpoint pattern is within about 0.2 % of the cell), a
+close approximation for the gently inclined pillars of real grids. The
+alternative ``"centre"`` rule counts a cell in full when its centre is above
+the contact, and not at all otherwise.
 """
 
 from __future__ import annotations
@@ -75,7 +79,7 @@ def bulk_volumes(grid: GridModel) -> np.ndarray:
     return vol
 
 
-_GAUSS3 = (np.array([0.5 - 0.5 * np.sqrt(0.6), 0.5, 0.5 + 0.5 * np.sqrt(0.6)]), np.array([5.0, 8.0, 5.0]) / 18.0)
+_LINES = 12  # vertical lines per direction in cells cut by the contact
 
 
 def fraction_above(grid: GridModel, depth: np.ndarray | float, rule: str = "partial", sel=None) -> np.ndarray:
@@ -87,25 +91,32 @@ def fraction_above(grid: GridModel, depth: np.ndarray | float, rule: str = "part
         raise ValueError(f"contactRule must be one of {', '.join(CONTACT_RULES)}.")
     Z = grid.Z if sel is None else grid.Z[sel]
     zc = np.broadcast_to(np.asarray(depth, dtype=np.float64), Z.shape[:-1])
-    if rule == "centre":
-        with np.errstate(invalid="ignore"):
-            return (Z.mean(axis=-1) < zc).astype(np.float64)
-    zt = Z[..., :4].astype(np.float64)
-    zb = Z[..., 4:].astype(np.float64)
-    nodes, weights = _GAUSS3
-    num = np.zeros(zc.shape)
-    den = np.zeros(zc.shape)
-    for u, wu in zip(nodes, weights):
-        for v, wv in zip(nodes, weights):
+    with np.errstate(invalid="ignore"):
+        centre_above = Z.mean(axis=-1) < zc
+        if rule == "centre":
+            return centre_above.astype(np.float64)
+        shallowest = Z[..., :4].min(axis=-1)
+        deepest = Z[..., 4:].max(axis=-1)
+        frac = (deepest <= zc).astype(np.float64)
+        cut = (shallowest < zc) & (deepest > zc)
+    if not cut.any():
+        return frac
+    zt = Z[cut][:, :4].astype(np.float64)
+    zb = Z[cut][:, 4:].astype(np.float64)
+    c = zc[cut]
+    num = np.zeros(c.shape)
+    den = np.zeros(c.shape)
+    mid = (np.arange(_LINES) + 0.5) / _LINES
+    for u in mid:
+        for v in mid:
             shape = np.array([(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v])
             top = zt @ shape
             thick = np.clip(zb @ shape - top, 0.0, None)
-            with np.errstate(invalid="ignore"):
-                num += wu * wv * np.clip(zc - top, 0.0, thick)
-            den += wu * wv * thick
+            num += np.clip(c - top, 0.0, thick)
+            den += thick
     with np.errstate(invalid="ignore", divide="ignore"):
-        frac = np.where(den > 0, num / den, (Z.mean(axis=-1) < zc).astype(np.float64))
-    return np.where(np.isfinite(frac), frac, 0.0)
+        frac[cut] = np.where(den > 0, num / den, centre_above[cut].astype(np.float64))
+    return frac
 
 
 def points_in_polygon(x: np.ndarray, y: np.ndarray, polygon: np.ndarray) -> np.ndarray:
