@@ -71,9 +71,15 @@ export interface ContactsSpec {
   /** the discrete grid property (regionBy = 'property') */
   property?: string | null;
   /**
-   * Water saturation in a gas cap. 'gasWater' (default): above the GOC capillary pressure grows with the
-   * water-gas density contrast and J uses the gas-water tension. 'oilWater': the oil gradient and oil-water
-   * tension continue above the GOC (how Eclipse / OPM EQUIL computes Sw; Sw continuous across the GOC).
+   * Water saturation in a gas cap (oil system with a GOC). 'oilWater' (default): the oil gradient and the
+   * oil-water tension continue above the GOC - the three-phase Leverett convention for a water-wet rock with
+   * oil spreading, and how Eclipse / OPM EQUIL computes Sw; Sw is continuous across the GOC.
+   * 'gasWater': above the GOC capillary pressure grows with the water-gas density contrast and J uses the
+   * gas-water tension; Pc stays continuous but J roughly halves, so a J- or Pc-based Sw JUMPS UP across the
+   * GOC (a warning is returned in sat_setup.warnings). Height-based functions (sw_height, cuddy,
+   * skelt_harrison) depend only on height above the FWL and are unaffected by this choice: they apply the
+   * oil-leg curve in the gas cap unless the model has a gas-leg (fluid 'gas') function.
+   * A region with hydrocarbon 'gas' always uses the gas-water contrast and tension.
    */
   gasCapSw?: 'gasWater' | 'oilWater';
   /** the fluid system used wherever no region applies; in results every key is filled in */
@@ -196,7 +202,11 @@ export interface SatSetup {
   savedTo: string | null;
   /** source and reasoning of suggested contacts (show them next to the contact inputs) */
   notes: string[];
-  /** region membership that matches nothing (unknown well / zone / property) */
+  /**
+   * Region membership that matches nothing (unknown well / zone / property), and gas-cap warnings: the
+   * 'gasWater' convention's Sw jump at the GOC, a height-based model without a gas-leg function used where a
+   * gas cap exists.
+   */
   warnings: string[];
   functions: SatFunctionInfo[];
   defaults: {

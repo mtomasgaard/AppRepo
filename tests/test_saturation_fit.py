@@ -271,7 +271,7 @@ def test_fwl_scan_by_well_separates_a_block_with_another_contact():
 def test_gas_and_oil_legs_get_their_own_functions_when_split():
     project = make_project(noise=0.0, seed=10)
     goc = 2040.0
-    cm = ContactModel.from_dict({"default": {**CONTACTS["default"], "goc": goc}})
+    cm = ContactModel.from_dict({"gasCapSw": "gasWater", "default": {**CONTACTS["default"], "goc": goc}})
     out = analyse(project, cm, FitSpec("SW", "PHIT", "KLOGH", "leverett_j", BY_FACIES, True, fx.FitOptions(swirr=None)), Filter())
     labels = {g["label"] for g in out["result"]["groups"]}
     assert {"Good sand (oil leg)", "Good sand (gas leg)", "Poor sand (oil leg)", "Poor sand (gas leg)"} <= labels

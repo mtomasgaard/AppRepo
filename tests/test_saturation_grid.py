@@ -57,8 +57,9 @@ def mean_sw(z_top, z_bot, fwl, n=200001, **kw):
     return float(np.trapezoid(sw_truth(z, fwl, **kw), z) / (z_bot - z_top))
 
 
-def contacts(fwl, **extra) -> ContactModel:
-    return ContactModel.from_dict({"default": {**CONTACTS["default"], "fwl": fwl, **extra}})
+def contacts(fwl, gas_cap="gasWater", **extra) -> ContactModel:
+    """The hand-written truth above uses the gas-water convention in the gas cap; say so explicitly."""
+    return ContactModel.from_dict({"gasCapSw": gas_cap, "default": {**CONTACTS["default"], "fwl": fwl, **extra}})
 
 
 def test_cell_centre_value_is_the_function_at_the_centre():

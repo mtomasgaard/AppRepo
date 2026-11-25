@@ -23,7 +23,7 @@ from ..model import Filter
 from ..saturation import analysis as sa
 from ..saturation import gridapply as ga
 from ..saturation import physics
-from ..saturation.contacts import ContactModel
+from ..saturation.contacts import ContactModel, gas_cap_notes
 from ..saturation.errors import SaturationError
 from ..saturation.functions import FitOptions, describe_functions, get_function
 from ..saturation.model import RockTyping, SaturationModel
@@ -163,7 +163,7 @@ def _setup_dict(api, setup: Setup) -> dict:
         "origin": setup.origin,
         "savedTo": setup.path,
         "notes": list(setup.notes),
-        "warnings": setup.contacts.check_against(project, grid),
+        "warnings": setup.contacts.check_against(project, grid) + gas_cap_notes(setup.contacts, setup.model),
         "functions": describe_functions(),
         "defaults": {"curves": curves, "grid": default_grid_properties(project, curves["porosity"], curves["permeability"])},
         "zones": [z.name for z in project.zones],
