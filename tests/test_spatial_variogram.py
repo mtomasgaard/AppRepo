@@ -341,12 +341,27 @@ def test_nscore_makes_the_analysed_nodes_and_blocks_standard_normal():
 
 
 def test_samples_outside_the_interpolated_zone_frame_are_counted():
-    """F14: a horizontal well running below the zone base interpolated from the steep wells is clipped
-    into the bottom layer - now counted and reported."""
+    """F14: a lateral is layered in the zone frame of the steep wells, tied to its own top crossing; samples
+    without a defensible position are left out and counted, never forced into the top or bottom layer."""
+    from logatlas.analysis import spatial as sp
+    from logatlas.model import Filter
+
     wells = [vertical_well(f"V{i}", 1000.0 * i, 0.0, 2000, 2040, 0.5, lambda t: 0.2 + 0.001 * (t - 2000))
              for i in range(3)]
-    # zone flagged from 2045 (below the steep wells' base at 2040) in the horizontal well
+    # zone entered at 2045 here (deeper than at the steep wells): the lateral sails 10 m below its own top
     wells.append(horizontal_well("H", 500, 500, 90, 1500, 2045.0, 20.0, 0.5, lambda x, y, t: np.full(x.size, 0.25)))
-    r = ok(project_of(wells), "variogram", curve=CURVE, zone="Z", direction="horizontal", fit="none")
-    msg = [w for w in r["warnings"] if "outside the zone top/base interpolated" in w]
+    p = project_of(wells)
+    r = ok(p, "variogram", curve=CURVE, zone="Z", direction="horizontal", fit="none")
+    assert not [w for w in r["warnings"] if "stratigraphic position" in w]
+    prep = sp.prepare_samples(p, CURVE, Filter(zones=["Z"]), zoned_only=True)
+    blocks = sp.pseudo_blocks(prep, 10, 50.0)
+    hb = blocks[blocks.well == "H"]
+    # the lateral sails 10 m below a 40 m zone top: layer 2 of 10 (was forced into layer 9); the build-up is above
+    assert hb["layer"].max() == 2 and hb[hb.layer == 2]["n"].sum() > 0.9 * hb["n"].sum()
+    # a lateral whose log starts inside the zone (no crossing to tie to) and runs below the steep wells' base
+    h2 = horizontal_well("H2", 500, -500, 90, 1500, 2045.0, 20.0, 0.5, lambda x, y, t: np.full(x.size, 0.25))
+    h2.data["ZONE"] = 0
+    p2 = project_of(wells[:3] + [h2])
+    r = ok(p2, "variogram", curve=CURVE, zone="Z", direction="horizontal", fit="none")
+    msg = [w for w in r["warnings"] if "no defensible stratigraphic position" in w]
     assert msg and int(msg[0].split()[0]) > 1000
