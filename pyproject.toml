@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "logatlas"
+version = "0.1.0"
+description = "Geospatial analysis of well-log data ahead of reservoir modelling. Svelte UI + Python engine, no network port."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scipy>=1.11",
+    "lasio>=0.31",
+]
+
+[project.optional-dependencies]
+# Desktop window. On Linux pick a GUI toolkit: `pip install "pywebview[qt]"` or `"pywebview[gtk]"`.
+desktop = ["pywebview>=5.0"]
+# 3D grids (ROFF / EGRID / GRDECL) and RMS surfaces.
+grid = ["xtgeo>=4.0"]
+dev = ["pytest>=8"]
+all = ["logatlas[desktop,grid,dev]"]
+
+[project.scripts]
+logatlas = "logatlas.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["logatlas*"]
+
+[tool.setuptools.package-data]
+logatlas = ["web/*", "web/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

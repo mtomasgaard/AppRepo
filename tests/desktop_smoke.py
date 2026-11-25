@@ -1,0 +1,145 @@
+"""Smoke test of the real desktop shell (pywebview), headless.
+
+Run directly (not collected by pytest - it needs a GUI toolkit)::
+
+    QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox \
+        python tests/desktop_smoke.py [path/to/index.html]
+
+It opens the application window on the UI bundle (or a given HTML file), calls
+the Python API from JavaScript through the pywebview bridge, and verifies that
+neither this process nor any of its children listens on a TCP port.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import webview
+
+from logatlas.api import Api
+from logatlas.app import WEB_INDEX, create_window
+
+FALLBACK_HTML = "<!doctype html><meta charset=utf-8><title>LogAtlas bridge smoke</title><p>bridge smoke page</p>"
+
+
+def process_tree(root: int) -> set[int]:
+    """PIDs of ``root`` and all its descendants (Linux /proc)."""
+    parents: dict[int, int] = {}
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                stat = (entry / "stat").read_text()
+                parents[int(entry.name)] = int(stat.rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                pass
+    tree = {root}
+    grew = True
+    while grew:
+        grew = False
+        for pid, ppid in parents.items():
+            if ppid in tree and pid not in tree:
+                tree.add(pid)
+                grew = True
+    return tree
+
+
+def listening_sockets(pids: set[int]) -> list[str]:
+    """TCP sockets in LISTEN state held by any of ``pids`` (from /proc, no external tools)."""
+    listening: dict[str, str] = {}  # socket inode -> "addr:port"
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            f = line.split()
+            if f[3] == "0A":  # TCP_LISTEN
+                addr, port = f[1].rsplit(":", 1)
+                listening[f[9]] = f"{addr}:{int(port, 16)}"
+    found = []
+    for pid in pids:
+        try:
+            fds = list(Path(f"/proc/{pid}/fd").iterdir())
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in listening:
+                found.append(f"pid {pid} listens on {listening[target[8:-1]]}")
+    return found
+
+
+def main() -> int:
+    index = Path(sys.argv[1]) if len(sys.argv) > 1 else WEB_INDEX
+    tmp = None
+    if not index.exists():
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".html", delete=False)
+        tmp.write(FALLBACK_HTML)
+        tmp.close()
+        index = Path(tmp.name)
+        print(f"UI bundle not built; using a bare page: {index}")
+
+    api = Api()
+    window = create_window(api, index=index)
+    result: dict = {}
+
+    def probe() -> None:
+        try:
+            deadline = time.time() + 40
+            while time.time() < deadline:
+                if window.evaluate_js("!!(window.pywebview && window.pywebview.api && window.pywebview.api.call)"):
+                    break
+                time.sleep(0.25)
+            else:
+                raise RuntimeError("window.pywebview.api.call never appeared")
+            window.evaluate_js(
+                "window.__smoke = null;"
+                "window.pywebview.api.call('ping', JSON.stringify({echo: [1, 2.5, 'bridge']}))"
+                ".then(function (r) { window.__smoke = r; })"
+                ".catch(function (e) { window.__smoke = JSON.stringify({ok: false, error: String(e)}); });"
+            )
+            raw = None
+            while time.time() < deadline and not raw:
+                raw = window.evaluate_js("window.__smoke")
+                time.sleep(0.1)
+            if not raw:
+                raise RuntimeError("no response from the Python bridge")
+            result["response"] = json.loads(raw)
+            result["url"] = window.evaluate_js("location.href")
+            result["title"] = window.evaluate_js("document.title")
+            result["listening"] = listening_sockets(process_tree(os.getpid()))
+        except Exception as exc:  # noqa: BLE001
+            result["error"] = repr(exc)
+        finally:
+            window.destroy()
+
+    watchdog = threading.Timer(90, lambda: os._exit(3))
+    watchdog.daemon = True
+    watchdog.start()
+    webview.start(probe, http_server=False, private_mode=False)
+    if tmp:
+        os.unlink(tmp.name)
+
+    print(json.dumps(result, indent=2))
+    ok = (
+        "error" not in result
+        and result.get("response", {}).get("ok") is True
+        and result["response"]["result"]["echo"] == [1, 2.5, "bridge"]
+        and str(result.get("url", "")).startswith("file://")
+        and result.get("listening") == []
+    )
+    print("DESKTOP SMOKE:", "PASS - JS->Python bridge works from file:// with no listening TCP socket" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

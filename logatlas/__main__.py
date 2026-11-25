@@ -1,0 +1,39 @@
+"""``python -m logatlas`` / ``logatlas`` command line."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="logatlas",
+        description="Geospatial analysis of well-log data. Opens a desktop window; no network port is used.",
+    )
+    parser.add_argument("project", nargs="?", help="project folder to open at startup")
+    parser.add_argument("--sample", help="open a bundled sample project (e.g. volve, drogon)")
+    parser.add_argument("--debug", action="store_true", help="enable the webview developer tools")
+    parser.add_argument(
+        "--stdio",
+        action="store_true",
+        help="serve the API as newline-delimited JSON on stdin/stdout instead of opening a window",
+    )
+    args = parser.parse_args(argv)
+
+    if args.stdio:
+        from .api import Api
+        from .bridge_stdio import serve
+
+        api = Api()
+        api.state["startup"] = {"project": args.project, "sample": args.sample}
+        serve(api)
+        return 0
+
+    from .app import run
+
+    return run(project=args.project, sample=args.sample, debug=args.debug)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

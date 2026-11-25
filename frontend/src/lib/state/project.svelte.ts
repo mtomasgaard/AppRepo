@@ -1,0 +1,120 @@
+/**
+ * The open project and app-level info.
+ *
+ *   import { project } from '$lib/state/project.svelte';
+ *   project.summary        // ProjectSummary | null  (reactive)
+ *   project.info           // AppInfo (samples, capabilities) once loaded
+ *   project.well('A-1')    // WellInfo | undefined
+ *   project.curve('PHIT')  // CurveInfo | undefined
+ *   project.has('variogram') // is that API method available in this backend?
+ *   project.generation     // increments whenever a (new) project is loaded -
+ *                          // include it in query params if a view caches per project
+ */
+import { bridgeReady, call, toApiError, type ApiCallError } from '$lib/api/client';
+import type { AppInfo, CurveInfo, ProjectSummary, WellInfo, ZoneInfo } from '$lib/api/types';
+
+export type BridgeStatus = 'waiting' | 'ready' | 'missing';
+const BRIDGE_TIMEOUT_MS = 4000;
+
+class ProjectState {
+  /** bridge to Python: 'missing' after a few seconds without one (plain browser) */
+  bridge = $state<BridgeStatus>('waiting');
+  info = $state.raw<AppInfo | null>(null);
+  summary = $state.raw<ProjectSummary | null>(null);
+  /** true while a project is being opened / imported */
+  opening = $state(false);
+  /** error of the last open / import attempt */
+  openError = $state.raw<ApiCallError | null>(null);
+  /** error during startup (app_info failed) */
+  startupError = $state.raw<ApiCallError | null>(null);
+  /** bumps on every successful open */
+  generation = $state(0);
+  #methods = $state.raw<Set<string>>(new Set());
+
+  #wellIndex = $derived(new Map((this.summary?.wells ?? []).map((w) => [w.name, w])));
+  #curveIndex = $derived(new Map((this.summary?.curves ?? []).map((c) => [c.name, c])));
+  #zoneIndex = $derived(new Map((this.summary?.zones ?? []).map((z) => [z.name, z])));
+
+  well(name: string): WellInfo | undefined {
+    return this.#wellIndex.get(name);
+  }
+  curve(name: string): CurveInfo | undefined {
+    return this.#curveIndex.get(name);
+  }
+  zone(name: string): ZoneInfo | undefined {
+    return this.#zoneIndex.get(name);
+  }
+  /** Is this API method registered in the running backend? */
+  has(method: string): boolean {
+    return this.#methods.has(method);
+  }
+
+  /** Startup sequence: app_info -> open project | startup project/sample | chooser. */
+  async init() {
+    const timer = setTimeout(() => {
+      if (this.bridge === 'waiting') this.bridge = 'missing';
+    }, BRIDGE_TIMEOUT_MS);
+    await bridgeReady(); // keeps waiting: if the bridge shows up late we recover
+    clearTimeout(timer);
+    this.bridge = 'ready';
+    try {
+      const methods = await call<Record<string, unknown>>('api_methods');
+      this.#methods = new Set(Object.keys(methods));
+      const info = await call<AppInfo>('app_info');
+      this.info = info;
+      if (info.project) {
+        this.#setSummary(info.project);
+      } else if (info.startup?.project) {
+        await this.openProject(info.startup.project);
+      } else if (info.startup?.sample) {
+        await this.openSample(info.startup.sample);
+      }
+    } catch (e) {
+      this.startupError = toApiError(e);
+    }
+  }
+
+  openSample(id: string) {
+    return this.#open(() => call<ProjectSummary>('open_sample', { id }));
+  }
+  openProject(path: string) {
+    return this.#open(() => call<ProjectSummary>('open_project', { path }));
+  }
+  importData(paths: string[]) {
+    return this.#open(() => call<ProjectSummary>('import_data', { paths }));
+  }
+
+  /** Native file dialog (desktop only: check `info.capabilities.dialogs`). Returns [] when cancelled. */
+  async pickPath(kind: 'folder' | 'files'): Promise<string[]> {
+    const r = await call<string[] | string | null>('pick_path', { kind });
+    return r == null ? [] : Array.isArray(r) ? r : [r];
+  }
+
+  async #open(fn: () => Promise<ProjectSummary>) {
+    this.opening = true;
+    this.openError = null;
+    try {
+      this.#setSummary(await fn());
+      return true;
+    } catch (e) {
+      this.openError = toApiError(e);
+      return false;
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  #setSummary(s: ProjectSummary) {
+    this.summary = s;
+    this.generation++;
+    for (const fn of this.#listeners) fn(s);
+  }
+
+  #listeners: ((s: ProjectSummary) => void)[] = [];
+  /** Run `fn` whenever a project is (re)loaded - used by the filter to reset itself. */
+  onLoad(fn: (s: ProjectSummary) => void) {
+    this.#listeners.push(fn);
+  }
+}
+
+export const project = new ProjectState();

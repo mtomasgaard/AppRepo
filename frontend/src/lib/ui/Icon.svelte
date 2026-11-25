@@ -1,0 +1,67 @@
+<!--
+  Inline 16px stroke icons. <Icon name="map" /> ; size / stroke via props.
+  Icons inherit `currentColor`. Add new ones to PATHS (24x24 viewBox, 1.6 stroke).
+-->
+<script lang="ts" module>
+  export const PATHS = {
+    overview: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z',
+    map: 'M9 4 3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5 9 4zM9 4v13M15 6.5v13',
+    logs: 'M5 3v18M5 7h2M5 11h1M5 15h3M12 3v18M12 6c3 1 1 3 4 4s0 4 3 5M19 3v18',
+    statistics: 'M4 20h16M6 20v-6M10 20V8M14 20v-9M18 20v-4',
+    spatial: 'M3 19c2-9 6-13 9-13s4 4 9 4M3 19h18M3 19V5M7 13.5l.01 0M11 9l.01 0M15 9.5l.01 0',
+    view3d: 'M12 3 4 7.5v9L12 21l8-4.5v-9L12 3zM4 7.5 12 12l8-4.5M12 12v9',
+    gridqc: 'M4 4h16v16H4zM4 9.33h16M4 14.66h16M9.33 4v16M14.66 4v16',
+    chevronDown: 'M6 9l6 6 6-6',
+    chevronRight: 'M9 6l6 6-6 6',
+    check: 'M5 12.5l4.5 4.5L19 7.5',
+    x: 'M6 6l12 12M18 6 6 18',
+    plus: 'M12 5v14M5 12h14',
+    minus: 'M5 12h14',
+    search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+    sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+    moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z',
+    monitor: 'M3 5h18v11H3zM8 20h8M12 16v4',
+    folder: 'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z',
+    file: 'M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8zM14 3v5h5',
+    download: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
+    table: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 10v9',
+    chart: 'M4 20h16M7 16l4-5 3 3 5-7',
+    warning: 'M12 4 2.5 20h19L12 4zM12 10v4.5M12 17.2v.3',
+    info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.8v.2',
+    error: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6',
+    filter: 'M4 5h16l-6 7.5V19l-4 1.5v-8z',
+    refresh: 'M20 11a8 8 0 0 0-14.6-4.5M4 4v3h3M4 13a8 8 0 0 0 14.6 4.5M20 20v-3h-3',
+    well: 'M12 3v18M8 3h8M9.5 9.5c1 1.2 4 1.2 5 0M9.5 14.5c1 1.2 4 1.2 5 0',
+    layers: 'M12 4 3 8.5l9 4.5 9-4.5L12 4zM3 12.5l9 4.5 9-4.5M3 16.5 12 21l9-4.5',
+    external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  } as const;
+  export type IconName = keyof typeof PATHS;
+</script>
+
+<script lang="ts">
+  interface Props {
+    name: IconName;
+    size?: number;
+    stroke?: number;
+    /** accessible label; omit for decorative icons */
+    label?: string;
+  }
+  let { name, size = 16, stroke = 1.6, label }: Props = $props();
+</script>
+
+<svg
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width={stroke}
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  role={label ? 'img' : undefined}
+  aria-label={label}
+  aria-hidden={label ? undefined : 'true'}
+  style="flex: none; display: block"
+>
+  <path d={PATHS[name]} />
+</svg>

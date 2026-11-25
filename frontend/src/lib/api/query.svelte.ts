@@ -1,0 +1,130 @@
+/**
+ * Reactive API query for Svelte 5 runes.
+ *
+ *   const hist = createQuery<Histogram>(() => ({
+ *     method: 'histogram',
+ *     params: { curve: curve, filter: filterState.value },
+ *   }));
+ *   // hist.data / hist.loading / hist.error / hist.stale / hist.refetch()
+ *
+ * - Re-runs whenever anything the spec function reads changes (deep: params are
+ *   serialised, so mutating a nested array counts) and only when the serialised
+ *   request actually differs.
+ * - Latest wins: responses of superseded requests are dropped.
+ * - Keeps the previous `data` while a new request is loading (`stale` is true then),
+ *   so charts hold their frame at reduced opacity instead of flashing.
+ * - Rapid input changes are debounced (`debounceMs`, default 120 ms; the first
+ *   request is sent immediately).
+ * - Return `null`/`false` from the spec to pause (nothing is fetched; data is kept).
+ *
+ * Must be called during component initialisation (it owns an $effect).
+ * `data` is stored with $state.raw: never mutate it, it is not deeply reactive.
+ */
+import { call, toApiError, type ApiCallError } from './client';
+
+export interface QuerySpec {
+  method: string;
+  params?: object;
+}
+
+export interface Query<T> {
+  /** last successful result (kept while refetching and after an error) */
+  readonly data: T | undefined;
+  /** a request is in flight (or debouncing) */
+  readonly loading: boolean;
+  /** loading while older data is shown - fade the chart, do not replace it */
+  readonly stale: boolean;
+  /** error of the latest request, cleared by the next success */
+  readonly error: ApiCallError | null;
+  /** server-side time of the last response is not exposed; this is the round-trip in ms */
+  readonly ms: number | null;
+  /** re-send the current request (bypasses the "unchanged" check) */
+  refetch(): void;
+}
+
+export interface QueryOptions {
+  debounceMs?: number;
+}
+
+export function createQuery<T>(
+  spec: () => QuerySpec | null | undefined | false,
+  { debounceMs = 120 }: QueryOptions = {},
+): Query<T> {
+  let data = $state.raw<T | undefined>(undefined);
+  let loading = $state(false);
+  let error = $state.raw<ApiCallError | null>(null);
+  let ms = $state<number | null>(null);
+  let tick = $state(0);
+
+  let seq = 0;
+  let lastKey: string | null = null;
+  let lastTick = 0;
+  let first = true;
+
+  $effect(() => {
+    const s = spec();
+    const t = tick;
+    if (!s) {
+      seq++; // drop anything in flight
+      lastKey = null;
+      loading = false;
+      return;
+    }
+    const key = s.method + '\u0000' + JSON.stringify(s.params ?? {});
+    if (key === lastKey && t === lastTick) return;
+    lastKey = key;
+    lastTick = t;
+    const id = ++seq;
+    const params = JSON.parse(JSON.stringify(s.params ?? {})); // plain snapshot of proxies
+    loading = true;
+    let started = false;
+    const run = async () => {
+      started = true;
+      const t0 = performance.now();
+      try {
+        const result = await call<T>(s.method, params);
+        if (id !== seq) return;
+        data = result;
+        error = null;
+        ms = Math.round(performance.now() - t0);
+      } catch (e) {
+        if (id !== seq) return;
+        error = toApiError(e, s.method);
+      } finally {
+        if (id === seq) loading = false;
+      }
+    };
+    const delay = first ? 0 : debounceMs;
+    first = false;
+    const timer = setTimeout(run, delay);
+    return () => {
+      // A request still waiting out its debounce is cancelled; forget its key so the
+      // next run schedules it again even if the request is unchanged.
+      if (!started) {
+        clearTimeout(timer);
+        if (lastKey === key) lastKey = null;
+      }
+    };
+  });
+
+  return {
+    get data() {
+      return data;
+    },
+    get loading() {
+      return loading;
+    },
+    get stale() {
+      return loading && data !== undefined;
+    },
+    get error() {
+      return error;
+    },
+    get ms() {
+      return ms;
+    },
+    refetch() {
+      tick++;
+    },
+  };
+}

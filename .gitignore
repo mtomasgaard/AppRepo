@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+node_modules/
+frontend/dist/
+# raw downloads and large optional sample grids are fetched by scripts, not committed
+data/_raw/
+.DS_Store
+tests/e2e/out/

@@ -1,0 +1,183 @@
+"""Endpoint registry and dispatcher.
+
+Writing an endpoint::
+
+    from logatlas.api.core import endpoint, ApiError
+    from logatlas.encoding import nd
+
+    @endpoint(cache=True)
+    def histogram(api, curve: str, filter: dict | None = None, bins: int = 40):
+        project = api.require_project()
+        ...
+        return {"edges": edges, "counts": nd(counts, "i4")}
+
+* The function name is the method name the frontend calls.
+* The first argument is the :class:`Api` instance (application state); the
+  rest are keyword arguments taken from the JSON params object (camelCase keys
+  from the frontend are passed through unchanged - name parameters to match).
+* Return plain JSON-able structures; wrap large numeric arrays with ``nd()``.
+* Raise :class:`ApiError` for expected, user-facing problems (bad input, no
+  data after filtering). Anything else is reported as an internal error with a
+  traceback.
+* ``cache=True`` memoises the encoded response per (method, params) until the
+  project changes. Use it for pure, expensive computations only.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import json
+import pkgutil
+import threading
+import time
+import traceback
+from collections import OrderedDict
+from typing import Any, Callable
+
+from ..encoding import dumps
+
+_REGISTRY: dict[str, "_Endpoint"] = {}
+_DISCOVERED = False
+_DISCOVER_LOCK = threading.Lock()
+_CACHE_SIZE = 96
+
+
+class ApiError(Exception):
+    """An expected failure whose message is shown to the user as-is."""
+
+
+class _Endpoint:
+    __slots__ = ("name", "fn", "cache", "params", "accepts_kwargs", "doc")
+
+    def __init__(self, name: str, fn: Callable, cache: bool):
+        self.name = name
+        self.fn = fn
+        self.cache = cache
+        sig = inspect.signature(fn)
+        self.params = list(sig.parameters)[1:]
+        self.accepts_kwargs = any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+        self.doc = inspect.getdoc(fn) or ""
+
+
+def endpoint(fn: Callable | None = None, *, name: str | None = None, cache: bool = False):
+    """Register ``fn(api, **params)`` as an API method. Usable bare or with options."""
+
+    def register(f: Callable) -> Callable:
+        key = name or f.__name__
+        if key in _REGISTRY and _REGISTRY[key].fn.__module__ != f.__module__:
+            raise RuntimeError(
+                f"endpoint {key!r} is defined in both {_REGISTRY[key].fn.__module__} and {f.__module__}"
+            )
+        _REGISTRY[key] = _Endpoint(key, f, cache)
+        return f
+
+    return register(fn) if fn is not None else register
+
+
+def _discover() -> None:
+    """Import every ``logatlas.api.endpoints_*`` module exactly once."""
+    global _DISCOVERED
+    if _DISCOVERED:
+        return
+    with _DISCOVER_LOCK:
+        if _DISCOVERED:
+            return
+        package = importlib.import_module(__package__)
+        for mod in pkgutil.iter_modules(package.__path__):
+            if mod.name.startswith("endpoints_"):
+                importlib.import_module(f"{__package__}.{mod.name}")
+        _DISCOVERED = True
+
+
+def list_endpoints() -> dict[str, dict]:
+    _discover()
+    return {
+        n: {"params": e.params, "cache": e.cache, "doc": e.doc.split("\n\n")[0]}
+        for n, e in sorted(_REGISTRY.items())
+    }
+
+
+class Api:
+    """Application state plus the single ``call`` entry point used by all transports."""
+
+    def __init__(self) -> None:
+        self.project = None  # logatlas.model.Project | None
+        self.window = None  # pywebview window when running as a desktop app (file dialogs)
+        self.state: dict[str, Any] = {}  # scratch space for endpoint modules
+        self._generation = 0
+        self._cache: OrderedDict[tuple, str] = OrderedDict()
+        self._lock = threading.RLock()
+
+    # ------------------------------------------------------------------ state
+    def set_project(self, project) -> None:
+        with self._lock:
+            self.project = project
+            self.invalidate()
+
+    def invalidate(self) -> None:
+        """Drop cached results; call after mutating the project (new zones, grid, wells...)."""
+        with self._lock:
+            self._generation += 1
+            self._cache.clear()
+
+    def require_project(self):
+        if self.project is None:
+            raise ApiError("No project is open.")
+        return self.project
+
+    # --------------------------------------------------------------- dispatch
+    def invoke(self, method: str, **params: Any) -> Any:
+        """Python-level call returning the raw (un-encoded) result. Raises on error."""
+        _discover()
+        ep = _REGISTRY.get(method)
+        if ep is None:
+            raise ApiError(f"Unknown API method {method!r}.")
+        if not ep.accepts_kwargs:
+            unknown = [k for k in params if k not in ep.params]
+            if unknown:
+                raise ApiError(f"{method}: unexpected parameter(s) {unknown}; accepts {ep.params}.")
+        return ep.fn(self, **params)
+
+    def call(self, method: str, params_json: str | None = None) -> str:
+        """JSON-in / JSON-out. Never raises: returns ``{"ok":true,"result":..}`` or
+        ``{"ok":false,"error":{"kind","message","trace"}}`` plus ``ms`` timing."""
+        t0 = time.perf_counter()
+        try:
+            params = json.loads(params_json) if params_json else {}
+            if not isinstance(params, dict):
+                raise ApiError("params must be a JSON object")
+            _discover()
+            ep = _REGISTRY.get(method)
+            key = None
+            if ep is not None and ep.cache:
+                key = (method, json.dumps(params, sort_keys=True), self._generation)
+                with self._lock:
+                    hit = self._cache.get(key)
+                    if hit is not None:
+                        self._cache.move_to_end(key)
+                        return hit
+            body = dumps(self.invoke(method, **params))
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            out = f'{{"ok":true,"ms":{ms},"result":{body}}}'
+            if key is not None and key[2] == self._generation:
+                with self._lock:
+                    self._cache[key] = out
+                    while len(self._cache) > _CACHE_SIZE:
+                        self._cache.popitem(last=False)
+            return out
+        except ApiError as exc:
+            return dumps({"ok": False, "error": {"kind": "user", "message": str(exc), "trace": None}})
+        except Exception as exc:  # noqa: BLE001 - the boundary must never raise
+            return dumps(
+                {
+                    "ok": False,
+                    "error": {
+                        "kind": "internal",
+                        "message": f"{type(exc).__name__}: {exc}",
+                        "trace": traceback.format_exc(),
+                    },
+                }
+            )
