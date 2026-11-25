@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime
 import json
 import time
+import weakref
 import zlib
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -128,7 +129,18 @@ class Session:
         self._krigers = _LRU(12)
         self._noise = _LRU(8)
         self._truncated = _LRU(16)
+        self._versions: dict[str, tuple] = {}
         self.qc: dict[str, dict] = {}  # property name -> {interval label: QC of the last run}
+
+    def version(self, prop) -> tuple[str, int]:
+        """Cache key of a grid property's current content: (name, counter). The counter moves
+        whenever the property's array is replaced (identity is checked through a weak
+        reference, so a recycled memory address cannot pass for the old array)."""
+        ref, count = self._versions.get(prop.name, (None, 0))
+        if ref is None or ref() is not prop.values:
+            count += 1
+            self._versions[prop.name] = (weakref.ref(prop.values), count)
+        return prop.name, count
 
     # ----------------------------------------------------------------- stages
     def box(self, k0: int, k1: int, name: str | None) -> SimBox:
@@ -199,6 +211,12 @@ def resolve_property(model, name: str, realization: int):
     member = f"{name}_r{realization + 1:03d}"
     if member in model.props:
         return model.props[member]
+    stored = sum(1 for q in model.props.values() if q.meta.get("set") == name and q.meta.get("role") == "realization")
+    if stored:
+        raise ModelingError(
+            f"Realisation set {name!r} has {stored} stored member(s); realisation {realization + 1} needs it "
+            f"to be made with keep >= {realization + 1}."
+        )
     raise ModelingError(f"The grid has no property (or stored realisation set) named {name!r}.")
 
 
@@ -233,7 +251,7 @@ def prepare(session: Session, p: Params, realization: int = 0) -> Prepared:
     key = (
         p.data_key(), p.transform, p.secondary, p.per_facies, json.dumps(p.overrides, sort_keys=True), p.variogram,
         p.facies, tuple(sorted(p.facies_variograms.items())),
-        id(facies_prop.values) if facies_prop else None, tuple(id(v.values) for v in sec_props.values()),
+        session.version(facies_prop) if facies_prop else None, tuple(session.version(v) for v in sec_props.values()),
     )
     return session._prepared.get(key, lambda: _prepare(session, p, facies_prop, sec_props))
 
@@ -731,6 +749,18 @@ def realizations(session: Session, p: Params, name: str, n: int, keep: int = 0) 
             member = f"{name}_r{r + 1:03d}"
             write_property(session, p, member, sim.values, prep, role="realization", set_name=name, realization=r)
             kept.append(member)
+    # Members stored by an earlier, larger run of this set must not survive for this interval:
+    # afterwards the set holds exactly what this call produced here.
+    sl = tuple(slice(o, o + m) for o, m in zip(box.offset, box.shape))
+    for old in [q for q in session.model.props.values() if q.meta.get("set") == name and q.meta.get("role") == "realization"]:
+        if old.name in kept:
+            continue
+        intervals = {k: v for k, v in (old.meta.get("intervals") or {}).items() if k != p.interval}
+        if not intervals:
+            session.model.remove_property(old.name)
+        else:
+            old.values[sl][act] = np.nan
+            old.meta["intervals"] = intervals
 
     def put(suffix: str, flat: np.ndarray, role: str, discrete: bool = False) -> str:
         full = np.full(box.shape, np.nan, dtype=np.float32)

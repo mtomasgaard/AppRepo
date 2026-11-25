@@ -145,6 +145,26 @@ def test_same_seed_same_noise_whatever_the_ranges():
     assert abs(np.corrcoef(a.ravel(), other.ravel())[0, 1]) < 0.2
 
 
+def test_lattice_noise_is_white_standard_normal_and_tied_to_position():
+    """The position-hashed noise: N(0, 1) moments, no correlation between neighbouring cells
+    or between seeds, and unchanged in the box when the padded lattice grows."""
+    w = g.lattice_noise(3, (40, 50, 12), (64, 72, 20)).astype(np.float64)
+    assert abs(w.mean()) < 0.01 and w.var() == pytest.approx(1.0, abs=0.01)
+    assert np.mean(w**4) == pytest.approx(3.0, abs=0.1) and abs(np.mean(w**3)) < 0.05
+    for axis in range(3):
+        a = np.take(w, range(0, w.shape[axis] - 1), axis=axis)
+        b = np.take(w, range(1, w.shape[axis]), axis=axis)
+        assert abs(np.corrcoef(a.ravel(), b.ravel())[0, 1]) < 0.01
+    other = g.lattice_noise(4, (40, 50, 12), (64, 72, 20))
+    assert abs(np.corrcoef(w.ravel(), other.ravel())[0, 1]) < 0.01
+    bigger = g.lattice_noise(3, (40, 50, 12), (96, 80, 36))
+    np.testing.assert_array_equal(bigger[:40, :50, :12], w[:40, :50, :12].astype(np.float32))
+    np.testing.assert_array_equal(bigger[40:52, :50, :12], w[40:52, :50, :12].astype(np.float32))  # near padding too
+    np.testing.assert_array_equal(bigger[-8:, :50, :12], w[-8:, :50, :12].astype(np.float32))  # and the wrapped side
+    assert abs(np.corrcoef(g.lattice_noise((3, 0, 7), (20, 20, 4), (24, 24, 6)).ravel(),
+                           g.lattice_noise((3, 1, 7), (20, 20, 4), (24, 24, 6)).ravel())[0, 1]) < 0.06
+
+
 def test_padding_is_limited_and_reported_for_very_long_ranges():
     b = box((40, 40, 8))
     f = g.GaussianField(b, vario("exponential", major=50_000, minor=50_000, vertical=500), max_cells=200_000)
