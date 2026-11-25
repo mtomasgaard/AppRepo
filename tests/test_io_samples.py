@@ -137,3 +137,15 @@ def test_drogon_density_is_g_cm3():
     p = load_project(sample_path("drogon"))
     med = np.nanmedian(np.concatenate([w.data["RHOB"].to_numpy() for w in p.wells.values()]))
     assert 1.9 < med < 2.9
+
+
+def test_export_file_writes_binary(tmp_path):
+    import base64
+
+    api = Api()
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(32))
+    target = tmp_path / "sub" / "snap.png"
+    res = _call(api, "export_file", defaultName="snap.png", dataBase64="data:image/png;base64," + base64.b64encode(png).decode(), path=str(target))
+    assert res == {"path": str(target), "bytes": len(png)} and target.read_bytes() == png
+    bad = json.loads(api.call("export_file", json.dumps({"defaultName": "x.png", "dataBase64": "not base64!!", "path": str(target)})))
+    assert bad["ok"] is False and bad["error"]["kind"] == "user"

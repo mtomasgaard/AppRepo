@@ -163,6 +163,8 @@ export interface ProjectSummary {
   zones: ZoneInfo[];
   /** zone names the project marks as the reservoir interval of interest (default filter) */
   focusZones: string[];
+  /** the zone a view should open on: the focus zone with the most porosity data (the reservoir); null without zones */
+  primaryZone: string | null;
   bounds: Bounds;
   polylines: MapPolyline[];
   /** summary of the LOADED grid; null until `grid_load` has been called (see gridDeclared) */
@@ -320,6 +322,23 @@ export interface ExportCsvParams {
 }
 /** `export_csv` response: the written file, or null when the save dialog was cancelled. */
 export interface ExportCsvResult { path: string | null }
+
+/**
+ * `export_file` params: save binary content produced in the UI (a PNG snapshot...). Browser
+ * downloads do not work inside the desktop webview, so use this for every non-CSV "save".
+ */
+export interface ExportFileParams {
+  /** suggested file name including extension, e.g. "logatlas-3d.png" */
+  defaultName: string;
+  /** file content, base64 (a `data:...;base64,` URL as produced by canvas.toDataURL is accepted) */
+  dataBase64: string;
+  /** write here without asking; omit to get a save dialog (desktop) or a file in Downloads */
+  path?: string;
+  /** dialog filter, e.g. ["PNG image (*.png)"] */
+  fileTypes?: string[];
+}
+/** `export_file` response: the written file and its size, or path null when the dialog was cancelled. */
+export interface ExportFileResult { path: string | null; bytes?: number }
 
 /** `filter_summary` params: { filter?: Filter }. Cheap; meant for live display while editing a filter. */
 export interface FilterSummary {

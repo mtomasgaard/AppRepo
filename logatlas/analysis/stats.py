@@ -483,6 +483,144 @@ def histogram(
     }
 
 
+# ------------------------------------------------------------------ raincloud
+def kernel_density(
+    t: np.ndarray, w: np.ndarray, lo: float, hi: float, n_grid: int = 160
+) -> tuple[np.ndarray | None, float]:
+    """Weighted Gaussian kernel density of ``t`` on ``n_grid`` points spanning ``[lo, hi]``.
+
+    Bandwidth by Silverman's rule of thumb, ``0.9 * min(std, IQR / 1.34) * n_eff ** -0.2``,
+    with the weighted standard deviation and the effective sample size
+    ``n_eff = (sum w)^2 / sum w^2`` so that thickness weighting neither sharpens
+    nor blurs the curve. Computed by binning onto a fine lattice and smoothing,
+    which is exact enough for display and independent of the sample count.
+    The density integrates to the fraction of the weight lying inside
+    ``[lo, hi]`` (1 when the range covers the data). Returns ``(None, nan)``
+    when there are fewer than 3 values or no spread.
+    """
+    ok = np.isfinite(t) & np.isfinite(w) & (w > 0)
+    t, w = t[ok], w[ok]
+    if t.size < 3 or not hi > lo:
+        return None, math.nan
+    wsum = float(w.sum())
+    mean = float(np.dot(w, t) / wsum)
+    std = math.sqrt(max(float(np.dot(w, (t - mean) ** 2) / wsum), 0.0))
+    q25, q75 = weighted_quantiles(t, w, [0.25, 0.75])
+    spread = min(std, (q75 - q25) / 1.34) if q75 > q25 else std
+    if not spread > 0:
+        return None, math.nan
+    n_eff = wsum**2 / float(np.dot(w, w))
+    h = 0.9 * spread * n_eff ** (-0.2)
+    # fine lattice padded by 4 bandwidths so mass near the edges is not folded back in
+    pad = 4 * h
+    fine = 2048
+    a, b = lo - pad, hi + pad
+    step = (b - a) / fine
+    counts, _ = np.histogram(t, bins=fine, range=(a, b), weights=w)
+    radius = int(math.ceil(4 * h / step))
+    k = np.exp(-0.5 * (np.arange(-radius, radius + 1) * step / h) ** 2)
+    k /= k.sum()
+    dens = np.convolve(counts, k, mode="same") / (wsum * step)
+    centres = a + (np.arange(fine) + 0.5) * step
+    grid = np.linspace(lo, hi, n_grid)
+    return np.interp(grid, centres, dens), float(h)
+
+
+def raincloud(
+    project: Project,
+    s: pd.DataFrame,
+    curve: str,
+    group_by: str | None = "none",
+    log: bool | None = None,
+    weighted: bool = True,
+    max_points: int = 500,
+    value_range: tuple[float, float] | None = None,
+    n_grid: int = 160,
+    seed: int = 0,
+) -> dict:
+    """The three layers of a raincloud plot per group of a continuous curve.
+
+    * **cloud** - a kernel density estimate on a grid shared by all groups
+      (:func:`kernel_density`; on a log10 axis for log-scale curves), so shapes
+      are comparable and bimodality is visible where a box plot hides it;
+    * **box** - the summary statistics of :func:`describe` (p10 ... p90, mean);
+    * **rain** - a reproducible random subsample of at most ``max_points`` raw
+      values per group, stratified by well so short wells stay visible, each
+      with a fixed jitter in [0, 1) so the drawing does not shuffle on refetch.
+
+    The density is in units of 1 / (axis unit) - per log10 unit on a log axis.
+    """
+    meta = curve_meta(project, curve)
+    if is_discrete(meta):
+        raise ValueError(f"A raincloud needs a continuous curve; {curve} is discrete (use the proportions view).")
+    grouping = group_samples(project, s, group_by, values=[curve])
+    v_all = s[curve].to_numpy(dtype=float)
+    w_all = s["W"].to_numpy(dtype=float) if weighted else np.ones(len(s))
+    md_all = s["MD"].to_numpy(dtype=float)
+    well_all = s["WELL"].cat.codes.to_numpy(dtype=np.int64) if len(s) else np.zeros(0, np.int64)
+    use_log = is_log_curve(meta) if log is None else bool(log)
+    finite = np.isfinite(v_all)
+    usable = finite & (v_all > 0) if use_log else finite
+    t_all = np.full(v_all.shape, np.nan)
+    t_all[usable] = np.log10(v_all[usable]) if use_log else v_all[usable]
+    t_ok = t_all[usable]
+    if value_range is not None:
+        lo, hi = float(value_range[0]), float(value_range[1])
+        if use_log:
+            if lo <= 0 or hi <= 0:
+                raise ValueError("A log-scale range must be positive.")
+            lo, hi = math.log10(lo), math.log10(hi)
+        if not hi > lo:
+            raise ValueError("range must be [min, max] with min < max.")
+    elif t_ok.size:
+        lo, hi = robust_range(t_ok)
+    else:
+        lo, hi = 0.0, 1.0
+    if hi <= lo:  # constant data
+        pad = abs(lo) * 0.05 or 0.5
+        lo, hi = lo - pad, hi + pad
+    grid_t = np.linspace(lo, hi, n_grid)
+    opts = {"log": is_log_curve(meta), "harmonic": meta.family == "perm"}
+    rng = np.random.default_rng(seed)
+
+    def block(idx: np.ndarray | None) -> dict:
+        sel = np.arange(len(s)) if idx is None else idx
+        u = usable[sel]
+        rows = sel[u]
+        density, h = kernel_density(t_all[rows], w_all[rows], lo, hi, n_grid)
+        picks = rows[stratified_subsample(well_all[rows], max_points, seed=seed, min_per_stratum=5)] if rows.size else rows
+        return {
+            "stats": describe(v_all[sel], w_all[sel] if weighted else None, **opts),
+            "density": density,
+            "densityMax": float(density.max()) if density is not None else None,
+            "bandwidth": h,
+            "nNonPositive": int((finite[sel] & ~u).sum()) if use_log else 0,
+            "nOutOfRange": int(((t_all[rows] < lo) | (t_all[rows] > hi)).sum()),
+            "points": {
+                "value": v_all[picks],
+                "well": well_all[picks],
+                "md": md_all[picks],
+                "jitter": rng.random(picks.size),
+            },
+            "nShown": int(picks.size),
+            "decimated": bool(picks.size < rows.size),
+        }
+
+    return {
+        "curve": curve,
+        "unit": meta.unit,
+        "groupBy": group_by or "none",
+        "weighted": weighted,
+        "log": use_log,
+        "range": [float(10**lo) if use_log else lo, float(10**hi) if use_log else hi],
+        "grid": 10**grid_t if use_log else grid_t,
+        "wells": list(project.wells),
+        "nUngrouped": grouping.n_ungrouped,
+        "overall": {"key": "all", "label": "All", **block(None)},
+        "groups": [{**g.info(), **block(g.index)} for g in grouping.groups],
+    }
+
+
 # ---------------------------------------------------------------- line fits
 def fit_line(
     x: np.ndarray, y: np.ndarray, w: np.ndarray | None = None, method: str = "linear"

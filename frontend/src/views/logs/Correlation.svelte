@@ -8,6 +8,11 @@
   import type { Snippet } from 'svelte';
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import type { WellLogs } from '$lib/api/types';
+  import type { FilterIntervals } from '$lib/api/types.quality';
+  import { createQuery } from '$lib/api/query.svelte';
+  import { quality } from '$lib/state/quality.svelte';
+  import Toggle from '$lib/ui/Toggle.svelte';
+  import { filterIsActive, mdPassMask } from './quality';
   import { setupCanvas, crisp } from '$lib/charts/canvas';
   import { chartTheme, curveColor, labelInk, withAlpha, zoneColor, type ChartTheme } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
@@ -18,6 +23,7 @@
   import Button from '$lib/ui/Button.svelte';
   import DataTable from '$lib/ui/DataTable.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
+  import ZoneChips from '$lib/ui/ZoneChips.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
@@ -26,7 +32,7 @@
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
   import Select from '$lib/ui/Select.svelte';
   import { datumLabel, hangWells, orderWells, zoneExtents, type Hang } from './correlation';
-  import { depthStep, drawCurveTrack, ellipsize, logValue, nearestRow, yOf } from './draw';
+  import { capture, depthStep, drawCurveTrack, ellipsize, logValue, nearestRow, veilRows, yOf } from './draw';
   import { logs, type WellOrder } from './store.svelte';
   import { defaultCurve, gridFractions, valueToFrac, type TrackCurve } from './tracks';
 
@@ -38,7 +44,7 @@
   const ZONE_W = 22;
   const BAND_GAP = 44;
   const MIN_PANEL = 104;
-  const HEAD_H = 40;
+  const HEAD_H = 54;
   const READ_ROW = 15;
   const MAX_SAMPLES = 3000;
 
@@ -106,7 +112,49 @@
     }, 120);
     return () => clearTimeout(timer);
   });
-  const shownWells = $derived(ordered.filter((w) => data.has(w)));
+  // ---- "Selected zones only": panels show just the selected zones; wells without them are skipped
+  const zoneOnly = $derived(
+    logs.zoneOnlyPref ?? (filter.zones !== null && filter.activeZones.length < s.zones.length),
+  );
+  const selectedZones = $derived(new Set(filter.activeZones));
+  const keepZone = (z: string) => !zoneOnly || selectedZones.has(z);
+  const hasSelected = (w: string) => !!data.get(w)?.zoneIntervals.some((iv) => selectedZones.has(iv.zone));
+  const shownWells = $derived(ordered.filter((w) => data.has(w) && (!zoneOnly || hasSelected(w))));
+  const skippedWells = $derived(zoneOnly ? ordered.filter((w) => data.has(w) && !hasSelected(w)) : []);
+  /**
+   * Datum in use: the chosen one, except that a zone-top datum outside the selected zones
+   * (hidden in zone-only mode) falls back to the top of the first selected zone.
+   */
+  const datum = $derived(
+    zoneOnly && corr.datum.startsWith('zone:') && !selectedZones.has(corr.datum.slice(5)) && filter.activeZones.length
+      ? `zone:${filter.activeZones[0]}`
+      : corr.datum,
+  );
+  /** zone runs drawn for a well */
+  const ivsOf = (d: WellLogs) => d.zoneIntervals.filter((iv) => keepZone(iv.zone));
+
+  // ------------------------------------------------------------ what the analyses use
+  const showFilter = $derived(logs.showFilterPref ?? filterIsActive());
+  const intervalsQ = createQuery<FilterIntervals>(() =>
+    showFilter && shownWells.length
+      ? { method: 'filter_intervals', params: { filter: filter.value, wells: [...shownWells] } }
+      : null,
+  );
+  /** per well, per shown row: 1 = used by the analyses */
+  const passMasks = $derived.by(() => {
+    const m = new Map<string, Uint8Array>();
+    if (!showFilter || !intervalsQ.data) return m;
+    for (const w of intervalsQ.data.wells) {
+      const d = data.get(w.name);
+      if (d) m.set(w.name, mdPassMask(d.md, w.pass));
+    }
+    return m;
+  });
+  /** laterals: a TVDSS / flattened panel folds the log and is easily misread */
+  const isSteep = (w: string) => {
+    const t = quality.wellType(w);
+    return t === 'horizontal' || t === 'highAngle';
+  };
 
   // ------------------------------------------------------------ datum
   const datumOptions = $derived.by(() => {
@@ -116,21 +164,23 @@
       for (const iv of d.zoneIntervals) zones.add(iv.zone);
       for (const t of d.tops) picks.add(t.name);
     }
-    const zs = s.zones.map((z) => z.name).filter((z) => zones.has(z) || `zone:${z}` === corr.datum);
+    const zs = s.zones.map((z) => z.name).filter((z) => zones.has(z) || `zone:${z}` === datum);
     return [
       { value: 'tvdss', label: 'TVDSS (no flattening)' },
       ...zs.map((z) => ({ value: `zone:${z}`, label: `Flatten on top ${z}` })),
       ...[...picks].map((p) => ({ value: `pick:${p}`, label: `Flatten on pick ${p}` })),
     ];
   });
-  const hangs = $derived<Map<string, Hang>>(hangWells(corr.datum, data));
-  const flattened = $derived(corr.datum !== 'tvdss');
+  const hangs = $derived<Map<string, Hang>>(hangWells(datum, data));
+  const flattened = $derived(datum !== 'tvdss');
   /** depth on the display axis, per well */
   const rel = $derived.by(() => {
     const m = new Map<string, Float32Array>();
+    const codes = new Set(filter.activeZones.map((z) => project.zone(z)?.code));
     for (const [w, d] of data) {
       const h = hangs.get(w)?.datum ?? 0;
-      m.set(w, d.tvdss.map((z) => z - h));
+      // rows outside the selected zones are not drawn (NaN breaks the curve) in zone-only mode
+      m.set(w, d.tvdss.map((z, i) => (zoneOnly && !codes.has(d.zone[i]) ? NaN : z - h)));
     }
     return m;
   });
@@ -145,11 +195,11 @@
     for (const w of shownWells) {
       const d = data.get(w)!;
       const h = hangs.get(w)?.datum ?? 0;
-      for (const z of d.tvdss) {
-        if (z - h < lo) lo = z - h;
-        if (z - h > hi) hi = z - h;
+      for (const z of rel.get(w)!) {
+        if (z < lo) lo = z;
+        if (z > hi) hi = z;
       }
-      for (const [z, [a, b]] of zoneExtents(d.zoneIntervals)) {
+      for (const [z, [a, b]] of zoneExtents(ivsOf(d))) {
         if (!zs.has(z)) continue;
         zlo = Math.min(zlo, a - h);
         zhi = Math.max(zhi, b - h);
@@ -161,7 +211,9 @@
     return { all, focus };
   });
   let win = $state<{ key: string; top: number; base: number } | null>(null);
-  const winKey = $derived(`${corr.datum}|${shownWells.join(',')}|${project.generation}`);
+  const winKey = $derived(
+    `${datum}|${shownWells.join(',')}|${project.generation}|${zoneOnly ? filter.activeZones.join(',') : 'all'}`,
+  );
   const view = $derived.by(() => {
     if (win && win.key === winKey) return win;
     if (!extents) return null;
@@ -262,13 +314,14 @@
       cutoffs: filter.value.cutoffs ?? [],
       h: bodyH,
       datum: flattened,
+      masks: passMasks,
     };
     for (const c of curves) curveColor(c);
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(() => {
       if (!canvas || !input.v) return;
       const ctx = setupCanvas(canvas, input.panels.width, input.h);
-      paint(ctx, input.t, input.v, input.h, input.zc, input.sc, input.curves, input.cursor, input.cutoffs, input.datum);
+      paint(ctx, input.t, input.v, input.h, input.zc, input.sc, input.curves, input.cursor, input.cutoffs, input.datum, input.masks);
     });
     return () => cancelAnimationFrame(raf);
   });
@@ -284,6 +337,7 @@
     cur: number | null,
     cutoffs: { curve: string; min?: number | null; max?: number | null }[],
     isFlat: boolean,
+    masks: Map<string, Uint8Array>,
   ) {
     const scale = { top: v.top, base: v.base, height: H };
     const y = yOf(scale);
@@ -295,8 +349,8 @@
     for (let i = 0; i + 1 < list.length; i++) {
       const A = list[i];
       const B = list[i + 1];
-      const ea = zoneExtents(data.get(A.well)!.zoneIntervals);
-      const eb = zoneExtents(data.get(B.well)!.zoneIntervals);
+      const ea = zoneExtents(ivsOf(data.get(A.well)!));
+      const eb = zoneExtents(ivsOf(data.get(B.well)!));
       const ha = hangs.get(A.well)?.datum ?? 0;
       const hb = hangs.get(B.well)?.datum ?? 0;
       const xa = A.x + A.w;
@@ -369,7 +423,7 @@
       ctx.beginPath();
       ctx.rect(P.x, 0, ZONE_W, H);
       ctx.clip();
-      for (const iv of d.zoneIntervals) {
+      for (const iv of ivsOf(d)) {
         const a = y(Math.min(iv.topTvdss, iv.baseTvdss) - h);
         const b = y(Math.max(iv.topTvdss, iv.baseTvdss) - h);
         const col = zcol(iv.zone);
@@ -428,6 +482,13 @@
         ctx.setLineDash([]);
         ctx.restore();
       });
+
+      // sections the analyses do not use (global filter, data-quality rules, exclusions)
+      const mask = masks.get(P.well);
+      if (mask && cs.length) {
+        ctx.fillStyle = withAlpha(t.surface, 0.72);
+        veilRows(ctx, ys, mask, P.x + ZONE_W, P.x + P.w);
+      }
 
       // borders: track separators and panel frame (highlighted well in ink, 2px)
       ctx.strokeStyle = t.axis;
@@ -505,7 +566,7 @@
     for (const w of shownWells) {
       const d = data.get(w)!;
       const hg = hangs.get(w);
-      for (const [z, [a, b]] of zoneExtents(d.zoneIntervals)) {
+      for (const [z, [a, b]] of zoneExtents(ivsOf(d))) {
         rows.push({
           key: `${w}|${z}`,
           well: w,
@@ -531,6 +592,10 @@
     { key: 'hang', label: 'Hung on' },
   ];
 
+  /** zones present in the loaded wells (offered as chips) */
+  const dataZones = $derived(
+    s.zones.map((z) => z.name).filter((z) => [...data.values()].some((d) => d.zoneIntervals.some((iv) => iv.zone === z))),
+  );
   const zoneLegend = $derived(
     s.zones
       .filter((z) => [...data.values()].some((d) => d.zoneIntervals.some((iv) => iv.zone === z.name)))
@@ -558,9 +623,11 @@
       onchange={(v) => logs.setCorr({ wells: v })}
     />
     <MultiSelect label="Curves" noun="curves" items={curveItems} value={curves} width="150px" onchange={setCurves} />
-    <Select label="Order" hideLabel value={corr.order} options={orderOptions} width="190px" onchange={(v) => logs.setCorr({ order: v })} />
-    <Select label="Datum" hideLabel value={corr.datum} options={datumOptions} width="230px" onchange={(v) => { logs.setCorr({ datum: v }); win = null; }} />
+    <Select label="Order" hideLabel value={corr.order} options={orderOptions} width="170px" onchange={(v) => logs.setCorr({ order: v })} />
+    <Select label="Datum" hideLabel value={datum} options={datumOptions} width="200px" onchange={(v) => { logs.setCorr({ datum: v }); win = null; }} />
     <Button size="sm" icon="refresh" onclick={fitAll} disabled={!extents}>Fit all</Button>
+    <Toggle label="Selected zones only" checked={zoneOnly} onchange={(c) => (logs.zoneOnlyPref = c)} />
+    <Toggle label="Show filter" checked={showFilter} onchange={(c) => (logs.showFilterPref = c)} />
     <span class="grow"></span>
     {#if corr.wells}
       <Button size="sm" variant="ghost" onclick={() => logs.setCorr({ wells: null })}>Use filter wells</Button>
@@ -568,11 +635,16 @@
     <IconButton icon="table" label="Show zone tops as a table" pressed={showTable} onclick={() => (showTable = !showTable)} />
   </div>
 
+  {#if dataZones.length}
+    <div class="chiprow"><ZoneChips zones={dataZones} compact label="Zones" /></div>
+  {/if}
   <div class="status muted">
     <span>{fmt.plural(shownWells.length, 'well')}</span>
     {#if !corr.wells && nLoggedInFilter > MAX_DEFAULT}<span>· first {MAX_DEFAULT} of {nLoggedInFilter} logged wells in the filter (choose others in Wells)</span>{/if}
-    <span>· {flattened ? `flattened on ${datumLabel(corr.datum)} – depth in m below the datum (TVDSS)` : 'TVDSS, m'}</span>
+    <span>· {flattened ? `flattened on ${datumLabel(datum)} – depth in m below the datum (TVDSS)` : 'TVDSS, m'}</span>
+    {#if skippedWells.length}<span class="warn" title={skippedWells.join(', ')}><Icon name="info" size={12} /> skipped (no selected zone): {skippedWells.length <= 3 ? skippedWells.join(', ') : `${skippedWells.length} wells`}</span>{/if}
     {#if nInferred}<span class="warn"><Icon name="warning" size={12} /> {nInferred} hung at an inferred datum (dashed amber line; hover the well name)</span>{/if}
+    {#if showFilter && intervalsQ.data}<span title="Samples of these wells used by the analyses under the global filter; the rest is dimmed">· {fmt.pct(intervalsQ.data.nTotal ? intervalsQ.data.nPass / intervalsQ.data.nTotal : NaN)} of samples pass the filter</span>{/if}
     {#if [...data.values()].some((d) => d.decimated)}<span>· curves decimated to ≤ {fmt.int(MAX_SAMPLES)} rows per well (min/max kept)</span>{/if}
   </div>
 
@@ -581,6 +653,10 @@
       <ErrorNotice {error} />
     {:else if !chosen.length}
       <EmptyState title="No wells to correlate" message="The global filter has no wells with logs. Pick wells in the Wells menu above." icon="well" />
+    {:else if zoneOnly && data.size && !shownWells.length}
+      <EmptyState title="No well penetrates the selected zones" message="None of the chosen wells has an interval in {filter.activeZones.join(', ')}." icon="layers">
+        <Button size="sm" onclick={() => (logs.zoneOnlyPref = false)}>Show whole wells</Button>
+      </EmptyState>
     {:else if showTable}
       <DataTable rows={tableRows} columns={tableCols} rowKey="key" maxHeight="{Math.max(200, areaH - 8)}px" exportName="zone-tops"
         onrowclick={(r) => (ui.highlightedWell = r.well as string)} selectedKey={null} />
@@ -601,6 +677,7 @@
                 onclick={() => (ui.highlightedWell = P.well)}
               >
                 <span class="wname">{P.well}</span>
+                {#if isSteep(P.well)}<span class="flag" title="High-angle / horizontal well: in TVDSS the lateral folds onto a few metres, so curves and zone tops overlap. Check it in the single-well view (MD)."><Icon name="warning" size={12} />{quality.wellType(P.well) === 'horizontal' ? 'horizontal' : 'high-angle'}</span>{/if}
                 {#if hg?.inferred}<span class="flag"><Icon name="warning" size={12} />datum inferred</span>
                 {:else if (project.well(P.well)?.nSamples ?? 0) === 0}<span class="flag plain">no logs</span>{/if}
               </button>
@@ -615,7 +692,7 @@
             onpointerdown={(e) => {
               if (!view) return;
               drag = { y: local(e).y, top: view.top, base: view.base };
-              canvas!.setPointerCapture(e.pointerId);
+              capture(canvas!, e.pointerId);
             }}
             onpointerup={() => (drag = null)}
             onpointerleave={() => { if (!drag) cursor = null; }}
@@ -830,6 +907,10 @@
   }
   .hint {
     color: var(--ink-2);
+  }
+  .chiprow {
+    padding: 6px 16px;
+    border-bottom: 1px solid var(--border);
   }
   .legend {
     display: flex;

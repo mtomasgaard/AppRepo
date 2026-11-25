@@ -166,3 +166,6 @@ export const FILL_LABEL: Record<FillMode, string> = {
   cutLow: 'Below cutoff',
   cutHigh: 'Above cutoff',
 };
+
+/** Id of the slim geometry (inclination) track the viewer adds for non-vertical wells. */
+export const GEOMETRY_ID = 'geometry';

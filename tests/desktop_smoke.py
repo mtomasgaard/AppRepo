@@ -6,8 +6,9 @@ Run directly (not collected by pytest - it needs a GUI toolkit)::
         python tests/desktop_smoke.py [path/to/index.html]
 
 It opens the application window on the UI bundle (or a given HTML file), calls
-the Python API from JavaScript through the pywebview bridge, and verifies that
-neither this process nor any of its children listens on a TCP port.
+the Python API from JavaScript through the pywebview bridge, drives the real UI
+(opens a bundled sample, visits every view, applies a data-quality filter) and
+verifies that neither this process nor any of its children listens on a TCP port.
 """
 
 from __future__ import annotations
@@ -78,6 +79,51 @@ def listening_sockets(pids: set[int]) -> list[str]:
     return found
 
 
+def drive_ui(window, deadline: float) -> dict:
+    """Use the real UI inside the desktop shell: open a bundled sample, visit every view,
+    apply a data-quality filter. Returns what the app reports about itself."""
+
+    def js(expr: str):
+        return window.evaluate_js(expr)
+
+    def wait_for(expr: str, what: str):
+        while time.time() < deadline:
+            if js(expr):
+                return
+            time.sleep(0.2)
+        raise RuntimeError(f"timed out waiting for {what}")
+
+    def settle():
+        time.sleep(0.4)
+        wait_for("window.__logatlas.pending() === 0", "API calls to settle")
+
+    wait_for("window.__logatlas.ready === true", "app startup")
+    samples = json.loads(js("JSON.stringify(window.__logatlas.state().samples)"))
+    sample = next((s["id"] for s in samples if s.get("available")), None)
+    if sample is None:
+        return {"skipped": "no bundled sample available"}
+    js(f"void window.__logatlas.openSample({json.dumps(sample)})")
+    wait_for("window.__logatlas.state().project !== null", f"sample {sample} to open")
+    settle()
+    visited = []
+    for view in json.loads(js("JSON.stringify(window.__logatlas.views)")):
+        js(f"window.__logatlas.setView({json.dumps(view)})")
+        settle()
+        visited.append(view)
+    js("window.__logatlas.setView('statistics'); window.__logatlas.setFilter({maxInclination: 60, weighting: 'tvd'})")
+    settle()
+    state = json.loads(js("JSON.stringify(window.__logatlas.state())"))
+    return {
+        "sample": sample,
+        "project": state["project"],
+        "wells": state["wells"],
+        "views": visited,
+        "filter": state["filter"],
+        "failedCalls": js("window.__logatlas.failedCalls()"),
+        "errorNotices": js("document.querySelectorAll('[role=alert]').length"),
+    }
+
+
 def main() -> int:
     index = Path(sys.argv[1]) if len(sys.argv) > 1 else WEB_INDEX
     tmp = None
@@ -94,7 +140,7 @@ def main() -> int:
 
     def probe() -> None:
         try:
-            deadline = time.time() + 40
+            deadline = time.time() + 150
             while time.time() < deadline:
                 if window.evaluate_js("!!(window.pywebview && window.pywebview.api && window.pywebview.api.call)"):
                     break
@@ -116,13 +162,15 @@ def main() -> int:
             result["response"] = json.loads(raw)
             result["url"] = window.evaluate_js("location.href")
             result["title"] = window.evaluate_js("document.title")
+            if window.evaluate_js("!!window.__logatlas"):
+                result["ui"] = drive_ui(window, deadline)
             result["listening"] = listening_sockets(process_tree(os.getpid()))
         except Exception as exc:  # noqa: BLE001
             result["error"] = repr(exc)
         finally:
             window.destroy()
 
-    watchdog = threading.Timer(90, lambda: os._exit(3))
+    watchdog = threading.Timer(200, lambda: os._exit(3))
     watchdog.daemon = True
     watchdog.start()
     webview.start(probe, http_server=False, private_mode=False)
@@ -136,6 +184,7 @@ def main() -> int:
         and result["response"]["result"]["echo"] == [1, 2.5, "bridge"]
         and str(result.get("url", "")).startswith("file://")
         and result.get("listening") == []
+        and ("ui" not in result or "skipped" in result["ui"] or (result["ui"]["wells"] > 0 and result["ui"]["failedCalls"] == 0))
     )
     print("DESKTOP SMOKE:", "PASS - JS->Python bridge works from file:// with no listening TCP socket" if ok else "FAIL")
     return 0 if ok else 1

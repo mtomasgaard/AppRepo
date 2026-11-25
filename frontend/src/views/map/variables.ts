@@ -73,9 +73,9 @@ export interface WellValue {
 }
 
 function partialReason(r: ZoneTableRow): string {
-  if (r.openTop && r.openBase) return 'partial penetration: data start and end inside the zone';
-  if (r.openTop) return 'partial penetration: data start inside the zone (no top)';
-  return 'partial penetration: data end inside the zone (no base)';
+  if (r.openTop && r.openBase) return 'partial penetration (no top or base)';
+  if (r.openTop) return 'partial penetration (no top)';
+  return 'partial penetration (no base)';
 }
 
 /** Value of `variable` for one (well, zone) row, following zone_values' rules. */
@@ -92,7 +92,7 @@ export function rowValue(r: ZoneTableRow, variable: ZoneVariable, curve: string,
       else if (variable === 'mean_net') reason = 'no net samples in the zone';
       else reason = 'no value';
     } else if (!r.complete) {
-      reason = partialReason(r) + ' (value from the logged part)';
+      reason = partialReason(r) + '; value of the logged part';
     }
     return { ...base, value, n, reason };
   }

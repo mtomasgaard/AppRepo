@@ -7,6 +7,8 @@
   import type { GridSummary } from '$lib/api/types.grid';
   import type { InterpolateMapResult, ModelType } from '$lib/api/types.spatial';
   import { project } from '$lib/state/project.svelte';
+  import { filter } from '$lib/state/filter.svelte';
+  import ZoneChips from '$lib/ui/ZoneChips.svelte';
   import { fmt } from '$lib/charts/fmt';
   import Select from '$lib/ui/Select.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
@@ -29,8 +31,12 @@
     onloadgrid: () => void;
     /** last interpolation result: model actually used, to prefill manual variogram fields */
     surface: InterpolateMapResult | undefined;
+    /** effective display modes (automatic defaults resolved by the view) */
+    zonesOnly: boolean;
+    zonesNarrow: boolean;
+    wellheads: boolean;
   }
-  let { globalCuts, grid, gridLoadable, gridLoading, gridError, onloadgrid, surface }: Props = $props();
+  let { globalCuts, grid, gridLoadable, gridLoading, gridError, onloadgrid, surface, zonesOnly, zonesNarrow, wellheads }: Props = $props();
 
   const s = $derived(project.summary!);
   const def = $derived(variableDef(settings.variable));
@@ -83,9 +89,15 @@
   $effect(() => {
     if (grid && !settings.gridProperty && grid.properties.length) settings.gridProperty = grid.properties[0].name;
   });
-  const gridSel = $derived(settings.gridZone ? `zone:${settings.gridZone}` : settings.gridK != null ? 'layer' : 'all');
+  const gridSel = $derived(
+    settings.gridFilterZones ? 'filter' : settings.gridZone ? `zone:${settings.gridZone}` : settings.gridK != null ? 'layer' : 'all',
+  );
   function setGridSel(v: string) {
-    if (v.startsWith('zone:')) {
+    settings.gridFilterZones = v === 'filter';
+    if (v === 'filter') {
+      settings.gridZone = '';
+      settings.gridK = null;
+    } else if (v.startsWith('zone:')) {
       settings.gridZone = v.slice(5);
       settings.gridK = null;
     } else if (v === 'layer') {
@@ -96,9 +108,17 @@
       settings.gridK = null;
     }
   }
+  const filterGridZones = $derived((grid?.zones ?? []).filter((z) => filter.activeZones.includes(z.name)).map((z) => z.name).join(', '));
+
 </script>
 
 <aside class="panel" aria-label="Map controls">
+  <section>
+    <h4>Zones shown <span class="h4note">· the global zone filter</span></h4>
+    <ZoneChips compact label="" />
+    <p class="note">Click toggles a zone; Alt-click or double-click keeps only that zone.</p>
+  </section>
+
   <section>
     <h4>Zone value</h4>
     <div class="fld">
@@ -138,6 +158,10 @@
       </div>
     {/if}
     <Toggle label="Values next to markers" bind:checked={settings.valueLabels} />
+    {#if def.curve}
+      <Toggle label="Colour paths along hole" bind:checked={settings.colourLaterals} />
+      <p class="note">Paints the zone part of each path with {settings.curve || 'the curve'} values along hole: the variation along a lateral that a single marker averages away.</p>
+    {/if}
   </section>
 
   <section>
@@ -229,6 +253,7 @@
         <Select label="Grid layers" hideLabel value={gridSel} onchange={setGridSel} width="100%"
           options={[
             { value: 'all', label: `All layers (1–${nLayers})` },
+            ...(grid.zones.length ? [{ value: 'filter', label: `Selected zones (filter: ${filterGridZones || 'none in the grid'})` }] : []),
             ...grid.zones.map((z) => ({ value: `zone:${z.name}`, label: `${z.name} (K ${z.k0}–${z.k1})` })),
             { value: 'layer', label: 'Single layer…' },
           ]} />
@@ -264,6 +289,12 @@
 
   <section>
     <h4>Display</h4>
+    <Toggle label="Selected zones only" checked={zonesOnly} disabled={!zonesNarrow}
+      onchange={(v) => (settings.zonesOnly = v)} />
+    {#if zonesNarrow}
+      <p class="note">{zonesOnly ? 'Only path parts inside the selected zones are drawn; a small ring marks where each well enters them.' : 'Full paths, gray outside the selected zones.'}</p>
+    {/if}
+    <Toggle label="Wellheads / platform" checked={wellheads} onchange={(v) => (settings.wellheads = v)} />
     <Toggle label="Well paths" bind:checked={settings.showTrajectories} />
     <Toggle label="Well labels" bind:checked={settings.showLabels} />
     {#if s.polylines.length}<Toggle label="Outlines ({s.polylines.length})" bind:checked={settings.showPolylines} />{/if}
@@ -296,6 +327,10 @@
     font-weight: 600;
     color: var(--ink);
     text-transform: none;
+  }
+  .h4note {
+    font-weight: 400;
+    color: var(--ink-2);
   }
   .fld {
     display: flex;

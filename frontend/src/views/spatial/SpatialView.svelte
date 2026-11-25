@@ -39,7 +39,13 @@
 
   /** zones offered: the zones in scope of the global filter (stratigraphic order) */
   const zones = $derived(filter.activeZones);
-  const defaultZone = $derived(s.focusZones.find((z) => zones.includes(z)) ?? zones[0] ?? null);
+  // open on the reservoir (the focus zone with the most porosity data), not the shallowest focus zone
+  const defaultZone = $derived(
+    (s.primaryZone && zones.includes(s.primaryZone) ? s.primaryZone : null) ??
+      s.focusZones.find((z) => zones.includes(z)) ??
+      zones[0] ??
+      null,
+  );
   const zone = $derived(sv.zone && zones.includes(sv.zone) ? sv.zone : defaultZone);
 
   const curveOptions = $derived(

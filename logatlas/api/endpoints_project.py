@@ -103,6 +103,36 @@ def _curve_info(project: Project, name: str) -> dict:
     }
 
 
+def _primary_zone(project: Project) -> str | None:
+    """The zone a view should open on: the focus zone (else any zone) holding the most
+    valid porosity samples - the reservoir, rather than whatever happens to be shallowest.
+    Falls back to the most logged samples of any curve, then to the first candidate."""
+    candidates = list(project.meta.get("focusZones") or []) or [z.name for z in project.zones]
+    candidates = [c for c in candidates if project.zone_by_name(c) is not None]
+    if not candidates:
+        return None
+    hidden = set(_zone_curves(project))
+    logs = [c for c, m in project.curves.items() if c not in hidden and m.family != "geometry" and m.kind == "continuous"]
+    porosity = [c for c in logs if project.curves[c].family == "porosity"]
+    codes = {project.zone_by_name(c).code: c for c in candidates}
+    for curves in (porosity, logs):
+        if not curves:
+            continue
+        counts = {name: 0 for name in candidates}
+        for w in project.wells.values():
+            have = [c for c in curves if c in w.data.columns]
+            if w.data.empty or not have:
+                continue
+            valid = w.data[have].notna().any(axis=1).to_numpy()
+            zone = w.data["ZONE"].to_numpy()
+            for code, name in codes.items():
+                counts[name] += int((valid & (zone == code)).sum())
+        best = max(candidates, key=lambda n: counts[n])
+        if counts[best] > 0:
+            return best
+    return candidates[0]
+
+
 def project_summary_dict(project: Project) -> dict:
     zone_wells = {z.code: 0 for z in project.zones}
     for w in project.wells.values():
@@ -126,6 +156,7 @@ def project_summary_dict(project: Project) -> dict:
         "zoneCurves": _zone_curves(project),
         "zones": [{"code": z.code, "name": z.name, "color": z.color, "nWells": zone_wells.get(z.code, 0)} for z in project.zones],
         "focusZones": list(project.meta.get("focusZones") or []),
+        "primaryZone": _primary_zone(project),
         "zonation": project.meta.get("zonation"),
         "bounds": {k: _num(v) for k, v in b.items()},
         "polylines": [
@@ -513,3 +544,46 @@ def export_csv(api, columns: list, rows: list, defaultName: str = "export.csv", 
     except OSError as exc:
         raise ApiError(f"Could not write {target}: {exc}") from exc
     return {"path": str(target)}
+
+
+@endpoint
+def export_file(api, defaultName: str, dataBase64: str, path: str | None = None, fileTypes: list | None = None):
+    """Write binary content (a PNG snapshot, an archive...) chosen by the UI to disk.
+
+    ``dataBase64`` is the file content, base64-encoded (a ``data:`` URL prefix is accepted).
+    Without ``path`` a save dialog is shown when available, otherwise the file goes to the
+    user's Downloads (or home) folder under a unique name. Browser downloads do not work
+    inside the desktop webview, so every "save" in the UI comes through here or ``export_csv``.
+    Returns ``{path: null}`` when the dialog was cancelled.
+    """
+    import base64
+    import binascii
+
+    name = re.sub(r"[^\w.\- ]+", "_", str(defaultName)).strip() or "export.bin"
+    payload = dataBase64.split(",", 1)[1] if dataBase64.startswith("data:") and "," in dataBase64 else dataBase64
+    try:
+        content = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError("The file content is not valid base64.") from None
+    if path is None:
+        if api.window is not None:
+            picked = pick_path(api, kind="save", defaultName=name, fileTypes=fileTypes)["paths"]
+            if not picked:
+                return {"path": None}
+            target = Path(picked[0])
+        else:
+            d = _downloads_dir()
+            target = d / name
+            i = 2
+            while target.exists():
+                target = d / f"{Path(name).stem} ({i}){Path(name).suffix}"
+                i += 1
+    else:
+        target = Path(path).expanduser()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    except OSError as exc:
+        raise ApiError(f"Could not write {target}: {exc}") from exc
+    return {"path": str(target), "bytes": len(content)}
+

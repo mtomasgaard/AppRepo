@@ -13,8 +13,17 @@
     selected: string | null;
     inFilter: Set<string>;
     onselect: (name: string) => void;
+    /** well path type (quality.wellType) for the small badge */
+    typeOf?: (name: string) => string;
   }
-  let { wells, selected, inFilter, onselect }: Props = $props();
+  let { wells, selected, inFilter, onselect, typeOf }: Props = $props();
+
+  /** short badge for non-vertical paths; vertical wells stay unmarked to keep the list quiet */
+  const BADGE: Record<string, { short: string; long: string }> = {
+    deviated: { short: 'DEV', long: 'Deviated (15–60°)' },
+    highAngle: { short: 'HA', long: 'High-angle (60–80°)' },
+    horizontal: { short: 'HZ', long: 'Horizontal (80° and above)' },
+  };
 
   let query = $state('');
   const q = $derived(query.trim().toLowerCase());
@@ -71,6 +80,10 @@
     onclick={() => onselect(w.name)}
   >
     <span class="name">{w.name}</span>
+    {#if typeOf && BADGE[typeOf(w.name)]}
+      {@const b = BADGE[typeOf(w.name)]}
+      <span class="badge" class:steep={b.short !== 'DEV'} title={b.long}>{b.short}</span>
+    {/if}
     <span class="meta num">
       {#if w.nSamples > 0}{fmt.compact(w.nSamples)}{:else}–{/if}
     </span>
@@ -152,6 +165,22 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .badge {
+    flex: none;
+    margin-left: auto;
+    padding: 0 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    color: var(--ink-2);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 14px;
+    letter-spacing: 0.03em;
+  }
+  .badge.steep {
+    border-color: var(--ink-2);
+    color: var(--ink);
   }
   .meta {
     color: var(--ink-2);

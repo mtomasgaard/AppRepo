@@ -7,7 +7,8 @@ import type { CurveInfo, TopInfo, ZoneInterval } from '$lib/api/types';
 import { crisp, strokeGappedLine } from '$lib/charts/canvas';
 import { codeColor, curveColor, labelInk, withAlpha, type ChartTheme } from '$lib/charts/colors';
 import { fmt } from '$lib/charts/fmt';
-import { gridFractions, valueToFrac, type Track, type TrackCurve } from './tracks';
+import type { DepthMap } from './axis';
+import { GEOMETRY_ID, gridFractions, valueToFrac, type Track, type TrackCurve } from './tracks';
 
 /** Log arrays as drawn: `depth` is the array driving the vertical axis (MD or TVDSS). */
 export interface LogArrays {
@@ -84,11 +85,62 @@ export interface SingleDrawInput {
   cursor: number | null;
   /** zone currently under the pointer in the zone track (outlined) */
   hoverZone: string | null;
+  /** manual exclude-intervals of this well, already in screen space */
+  exclusions: ExclusionMark[];
+  /** depth range being selected for a new exclusion (screen y) */
+  selection: [number, number] | null;
+  /** depth axis (identity, or broken into the kept zone intervals); `scale` is in its display units */
+  map: DepthMap;
+  /** per row: 0 = not shown (outside the selected zones); null = every row shown */
+  rowKeep: Uint8Array | null;
+}
+
+export interface ExclusionMark {
+  /** screen-y spans covered (several when a TVDSS axis folds the interval) */
+  spans: [number, number][];
+  /** ids of the tracks it greys out; null = every curve track (an all-curves exclusion) */
+  trackIds: Set<string> | null;
+  label: string;
+  /** under the pointer: drawn a little stronger */
+  hover: boolean;
+}
+
+/** Diagonal hatch used for excluded intervals (quiet: thin ink lines on a surface veil). */
+export function hatch(ctx: CanvasRenderingContext2D, t: ChartTheme): CanvasPattern | string {
+  const c = document.createElement('canvas');
+  c.width = 8;
+  c.height = 8;
+  const g = c.getContext('2d');
+  if (!g) return withAlpha(t.ink2, 0.2);
+  g.strokeStyle = withAlpha(t.ink2, 0.55);
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(-2, 10);
+  g.lineTo(10, -2);
+  g.moveTo(-2, 2);
+  g.lineTo(2, -2);
+  g.moveTo(6, 10);
+  g.lineTo(10, 6);
+  g.stroke();
+  return ctx.createPattern(c, 'repeat') ?? withAlpha(t.ink2, 0.2);
+}
+
+/** Grey out rows failing `mask` (0) between x0 and x1: one rectangle per run of failing rows. */
+export function veilRows(ctx: CanvasRenderingContext2D, ys: Float32Array, mask: Uint8Array, x0: number, x1: number) {
+  const n = ys.length;
+  for (const [a, b] of runs(n, (i) => mask[i] === 0)) {
+    const top = a > 0 ? (ys[a - 1] + ys[a]) / 2 : ys[a];
+    const bot = b < n - 1 ? (ys[b] + ys[b + 1]) / 2 : ys[b];
+    ctx.fillRect(x0, Math.min(top, bot), x1 - x0, Math.max(1, Math.abs(bot - top)));
+  }
 }
 
 export function drawSingle(p: SingleDrawInput) {
   const { ctx, height, theme: t, scale } = p;
-  const y = yOf(scale);
+  /** display coordinate -> px, and depth -> px (NaN for depths cut out of a broken axis) */
+  const yu = yOf(scale);
+  const y = (d: number) => yu(p.map.toU(d));
+  const visible = p.map.visibleDepths(Math.min(scale.top, scale.base), Math.max(scale.top, scale.base));
   const depth = p.data ? (p.axis === 'md' ? p.data.md : p.data.tvdss) : null;
   const n = depth?.length ?? 0;
   const allX0 = p.zoneX;
@@ -96,8 +148,6 @@ export function drawSingle(p: SingleDrawInput) {
 
   // ---- depth grid across the curve tracks
   const step = depthStep(scale);
-  const lo = Math.min(scale.top, scale.base);
-  const hi = Math.max(scale.top, scale.base);
   ctx.lineWidth = 1;
   for (const [k, colour] of [
     [step.minor, withAlpha(t.grid, 0.55)],
@@ -105,11 +155,13 @@ export function drawSingle(p: SingleDrawInput) {
   ] as const) {
     ctx.strokeStyle = colour;
     ctx.beginPath();
-    for (let d = Math.ceil(lo / k) * k; d <= hi; d += k) {
-      const yy = crisp(y(d));
-      for (const pt of p.tracks) {
-        ctx.moveTo(pt.x, yy);
-        ctx.lineTo(pt.x + pt.w, yy);
+    for (const [lo, hi] of visible) {
+      for (let d = Math.ceil(lo / k) * k; d <= hi; d += k) {
+        const yy = crisp(y(d));
+        for (const pt of p.tracks) {
+          ctx.moveTo(pt.x, yy);
+          ctx.lineTo(pt.x + pt.w, yy);
+        }
       }
     }
     ctx.stroke();
@@ -135,16 +187,19 @@ export function drawSingle(p: SingleDrawInput) {
   }
 
   // ---- depth track: primary axis labels with the other depth alongside
-  drawDepthTrack(p, y, step.major);
+  for (const [lo, hi] of visible) drawDepthTrack(p, y, step.major, lo, hi);
 
   // ---- zone track
   ctx.save();
   ctx.beginPath();
   ctx.rect(p.zoneX, 0, p.zoneW, height);
   ctx.clip();
-  for (const iv of p.intervals) {
-    const a = y(p.axis === 'md' ? iv.topMd : iv.topTvdss);
-    const b = y(p.axis === 'md' ? iv.baseMd : iv.baseTvdss);
+  const bands = p.intervals.flatMap((iv) =>
+    p.map.pieces(p.axis === 'md' ? iv.topMd : iv.topTvdss, p.axis === 'md' ? iv.baseMd : iv.baseTvdss).map(([u0, u1]) => ({ iv, u0, u1 })),
+  );
+  for (const { iv, u0, u1 } of bands) {
+    const a = yu(u0);
+    const b = yu(u1);
     const y0 = Math.min(a, b);
     const h = Math.max(1, Math.abs(b - a));
     const fill = p.zoneColor(iv.zone);
@@ -173,7 +228,7 @@ export function drawSingle(p: SingleDrawInput) {
   // ---- curve / discrete tracks
   if (p.data && depth) {
     const ys = new Float32Array(n);
-    for (let i = 0; i < n; i++) ys[i] = y(depth[i]);
+    for (let i = 0; i < n; i++) ys[i] = p.rowKeep && !p.rowKeep[i] ? NaN : y(depth[i]);
     for (const pt of p.tracks) {
       ctx.save();
       ctx.beginPath();
@@ -187,11 +242,55 @@ export function drawSingle(p: SingleDrawInput) {
     // ---- samples failing the global filter: veil over the curve tracks
     if (p.pass && p.tracks.length) {
       ctx.fillStyle = withAlpha(t.surface, 0.72);
-      const x0 = p.tracks[0].x;
-      for (const [a, b] of runs(n, (i) => p.pass![i] === 0)) {
-        const top = a > 0 ? (ys[a - 1] + ys[a]) / 2 : ys[a];
-        const bot = b < n - 1 ? (ys[b] + ys[b + 1]) / 2 : ys[b];
-        ctx.fillRect(x0, Math.min(top, bot), allX1 - x0, Math.max(1, Math.abs(bot - top)));
+      // the geometry track is context (where the hole is steep), so it is never veiled
+      const logTracks = p.tracks.filter((pt) => pt.track.id !== GEOMETRY_ID);
+      if (logTracks.length) veilRows(ctx, ys, p.pass, logTracks[0].x, allX1);
+    }
+  }
+
+  // ---- manual exclusions: hatched band over the affected tracks, reason as a small label
+  if (p.exclusions.length) {
+    const pat = hatch(ctx, t);
+    for (const ex of p.exclusions) {
+      const tr = p.tracks.filter((pt) => (ex.trackIds ? ex.trackIds.has(pt.track.id) : pt.track.id !== GEOMETRY_ID));
+      if (!tr.length) continue;
+      for (const [a, b] of ex.spans) {
+        const y0 = Math.min(a, b);
+        const h = Math.max(2, Math.abs(b - a));
+        for (const pt of tr) {
+          ctx.fillStyle = withAlpha(t.surface, ex.hover ? 0.45 : 0.6);
+          ctx.fillRect(pt.x, y0, pt.w, h);
+          ctx.fillStyle = pat;
+          ctx.fillRect(pt.x, y0, pt.w, h);
+        }
+        ctx.strokeStyle = ex.hover ? t.ink : t.ink2;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (const pt of tr) {
+          ctx.moveTo(pt.x, crisp(y0));
+          ctx.lineTo(pt.x + pt.w, crisp(y0));
+          ctx.moveTo(pt.x, crisp(y0 + h));
+          ctx.lineTo(pt.x + pt.w, crisp(y0 + h));
+        }
+        ctx.stroke();
+      }
+      // label in the first affected track, at the top of the first visible span
+      const first = ex.spans
+        .map(([a, b]) => [Math.min(a, b), Math.max(a, b)])
+        .find(([a, b]) => b > 0 && a < height);
+      if (first && ex.label) {
+        const ly = Math.max(first[0], 0) + 9;
+        if (ly < height - 4) {
+          ctx.font = `500 10px ${t.fontFamily}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          const txt = ellipsize(ctx, ex.label, Math.max(40, tr[0].w * Math.min(tr.length, 3) - 12));
+          const w = ctx.measureText(txt).width + 8;
+          ctx.fillStyle = withAlpha(t.surface, 0.92);
+          ctx.fillRect(tr[0].x + 3, ly - 7, w, 14);
+          ctx.fillStyle = t.ink;
+          ctx.fillText(txt, tr[0].x + 7, ly);
+        }
       }
     }
   }
@@ -215,24 +314,87 @@ export function drawSingle(p: SingleDrawInput) {
           ctx.moveTo(xx, 0);
           ctx.lineTo(xx, height);
           ctx.stroke();
+          // the limit's value at the top of the line
+          ctx.setLineDash([]);
+          ctx.font = `10px ${t.fontFamily}`;
+          ctx.textBaseline = 'top';
+          const label = fmt.num(v) + (c.curve === 'INCL' ? '°' : '');
+          const lw = ctx.measureText(label).width + 6;
+          const right = xx + lw + 2 <= pt.x + pt.w;
+          ctx.textAlign = right ? 'left' : 'right';
+          ctx.fillStyle = withAlpha(t.surface, 0.9);
+          ctx.fillRect(right ? xx + 1 : xx - lw - 1, 3, lw, 13);
+          ctx.fillStyle = t.ink2;
+          ctx.fillText(label, right ? xx + 4 : xx - 4, 4);
+          ctx.setLineDash([5, 3]);
         }
       }
     }
   }
   ctx.setLineDash([]);
 
+  // ---- depth selection for a new exclusion
+  if (p.selection) {
+    const [a, b] = p.selection;
+    const x0 = p.tracks.length ? p.tracks[0].x : p.zoneX;
+    ctx.fillStyle = withAlpha(t.accent, 0.14);
+    ctx.fillRect(x0, Math.min(a, b), allX1 - x0, Math.abs(b - a));
+    ctx.strokeStyle = t.accent;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x0, Math.min(a, b));
+    ctx.lineTo(allX1, Math.min(a, b));
+    ctx.moveTo(x0, Math.max(a, b));
+    ctx.lineTo(allX1, Math.max(a, b));
+    ctx.stroke();
+  }
+
   // ---- well picks: labelled lines across the tracks
   if (p.showPicks) drawPicks(p, y, allX0, allX1);
 
   // ---- cursor
   if (p.cursor !== null) {
-    const yy = crisp(y(p.cursor));
+    const yy = crisp(yu(p.cursor));
     ctx.strokeStyle = t.ink;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(p.depthX, yy);
     ctx.lineTo(allX1, yy);
     ctx.stroke();
+  }
+
+  // ---- breaks of a broken axis: "//" band with the skipped metres written in it
+  for (const g of p.map.gaps()) {
+    const a = yu(g.u0);
+    const b = yu(g.u1);
+    if (b < 0 || a > height) continue;
+    const x0 = p.depthX;
+    ctx.fillStyle = t.surface2;
+    ctx.fillRect(x0, a, allX1 - x0, b - a);
+    ctx.strokeStyle = t.ink2;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, crisp(a));
+    ctx.lineTo(allX1, crisp(a));
+    ctx.moveTo(x0, crisp(b) - 1);
+    ctx.lineTo(allX1, crisp(b) - 1);
+    // the break symbol in the depth and zone tracks
+    const mid = (a + b) / 2;
+    for (const cx of [p.depthX + p.depthW / 2, p.zoneX + p.zoneW / 2]) {
+      ctx.moveTo(cx - 7, mid + 5);
+      ctx.lineTo(cx - 1, mid - 5);
+      ctx.moveTo(cx + 1, mid + 5);
+      ctx.lineTo(cx + 7, mid - 5);
+    }
+    ctx.stroke();
+    if (b - a >= 11) {
+      ctx.font = `10px ${t.fontFamily}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = t.ink2;
+      const x1 = p.tracks.length ? p.tracks[0].x : p.zoneX + p.zoneW;
+      ctx.fillText(`// ${fmt.int(g.skipped)} m not shown`, (x1 + allX1) / 2, mid);
+    }
   }
 
   // ---- track separators
@@ -246,19 +408,20 @@ export function drawSingle(p: SingleDrawInput) {
   ctx.stroke();
 }
 
-function drawDepthTrack(p: SingleDrawInput, y: (d: number) => number, major: number) {
-  const { ctx, theme: t, scale } = p;
-  const lo = Math.min(scale.top, scale.base);
-  const hi = Math.max(scale.top, scale.base);
+function drawDepthTrack(p: SingleDrawInput, y: (d: number) => number, major: number, lo: number, hi: number) {
+  const { ctx, theme: t } = p;
   const other = p.data ? (p.axis === 'md' ? p.data.tvdss : p.data.md) : null;
   const primary = p.data ? (p.axis === 'md' ? p.data.md : p.data.tvdss) : null;
   ctx.textBaseline = 'middle';
   ctx.strokeStyle = t.axis;
   ctx.lineWidth = 1;
   const decimals = major < 1 ? 1 : 0;
+  // keep labels clear of the canvas edges and of the breaks of a broken axis
+  const top = p.map.broken ? Math.max(7, y(lo) + 7) : 7;
+  const bot = p.map.broken ? Math.min(p.height - 7, y(hi) - 7) : p.height - 7;
   for (let d = Math.ceil(lo / major) * major; d <= hi; d += major) {
     const yy = y(d);
-    if (yy < 7 || yy > p.height - 7) continue;
+    if (!(yy >= top && yy <= bot)) continue;
     ctx.beginPath();
     ctx.moveTo(p.depthX + p.depthW - 5, crisp(yy));
     ctx.lineTo(p.depthX + p.depthW, crisp(yy));
@@ -299,7 +462,7 @@ function drawPicks(p: SingleDrawInput, y: (d: number) => number, x0: number, x1:
     }, []);
   for (const pk of picks) {
     const yy = y(pk.d);
-    if (yy < -1 || yy > p.height + 1) continue;
+    if (!Number.isFinite(yy) || yy < -1 || yy > p.height + 1) continue;
     ctx.strokeStyle = t.ink2;
     ctx.lineWidth = 1;
     ctx.setLineDash([6, 3]);
@@ -485,3 +648,12 @@ export function ellipsize(ctx: CanvasRenderingContext2D, s: string, max: number)
   return lo > 0 ? s.slice(0, lo) + '…' : '';
 }
 
+
+/** Pointer capture that tolerates synthetic / already-released pointers. */
+export function capture(el: Element, pointerId: number) {
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    /* pointer no longer active: dragging still works while it stays over the element */
+  }
+}
