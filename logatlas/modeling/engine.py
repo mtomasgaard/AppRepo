@@ -765,3 +765,76 @@ def net_to_gross(session: Session, facies: str, net_codes: list[int], name: str)
     out = model.add_property(name, values, meta=meta, replace=True)
     defined = np.isfinite(values)
     return {"property": out.name, "netFraction": float(values[defined].mean()) if defined.any() else None, "nDefined": int(defined.sum())}
+
+
+# ---------------------------------------------------------------------- preview
+def preview(session: Session, p: Params, axis: str = "k", index: int | None = None, realization: int = 0) -> dict:
+    """One slice of the model that :func:`run` would produce with the same parameters.
+
+    ``axis`` is 'k' (map of one layer), 'i' or 'j' (cross-section); ``index`` is the 1-based
+    grid index of the slice (default: the middle of the interval / box). The values are
+    exactly the corresponding slice of the full run - the Gaussian field is simulated on the
+    whole simbox either way and only the back-transform is restricted to the slice.
+    """
+    if axis not in ("i", "j", "k"):
+        raise ModelingError("Preview axis must be 'i', 'j' or 'k'.")
+    t0 = time.perf_counter()
+    prep = prepare(session, p, realization)
+    box = prep.box
+    ax = "ijk".index(axis)
+    n = box.shape[ax]
+    pos = n // 2 if index is None else int(index) - 1 - box.offset[ax]
+    if not 0 <= pos < n:
+        lo, hi = box.offset[ax] + 1, box.offset[ax] + n
+        raise ModelingError(f"{axis.upper()} = {index} is outside the modelled box ({lo}-{hi}).")
+    sl = tuple(slice(pos, pos + 1) if a == ax else slice(None) for a in range(3))
+    t1 = time.perf_counter()
+    sim = simulate(session, prep, p, realization, sl=sl)
+    t2 = time.perf_counter()
+    values = np.squeeze(sim.values, axis=ax)
+    finite = values[np.isfinite(values)]
+    other = [a for a in range(3) if a != ax]
+    if p.kind == "facies":
+        idx, cell_values = prep.facies.idx, np.asarray(prep.facies.codes, dtype=float)[prep.facies.index]
+    else:
+        idx = np.concatenate([g.idx for g in prep.groups])
+        cell_values = np.concatenate([g.data for g in prep.groups])
+    here = idx[:, ax] == pos
+    out = {
+        "kind": p.kind, "interval": p.interval, "algorithm": p.algorithm, "seed": p.seed, "realization": realization,
+        "axis": axis, "index": pos + box.offset[ax] + 1,
+        "axes": ["ijk"[a] for a in other],
+        "shape": [box.shape[a] for a in other],
+        "start": [box.offset[a] + 1 for a in other],
+        "values": values,
+        "valueRange": [float(finite.min()), float(finite.max())] if finite.size else [None, None],
+        "stats": {
+            "n": int(finite.size),
+            "mean": float(finite.mean()) if finite.size and p.kind == "continuous" else None,
+            "std": float(finite.std()) if finite.size and p.kind == "continuous" else None,
+        },
+        "wellCells": {"a": idx[here][:, other[0]], "b": idx[here][:, other[1]], "value": cell_values[here]},
+        "krigingStd": np.squeeze(sim.kstd, axis=ax) if sim.kstd is not None else None,
+        "conditioning": sim.conditioning,
+        "fields": sim.info["fields"],
+        "varianceMethod": sim.info.get("varianceMethod"),
+        "notes": list(prep.notes),
+        "codes": [{"code": c, "name": prep.facies.names[c]} for c in prep.facies.codes] if p.kind == "facies" else [],
+        "fractions": None,
+        "distribution": None,
+    }
+    if p.kind == "facies":
+        f = prep.facies
+        frac = np.array([(finite == c).mean() if finite.size else np.nan for c in f.codes])
+        out["fractions"] = {"result": frac, "target": f.p[pos] if axis == "k" else None}
+    else:
+        c, raw = prep.scaled.cells, prep.scaled.samples
+        out["distribution"] = qcm.distribution(
+            finite.astype(float), c["VALUE"].to_numpy(dtype=float), raw["VALUE"].to_numpy(dtype=float),
+            raw["W"].to_numpy(dtype=float), prep.groups[0].transform.spec.use_log,
+        )
+    out["ms"] = {
+        "prepare": round((t1 - t0) * 1000, 1), "simulate": round((t2 - t1) * 1000, 1),
+        "total": round((time.perf_counter() - t0) * 1000, 1),
+    }
+    return out
