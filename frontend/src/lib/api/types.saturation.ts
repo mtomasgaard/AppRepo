@@ -574,7 +574,7 @@ export interface SatGridLayerPreview extends SatGridPreviewBase {
   values: Float32Array;
   /** (n, 2) 1-based I, J */
   ij: Int32Array;
-  valueRange: [number, number] | null;
+  valueRange: [number | null, number | null];
 }
 
 /** One I or J slice: cells as quads in (distance along the slice in m, TVDSS). */
@@ -592,7 +592,7 @@ export interface SatGridSectionPreview extends SatGridPreviewBase {
   k: Int32Array;
   /** length of the slice, m */
   length: number;
-  valueRange: [number, number] | null;
+  valueRange: [number | null, number | null];
 }
 
 export type SatGridPreview = SatGridLayerPreview | SatGridSectionPreview;
