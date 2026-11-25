@@ -354,3 +354,53 @@ def test_set_project_adds_geometry_curves():
     api.set_project(p)
     assert "INCL" in p.curves and "TVDUNC" in p.wells["W0"].data.columns
     assert p.wells["W0"].data["INCL"].abs().max() == pytest.approx(0.0)
+
+
+# ------------------------------------------------------------- state-changing endpoints
+@endpoint(name="_test_set_value", mutates=True)
+def _set_value(api, value: int = 0, hold: float = 0.0):
+    import time
+
+    api.state["_test_value"] = "changing"
+    time.sleep(hold)
+    api.state["_test_value"] = value
+    return {"value": value}
+
+
+@endpoint(name="_test_get_value")
+def _get_value(api):
+    return {"value": api.state.get("_test_value")}
+
+
+def test_mutating_endpoint_runs_alone():
+    import threading
+    import time
+
+    api = Api()
+    api.call("_test_set_value", json.dumps({"value": 1}))
+    seen = []
+    writer = threading.Thread(target=lambda: api.call("_test_set_value", json.dumps({"value": 2, "hold": 0.3})))
+    writer.start()
+    time.sleep(0.1)  # the writer is now inside its endpoint
+    readers = [threading.Thread(target=lambda: seen.append(json.loads(api.call("_test_get_value"))["result"]["value"])) for _ in range(4)]
+    for r in readers:
+        r.start()
+    for t in [writer, *readers]:
+        t.join()
+    assert seen == [2, 2, 2, 2]  # nobody saw "changing"
+
+
+def test_stdio_bridge_runs_state_changes_in_order():
+    lines = [json.dumps({"id": 1, "method": "_test_set_value", "params": {"value": 7, "hold": 0.2}})]
+    lines += [json.dumps({"id": 10 + i, "method": "_test_get_value"}) for i in range(3)]
+    lines += [json.dumps({"id": 2, "method": "_test_set_value", "params": {"value": 8}})]
+    lines += [json.dumps({"id": 20, "method": "_test_get_value"})]
+    stdout = io.StringIO()
+    serve(Api(), stdin=io.StringIO("\n".join(lines) + "\n"), stdout=stdout)
+    by_id = {r["id"]: r["result"]["value"] for r in map(json.loads, stdout.getvalue().splitlines())}
+    assert [by_id[10], by_id[11], by_id[12]] == [7, 7, 7] and by_id[20] == 8
+
+
+def test_cached_endpoint_cannot_be_mutating():
+    with pytest.raises(RuntimeError):
+        endpoint(name="_test_bad", cache=True, mutates=True)(lambda api: None)

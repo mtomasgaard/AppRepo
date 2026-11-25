@@ -335,7 +335,7 @@ def depth_trend(
             z_ref = float(np.dot(ww, z[pos]) / ww.sum())
             fits["exponential"] = {"phi0": phi0, "c": c, "r2": r2, "n": int(pos.sum()),
                                    "zRef": z_ref, "phiRef": phi0 * math.exp(-c * z_ref),
-                                   "equation": f"{curve} = {phi0:.4g}*exp(-{c:.4g}*TVDSS)"}
+                                   "equation": f"{curve} = {phi0:.4g}*exp({-c:.4g}*TVDSS)"}
         else:
             fits["exponential"] = {"phi0": math.nan, "c": math.nan, "r2": math.nan, "n": int(pos.sum()),
                                    "zRef": math.nan, "phiRef": math.nan, "equation": ""}

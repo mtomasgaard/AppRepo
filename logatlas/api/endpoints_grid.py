@@ -66,7 +66,7 @@ def _codes(model: GridModel, name: str | None) -> list[dict]:
 
 
 # ------------------------------------------------------------------- loading
-@endpoint
+@endpoint(mutates=True)
 @_grid_errors
 def grid_load(api, geometry: str | None = None, properties: list | None = None, zones: list | None = None,
               name: str | None = None):
@@ -102,7 +102,7 @@ def grid_load(api, geometry: str | None = None, properties: list | None = None, 
     return model.summary()
 
 
-@endpoint
+@endpoint(mutates=True)
 @_grid_errors
 def grid_unload(api):
     """Remove the 3D grid from the project."""

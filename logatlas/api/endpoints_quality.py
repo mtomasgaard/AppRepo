@@ -38,7 +38,7 @@ def data_edits(api):
     return _edits_dict(api)
 
 
-@endpoint
+@endpoint(mutates=True)
 def set_exclusions(api, exclusions: list):
     """Replace the project's manual exclude-intervals and save them.
 
@@ -68,7 +68,7 @@ def set_exclusions(api, exclusions: list):
     return _edits_dict(api, path)
 
 
-@endpoint
+@endpoint(mutates=True)
 def set_position_uncertainty(api, inclinationDeg: float | None = None, depthFraction: float | None = None):
     """Change the survey-error assumptions behind the ``TVDUNC`` curve and recompute it.
 

@@ -229,13 +229,28 @@ def _runs(keys: np.ndarray) -> dict:
     return {sk[a].item(): order[a:b] for a, b in zip(starts, ends)}
 
 
-def group_samples(project: Project, s: pd.DataFrame, group_by: str | None) -> Grouping:
+def group_samples(
+    project: Project, s: pd.DataFrame, group_by: str | None, values: list[str] | None = None
+) -> Grouping:
     """Split the sample table ``s`` (from ``Project.samples``) into ordered groups.
 
     Zones come in stratigraphic order, wells in project order, discrete groups
     by code. Samples without a zone (``ZONE == -1``) or without a code are left
     out of the groups and counted in ``n_ungrouped``; empty groups are omitted.
+    With ``values`` (curve names) a group must also hold at least one valid
+    value of one of them - a well with a path but no logs is not a group.
     """
+    grouping = _group_rows(project, s, group_by)
+    if values and grouping.groups:
+        has = np.zeros(len(s), dtype=bool)
+        for c in values:
+            if c in s.columns:
+                has |= np.isfinite(s[c].to_numpy(dtype=float))
+        grouping.groups = [g for g in grouping.groups if has[g.index].any()]
+    return grouping
+
+
+def _group_rows(project: Project, s: pd.DataFrame, group_by: str | None) -> Grouping:
     mode = group_by or "none"
     n = len(s)
     if mode == "none":
@@ -295,7 +310,7 @@ def statistics(
     Returns ``{"groups": [info + {"stats": {curve: describe()}}], "overall":
     {"stats": ...}, "nUngrouped": int}``.
     """
-    grouping = group_samples(project, s, group_by)
+    grouping = group_samples(project, s, group_by, values=curves)
     w_all = s["W"].to_numpy(dtype=float) if weighted else None
     opts = {}
     for c in curves:
@@ -397,7 +412,7 @@ def histogram(
 ) -> dict:
     """Histogram of a continuous curve (shared bin edges across groups) or proportions of a discrete one."""
     meta = curve_meta(project, curve)
-    grouping = group_samples(project, s, group_by)
+    grouping = group_samples(project, s, group_by, values=[curve])
     v_all = s[curve].to_numpy(dtype=float)
     w_all = s["W"].to_numpy(dtype=float) if weighted else np.ones(len(s))
     common = {"curve": curve, "unit": meta.unit, "groupBy": group_by or "none", "weighted": weighted,
