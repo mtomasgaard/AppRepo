@@ -172,7 +172,7 @@
         </Button>
       {/snippet}
       <div class="row">
-        <Select label="Regions" bind:value={sr.regionBy} options={regionByOptions} width="230px" />
+        <Select label="Regions" bind:value={sr.regionBy} options={regionByOptions} width="320px" />
         {#if sr.regionBy === 'property'}
           <Select label="Region property" value={sr.regionProperty ?? ''} options={discreteProps.map((p) => p.name)} onchange={(v) => (sr.regionProperty = v)} />
         {/if}

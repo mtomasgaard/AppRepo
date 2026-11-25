@@ -97,7 +97,7 @@
         marks: [
           Plot.line(rows, { x: 'sw', y: 'd', stroke: withAlpha(curveColor('SW'), 0.35), strokeWidth: 1.5, curve: 'linear' }),
           Plot.line(rows.map((r) => (r.used ? r : { ...r, sw: NaN })), { x: 'sw', y: 'd', stroke: curveColor('SW'), strokeWidth: 2 }),
-          Plot.line(rows, { x: 'pred', y: 'd', stroke: ctx.theme.ink, strokeWidth: 1.5 }),
+          Plot.line(rows, { x: 'pred', y: 'd', stroke: ctx.theme.ink, strokeWidth: 1.25 }),
           Plot.ruleY(contactMarks, { y: 'd', stroke: (c: { kind: string }) => (c.kind === 'fwl' ? ctx.theme.ink : c.kind === 'owc' ? ctx.theme.cat[0] : ctx.theme.cat[7]), strokeWidth: 1.5 }),
           Plot.text(contactMarks, { y: 'd', x: 1, text: 'label', textAnchor: 'end', dy: -6, fill: ctx.theme.ink, fontWeight: 600 }),
           Plot.tip(rows, Plot.pointerY({ x: 'sw', y: 'd', title: (r: R) => `${fmt.num(r.d)} m TVDSS · ${fmt.num(r.h)} m above FWL\nlog Sw ${su(r.sw)} · function ${su(r.pred)}${r.used ? '' : '\nnot calibrating'}` })),

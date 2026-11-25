@@ -269,7 +269,9 @@ class SimStore {
     this.swCurve = d.sw;
     this.porosityCurve = d.porosity;
     this.permeabilityCurve = d.permeability;
-    this.rockCurve = d.discreteCurves[0] ?? null;
+    // prefer a facies log as rock type (a net flag is not a rock type)
+    const facies = d.discreteCurves.find((c) => project.curve(c)?.family === 'facies');
+    this.rockCurve = facies ?? d.discreteCurves[0] ?? null;
     const m = s.model;
     if (m) {
       this.fn = m.function;
@@ -294,7 +296,7 @@ class SimStore {
       this.savedModelKey = JSON.stringify(m);
     } else {
       // Drogon's Sw logs follow a per-facies function: open on rock typing by the discrete log
-      this.rockBy = d.discreteCurves.length && d.permeability ? 'curve' : 'all';
+      this.rockBy = facies && d.permeability ? 'curve' : 'all';
       this.fn = d.permeability ? 'leverett_j' : 'sw_height';
       this.savedModelKey = '';
     }

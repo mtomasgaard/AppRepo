@@ -86,7 +86,7 @@
       </Button>
     {/snippet}
     <div class="controls">
-      <Select label="Function" value={sr.fn} options={fnOptions} onchange={setFn} width="300px" />
+      <Select label="Function" value={sr.fn} options={fnOptions} onchange={setFn} width="340px" />
       <Segmented label="Rock typing" hideLabel={false} value={sr.rockBy} options={rockOptions} onchange={(v) => setRock(v as RockBy)} />
       {#if sr.rockBy === 'curve'}
         <Select label="Rock-type log" value={sr.rockCurve ?? ''} options={curves.discreteCurves} onchange={(v) => { sr.rockCurve = v; sr.clearOverrides(); }} />
@@ -96,7 +96,7 @@
           <input bind:value={edgesText} onblur={commitEdges} onkeydown={(e) => e.key === 'Enter' && commitEdges()} />
         </label>
       {/if}
-      <Select label="Regression" bind:value={sr.regression} options={regOptions} width="270px" />
+      <Select label="Regression" bind:value={sr.regression} options={regOptions} width="380px" />
       {#if hasSwirr}
         <div class="swirr">
           <Toggle label="Fit Swirr" bind:checked={sr.swirrFit} />

@@ -66,20 +66,20 @@
 <div class="view-page">
   <Card title="Volume inputs">
     <div class="row">
-      <Select label="Porosity" value={sr.volPorosity ?? ''} options={cont} onchange={(x) => (sr.volPorosity = x)} width="170px" />
+      <Select label="Porosity" value={sr.volPorosity ?? ''} options={cont} onchange={(x) => (sr.volPorosity = x)} width="210px" />
       <Select
         label="N/G"
         value={ntgValue}
         options={[{ value: '', label: 'none (= 1)' }, ...(typeof sr.volNtg === 'number' ? [{ value: String(sr.volNtg), label: `constant ${sr.volNtg}` }] : []), ...cont.map((c) => ({ value: c, label: c }))]}
         onchange={(x) => (sr.volNtg = x === '' ? null : Number.isFinite(Number(x)) ? Number(x) : x)}
-        width="150px"
+        width="190px"
       />
-      <Select label="Water saturation" value={sr.volSw ?? ''} options={[{ value: '', label: 'none (rock volumes only)' }, ...cont.map((c) => ({ value: c, label: c }))]} onchange={(x) => (sr.volSw = x || null)} width="190px" />
-      <Select label="Group by" bind:value={sr.volGroupBy} options={groupOpts} width="140px" />
+      <Select label="Water saturation" value={sr.volSw ?? ''} options={[{ value: '', label: 'none (rock volumes only)' }, ...cont.map((c) => ({ value: c, label: c }))]} onchange={(x) => (sr.volSw = x || null)} width="290px" />
+      <Select label="Group by" bind:value={sr.volGroupBy} options={groupOpts} width="190px" />
       <Segmented label="Contact rule" hideLabel={false} bind:value={sr.contactRule} options={[{ value: 'partial', label: 'Partial cells' }, { value: 'centre', label: 'Cell centre' }]} />
       <Segmented label="Units" hideLabel={false} bind:value={sr.unit} options={[{ value: 'metric', label: 'Sm³' }, { value: 'field', label: 'stb / scf' }]} />
       {#if sets.length}
-        <Select label="Realisations" value={sr.realSet ?? ''} options={[{ value: '', label: 'none' }, ...sets.map((s) => ({ value: s.name, label: `${s.name} (${s.realizations.length})` }))]} onchange={(x) => (sr.realSet = x || null)} width="180px" />
+        <Select label="Realisations" value={sr.realSet ?? ''} options={[{ value: '', label: 'none' }, ...sets.map((s) => ({ value: s.name, label: `${s.name} (${s.realizations.length})` }))]} onchange={(x) => (sr.realSet = x || null)} width="260px" />
       {/if}
     </div>
     <p class="rule">
@@ -207,13 +207,14 @@
     color: var(--ink-2);
   }
   .bars {
+    max-width: 820px;
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
   .bar {
     display: grid;
-    grid-template-columns: 140px minmax(0, 560px) auto;
+    grid-template-columns: 140px minmax(0, 1fr) 120px;
     gap: var(--space-2);
     align-items: center;
     font-size: var(--fs-sm);

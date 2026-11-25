@@ -35,7 +35,7 @@
   function propLabel(name: string) {
     const s = setNames.get(name);
     const p = gridProps.find((x) => x.name === name);
-    return `${name}${s ? ` (set ${s})` : ''}${p?.origin === 'computed' ? ' · computed' : ''}`;
+    return `${name}${s ? ` (set ${s})` : ''}${p?.origin === 'computed' ? ' (computed)' : ''}`;
   }
   const contOpts = $derived(gridProps.filter((p) => p.kind === 'continuous').map((p) => ({ value: p.name, label: propLabel(p.name) })));
   const discOpts = $derived(gridProps.filter((p) => p.kind === 'discrete').map((p) => ({ value: p.name, label: propLabel(p.name) })));
@@ -169,16 +169,16 @@
 <div class="view-page">
   <Card title="Grid inputs" subtitle="Porosity, permeability and rock type from the grid; imported, modelled or derived properties all appear here">
     <div class="row">
-      <Select label="Porosity" value={sr.gridPorosity ?? ''} options={contOpts} onchange={(v) => (sr.gridPorosity = v)} width="220px" />
+      <Select label="Porosity" value={sr.gridPorosity ?? ''} options={contOpts} onchange={(v) => (sr.gridPorosity = v)} width="250px" />
       <Select
-        label="Permeability{needsK ? '' : ' (not needed)'}"
+        label="Permeability"
         value={sr.gridPermeability ?? ''}
         options={[{ value: '', label: 'none' }, ...contOpts]}
         onchange={(v) => (sr.gridPermeability = v || null)}
-        width="220px"
+        width="300px"
       />
       {#if sr.rockBy === 'curve'}
-        <Select label="Rock type ({sr.rockCurve})" value={sr.gridRockType ?? ''} options={discOpts} onchange={(v) => (sr.gridRockType = v)} width="150px" />
+        <Select label="Rock type" value={sr.gridRockType ?? ''} options={discOpts} onchange={(v) => (sr.gridRockType = v)} width="210px" />
       {/if}
       <Segmented
         label="Sw in a cell"
