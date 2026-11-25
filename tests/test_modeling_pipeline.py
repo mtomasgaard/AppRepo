@@ -218,6 +218,35 @@ def test_kriging_and_moving_average(case):
         api.invoke("modeling_realizations", params=params(algorithm="kriging"), name="X", n=5)
 
 
+def test_kriging_std_method_is_chosen_per_zone_so_preview_equals_run(case, monkeypatch):
+    """F4 / F6 of the review: the variance method used to be chosen from the number of cells
+    REQUESTED, so a one-layer preview was exact while the run of the zone fell back to Monte
+    Carlo and the two kriging std maps differed. Now the zone decides, in both."""
+    api, _, model, _ = case
+    p = params(algorithm="kriging")
+    n = blocked(api, p)["i"].size
+    box = api.invoke("modeling_data", params=p)["simbox"]
+    ni, nj, _ = box["dimensions"]
+    # budget between one layer and the zone: before the fix preview = exact, run = Monte Carlo
+    monkeypatch.setattr(eng, "EXACT_VARIANCE_BUDGET", n * n * ni * nj * 1.5)
+    r = api.invoke("modeling_run", params=p, name="KSTD_MC")
+    pv = api.invoke("modeling_preview", params=p, axis="k", index=3)
+    assert r["varianceMethod"] == pv["varianceMethod"] == "monteCarlo"
+    assert r["variance"]["nSimulations"] == eng.MONTE_CARLO_SIMS and r["variance"]["relativeStdError"] == pytest.approx(0.05)
+    k0 = model.props["KSTD_MC_kstd"].values[:, :, 2]
+    j0, i0 = pv["start"][1] - 1, pv["start"][0] - 1
+    sl = k0[i0:i0 + pv["shape"][0], j0:j0 + pv["shape"][1]]
+    np.testing.assert_array_equal(arr(pv["krigingStd"]).reshape(pv["shape"]), sl)
+    # the Monte-Carlo estimate agrees with the exact one within its stated precision
+    monkeypatch.setattr(eng, "EXACT_VARIANCE_BUDGET", 1e30)
+    ex = api.invoke("modeling_preview", params=p, axis="k", index=3)
+    assert ex["varianceMethod"] == "exact" and ex["variance"]["relativeStdError"] == 0.0
+    a, b = arr(pv["krigingStd"]), arr(ex["krigingStd"])
+    far = np.isfinite(b) & (b > 0.3)
+    rel = (a[far] - b[far]) / b[far]
+    assert abs(rel.mean()) < 0.02 and rel.std() < 0.08  # stated one-standard-error precision: 5 %
+
+
 def test_sgs_through_the_api_and_result_keys(case):
     """The reference SGS honours the wells and the histogram like the FFT method; the result
     objects carry the keys documented in types.modeling.ts."""
@@ -233,7 +262,7 @@ def test_sgs_through_the_api_and_result_keys(case):
     assert np.abs(gs - gf)[:6].max() < 0.25
     run_keys = {"kind", "property", "extraProperties", "realization", "interval", "algorithm", "seed", "simbox", "blocked",
                 "conditioning", "fields", "notes", "ms", "distribution", "verticalTrend", "normalScores", "variograms",
-                "transforms", "secondary", "varianceMethod"}
+                "transforms", "secondary", "varianceMethod", "variance"}
     assert set(f) == run_keys
     assert set(f["simbox"]) == {"zone", "dimensions", "nCells", "nActive", "iRange", "jRange", "kRange", "dx", "dy", "dz",
                                 "extent", "iAzimuth", "jAzimuth", "thickness"}
@@ -244,7 +273,7 @@ def test_sgs_through_the_api_and_result_keys(case):
     pv = api.invoke("modeling_preview", params=params())
     assert set(pv) == {"kind", "interval", "algorithm", "seed", "realization", "axis", "index", "axes", "shape", "start",
                        "values", "valueRange", "stats", "wellCells", "krigingStd", "conditioning", "fields",
-                       "varianceMethod", "notes", "codes", "fractions", "distribution", "ms"}
+                       "varianceMethod", "variance", "notes", "codes", "fractions", "distribution", "ms"}
     d = api.invoke("modeling_data", params=params())
     assert set(d) == {"kind", "curve", "interval", "simbox", "blocked", "notes", "cells", "wells", "groups"}
     assert set(d["groups"][0]) == {"facies", "nCells", "nData", "transform", "variogram", "secondary", "variograms"}
@@ -252,10 +281,10 @@ def test_sgs_through_the_api_and_result_keys(case):
     fr = api.invoke("modeling_run", params=params("FAC"), name="FAC_KEYS")
     assert set(fr) == {"kind", "property", "extraProperties", "realization", "interval", "algorithm", "seed", "simbox",
                        "blocked", "conditioning", "fields", "notes", "ms", "facies"}
-    assert set(fr["facies"]) == {"codes", "rule", "resultFraction", "targetFraction", "blockedFraction",
+    assert set(fr["facies"]) == {"codes", "rule", "background", "resultFraction", "targetFraction", "blockedFraction",
                                  "declusteredFraction", "k", "resultProportions", "targetProportions"}
     fd = api.invoke("modeling_data", params=params("FAC"))
-    assert set(fd["facies"]) == {"codes", "rule", "blockedFraction", "declusteredFraction", "k", "proportions", "nBlockedPerLayer"}
+    assert set(fd["facies"]) == {"codes", "rule", "background", "blockedFraction", "declusteredFraction", "k", "proportions", "nBlockedPerLayer"}
     df = api.invoke("modeling_defaults", curve="PHI", zone="Upper", perFacies={"property": "TRUE_FAC"})
     assert set(df) == {"params", "sources", "notes", "diagnostics", "suggestions", "simbox", "interval", "kind"}
     assert df["params"]["perFacies"] == {"property": "TRUE_FAC"} and df["params"]["transform"]["verticalTrend"]["mode"] == "none"
@@ -303,6 +332,26 @@ def test_collocated_cosimulation_reproduces_the_correlation_without_variance_inf
     assert abs(np.corrcoef(z_phi.ravel(), z_perm.ravel())[0, 1]) < 0.25
     with pytest.raises(ApiError, match="continuous property"):
         api.invoke("modeling_preview", params=params("PERM", secondary={"property": "TRUE_FAC", "correlation": 0.5}))
+    # F3: the QC always carries the variogram the result is expected to follow, and the
+    # experimental variogram of the result follows it, in both meanings of the entered variogram
+    for of in ("property", "residual"):
+        p = params("PERM", transform={"log": True}, secondary={"property": "PHI_SEC", "correlation": 0.7, "variogramOf": of})
+        r = api.invoke("modeling_run", params=p, name="PERM_CO")
+        sv = r["secondary"][0]["variogram"]
+        assert sv["variogramOf"] == of and set(sv["axes"]["i"]) == {"h", "entered", "secondary", "expected"}
+        assert (sv["admissible"] is None) == (of == "residual")
+        ri = r["variograms"]["result"]["i"]
+        assert {"model", "entered"} <= set(ri)
+        np.testing.assert_allclose(arr(ri["model"])[:4], arr(sv["axes"]["i"]["expected"])[:4], atol=1e-6)
+        assert np.abs(arr(ri["gamma"])[:4] - arr(ri["model"])[:4]).max() < 0.2
+        d = api.invoke("modeling_data", params=p)
+        assert d["groups"][0]["secondary"]["variogram"]["variogramOf"] == of
+    with pytest.raises(ApiError, match="variogramOf"):
+        api.invoke("modeling_preview", params=params("PERM", secondary={"property": "PHI_SEC", "correlation": 0.5, "variogramOf": "x"}))
+    # SGS samples the residual covariance too
+    p = params("PERM", transform={"log": True}, algorithm="sgs", secondary={"property": "PHI_SEC", "correlation": 0.7})
+    r = api.invoke("modeling_run", params=p, name="PERM_SGS_CO")
+    assert r["secondaryResult"]["normalScoreCorrelation"] > 0.5
 
 
 def test_per_facies_modelling_and_bias(case):
@@ -347,6 +396,15 @@ def test_realisations_summaries_and_sets(case):
     assert sets["PHISET"]["realizations"] == r["realizations"] and set(sets["PHISET"]["summaries"]) == {"mean", "std", "p10", "p50", "p90"}
     members = [p_["name"] for p_ in listing["properties"] if p_["set"] == "PHISET"]
     assert len(members) == 8 and all(model.props[m].meta["set"] == "PHISET" for m in members)
+    # F7: unambiguous percentile labels, and the summaries flagged as not being realisations
+    assert r["labels"]["p10"].startswith("P10 (low: 10 % of realisations lower)") and "not a realisation" in r["labels"]["p10"]
+    assert "exceedance" in r["labels"]["p90"] and "ddof = 0" in r["labels"]["std"]
+    assert any("not realisations" in n for n in r["notes"])
+    flags = {p_["name"]: (p_["isSummary"], p_["label"]) for p_ in listing["properties"] if p_["set"] == "PHISET"}
+    assert flags["PHISET_p90"][0] and flags["PHISET_p90"][1] == r["labels"]["p90"] and flags["PHISET_r001"] == (False, None)
+    # std is the population standard deviation of the realisations (ddof = 0)
+    stack = np.stack([arr(api.invoke("modeling_preview", params=p, axis="k", index=2, realization=k)["values"]) for k in range(24)])
+    np.testing.assert_allclose(get("PHISET_std")[:, :, 1].ravel(), stack.std(axis=0).ravel(), atol=1e-5)
     # the mean of many realisations approaches the kriging estimate (both back-transformed medians aside)
     api.invoke("modeling_run", params=params(algorithm="kriging", kriging={"variance": "none"}), name="PHI_K2")
     assert np.corrcoef(get("PHISET_mean").ravel(), get("PHI_K2").ravel())[0, 1] > 0.9

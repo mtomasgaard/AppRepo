@@ -52,7 +52,7 @@
       </div>
       <p class="hint">
         Realisation r uses the same seed with index r. Summaries are written as grid properties:
-        {kind === 'facies' ? 'the probability of each facies and the most probable facies' : 'mean, std, P10, P50 and P90 (P10 = low case)'}.
+        {kind === 'facies' ? 'the probability of each facies and the most probable facies' : 'mean, std, P10, P50 and P90 (P10 = 10 % of realisations lower, the low case; cell-wise summaries, not realisations)'}.
         About 0.1 s per realisation on a 270 000-cell zone.
       </p>
       <div class="act">
