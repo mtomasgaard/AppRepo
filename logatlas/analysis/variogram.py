@@ -246,50 +246,77 @@ def series_variogram(values, xs, ys, starts, step: float, edges, bandwidth: floa
     the concatenation of independent series; ``starts`` gives the index where
     each series begins (pairs never cross series). Node spacing is ``step``.
     Pairs whose horizontal offset exceeds ``bandwidth`` are dropped.
-    Cost is O(n_nodes * max_lag / step) - no pair loop.
+    Cost is O(n_nodes * max_lag / step) - no pair loop. With ``group`` (int
+    label per node, e.g. well) also returns per-group (n_groups, n_lags) arrays.
     """
     v = np.asarray(values, dtype=float)
-    n = v.size
-    series_id = np.zeros(n, dtype=np.int64)
-    if len(starts):
-        series_id[np.asarray(starts[1:], dtype=np.int64)] = 1
-        series_id = np.cumsum(series_id)
+    xs = np.asarray(xs, dtype=float)
+    ys = np.asarray(ys, dtype=float)
     edges = np.asarray(edges, dtype=float)
     nb = len(edges) - 1
     kmax = int(math.floor(edges[-1] / step + 1e-9))
-    cnt = np.zeros(nb, dtype=np.int64)
-    sh = np.zeros(nb)
-    sg = np.zeros(nb)
-    g = np.asarray(group) if group is not None else None
-    if g is not None:
+    starts = np.asarray(starts, dtype=np.int64)
+    # lay the series out with kmax NaN nodes between them so shifts never pair across series
+    bounds = np.r_[starts, v.size]
+    lengths = np.diff(bounds)
+    new_start = np.r_[0, np.cumsum(lengths + kmax)[:-1]]
+    total = int(new_start[-1] + lengths[-1]) if lengths.size else 0
+    pos = np.repeat(new_start - bounds[:-1], lengths) + np.arange(v.size)
+    pv = np.full(total, np.nan)
+    pv[pos] = v
+    check_bw = False
+    if bandwidth is not None and math.isfinite(bandwidth) and v.size:
+        sid = np.repeat(np.arange(lengths.size), lengths)
+        ok = np.isfinite(v)
+        span = np.zeros(lengths.size)
+        if ok.any():
+            xmin = np.full(lengths.size, np.inf); xmax = np.full(lengths.size, -np.inf)
+            ymin = np.full(lengths.size, np.inf); ymax = np.full(lengths.size, -np.inf)
+            np.minimum.at(xmin, sid[ok], xs[ok]); np.maximum.at(xmax, sid[ok], xs[ok])
+            np.minimum.at(ymin, sid[ok], ys[ok]); np.maximum.at(ymax, sid[ok], ys[ok])
+            span = np.nan_to_num(np.hypot(xmax - xmin, ymax - ymin), nan=0.0, posinf=0.0, neginf=0.0)
+        check_bw = bool(np.any(span > bandwidth))
+        if check_bw:
+            px = np.zeros(total)
+            py = np.zeros(total)
+            px[pos] = xs
+            py[pos] = ys
+            bw2 = bandwidth * bandwidth
+    if group is not None:
+        pg = np.zeros(total, dtype=np.int64)
+        pg[pos] = np.asarray(group)
         gcnt = np.zeros((n_groups, nb), dtype=np.int64)
         gsh = np.zeros((n_groups, nb))
         gsg = np.zeros((n_groups, nb))
-    valid = np.isfinite(v)
-    for k in range(1, min(kmax, n - 1) + 1):
+    cnt = np.zeros(nb, dtype=np.int64)
+    sh = np.zeros(nb)
+    sg = np.zeros(nb)
+    for k in range(1, min(kmax, total - 1) + 1):
         h = k * step
         b = int(np.searchsorted(edges, h, side="right") - 1)
         if b < 0 or b >= nb:
             continue
-        ok = valid[k:] & valid[:-k] & (series_id[k:] == series_id[:-k])
-        if bandwidth is not None and math.isfinite(bandwidth):
-            off = np.hypot(xs[k:] - xs[:-k], ys[k:] - ys[:-k])
-            ok &= off <= bandwidth
-        if not ok.any():
+        d = pv[k:] - pv[:-k]
+        sq = 0.5 * d * d
+        if check_bw:
+            far = (px[k:] - px[:-k]) ** 2 + (py[k:] - py[:-k]) ** 2 > bw2
+            sq[far] = np.nan
+        ok = ~np.isnan(sq)
+        m = int(np.count_nonzero(ok))
+        if not m:
             continue
-        sq = 0.5 * (v[k:][ok] - v[:-k][ok]) ** 2
-        m = int(ok.sum())
         cnt[b] += m
         sh[b] += h * m
-        sg[b] += sq.sum()
-        if g is not None:
-            gi = g[:-k][ok]
-            gcnt[:, b] += np.bincount(gi, minlength=n_groups)
-            gsg[:, b] += np.bincount(gi, weights=sq, minlength=n_groups)
-            gsh[:, b] += h * np.bincount(gi, minlength=n_groups)
+        sg[b] += float(np.sum(sq, where=ok))
+        if group is not None:
+            gi = pg[:-k][ok]
+            c = np.bincount(gi, minlength=n_groups)
+            gcnt[:, b] += c
+            gsg[:, b] += np.bincount(gi, weights=sq[ok], minlength=n_groups)
+            gsh[:, b] += h * c
     with np.errstate(invalid="ignore", divide="ignore"):
         out = (np.where(cnt > 0, sh / cnt, np.nan), np.where(cnt > 0, sg / cnt, np.nan), cnt)
-        if g is None:
+        if group is None:
             return out
         return (*out, np.where(gcnt > 0, gsh / gcnt, np.nan), np.where(gcnt > 0, gsg / gcnt, np.nan), gcnt)
 
@@ -511,16 +538,16 @@ def fit_anisotropic(
         )
 
     tail = float(np.mean(np.concatenate([g[-max(1, len(g) // 3):] for g in gs])))
-    starts = list(dict.fromkeys([float(a) % 180 for a in start_azimuths] + [0.0, 45.0, 90.0, 135.0]))
+    starts = list(dict.fromkeys([round(float(a) % 180, 6) for a in start_azimuths] + [0.0, 90.0]))[:4]
     best = None
     for phi0 in starts:
-        for a0 in (0.4 * hmax, hmax):
-            p0 = [min(max(tail, 1e-12), s_hi * 0.99), 0.1, min(max(a0, a_lo * 1.01), a_hi * 0.99), 0.5, phi0]
-            res = optimize.least_squares(
-                resid, p0, bounds=([0, 0, a_lo, 0.02, phi0 - 90], [s_hi, 1, a_hi, 1, phi0 + 90]), method="trf"
-            )
-            if best is None or res.cost < best.cost:
-                best = res
+        p0 = [min(max(tail, 1e-12), s_hi * 0.99), 0.1, min(max(0.6 * hmax, a_lo * 1.01), a_hi * 0.99), 0.5, phi0]
+        res = optimize.least_squares(
+            resid, p0, bounds=([0, 0, a_lo, 0.02, phi0 - 90], [s_hi, 1, a_hi, 1, phi0 + 90]), method="trf",
+            ftol=1e-6, xtol=1e-6, max_nfev=200,
+        )
+        if best is None or res.cost < best.cost:
+            best = res
     s, f, a, ratio, phi = (float(v) for v in best.x)
     model = VariogramModel(model_type, s * f, s, a, azimuth=phi % 180.0, ratio=ratio)
     return model, float(2 * best.cost), a >= a_hi * 0.98

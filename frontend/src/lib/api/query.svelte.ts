@@ -36,7 +36,7 @@ export interface Query<T> {
   readonly stale: boolean;
   /** error of the latest request, cleared by the next success */
   readonly error: ApiCallError | null;
-  /** server-side time of the last response is not exposed; this is the round-trip in ms */
+  /** round-trip time of the last successful request, ms */
   readonly ms: number | null;
   /** re-send the current request (bypasses the "unchanged" check) */
   refetch(): void;

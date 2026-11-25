@@ -96,13 +96,13 @@
     {/if}
 
     <div class="view-grid">
-      <div class="span-8">
+      <div class="span-12">
         <Card title="Wells" subtitle="Click a row to highlight the well in every view">
           <DataTable
             rows={wellRows}
             columns={wellColumns}
             rowKey="name"
-            maxHeight="420px"
+            maxHeight="360px"
             selectedKey={ui.highlightedWell}
             onrowclick={(r) => (ui.highlightedWell = ui.highlightedWell === r.name ? null : r.name)}
             exportName="wells"
@@ -110,11 +110,11 @@
           />
         </Card>
       </div>
-      <div class="span-4">
-        <ZoneSummary zones={s.zones} totalWells={stats.logged} focus={s.focusZones} />
+      <div class="span-8">
+        <CoverageMatrix wells={s.wells.filter((w) => w.curves.length > 0)} curves={s.curves} unlogged={s.wells.length - stats.logged} />
       </div>
-      <div class="span-12">
-        <CoverageMatrix wells={s.wells} curves={s.curves} />
+      <div class="span-4">
+        <ZoneSummary zones={s.zones} totalWells={stats.wells} focus={s.focusZones} />
       </div>
     </div>
   {/if}

@@ -1,0 +1,120 @@
+# LogAtlas frontend
+
+Svelte 5 (runes, TypeScript) + Vite, built into ONE self-contained
+`../logatlas/web/index.html` that runs from `file://` inside pywebview. No dev
+server, no port: build, then look at it through the e2e harness.
+
+```sh
+npm install
+npm run build                       # -> ../logatlas/web/index.html  (~3 s)
+npm run check                       # svelte-check, must stay at 0 errors / 0 warnings
+npm run e2e                         # smoke test (real backend; --fake fallback)
+node ../tests/e2e/shot.mjs --sample drogon --view map --theme dark --size 1480x940 --out /tmp/map.png
+```
+
+`shot.mjs` options: `--sample --view --theme --size --out --well <name>` (highlight),
+`--eval "<js>"` (run in page), `--hover x,y` (tooltips), `--wait ms`, `--full`
+(unroll the scrolling content pane), `--fake` (in-memory bridge), `--scale n`.
+Any console / page / API error is printed and the exit code is 1.
+The harness exposes `window.__logatlas` (`setView`, `setTheme`, `openSample`,
+`highlight`, `setFilter`, `pending()`, `idle()`, `state()`).
+
+## Adding a view
+
+Replace `src/views/<id>/<Name>View.svelte` - that is all. The component takes no
+props, is mounted in the scrolling content area when its sidebar entry is active
+(unmounted when you leave - keep state that must survive navigation in a
+module-level `$state`), and can assume `project.summary` is non-null. Use
+`<div class="view-page">` for a padded column of cards (`.view-grid` + `.span-N`
+for a 12-column grid), or a `height: 100%` root for full-bleed canvas views.
+Put sub-components next to it in the same folder. Registry: `src/views/index.ts`.
+
+## Data layer (`$lib/api`)
+
+```ts
+import { call, ApiCallError, shapeOf } from '$lib/api/client';
+import { createQuery } from '$lib/api/query.svelte';
+import { filter } from '$lib/state/filter.svelte';
+
+const logs = await call<WellLogs>('well_logs', { well: 'A-1' }); // throws ApiCallError {kind, message, trace}
+
+// in a component: re-runs when inputs change, latest wins, keeps old data while loading
+let curve = $state('PHIT');
+const h = createQuery<Histogram>(() => ({ method: 'histogram', params: { curve, filter: filter.value } }));
+// h.data  h.loading  h.stale (loading with old data shown)  h.error  h.refetch()
+// return null from the spec to pause the query.
+```
+
+`$nd` arrays arrive as typed arrays (`f4` Float32Array, `f8` Float64Array, `i4`,
+`i2`, `u1`, `u4`); NaN = missing. Multi-dimensional arrays stay flat, row-major:
+`const [nrow, ncol] = shapeOf(a); a[i * ncol + j]`. Query data is `$state.raw` -
+never mutate it.
+
+## State (`$lib/state`)
+
+```ts
+project.summary / project.info / project.well(name) / project.curve(name) / project.zone(name)
+project.has('variogram')          // backend method available?
+filter.value                      // API-ready Filter {wells?, zones?, cutoffs?}; spread to add keys
+filter.activeWells / filter.activeZones   // names in scope (project order)
+ui.view, ui.theme ('light'|'dark'), ui.highlightedWell (string | null)
+```
+
+## UI kit (`$lib/ui`)
+
+| Component | Use |
+|---|---|
+| `Card` | `title subtitle stale fill flush` + snippets `actions`, `table` (adds chart/table toggle) |
+| `Button` / `IconButton` | `variant: default|primary|ghost`, `icon`; IconButton needs `label`, `pressed` for toggles |
+| `Select` | `label bind:value options` (strings or `{value,label}`), `hideLabel` |
+| `MultiSelect` | `label noun items=[{value,label?,color?,hint?}] value onchange` (search, All/None, only) |
+| `Segmented` | `label bind:value options=[{value,label,icon?,iconOnly?}]` |
+| `Toggle` / `NumberField` / `RangeSlider` | switch; numeric input committing on blur/Enter (`null` = empty); two-thumb range |
+| `Tooltip` | `open x y title rows=[{label,value,color,key:'line'|'dot'|'rect'}]` inside a `position:relative` box |
+| `Legend` / `Colorbar` | categorical swatches (`shape`), continuous scale (`domain interpolator label unit scale`) |
+| `StatTile` | `label value detail` (value pre-formatted) |
+| `DataTable` | `rows columns rowKey maxHeight onrowclick selectedKey exportName` - sortable, sticky header |
+| `EmptyState` / `ErrorNotice` / `LoadingVeil` | why-empty; ApiCallError display (+trace); first-load veil |
+| `Icon` | `name` from `PATHS` in Icon.svelte (add yours there) |
+
+```svelte
+<Card title="Porosity by zone" subtitle="n = {fmt.int(q.data?.n)}" stale={q.stale}>
+  {#snippet actions()}<Select label="Curve" hideLabel bind:value={curve} options={curves} />{/snippet}
+  {#if q.error}<ErrorNotice error={q.error} onretry={q.refetch} />
+  {:else if q.data}<PlotFigure height={280} plot={(ctx) => spec(ctx, q.data)} />{/if}
+  <LoadingVeil show={q.loading && !q.data} />
+  {#snippet table()}<DataTable rows={rows} columns={cols} exportName="porosity-by-zone" />{/snippet}
+</Card>
+```
+
+## Charts (`$lib/charts`)
+
+* `PlotFigure` - Observable Plot in house style: `plot={(ctx) => PlotOptions}`, `height`
+  (total, incl. axes, or `'fill'`), `stale`, `onvalue`. `ctx = {width, height, theme,
+  color: {categorical(domain), sequential({domain, hue, type}), diverging({domain, pivot})}}`.
+  Plot's own colour schemes are not ours: always go through `ctx.color` / `ctx.theme`.
+  Tooltips: `Plot.tip(data, Plot.pointer({..., title}))` or `tip: true` (styled in app.css).
+  Example: `src/views/overview/CoverageMatrix.svelte`.
+* Custom SVG / canvas: `src/views/overview/ZoneSummary.svelte` is the pattern
+  (measure, d3-scale, house marks, row hit targets, `Tooltip`, table twin).
+* `colors.ts`: `chartTheme()` (resolved tokens), `categorical(i)`, `zoneColor(name)`,
+  `zoneColorByCode(code)`, `colouredZones()`, `curveColor(name|info)`, `familyColor(f)`,
+  `codeColor(curve, code)`, `sequential('blue'|'orange')`, `diverging()`, `ramp(interp, n)`,
+  `colorLUT(interp)` (256x RGBA for canvas/WebGL), `labelInk(fill)`, `withAlpha(c, a)`.
+  All read `ui.theme`, so use them inside `$derived` / `$effect` / templates.
+* `fmt.ts`: `fmt.num int compact fixed pct depth metres coord deg unit value range plural`, `tickFormat(max)`.
+* `canvas.ts`: `setupCanvas(canvas, w, h)` (HiDPI), `crisp(x)`, `strokeGappedLine`, `ringedDot`.
+* `resize.ts`: `use:resize={(s) => size = s}`.
+
+## Charting rules (non-negotiable)
+
+1. Colours only from `colors.ts` / CSS tokens; both themes must look right.
+2. Categorical: fixed slot order, max 8 hues, the rest neutral gray. Colour follows the entity - filtering never repaints survivors.
+3. Zones: focus zones (else all zones if <= 8, else the first 8 selected) get slots in stratigraphic order; others gray; same colour in every view. Zone bands in log tracks carry text labels.
+4. Wells are told apart by labels/position, not hue; `ui.highlightedWell` is drawn in `theme.highlight` (ink), the rest recede.
+5. Curves use `curveColor` (GR green, porosity/neutron blue, Sw aqua, Vsh yellow, perm violet, density red, resistivity orange, sonic magenta).
+6. Magnitude: `sequential()` one-hue (orange for a 2nd simultaneous scale); residuals/anomalies: `diverging()` with gray midpoint. Never rainbow. Always a `Colorbar`.
+7. Marks: 2px lines, bars <= 24px with 4px rounded data-end, markers >= 8px with a 2px surface ring, area fills ~10% alpha, solid hairline grid.
+8. Legend for >= 2 series; text is ink, never series-coloured; label selectively.
+9. Every chart: hover tooltip with generous hit targets (>= 24px / nearest point), and its data as a table (Card `table`). Show `n`.
+10. Refetch holds the frame (`stale` fades it) - no skeleton flash. No dual axes, except the density/neutron overlay in a log track, each curve with its own scale header.

@@ -82,6 +82,7 @@
   .barwrap {
     position: relative;
     padding-bottom: 16px;
+    margin: 0 14px; /* end tick labels are centred on the bar ends */
   }
   .bar {
     height: 10px;

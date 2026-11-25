@@ -15,6 +15,7 @@
 
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import { keepInViewport } from './popover';
   interface Props {
     label: string;
     items: MultiItem[];
@@ -58,7 +59,7 @@
         ? `All ${noun}`
         : value.length === 1
           ? (items.find((i) => i.value === value[0])?.label ?? value[0])
-          : `${value.length} of ${items.length} ${noun}`,
+          : `${value.length} of ${items.length}`,
   );
 
   function set(next: string[]) {
@@ -106,7 +107,7 @@
   </button>
 
   {#if open}
-    <div class="pop" role="dialog" aria-label={label} tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (open = false)}>
+    <div class="pop" use:keepInViewport role="dialog" aria-label={label} tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (open = false)}>
       {#if showSearch}
         <div class="search">
           <Icon name="search" size={14} />

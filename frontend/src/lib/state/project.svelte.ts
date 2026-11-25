@@ -86,8 +86,8 @@ class ProjectState {
 
   /** Native file dialog (desktop only: check `info.capabilities.dialogs`). Returns [] when cancelled. */
   async pickPath(kind: 'folder' | 'files'): Promise<string[]> {
-    const r = await call<string[] | string | null>('pick_path', { kind });
-    return r == null ? [] : Array.isArray(r) ? r : [r];
+    const r = await call<{ paths: string[] }>('pick_path', { kind });
+    return r?.paths ?? [];
   }
 
   async #open(fn: () => Promise<ProjectSummary>) {

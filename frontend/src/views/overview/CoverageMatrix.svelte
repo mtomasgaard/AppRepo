@@ -22,8 +22,10 @@
   interface Props {
     wells: WellInfo[];
     curves: CurveInfo[];
+    /** wells left out because they carry no curves (said in the subtitle) */
+    unlogged?: number;
   }
-  let { wells, curves }: Props = $props();
+  let { wells, curves, unlogged = 0 }: Props = $props();
 
   /** Per-well valid-sample counts, when the backend provides them (optional field). */
   type WellWithCounts = WellInfo & { curveSamples?: Record<string, number> };
@@ -80,11 +82,11 @@
 
 <Card
   title="Curve coverage"
-  subtitle="{fmt.plural(wells.length, 'well')} × {fmt.plural(curves.length, 'curve')}{hasCounts ? ' · shade = share of the well’s samples with a valid value' : ''}"
+  subtitle="{fmt.plural(wells.length, 'well')} × {fmt.plural(curves.length, 'curve')}{unlogged ? ` · ${fmt.plural(unlogged, 'well')} without logs not shown` : ''}{hasCounts ? ' · shade = share of the well’s samples with a valid value' : ''}"
 >
   {#snippet actions()}
     {#if hasCounts}
-      <Colorbar domain={[0, 1]} interpolator={sequential()} format={(v) => fmt.pct(v)} length={140} ticks={2} />
+      <Colorbar domain={[0, 1]} interpolator={sequential()} format={(v) => `${Math.round(v * 100)}%`} length={140} ticks={2} />
     {:else}
       <Legend items={[{ label: 'Logged', color: 'var(--cat-1)' }, { label: 'Absent', color: 'var(--surface-2)' }]} />
     {/if}
@@ -115,7 +117,7 @@
         marginTop,
         marginBottom: 8,
         marginRight: 8,
-        width: Math.max(ctx.width, marginLeft + curves.length * 30),
+        width: Math.max(Math.min(ctx.width, marginLeft + curves.length * 64 + 8), marginLeft + curves.length * 30),
         padding: 0.12, // 2px-ish surface gap between cells
         x: { axis: 'top', label: null, domain: curves.map((c) => c.name), tickSize: 0 },
         y: { label: null, domain: wells.map((w) => w.name), tickSize: 0 },

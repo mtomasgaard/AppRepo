@@ -137,12 +137,13 @@
           return v == null ? null : c.format ? c.format(v, r) : String(v);
         }),
       );
-      const res = await call<{ path?: string | null } | string | null>('export_csv', {
-        name: exportName,
+      // desktop: save dialog; stdio/tests: written to ~/Downloads under a unique name
+      const res = await call<{ path: string | null }>('export_csv', {
+        defaultName: `${exportName}.csv`,
         columns: header,
         rows: body,
       });
-      const path = typeof res === 'string' ? res : res?.path;
+      const path = res?.path;
       exportMsg = path ? `Saved ${path}` : 'Export cancelled';
     } catch (e) {
       exportErr = toApiError(e);
@@ -277,7 +278,7 @@
   }
   th[style*='right'] button,
   th[style*='right'] .plain {
-    flex-direction: row-reverse;
+    justify-content: flex-end;
   }
   th button:hover,
   th button.active {

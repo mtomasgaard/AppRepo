@@ -36,7 +36,7 @@
 
   const x = $derived(
     scaleLinear()
-      .domain([0, Math.max(1, totalWells)])
+      .domain([0, Math.max(1, totalWells, ...zones.map((z) => z.nWells))])
       .range([0, Math.max(10, width - NAME_W - VALUE_W)]),
   );
   const coloured = $derived(new Set(colouredZones()));

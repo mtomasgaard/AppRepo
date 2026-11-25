@@ -15,6 +15,7 @@
   import IconButton from './IconButton.svelte';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
+  import { keepInViewport } from './popover';
 
   const s = $derived(project.summary!);
 
@@ -103,7 +104,7 @@
       <Icon name="chevronDown" size={14} />
     </button>
     {#if cutOpen}
-      <div class="pop" role="dialog" aria-label="Cutoffs" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (cutOpen = false)}>
+      <div class="pop" use:keepInViewport role="dialog" aria-label="Cutoffs" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (cutOpen = false)}>
         <p class="hint">Keep samples whose curve value lies within the limits. Leave a limit empty for none.</p>
         {#each filter.cutoffs as cut, i (i)}
           {@const info = project.curve(cut.curve)}

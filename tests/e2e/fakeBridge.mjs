@@ -224,7 +224,8 @@ export function createFakeBridge({ startupSample = null } = {}) {
       if (!current) throw userError('No project is open.');
       return wellLogs(current, well);
     },
-    export_csv: ({ name }) => ({ path: `/tmp/${name || 'export'}.csv` }),
+    export_csv: ({ defaultName }) => ({ path: `/tmp/${defaultName || 'export.csv'}` }),
+    pick_path: () => ({ paths: [] }),
   };
 
   return {

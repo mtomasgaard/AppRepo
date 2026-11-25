@@ -1,0 +1,211 @@
+"""Kriging / interpolation numerics and the interpolate_map endpoint."""
+
+from __future__ import annotations
+
+import json
+import time
+
+import numpy as np
+import pytest
+
+from helpers_spatial import CURVE, layered_field_project, project_of, trend_project, vertical_well
+from logatlas.analysis import kriging as kr
+from logatlas.analysis.variogram import VariogramModel
+from logatlas.api.core import Api
+
+EXP = VariogramModel("exponential", 0.0, 2.0, 300.0)
+
+
+def points(n=12, seed=0):
+    rng = np.random.default_rng(seed)
+    return rng.uniform(0, 1000, n), rng.uniform(0, 1000, n), rng.normal(size=n)
+
+
+def test_exact_at_data_points_without_nugget():
+    x, y, z = points()
+    k = kr.Kriging(x, y, z, EXP)
+    est, sd = k.predict(x, y)
+    assert np.allclose(est, z, atol=1e-6)
+    assert np.all(sd < 1e-3)
+
+
+def test_weights_sum_to_one_and_constant_is_reproduced():
+    x, y, _ = points()
+    k = kr.Kriging(x, y, np.full(x.size, 7.5), VariogramModel("spherical", 0.3, 1.0, 400))
+    gx, gy = np.random.default_rng(1).uniform(-200, 1200, (2, 50))
+    w = k.weights(gx, gy)
+    assert np.allclose(w.sum(axis=0), 1.0)
+    est, sd = k.predict(gx, gy)
+    assert np.allclose(est, 7.5)
+    assert np.all(sd > 0)
+
+
+def test_two_point_system_by_hand():
+    s, a, d = 2.0, 300.0, 200.0
+    m = VariogramModel("exponential", 0.0, s, a)
+    k = kr.Kriging([0.0, d], [0.0, 0.0], [1.0, 3.0], m)
+    est, sd = k.predict([d / 2], [0.0])
+    c12 = s * np.exp(-3 * d / a)
+    c0 = s * np.exp(-3 * (d / 2) / a)
+    # symmetric target: weights 1/2, mu = c0 - (s + c12)/2, sigma^2 = s - c0 - mu
+    var = s - c0 - (c0 - (s + c12) / 2)
+    assert est[0] == pytest.approx(2.0)
+    assert sd[0] == pytest.approx(np.sqrt(var))
+
+
+def test_three_point_system_matches_explicit_solution():
+    x = np.array([0.0, 150.0, 40.0])
+    y = np.array([0.0, 30.0, 220.0])
+    z = np.array([1.0, 2.0, 4.0])
+    m = VariogramModel("spherical", 0.1, 1.0, 250.0)
+    x0, y0 = 70.0, 60.0
+    c = lambda h: m.covariance(h)  # noqa: E731
+    d = np.hypot(x[:, None] - x[None, :], y[:, None] - y[None, :])
+    lhs = np.ones((4, 4))
+    lhs[:3, :3] = c(d)
+    lhs[3, 3] = 0.0
+    rhs = np.r_[c(np.hypot(x - x0, y - y0)), 1.0]
+    sol = np.linalg.solve(lhs, rhs)
+    est, sd = kr.Kriging(x, y, z, m).predict([x0], [y0])
+    assert est[0] == pytest.approx(sol[:3] @ z, rel=1e-8)
+    assert sd[0] ** 2 == pytest.approx(m.sill - sol @ rhs, rel=1e-6)
+
+
+@pytest.mark.parametrize("order", [0, 1, 2])
+def test_dubrule_loo_equals_brute_force(order):
+    x, y, z = points(15, seed=3)
+    m = VariogramModel("spherical", 0.2, 1.0, 500)
+    pred, sd = kr.Kriging(x, y, z, m, order).leave_one_out()
+    for i in range(len(z)):
+        keep = np.arange(len(z)) != i
+        e, s = kr.Kriging(x[keep], y[keep], z[keep], m, order).predict(x[i: i + 1], y[i: i + 1])
+        assert pred[i] == pytest.approx(e[0], abs=1e-6)
+        assert sd[i] == pytest.approx(s[0], abs=1e-5)
+
+
+def test_universal_kriging_reproduces_a_plane():
+    x, y, _ = points(10, seed=4)
+    z = 3.0 + 0.002 * x - 0.001 * y
+    gx, gy = np.random.default_rng(5).uniform(-500, 1500, (2, 40))
+    est, _ = kr.Kriging(x, y, z, EXP, trend_order=1).predict(gx, gy)
+    assert np.allclose(est, 3.0 + 0.002 * gx - 0.001 * gy, atol=1e-6)
+
+
+def test_anisotropic_kriging_prefers_major_direction():
+    m = VariogramModel("spherical", 0, 1, 1000, azimuth=0, ratio=0.2)  # continuous N-S
+    k = kr.Kriging([0.0, 300.0], [300.0, 0.0], [1.0, 0.0], m)  # one well north, one east of target
+    w = k.weights([0.0], [0.0])[:, 0]
+    # east well is beyond the minor range (uncorrelated): OK gives w_north = (1 + C(300 m N-S)) / 2
+    assert w[0] == pytest.approx((1 + m.covariance(300.0)) / 2)
+    iso = kr.Kriging([0.0, 300.0], [300.0, 0.0], [1.0, 0.0], VariogramModel("spherical", 0, 1, 1000)).weights([0.0], [0.0])
+    assert iso[0, 0] == pytest.approx(0.5)
+
+
+def test_idw_and_nearest():
+    x, y, z = points()
+    assert np.allclose(kr.idw(x, y, z, x, y), z)
+    assert np.allclose(kr.idw(x, y, z, x, y, neighbours=4), z)
+    mid = kr.idw([0.0, 10.0], [0.0, 0.0], [0.0, 1.0], [5.0], [0.0])
+    assert mid[0] == pytest.approx(0.5)
+    assert kr.nearest(x, y, z, x + 0.1, y)[0] == z[0]
+
+
+def test_grid_convention_and_masks():
+    g = kr.make_grid([0.0, 1000.0], [0.0, 500.0], cell_size=100.0, padding=0.0)
+    assert (g.nx, g.ny) == (10, 5)
+    assert g.x0 == pytest.approx(50.0) and g.y0 == pytest.approx(50.0)  # centre of the SW cell
+    gx, gy = g.nodes()
+    assert gy[0] == gy[g.nx - 1] == pytest.approx(50.0)  # row 0 is the southern row
+    g2 = kr.make_grid([0.0, 1000.0], [0.0, 1000.0], nx=20, ny=10, padding=0.0)
+    assert (g2.nx, g2.ny, g2.dx, g2.dy) == (20, 10, 50.0, 100.0)
+    g3 = kr.make_grid([0.0, 1000.0], [0.0, 1000.0], padding=0.0)
+    assert max(g3.nx, g3.ny) == 100
+    m = kr.map_mask(g, np.array([50.0]), np.array([50.0]), max_distance=150.0)
+    assert m.shape == (5, 10) and not m[0, 0] and m[4, 9] and m.sum() == 50 - 4  # 4 cell centres within 150 m
+    tri = kr.map_mask(g, np.array([0.0, 1000.0, 0.0]), np.array([0.0, 0.0, 500.0]), hull_margin=0.0)
+    assert not tri[0, 0] and tri[4, 9]
+    assert kr.hull_area([0, 1000, 1000, 0], [0, 0, 1000, 1000]) == pytest.approx(1e6)
+    assert kr.hull_area([0, 1, 2], [0, 1, 2]) == 0.0
+
+
+def test_merge_coincident():
+    x = np.array([0.0, 0.3, 500.0, 1000.0, 1000.0])
+    y = np.zeros(5)
+    z = np.array([1.0, 3.0, 5.0, 2.0, 4.0])
+    mx, my, mz, groups = kr.merge_coincident(x, y, z, 1.0)
+    assert len(groups) == 3 and sorted(mz.tolist()) == [2.0, 3.0, 5.0]
+
+
+def test_trend_fit_statistics():
+    rng = np.random.default_rng(6)
+    x, y = rng.uniform(0, 5000, (2, 40))
+    z = 1 + 0.001 * x + rng.normal(scale=0.1, size=40)
+    tf = kr.fit_trend(x, y, z, 1)
+    gx, gy = tf.gradient()
+    assert gx == pytest.approx(0.001, rel=0.05) and abs(gy) < 1e-4
+    assert tf.r2 > 0.95 and tf.p_value < 1e-10
+    noise = kr.fit_trend(x, y, rng.normal(size=40), 1)
+    assert noise.p_value > 0.01
+
+
+# ------------------------------------------------------------ endpoint
+def run(project, **params):
+    api = Api()
+    api.set_project(project)
+    env = json.loads(api.call("interpolate_map", json.dumps(params)))
+    return env
+
+
+def test_interpolate_map_kriging_on_field_is_honest_and_fast():
+    p, _ = layered_field_project(n_wells=30, n_layers=1, seed=7)
+    t = time.perf_counter()
+    env = run(p, variable="mean", curve=CURVE, zone="Z", grid={"nx": 150, "ny": 150})
+    elapsed = time.perf_counter() - t
+    assert env["ok"], env["error"]
+    r = env["result"]
+    assert elapsed < 1.0, elapsed
+    assert r["grid"]["nx"] == 150 and r["estimate"]["$nd"]["shape"] == [r["grid"]["ny"], 150]
+    assert r["std"]["$nd"]["dtype"] == "f4"
+    cv = r["crossValidation"]["summary"]
+    assert cv["n"] == 30 and 0.4 < cv["msse"] < 2.5 and abs(cv["me"]) < 0.3
+    assert r["modelSource"] in ("fitted", "fallback") and r["modelNote"]
+
+
+def test_interpolate_map_all_algorithms_and_mask():
+    p = trend_project()
+    for algorithm, extra in (("idw", {"power": 2}), ("nearest", {}), ("trend", {"trendOrder": 1}),
+                             ("kriging", {"trendOrder": 1}),
+                             ("kriging", {"model": {"type": "spherical", "nugget": 0, "sill": 1e-4, "range": 3000}})):
+        env = run(p, variable="mean", curve=CURVE, zone="Z", algorithm=algorithm, hullMargin=200.0, **extra)
+        assert env["ok"], (algorithm, env["error"])
+        r = env["result"]
+        assert r["mask"]["nMasked"] > 0
+        assert r["crossValidation"]["summary"]["n"] == 30
+        if algorithm == "trend":
+            assert r["crossValidation"]["summary"]["rmse"] < 0.005
+    env = run(p, variable="thickness", zone="Z", algorithm="idw", crossValidate=False)
+    assert env["ok"] and env["result"]["crossValidation"] is None
+    assert abs(env["result"]["range"]["mean"] - 30.0) < 0.6
+
+
+def test_interpolate_map_edge_cases():
+    one = project_of([vertical_well("A", 0, 0, 2000, 2050, 0.5, lambda t: np.full(t.size, 0.2))])
+    env = run(one, variable="mean", curve=CURVE, zone="Z")
+    assert env["ok"] and env["result"]["modelSource"] == "fallback" and env["result"]["crossValidation"] is None
+    two = project_of([vertical_well(n, x, 0, 2000, 2050, 0.5, lambda t, v=v: np.full(t.size, v))
+                      for n, x, v in (("A", 0, 0.1), ("B", 800, 0.3))])
+    r = run(two, variable="mean", curve=CURVE, zone="Z")["result"]
+    assert r["crossValidation"]["summary"]["n"] == 2
+    # sidetrack sharing the slot: identical location, different value -> averaged, no singular matrix
+    st = project_of([vertical_well(n, x, 0, 2000, 2050, 0.5, lambda t, v=v: np.full(t.size, v))
+                     for n, x, v in (("A", 0, 0.1), ("A_T2", 0, 0.2), ("B", 800, 0.3), ("C", 400, 900))])
+    env = run(st, variable="mean", curve=CURVE, zone="Z")
+    assert env["ok"], env["error"]
+    r = env["result"]
+    assert r["nLocations"] == 3 and r["merged"][0]["wells"] == ["A", "A_T2"] and r["warnings"]
+    env = run(st, variable="mean", curve=CURVE, zone="Z", filter={"wells": []})
+    assert not env["ok"] and env["error"]["kind"] == "user"
+    env = run(st, variable="mean", zone="Z")
+    assert not env["ok"] and env["error"]["kind"] == "user"
+    env = run(st, variable="mean", curve=CURVE, zone="Z", algorithm="spline")
+    assert not env["ok"] and env["error"]["kind"] == "user"

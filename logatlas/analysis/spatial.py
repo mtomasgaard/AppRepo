@@ -64,13 +64,16 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
     run_rows = []
     run_ids = np.full(len(s), -1, dtype=np.int64)
     if n_raw:
-        intervals = project.zone_intervals(wells=list(s["WELL"].astype(str).unique()))
+        codes = s["WELL"].cat.codes.to_numpy()
+        categories = list(s["WELL"].cat.categories)
+        present = [categories[c] for c in np.unique(codes)]
+        intervals = project.zone_intervals(wells=present)
         by_start = {(r.well, int(r.i0)): r for r in intervals.itertuples(index=False)}
-        well_col = s["WELL"].astype(str).to_numpy()
         md_s = s["MD"].to_numpy(dtype=float)
         next_id = 0
-        for wn in pd.unique(well_col):
-            sel = np.flatnonzero(well_col == wn)
+        for code in np.unique(codes):
+            wn = categories[code]
+            sel = np.flatnonzero(codes == code)
             data = project.wells[wn].data
             zone = data["ZONE"].to_numpy()
             md = data["MD"].to_numpy(dtype=float)
@@ -79,7 +82,7 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
             ends = np.r_[starts[1:], zone.size]
             local = np.searchsorted(starts, np.searchsorted(md, md_s[sel]), side="right") - 1
             used = np.unique(local)
-            mapping = {}
+            mapping = np.full(starts.size, -1, dtype=np.int64)
             for r in used:
                 i0, i1 = int(starts[r]), int(ends[r])
                 iv = by_start.get((wn, i0))
@@ -95,10 +98,10 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
                         "base_tvdss": float(tvd[i1 - 1]), "md_thickness": float(md[i1 - 1] - md[i0]),
                         "tvd_thickness": float(abs(tvd[i1 - 1] - tvd[i0])), "complete": False,
                     }
-                mapping[int(r)] = next_id
+                mapping[r] = next_id
                 run_rows.append(row)
                 next_id += 1
-            run_ids[sel] = np.array([mapping[int(r)] for r in local], dtype=np.int64)
+            run_ids[sel] = mapping[local]
     runs = pd.DataFrame(
         run_rows, columns=["well", "zone_code", "top_tvdss", "base_tvdss", "md_thickness", "tvd_thickness", "complete"]
     )
@@ -113,7 +116,7 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
         v = normal_score(v, s["DMD"].to_numpy(dtype=float))
     frame = pd.DataFrame(
         {
-            "WELL": s["WELL"].astype(str).to_numpy(), "MD": s["MD"].to_numpy(float), "X": s["X"].to_numpy(float),
+            "WELL": pd.Categorical(s["WELL"]), "MD": s["MD"].to_numpy(float), "X": s["X"].to_numpy(float),
             "Y": s["Y"].to_numpy(float), "TVDSS": s["TVDSS"].to_numpy(float), "ZONE": s["ZONE"].to_numpy(int),
             "DMD": s["DMD"].to_numpy(float), "VALUE": v, "RUN": run_ids,
         }
@@ -470,7 +473,10 @@ def _finish(
         if model_type not in (*MODEL_TYPES, "best"):
             raise ValueError(f"modelType must be one of {(*MODEL_TYPES, 'best')}")
         best, fits = fit_best(h, gamma, n_pairs, model_type, min_pairs=min_pairs, sill_hint=sill_ref)
-        candidates = [{**f.model.to_dict(), **f.quality()} for f in fits]
+        candidates = [
+            {"type": f.model.type, "nugget": f.model.nugget, "sill": f.model.sill, "range": f.model.range, **f.quality()}
+            for f in fits
+        ]
         if best is None:
             warnings.append(f"not enough lags with >= {min_pairs} pairs to fit a model (need 3)")
         else:
@@ -545,6 +551,14 @@ def vertical_variogram(
     if prep.frame.empty:
         raise ValueError(f"no valid {curve} samples in the selection")
     coord = vertical_coordinate(prep, coordinate)
+    if coordinate == "stratigraphic":
+        runs = prep.runs
+        usable = runs["complete"].to_numpy(bool) & (np.abs(runs["base_tvdss"] - runs["top_tvdss"]).to_numpy() > 0.5)
+        if not usable.all():
+            warnings.append(
+                f"stratigraphic coordinate: {int((~usable).sum())} of {len(runs)} zone runs are not fully penetrated "
+                "(or too thin); plain TVDSS below their top is used for them"
+            )
     spans = pd.Series(coord).groupby(prep.frame["RUN"].to_numpy()).agg(lambda c: c.max() - c.min()).to_numpy()
     native = float(np.median(prep.frame["DMD"].to_numpy()))
     # half the run length at the median of the data (span-weighted median), so short
@@ -558,7 +572,7 @@ def vertical_variogram(
         max_lag = _pilot_vertical_max_lag(prep, coord, native, max_lag, bandwidth)
     lag, n_lags = _lag_setup(max_lag, lag, n_lags, 25)
     # fine enough not to smooth the short-scale structure, coarse enough to stay fast
-    step = float(step) if step else max(native, lag / 10, lag * n_lags / 400)
+    step = float(step) if step else max(native, lag / 5, lag * n_lags / 200)
     if step > lag:
         warnings.append(f"resampling step {step:.3g} m exceeds the lag {lag:.3g} m; some lags will be empty")
     bandwidth = float(bandwidth) if bandwidth is not None else max(5.0, 2 * lag)
@@ -567,10 +581,19 @@ def vertical_variogram(
     if nodes.n_rejected_spread:
         warnings.append(f"{nodes.n_rejected_spread} resampled nodes dropped: high-angle hole (lateral spread > bandwidth)")
     nw = len(nodes.wells)
-    h, gamma, n, wh, wg, wn = series_variogram(
-        nodes.values, nodes.x, nodes.y, nodes.starts, step, edges, bandwidth, group=nodes.well_index, n_groups=max(nw, 1)
-    )
-    contributing = [nodes.wells[i] for i in range(nw) if wn[i].sum() > 0]
+    if per_well:
+        h, gamma, n, wh, wg, wn = series_variogram(
+            nodes.values, nodes.x, nodes.y, nodes.starts, step, edges, bandwidth, group=nodes.well_index, n_groups=max(nw, 1)
+        )
+        has_pairs = wn.sum(axis=1) > 0
+    else:
+        h, gamma, n = series_variogram(nodes.values, nodes.x, nodes.y, nodes.starts, step, edges, bandwidth)
+        # a well contributes when one of its runs has two valid nodes (pairs at the first lags)
+        run_of_node = np.repeat(np.arange(nodes.starts.size), np.diff(np.r_[nodes.starts, nodes.values.size]))
+        valid_per_run = np.bincount(run_of_node, np.isfinite(nodes.values), nodes.starts.size)
+        has_pairs = np.zeros(max(nw, 1), bool)
+        has_pairs[nodes.well_index[nodes.starts[valid_per_run >= 2]]] = True
+    contributing = [nodes.wells[i] for i in range(nw) if has_pairs[i]]
     vals = nodes.values[np.isfinite(nodes.values)]
     variance = float(np.var(vals)) if vals.size > 1 else 0.0
     if not contributing:
@@ -580,11 +603,11 @@ def vertical_variogram(
     out.update(
         {
             "direction": "vertical", "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),
-            "coordinate": coordinate, "lag": lag, "nLags": n_lags, "step": step, "bandwidth": bandwidth,
+            "coordinate": coordinate, "lag": lag, "nLags": n_lags, "autoLag": auto_lag, "step": step, "bandwidth": bandwidth,
             "n": int(vals.size), "nSamples": int(len(prep.frame)), "nWells": len(contributing), "wells": contributing,
             "perWell": [
                 {"well": nodes.wells[i], "h": wh[i], "gamma": wg[i] / scale, "nPairs": wn[i]}
-                for i in range(nw) if wn[i].sum() > 0
+                for i in range(nw) if has_pairs[i]
             ] if per_well else None,
         }
     )
@@ -617,6 +640,7 @@ def horizontal_variogram(
     warnings = list(prep.warnings)
     pairs = _horizontal_pairs(blocks)
     max_sep = float(pairs["d"].max()) if pairs["d"].size else 0.0
+    auto_lag = lag is None
     lag, n_lags = _lag_setup(0.5 * max_sep, lag, n_lags, 12)
     edges = lag_edges(lag, n_lags)
     keep = direction_mask(pairs["dx"], pairs["dy"], azimuth, azimuth_tolerance, bandwidth) & (pairs["d"] < edges[-1])
@@ -631,8 +655,8 @@ def horizontal_variogram(
     out.update(
         {
             "direction": "horizontal", "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),
-            "lag": lag, "nLags": n_lags, "nLayers": int(n_layers), "horizontalStep": float(horizontal_step),
-            "azimuth": azimuth, "azimuthTolerance": float(azimuth_tolerance) if azimuth is not None else None,
+            "lag": lag, "nLags": n_lags, "autoLag": auto_lag, "nLayers": int(n_layers),
+            "horizontalStep": float(horizontal_step), "azimuth": azimuth, "azimuthTolerance": float(azimuth_tolerance) if azimuth is not None else None,
             "bandwidth": bandwidth, "maxSeparation": max_sep,
             "n": int(len(blocks)), "nSamples": int(len(prep.frame)), "nWells": len(wells_used), "wells": wells_used,
             "perWell": None,
@@ -748,7 +772,7 @@ def anisotropy(
         "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),
         "modelType": model_type, "nugget": nugget, "sill": sill, "lag": lag, "nLags": n_lags,
         "azimuthTolerance": float(azimuth_tolerance), "bandwidth": bandwidth, "nLayers": int(n_layers),
-        "directions": directions, "ellipse": ellipse, "reliable": not reasons and ellipse is not None,
+        "horizontalStep": float(horizontal_step), "directions": directions, "ellipse": ellipse, "reliable": not reasons and ellipse is not None,
         "reasons": reasons, "variance": variance, "n": int(len(blocks)), "nWells": int(wells),
     }
 

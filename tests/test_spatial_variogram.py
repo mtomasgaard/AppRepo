@@ -1,0 +1,258 @@
+"""Variogram numerics and the variogram / variogram_map / anisotropy endpoints."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from helpers_spatial import (
+    CURVE, ar1_project, horizontal_well, layered_field_project, project_of, vertical_well,
+)
+from logatlas.analysis import variogram as vg
+from logatlas.api.core import Api
+
+
+def call(project, method, **params):
+    api = Api()
+    api.set_project(project)
+    env = json.loads(api.call(method, json.dumps(params)))
+    return env
+
+
+def ok(project, method, **params):
+    env = call(project, method, **params)
+    assert env["ok"], env["error"]
+    return env["result"]
+
+
+# ------------------------------------------------------------------ models
+@pytest.mark.parametrize("mtype", vg.MODEL_TYPES)
+def test_model_values_at_origin_range_and_infinity(mtype):
+    m = vg.VariogramModel(mtype, nugget=0.2, sill=1.0, range=100.0)
+    assert m.gamma(0.0) == 0.0
+    assert m.gamma(1e-9) == pytest.approx(0.2, abs=1e-6)  # nugget jump
+    expected_at_range = 1.0 if mtype == "spherical" else 0.2 + 0.8 * (1 - np.exp(-3))  # 95 % of partial sill
+    assert m.gamma(100.0) == pytest.approx(expected_at_range)
+    assert m.gamma(1e9) == pytest.approx(1.0)
+    assert m.covariance(0.0) == pytest.approx(1.0)
+    assert np.all(np.diff(m.gamma(np.linspace(0, 300, 50))) >= -1e-12)
+
+
+def test_anisotropic_reduced_distance():
+    m = vg.VariogramModel("spherical", 0, 1, 1000, azimuth=90, ratio=0.5)  # major E-W
+    assert m.reduced_distance(100.0, 0.0) == pytest.approx(100.0)
+    assert m.reduced_distance(0.0, 100.0) == pytest.approx(200.0)
+
+
+def test_model_from_dict_validates():
+    with pytest.raises(ValueError):
+        vg.VariogramModel.from_dict({"type": "cubic", "sill": 1, "range": 1})
+    with pytest.raises(ValueError):
+        vg.VariogramModel.from_dict({"type": "spherical", "nugget": 2, "sill": 1, "range": 1})
+
+
+def test_normal_score_is_standard_normal_and_monotone():
+    rng = np.random.default_rng(0)
+    v = rng.lognormal(size=5000)
+    v[::50] = np.nan
+    z = vg.normal_score(v)
+    ok_ = np.isfinite(v)
+    assert np.isnan(z[~ok_]).all()
+    assert abs(np.mean(z[ok_])) < 0.01 and abs(np.std(z[ok_]) - 1) < 0.03
+    order = np.argsort(v[ok_])
+    assert np.all(np.diff(z[ok_][order]) >= 0)
+
+
+# ------------------------------------------------------- experimental (exact)
+def brute_force(x, y, v, groups, edges):
+    n = len(v)
+    out_n = np.zeros(len(edges) - 1)
+    out_g = np.zeros(len(edges) - 1)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if groups[i] != groups[j]:
+                continue
+            d = np.hypot(x[i] - x[j], y[i] - y[j])
+            k = np.searchsorted(edges, d, side="right") - 1
+            if 0 <= k < len(edges) - 1:
+                out_n[k] += 1
+                out_g[k] += 0.5 * (v[i] - v[j]) ** 2
+    return out_n, out_g / np.maximum(out_n, 1)
+
+
+def test_point_pairs_and_binning_match_brute_force():
+    rng = np.random.default_rng(1)
+    x, y, v = rng.uniform(0, 100, 60), rng.uniform(0, 100, 60), rng.normal(size=60)
+    groups = rng.integers(0, 3, 60)
+    edges = vg.lag_edges(10.0, 8)
+    p = vg.point_pairs(x, y, v, groups)
+    h, g, n = vg.bin_pairs(p["d"], p["sq"], edges)
+    bn, bg = brute_force(x, y, v, groups, edges)
+    assert np.array_equal(n, bn)
+    assert np.allclose(np.nan_to_num(g), bg)
+
+
+def test_series_variogram_matches_pair_loop():
+    rng = np.random.default_rng(2)
+    a = rng.normal(size=40)
+    b = rng.normal(size=25)
+    a[[3, 17]] = np.nan
+    v = np.r_[a, b]
+    xs = np.r_[np.zeros(40), np.linspace(0, 30, 25)]  # 2nd series drifts laterally
+    ys = np.zeros(65)
+    step, edges, bw = 0.5, vg.lag_edges(1.0, 6), 8.0
+    h, g, n = vg.series_variogram(v, xs, ys, [0, 40], step, edges, bw)
+    exp_n = np.zeros(6)
+    exp_s = np.zeros(6)
+    for s0, s1 in ((0, 40), (40, 65)):
+        for i in range(s0, s1):
+            for j in range(i + 1, s1):
+                hh = (j - i) * step
+                k = int(np.searchsorted(edges, hh, side="right") - 1)
+                if k >= 6 or np.isnan(v[i]) or np.isnan(v[j]) or abs(xs[j] - xs[i]) > bw:
+                    continue
+                exp_n[k] += 1
+                exp_s[k] += 0.5 * (v[i] - v[j]) ** 2
+    assert np.array_equal(n, exp_n)
+    assert np.allclose(np.nan_to_num(g), exp_s / np.maximum(exp_n, 1))
+
+
+@pytest.mark.parametrize("mtype", vg.MODEL_TYPES)
+def test_fit_recovers_noise_free_model(mtype):
+    true = vg.VariogramModel(mtype, 0.1, 1.0, 50.0)
+    h = np.linspace(4, 120, 25)
+    fit = vg.fit_variogram(h, true.gamma(h), np.full(25, 100), mtype)
+    assert fit.model.range == pytest.approx(50.0, rel=0.02)
+    assert fit.model.sill == pytest.approx(1.0, rel=0.02)
+    assert fit.model.nugget == pytest.approx(0.1, abs=0.02)
+    best, fits = vg.fit_best(h, true.gamma(h), np.full(25, 100))
+    assert best.model.type == mtype and len(fits) == 3
+
+
+def test_fit_refuses_with_too_few_lags():
+    assert vg.fit_variogram([1, 2], [0.1, 0.2], [100, 100]) is None
+    assert vg.fit_variogram([1, 2, 3, 4], [0.1, 0.2, 0.3, 0.4], [100, 5, 5, 5], min_pairs=10) is None
+
+
+def test_direction_mask():
+    dx = np.array([10.0, 0.0, 10.0, -10.0, 0.0])
+    dy = np.array([0.0, 10.0, 10.0, 0.5, 0.0])
+    m = vg.direction_mask(dx, dy, 90.0, 22.5)
+    assert m.tolist() == [True, False, False, True, True]  # E-W pairs (either sign) and coincident
+
+
+# ------------------------------------------------------------ vertical
+def test_vertical_variogram_recovers_exponential_range():
+    res = ok(ar1_project(), "variogram", curve=CURVE, direction="vertical")
+    m = res["model"]
+    assert m["type"] == "exponential"
+    assert m["range"] == pytest.approx(10.0, rel=0.2)
+    assert m["sill"] == pytest.approx(1.0, rel=0.15)
+    assert m["nugget"] < 0.1
+    assert res["nWells"] == 30 and res["autoLag"]
+    assert len(res["modelCurve"]["h"]) == 100 and res["modelCurve"]["gamma"][0] == 0
+    assert len(res["lags"]["h"]) == res["nLags"] and len(res["edges"]) == res["nLags"] + 1
+
+
+def test_vertical_stratigraphic_and_options():
+    p = ar1_project(n_wells=10)
+    res = ok(p, "variogram", curve=CURVE, direction="vertical", coordinate="stratigraphic",
+             modelType="exponential", lag=1.0, nLags=30, perWell=True, standardize=True)
+    assert res["lag"] == 1.0 and not res["autoLag"]
+    assert res["model"]["range"] == pytest.approx(10.0, rel=0.25)
+    assert res["theoreticalSill"] == 1.0 and res["model"]["sill"] == pytest.approx(1.0, rel=0.15)
+    assert len(res["perWell"]) == 10 and len(res["perWell"][0]["gamma"]) == 30
+    ns = ok(p, "variogram", curve=CURVE, transform="nscore", fit="none")
+    assert ns["model"] is None and ns["variance"] == pytest.approx(1.0, rel=0.1)
+    given = ok(p, "variogram", curve=CURVE, model={"type": "exponential", "nugget": 0, "sill": 1, "range": 10})
+    assert given["modelSource"] == "given" and given["fitQuality"]["r2"] > 0.8
+
+
+def test_vertical_excludes_horizontal_hole():
+    p = ar1_project(n_wells=8)
+    rng = np.random.default_rng(9)
+    # white noise (variance 1) in the vertical drop-in, wild values (variance 100) along the lateral
+    hw = horizontal_well("H1", 5000, 5000, 45, 1500, 2000.0, 200.0, 0.2,
+                         lambda x, y, t: rng.normal(size=x.size) * np.where(x == 5000, 1.0, 10.0))
+    p.wells["H1"] = hw
+    res = ok(p, "variogram", curve=CURVE, direction="vertical", lag=1.0, nLags=25)
+    assert max(res["lags"]["gamma"]) < 1.5  # the lateral never pairs vertically
+    assert res["model"]["sill"] == pytest.approx(1.0, rel=0.25)
+    assert any("high-angle" in w for w in res["warnings"])
+
+
+# ------------------------------------------------------------ horizontal
+def test_horizontal_variogram_recovers_spherical_range():
+    p, true = layered_field_project()
+    res = ok(p, "variogram", curve=CURVE, direction="horizontal", zone="Z", modelType="spherical")
+    assert res["model"]["range"] == pytest.approx(true.range, rel=0.25)
+    assert res["model"]["sill"] == pytest.approx(true.sill, rel=0.25)
+    assert res["nWells"] == 50 and res["n"] == 500 and res["nLayers"] == 10
+    # pairs only within layers: 10 layers x C(50, 2) pairs at most
+    assert sum(res["lags"]["nPairs"]) <= 10 * 50 * 49 // 2
+
+
+def test_horizontal_well_contributes_lateral_pairs():
+    p = project_of([
+        horizontal_well("H1", 1000, 1000, 90, 2000, 2000.0, 20.0, 0.5, lambda x, y, t: np.sin(x / 300.0))
+    ])
+    res = ok(p, "variogram", curve=CURVE, direction="horizontal", nLayers=1, lag=100, nLags=10, fit="none")
+    assert res["nWells"] == 1 and sum(res["lags"]["nPairs"]) > 50
+    assert any("noisy" in w for w in res["warnings"])
+
+
+def test_variogram_map_is_point_symmetric():
+    p, _ = layered_field_project(n_wells=30, seed=3)
+    api = Api()
+    api.set_project(p)
+    res = api.invoke("variogram_map", curve=CURVE, zone="Z", nLags=6)
+    g = res["gamma"].array
+    n = res["nPairs"].array
+    assert g.shape == (13, 13) and res["grid"]["x0"] == pytest.approx(-6 * res["lag"])
+    assert np.array_equal(n, n[::-1, ::-1])
+    assert np.allclose(np.nan_to_num(g), np.nan_to_num(g[::-1, ::-1]))
+
+
+def test_anisotropy_recovers_major_direction():
+    p, _ = layered_field_project(n_wells=60, seed=5, model=vg.VariogramModel("spherical", 0, 1, 3000, azimuth=45, ratio=0.33))
+    res = ok(p, "anisotropy", curve=CURVE, zone="Z")
+    e = res["ellipse"]
+    assert res["reliable"], res["reasons"]
+    assert abs((e["majorAzimuth"] - 45 + 90) % 180 - 90) < 15
+    assert e["majorRange"] == pytest.approx(3000, rel=0.3)
+    assert 0.2 < e["ratio"] < 0.5
+    assert len(res["directions"]) == 8
+
+
+def test_anisotropy_isotropic_field_and_unreliable_case():
+    p, _ = layered_field_project(n_wells=50)
+    res = ok(p, "anisotropy", curve=CURVE, zone="Z")
+    assert res["ellipse"]["ratio"] > 0.75
+    few, _ = layered_field_project(n_wells=6, n_layers=2)
+    res = ok(few, "anisotropy", curve=CURVE, zone="Z")
+    assert res["reliable"] is False and res["reasons"]
+
+
+# ------------------------------------------------------------ edge cases
+def test_variogram_edge_cases_are_user_errors():
+    single = project_of([vertical_well("A", 0, 0, 2000, 2050, 0.5, lambda t: np.sin(t))])
+    env = call(single, "variogram", curve=CURVE, direction="horizontal")
+    assert not env["ok"] and env["error"]["kind"] == "user"
+    assert ok(single, "variogram", curve=CURVE, direction="vertical")["nWells"] == 1
+    nan = project_of([vertical_well("A", 0, 0, 2000, 2050, 0.5, lambda t: np.full(t.size, np.nan))])
+    for direction in ("vertical", "horizontal"):
+        env = call(nan, "variogram", curve=CURVE, direction=direction)
+        assert not env["ok"] and env["error"]["kind"] == "user"
+    p, _ = layered_field_project(n_wells=5, n_layers=2)
+    env = call(p, "variogram", curve=CURVE, filter={"wells": []})
+    assert not env["ok"] and env["error"]["kind"] == "user"
+    env = call(p, "variogram", curve="NOPE")
+    assert not env["ok"] and env["error"]["kind"] == "user"
+    two = project_of([vertical_well(n, x, 0, 2000, 2050, 0.5, lambda t: np.cos(t / 3)) for n, x in (("A", 0), ("B", 500))])
+    res = ok(two, "variogram", curve=CURVE, direction="horizontal", nLayers=5, fit="auto")
+    assert res["model"] is None and res["warnings"]
+    coincident = project_of([vertical_well(n, 100, 100, 2000, 2050, 0.5, lambda t: np.cos(t / 3)) for n in ("A", "B")])
+    res = ok(coincident, "variogram", curve=CURVE, direction="horizontal", lag=10, nLags=3, fit="none")
+    assert res["lags"]["nPairs"][0] == 10

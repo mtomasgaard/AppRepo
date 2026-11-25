@@ -277,7 +277,16 @@ export async function launch({
     },
     async shot(path, { fullPage = false } = {}) {
       await app.idle();
+      let style;
+      if (fullPage) {
+        // the shell scrolls its content pane, not the page: unroll it for a full capture
+        style = await page.addStyleTag({
+          content: 'html,body,#app{height:auto!important;overflow:visible!important} .shell{height:auto!important;min-height:100vh} .content{overflow:visible!important}',
+        });
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      }
       await page.screenshot({ path, fullPage });
+      if (style) await style.evaluate((el) => el.remove());
       return path;
     },
     async close() {

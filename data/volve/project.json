@@ -1,0 +1,68 @@
+{
+  "name": "Volve (North Sea)",
+  "description": "Equinor's Volve oil field (Norwegian North Sea, block 15/9): 33 wellbores with official well picks, 7 with trimmed composite logs, quick-look petrophysics and the reservoir simulation grid.",
+  "attribution": "Volve field data © Equinor and former Volve licence partners (Equinor Open Data Licence)",
+  "crs": "ED50 / UTM zone 31N (EPSG:23031)",
+  "zonation": {
+    "source": "tops",
+    "exclude": [
+      "Seabed",
+      "SHETLAND GP."
+    ]
+  },
+  "focusZones": [
+    "Draupne Fm.",
+    "Heather Fm.",
+    "Heather Fm. Sand",
+    "Hugin Fm.",
+    "Sleipner Fm.",
+    "Skagerrak Fm."
+  ],
+  "curves": {
+    "PHIE": {
+      "description": "Effective porosity. LogAtlas quick-look (not Equinor's interpretation) except 15/9-19 SR, where it is Equinor's CPI PHIF."
+    },
+    "SW": {
+      "description": "Water saturation. LogAtlas quick-look Archie (not Equinor's interpretation) except 15/9-19 SR (Equinor CPI)."
+    },
+    "KLOGH": {
+      "description": "Horizontal permeability. LogAtlas quick-look core poro-perm transform (not Equinor's interpretation) except 15/9-19 SR (Equinor CPI)."
+    },
+    "VSH": {
+      "description": "Shale volume. LogAtlas quick-look linear GR index (not Equinor's interpretation)."
+    },
+    "PHIT": {
+      "description": "Total porosity. LogAtlas quick-look density porosity (not Equinor's interpretation)."
+    },
+    "NET": {
+      "description": "Net flag. LogAtlas quick-look VSH<=0.5 and PHIE>=0.10 (not Equinor's interpretation) except 15/9-19 SR (Equinor CPI sand flag)."
+    }
+  },
+  "grid": {
+    "geometry": "grid/volve.roff",
+    "properties": [
+      {
+        "name": "PHIF",
+        "file": "grid/volve--phif.roff",
+        "curve": "PHIE"
+      },
+      {
+        "name": "KLOGH",
+        "file": "grid/volve--klogh.roff",
+        "curve": "KLOGH"
+      },
+      {
+        "name": "SWIRR",
+        "file": "grid/volve--swirr.roff",
+        "curve": null
+      }
+    ],
+    "zones": [
+      {
+        "zone": "Hugin Fm.",
+        "k0": 1,
+        "k1": 63
+      }
+    ]
+  }
+}

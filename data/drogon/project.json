@@ -1,0 +1,64 @@
+{
+  "name": "Drogon (synthetic)",
+  "description": "Equinor's synthetic Drogon field: 9 wells with porosity, permeability, saturation, facies and elastic logs, a zone log (Valysar, Therys, Volon) and a 3D geogrid with porosity and facies.",
+  "attribution": "Drogon synthetic field © Equinor ASA, from equinor/xtgeo-testdata (LGPL-3.0-or-later)",
+  "crs": null,
+  "zonation": {
+    "source": "curve",
+    "curve": "Zone",
+    "exclude": [
+      "Above",
+      "Below"
+    ]
+  },
+  "focusZones": [
+    "Valysar",
+    "Therys",
+    "Volon"
+  ],
+  "polylines": [
+    {
+      "file": "polylines/outline.pol",
+      "name": "Field outline",
+      "closed": true
+    },
+    {
+      "file": "polylines/drogon_boundary.pol",
+      "name": "Model boundary",
+      "closed": true
+    }
+  ],
+  "grid": {
+    "geometry": "grid/geogrid.roff",
+    "properties": [
+      {
+        "name": "PHIT",
+        "file": "grid/geogrid--phit.roff",
+        "curve": "PHIT"
+      },
+      {
+        "name": "FACIES",
+        "file": "grid/geogrid--facies.roff",
+        "curve": "FACIES",
+        "discrete": true
+      }
+    ],
+    "zones": [
+      {
+        "zone": "Valysar",
+        "k0": 1,
+        "k1": 20
+      },
+      {
+        "zone": "Therys",
+        "k0": 21,
+        "k1": 52
+      },
+      {
+        "zone": "Volon",
+        "k0": 53,
+        "k1": 67
+      }
+    ]
+  }
+}
