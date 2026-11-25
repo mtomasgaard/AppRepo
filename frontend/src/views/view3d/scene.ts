@@ -195,6 +195,33 @@ export class Scene3D {
   }
 
   /**
+   * Look along a well stretch from behind its start (heel) toward its end (toe), slightly
+   * above it: how one inspects a lateral against zone tops and grid layers.
+   */
+  lookAlong(from: THREE.Vector3, to: THREE.Vector3) {
+    const dir = to.clone().sub(from);
+    dir.z = 0;
+    const len = Math.max(dir.length(), 100);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+    dir.normalize();
+    // behind the heel, a little to the side and above, so a vertical band along the
+    // well (uncertainty ribbon, grid layers) is seen obliquely rather than edge-on
+    const side = new THREE.Vector3(-dir.y, dir.x, 0);
+    const target = from.clone().lerp(to, 0.55);
+    const pos = from.clone().addScaledVector(dir, -0.7 * len).addScaledVector(side, 0.35 * len);
+    pos.z = Math.max(from.z, to.z) + 0.3 * len;
+    this.#tween = {
+      t0: performance.now(),
+      dur: 600,
+      p0: this.camera.position.clone(),
+      p1: pos,
+      c0: this.controls.target.clone(),
+      c1: target,
+    };
+    this.requestRender();
+  }
+
+  /**
    * Keep the camera's view when the vertical exaggeration changes: scale the target
    * and camera heights by the same ratio.
    */

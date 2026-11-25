@@ -129,6 +129,11 @@
     {/if}
     <Toggle label="Well names" bind:checked={prefs.labels} />
     <Toggle label="Show full well paths" bind:checked={prefs.fullPaths} />
+    <Toggle label="Show parts the filter does not use" bind:checked={prefs.showUnused} />
+    <Toggle label="Position uncertainty (±1σ TVD)" bind:checked={prefs.uncertainty} />
+    {#if prefs.uncertainty}
+      <p class="note">Vertical bands along sections steeper than 60°, scaled with the vertical exaggeration; well tubes are drawn thinner meanwhile.</p>
+    {/if}
   </section>
 
   <section>

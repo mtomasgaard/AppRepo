@@ -209,6 +209,68 @@ export function tubeGeometry(
   return g;
 }
 
+/**
+ * Split a path piece into consecutive sub-pieces by a per-segment class. `breaks` are MDs
+ * where the class may change (inserted as interpolated points first); `classOf(md, zone)`
+ * classifies each segment by its mid-point MD and zone. Neighbouring sub-pieces share
+ * their end point, so the drawn path stays continuous.
+ */
+export function splitPiece<C extends string>(
+  p: PathPiece,
+  breaks: number[],
+  classOf: (md: number, zone: number) => C,
+): { cls: C; piece: PathPiece }[] {
+  const n = p.md.length;
+  const sorted = breaks.filter((b) => b > p.md[0] && b < p.md[n - 1]).sort((a, b) => a - b);
+  const rows: number[][] = [];
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    if (i > 0) {
+      while (k < sorted.length && sorted[k] < p.md[i]) {
+        const b = sorted[k++];
+        if (b <= p.md[i - 1]) continue;
+        const t = (b - p.md[i - 1]) / (p.md[i] - p.md[i - 1]);
+        const lerp = (a: Float64Array) => a[i - 1] + t * (a[i] - a[i - 1]);
+        rows.push([b, lerp(p.x), lerp(p.y), lerp(p.tvdss), t < 0.5 ? p.zone[i - 1] : p.zone[i]]);
+      }
+    }
+    rows.push([p.md[i], p.x[i], p.y[i], p.tvdss[i], p.zone[i]]);
+  }
+  const out: { cls: C; piece: PathPiece }[] = [];
+  let start = 0;
+  let cur: C | null = null;
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i];
+    const c = classOf((a[0] + b[0]) / 2, a[4] === b[4] ? a[4] : b[4]);
+    if (cur !== null && c !== cur) {
+      out.push({ cls: cur, piece: toPiece(rows.slice(start, i)) });
+      start = i - 1;
+    }
+    cur = c;
+  }
+  if (cur !== null) out.push({ cls: cur, piece: toPiece(rows.slice(start)) });
+  return out;
+}
+
+/** Value of a sampled curve at an MD: linear between bracketing samples; null outside or across a gap. */
+export function valueAtMd(md: ArrayLike<number>, value: ArrayLike<number>, at: number, maxGap = 30): number | null {
+  const n = md.length;
+  if (!n || at < md[0] - 1 || at > md[n - 1] + 1) return null;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (md[mid] <= at) lo = mid;
+    else hi = mid;
+  }
+  if (hi === lo || md[hi] - md[lo] > maxGap) {
+    const j = Math.abs(md[lo] - at) <= Math.abs(md[hi] - at) ? lo : hi;
+    return Math.abs(md[j] - at) <= 1 && Number.isFinite(value[j]) ? value[j] : null;
+  }
+  const t = Math.min(1, Math.max(0, (at - md[lo]) / (md[hi] - md[lo])));
+  const v = value[lo] + t * (value[hi] - value[lo]);
+  return Number.isFinite(v) ? v : null;
+}
+
 // ------------------------------------------------------------------ colour
 const tmp = new THREE.Color();
 /**

@@ -21,8 +21,10 @@ export interface LogRun {
 
 export interface WellGeom {
   name: string;
-  /** trajectory pieces inside the displayed depth window */
+  /** trajectory pieces inside the displayed depth window, used by the filter (or context) */
   pieces: PathPiece[];
+  /** pieces inside the filter's zones that the filter rejects, or of a deselected well */
+  demoted: PathPiece[];
   /** logged runs inside the window (curve colour mode only) */
   runs: LogRun[];
 }
@@ -43,6 +45,14 @@ export interface WellStyle {
 }
 
 const DIM_OPACITY = 0.22;
+/** demoted (not used) path parts: thin, desaturated, see-through */
+const DEMOTED_OPACITY = 0.38;
+const DEMOTED_RADIUS = 0.5;
+
+/** linear-rgb mix of a colour toward gray: what is not used loses its hue */
+function desaturate(c: [number, number, number], gray: [number, number, number], keep = 0.3): [number, number, number] {
+  return [c[0] * keep + gray[0] * (1 - keep), c[1] * keep + gray[1] * (1 - keep), c[2] * keep + gray[2] * (1 - keep)];
+}
 
 function wellMaterial(dim: boolean) {
   return new THREE.MeshLambertMaterial({
@@ -86,6 +96,27 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
       }
       const geo = tubeGeometry(scenePoints(f, p.x, p.y, p.tvdss), pathR, col, 8);
       if (geo) g.add(new THREE.Mesh(geo, wellMaterial(dim)));
+    }
+    for (const p of w.demoted) {
+      const n = p.md.length;
+      const col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        const base = st.mode === 'zone' ? linearRGB(st.zoneColor(p.zone[i])) : neutral;
+        col.set(desaturate(base, neutral), 3 * i);
+      }
+      const geo = tubeGeometry(scenePoints(f, p.x, p.y, p.tvdss), st.radius * rScale * DEMOTED_RADIUS, col, 6);
+      if (geo)
+        g.add(
+          new THREE.Mesh(
+            geo,
+            new THREE.MeshLambertMaterial({
+              vertexColors: true,
+              transparent: true,
+              opacity: dim ? DIM_OPACITY * 0.7 : DEMOTED_OPACITY,
+              depthWrite: false,
+            }),
+          ),
+        );
     }
     if (st.mode === 'curve') {
       for (const r of w.runs) {
@@ -144,6 +175,58 @@ export function logRuns(
     }
   }
   return runs;
+}
+
+// ------------------------------------------------------------- uncertainty
+/** One stretch of a high-angle path with its 1-sigma vertical position uncertainty (m). */
+export interface UncertaintyStrip {
+  x: number[];
+  y: number[];
+  tvdss: number[];
+  sigma: number[];
+}
+
+/**
+ * Translucent vertical ribbons of +-1 sigma TVD uncertainty around high-angle stretches:
+ * how far up or down a lateral could really sit relative to zone tops and grid layers.
+ * Built in exaggerated scene space, so the band scales with the vertical exaggeration.
+ */
+export function buildUncertainty(f: Frame, strips: UncertaintyStrip[], color: string): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'uncertainty';
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const edge: number[] = [];
+  for (const s of strips) {
+    const n = s.x.length;
+    if (n < 2) continue;
+    const base = pos.length / 3;
+    for (let i = 0; i < n; i++) {
+      const X = sx(f, s.x[i]), Y = sy(f, s.y[i]);
+      pos.push(X, Y, sz(f, s.tvdss[i] - s.sigma[i]), X, Y, sz(f, s.tvdss[i] + s.sigma[i]));
+      if (i > 0) {
+        const a = base + 2 * (i - 1);
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        for (const k of [0, 1]) edge.push(...pos.slice(3 * (a + k), 3 * (a + k) + 3), ...pos.slice(3 * (a + 2 + k), 3 * (a + 2 + k) + 3));
+      }
+    }
+  }
+  if (!idx.length) return group;
+  const c = new THREE.Color().setStyle(color);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  const band = new THREE.Mesh(
+    geo,
+    new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  band.renderOrder = 4;
+  const eg = new THREE.BufferGeometry();
+  eg.setAttribute('position', new THREE.Float32BufferAttribute(edge, 3));
+  const lines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.6, depthWrite: false }));
+  lines.renderOrder = 5;
+  group.add(band, lines);
+  return group;
 }
 
 // ---------------------------------------------------------------- markers

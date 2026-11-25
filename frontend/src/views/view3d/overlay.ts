@@ -21,6 +21,8 @@ export interface PlacedLabel {
   strong?: boolean;
   /** other labels hidden under this one */
   more?: number;
+  /** short well-type badge ('HA' high-angle, 'H' horizontal) */
+  badge?: string;
   align?: 'left' | 'right' | 'center';
 }
 
@@ -55,7 +57,11 @@ export interface WellAnchor {
   pos: THREE.Vector3;
   /** placement priority: lower first */
   rank: number;
+  badge?: string;
 }
+
+/** width a badge adds to a label (pill with 4px padding + 5px gap) */
+export const badgeWidth = (b?: string) => (b ? textWidth(b) * 0.85 + 13 : 0);
 
 const LABEL_H = 18;
 const PADX = 6;
@@ -75,7 +81,7 @@ export function placeWellLabels(scene: Scene3D, anchors: WellAnchor[], highlight
     const p = scene.project(a.pos, tmp);
     if (!p || p.x < -20 || p.y < -20 || p.x > width + 20 || p.y > height + 20) continue;
     const strong = a.name === highlighted;
-    const w = textWidth(a.name, strong) + 2 * PADX;
+    const w = textWidth(a.name, strong) + 2 * PADX + badgeWidth(a.badge);
     const cands: [number, number, 'left' | 'right'][] = [
       [p.x + 6, p.y - LABEL_H - 4, 'left'],
       [p.x - 6 - w, p.y - LABEL_H - 4, 'right'],
@@ -87,7 +93,7 @@ export function placeWellLabels(scene: Scene3D, anchors: WellAnchor[], highlight
       const r = { x, y, w, h: LABEL_H };
       if (x < 2 || y < 2 || x + w > width - 2 || y + LABEL_H > height - 2) continue;
       if (placed.some((q) => overlaps(q, r)) || avoid.some((q) => overlaps(q, r))) continue;
-      placed.push({ key: a.name, text: a.name, ...r, ax: p.x, ay: p.y, strong, align });
+      placed.push({ key: a.name, text: a.name, ...r, ax: p.x, ay: p.y, strong, align, badge: a.badge });
       done = true;
       break;
     }
@@ -112,7 +118,7 @@ export function placeWellLabels(scene: Scene3D, anchors: WellAnchor[], highlight
     if (out.some((o) => overlaps(o, q))) {
       const owner = out.find((o) => overlaps(o, q))!;
       owner.more = (owner.more ?? 0) + 1 + (q.more ?? 0);
-      owner.w = textWidth(owner.text, owner.strong) + 2 * PADX + textWidth(` +${owner.more}`) + 2;
+      owner.w = textWidth(owner.text, owner.strong) + 2 * PADX + badgeWidth(owner.badge) + textWidth(` +${owner.more}`) + 2;
       owner.x = Math.max(2, Math.min(owner.x, width - 2 - owner.w));
       continue;
     }
