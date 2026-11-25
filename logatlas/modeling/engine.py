@@ -1016,7 +1016,55 @@ def net_to_gross(session: Session, facies: str, net_codes: list[int], name: str)
             "curve": None, "derivedFrom": {"facies": prop.name, "netCodes": [int(c) for c in net_codes]}, "intervals": {}}
     out = model.add_property(name, values, meta=meta, replace=True)
     defined = np.isfinite(values)
-    return {"property": out.name, "netFraction": float(values[defined].mean()) if defined.any() else None, "nDefined": int(defined.sum())}
+    return {"property": out.name, "netFraction": float(values[defined].mean()) if defined.any() else None,
+            "nDefined": int(defined.sum()), "qc": _ntg_qc(session, prop, values, net_codes)}
+
+
+def _ntg_qc(session: Session, facies_prop, ntg: np.ndarray, net_codes: list[int]) -> dict:
+    """QC of an N/G property made from facies: per grid zone the net fraction of the model
+    against the net fraction of the facies LOG of the wells in that zone (length-weighted,
+    samples located in the grid) and against the model at the cells those samples sit in;
+    the same per well. A large log-vs-model gap at the well cells means the facies property
+    does not honour the facies log (or the net codes are not those of the log)."""
+    model, project = session.model, session.project
+    curve = facies_prop.curve or facies_prop.meta.get("curve")
+    samples = None
+    if curve and curve in project.curves:
+        if session._location is None:
+            session._location = locate_all(model, project)
+        from ..model import Filter
+
+        samples, _ = located_samples(model, project, [curve], Filter(), session._location)
+        i, j, k = (samples[c].to_numpy() for c in ("I", "J", "K"))
+        fac = samples[curve].to_numpy(dtype=float)
+        ok = (i >= 0) & np.isfinite(fac)
+        ok[ok] &= np.isfinite(ntg[i[ok], j[ok], k[ok]])
+        samples = {
+            "well": samples["WELL"].astype(str).to_numpy()[ok], "k": k[ok], "w": samples["DMD"].to_numpy(dtype=float)[ok],
+            "log": np.isin(fac[ok], np.asarray(net_codes, dtype=float)).astype(float), "model": ntg[i[ok], j[ok], k[ok]].astype(float),
+        }
+
+    def wmean(v, w):
+        return float(np.sum(v * w) / np.sum(w)) if len(w) and np.sum(w) > 0 else None
+
+    zones = []
+    for z in model.zones or []:
+        sub = ntg[:, :, z.k0:z.k1]
+        d = np.isfinite(sub)
+        entry = {"zone": z.name, "kRange": [z.k0 + 1, z.k1], "nCells": int(d.sum()),
+                 "model": float(sub[d].mean()) if d.any() else None, "log": None, "modelAtWells": None, "nSamples": 0}
+        if samples is not None:
+            m = (samples["k"] >= z.k0) & (samples["k"] < z.k1)
+            entry.update(log=wmean(samples["log"][m], samples["w"][m]), modelAtWells=wmean(samples["model"][m], samples["w"][m]),
+                         nSamples=int(m.sum()))
+        zones.append(entry)
+    wells = []
+    if samples is not None:
+        for wname in sorted(set(samples["well"])):
+            m = samples["well"] == wname
+            wells.append({"well": wname, "log": wmean(samples["log"][m], samples["w"][m]),
+                          "modelAtWells": wmean(samples["model"][m], samples["w"][m]), "nSamples": int(m.sum())})
+    return {"curve": curve if samples is not None else None, "netCodes": [int(c) for c in net_codes], "zones": zones, "wells": wells}
 
 
 # ---------------------------------------------------------------------- preview
