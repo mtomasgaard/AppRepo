@@ -77,6 +77,7 @@ ui.view, ui.theme ('light'|'dark'), ui.highlightedWell (string | null)
 | `MultiSelect` | `label noun items=[{value,label?,color?,hint?}] value onchange` (search, All/None, only) |
 | `Segmented` | `label bind:value options=[{value,label,icon?,iconOnly?}]` |
 | `Toggle` / `NumberField` / `RangeSlider` | switch; numeric input committing on blur/Enter (`null` = empty); two-thumb range |
+| `ZoneChips` | `zones? label compact` - zone colour chips that toggle the GLOBAL zone filter from inside a view (Alt-click / double-click = only that zone) |
 | `Tooltip` | `open x y title rows=[{label,value,color,key:'line'|'dot'|'rect'}]` inside a `position:relative` box |
 | `Legend` / `Colorbar` | categorical swatches (`shape`), continuous scale (`domain interpolator label unit scale`) |
 | `StatTile` | `label value detail` (value pre-formatted) |
