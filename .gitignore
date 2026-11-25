@@ -11,3 +11,5 @@ data/_raw/
 tests/e2e/out/
 # agent worktrees
 .claude/worktrees/
+# user data-quality edits saved beside sample projects
+data/*/logatlas.edits.json

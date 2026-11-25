@@ -120,8 +120,20 @@ class Api:
 
     # ------------------------------------------------------------------ state
     def set_project(self, project) -> None:
+        """Make ``project`` current and drop cached results.
+
+        Applies the user's saved data-quality edits (exclusions, position-uncertainty
+        settings) and adds the derived geometry curves.
+        """
+        edits_path = None
+        if project is not None:
+            from ..edits import load_edits
+
+            edits_path = load_edits(project)
+            project.update_geometry_curves()
         with self._lock:
             self.project = project
+            self.state["editsPath"] = str(edits_path) if edits_path else None
             self.invalidate()
 
     def invalidate(self) -> None:

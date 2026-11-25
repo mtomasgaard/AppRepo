@@ -298,7 +298,8 @@ def filter_summary(api, filter: dict | None = None):
     log value), wells and zones they fall in, and their along-hole length (sum of DMD, m)."""
     project = api.require_project()
     hidden = set(_zone_curves(project))
-    curves = [c for c in project.curves if c not in hidden]
+    # derived geometry curves exist in every well, so they do not make a sample "logged"
+    curves = [c for c, m in project.curves.items() if c not in hidden and m.family != "geometry"]
     s = project.samples(curves, Filter.from_dict(filter))
     if curves:
         s = s[s[curves].notna().any(axis=1).to_numpy()]

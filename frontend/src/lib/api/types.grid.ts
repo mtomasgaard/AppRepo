@@ -401,7 +401,8 @@ interface GridCompareBase {
   /** location of the filtered samples used for blocking */
   location: GridLocationStats;
   /** weighting of each population: logs by along-hole sample length; blocked and grid one per cell */
-  weights: { logs: 'DMD'; blocked: 'cell'; grid: 'cell' };
+  /** how each population is weighted: logs by the filter's `weighting` (default 'md' = along-hole length), cells one count each */
+  weights: { logs: 'md' | 'tvd' | 'equal'; blocked: 'cell'; grid: 'cell' };
 }
 
 /** Continuous pair: histograms on shared edges + CDF + stats for the three populations. */

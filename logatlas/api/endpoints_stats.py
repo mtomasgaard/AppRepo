@@ -76,7 +76,8 @@ def _samples(project: Project, curves: list[str], flt: Filter, group_by: str):
 
 
 def _continuous(project: Project) -> list[str]:
-    return [c for c, m in project.curves.items() if not st.is_discrete(m)]
+    """Default curve set: the continuous logs (derived geometry curves only on request)."""
+    return [c for c, m in project.curves.items() if not st.is_discrete(m) and m.family != "geometry"]
 
 
 def _run(fn, *args, **kwargs):
