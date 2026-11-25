@@ -301,6 +301,76 @@ export type HistogramResult = HistogramContinuousResult | HistogramDiscreteResul
 
 // ---------------------------------------------------------------------- crossplot
 
+// ------------------------------------------------------------------------ raincloud
+
+/**
+ * `raincloud` params. The three layers of a raincloud plot per group of a CONTINUOUS curve:
+ * a kernel density ("cloud"), box statistics, and a subsample of the raw values ("rain").
+ */
+export interface RaincloudParams {
+  curve: string;
+  filter?: Filter;
+  groupBy?: GroupBy;
+  /** log10 axis; default: on for log-scale curves (permeability, resistivity) */
+  log?: boolean;
+  /** weight by `filter.weighting` (default true); false = one count per sample */
+  weighted?: boolean;
+  /** raw values returned per group, 1..5000 (default 500); stratified by well, reproducible */
+  maxPoints?: number;
+  /** axis range [min, max] in curve units; default: data range with extreme single spikes trimmed */
+  range?: [number, number];
+}
+
+export interface RaincloudBlock {
+  /** same statistics as the `statistics` endpoint (p10 < p50 < p90; geomean/harmean where they apply) */
+  stats: SummaryStats;
+  /**
+   * kernel density at each `grid` position, in 1 / (axis unit) - per log10 unit when `log`.
+   * Gaussian kernel, Silverman bandwidth with the effective (weight-aware) sample size.
+   * null when the group has fewer than 3 values or no spread: draw box and rain only.
+   */
+  density: Float32Array | null;
+  densityMax: number | null;
+  /** kernel bandwidth in axis units (log10 units when `log`) */
+  bandwidth: number | null;
+  /** values <= 0 left out because the axis is logarithmic */
+  nNonPositive: number;
+  /** valid values outside `range` (not shown as rain beyond the axis; still in `stats`) */
+  nOutOfRange: number;
+  /** the "rain": a subsample of the group's raw values */
+  points: {
+    value: Float32Array;
+    /** index into the result's `wells` */
+    well: Int16Array;
+    md: Float32Array;
+    /** fixed pseudo-random offset in [0, 1) for the jitter, stable across refetches */
+    jitter: Float32Array;
+  };
+  nShown: number;
+  /** true when `points` is a subsample (stats and density always use every sample) */
+  decimated: boolean;
+}
+
+export interface RaincloudResult {
+  curve: string;
+  unit: string;
+  groupBy: GroupBy;
+  /** the discrete curve behind a discrete groupBy, else null */
+  groupCurve: string | null;
+  weighted: boolean;
+  log: boolean;
+  /** axis range in curve units, shared by all groups */
+  range: [number, number];
+  /** x positions of the density samples, in curve units (log-spaced when `log`), shared by all groups */
+  grid: Float32Array;
+  /** well names; `points.well` indexes this list */
+  wells: string[];
+  nUngrouped: number;
+  overall: OverallInfo & RaincloudBlock;
+  /** zones in stratigraphic order, wells in project order, discrete groups by code; groups without values omitted */
+  groups: (GroupInfo & RaincloudBlock)[];
+}
+
 export interface CrossplotParams {
   /** continuous curves for the axes */
   x: string;
@@ -565,6 +635,7 @@ export interface StatsMethods {
   zone_table: [ZoneTableParams, ZoneTableResult];
   statistics: [StatisticsParams, StatisticsResult];
   histogram: [HistogramParams, HistogramResult];
+  raincloud: [RaincloudParams, RaincloudResult];
   crossplot: [CrossplotParams, CrossplotResult];
   correlation_matrix: [CorrelationMatrixParams, CorrelationMatrixResult];
   vertical_trend: [VerticalTrendParams, VerticalTrendResult];

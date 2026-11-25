@@ -184,6 +184,34 @@ def histogram(api, curve: str, filter: dict | None = None, groupBy: str = "none"
     return res
 
 
+# ------------------------------------------------------------------- raincloud
+@endpoint(cache=True)
+def raincloud(api, curve: str, filter: dict | None = None, groupBy: str = "none", log: bool | None = None,
+              weighted: bool = True, maxPoints: int = 500, range: list[float] | None = None):
+    """Raincloud layers per group: kernel density (cloud), box statistics, and a reproducible
+    subsample of raw values (rain). Continuous curves only."""
+    project = api.require_project()
+    (curve,) = _check_curves(project, [curve])
+    flt = _filter(filter)
+    _check_filter(project, flt)
+    group_by = _group_by(project, groupBy)
+    if range is not None and (not isinstance(range, (list, tuple)) or len(range) != 2):
+        raise ApiError("range must be [min, max].")
+    if not 1 <= int(maxPoints) <= 5000:
+        raise ApiError("maxPoints must be between 1 and 5000.")
+    s = _samples(project, [curve], flt, group_by)
+    res = _run(st.raincloud, project, s, curve, group_by, log, bool(weighted), int(maxPoints),
+               tuple(range) if range else None)
+    res["grid"] = nd(res["grid"], "f4")
+    for block in [res["overall"], *res["groups"]]:
+        block["density"] = nd(block["density"], "f4") if block["density"] is not None else None
+        pts = block["points"]
+        block["points"] = {"value": nd(pts["value"], "f4"), "well": nd(pts["well"], "i2"),
+                           "md": nd(pts["md"], "f4"), "jitter": nd(pts["jitter"], "f4")}
+    res["groupCurve"] = st.group_curve(project, group_by)
+    return res
+
+
 # ------------------------------------------------------------------- crossplot
 @endpoint(cache=True)
 def crossplot(api, x: str, y: str, color: str | None = None, filter: dict | None = None, groupBy: str = "none",
