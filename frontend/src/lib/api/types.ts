@@ -31,6 +31,11 @@ export interface Filter {
   weighting?: 'md' | 'tvd' | 'equal';
   /** honour the project's manual exclude-intervals (default true); see types.quality.ts */
   applyExclusions?: boolean;
+  /**
+   * Markings made part of the filter: each rule keeps only / drops the samples its marking
+   * selects (a value range, a lasso, wells, depth intervals). See types.marking.ts.
+   */
+  selections?: import('./types.marking').SelectionRule[];
 }
 
 export interface Cutoff {
