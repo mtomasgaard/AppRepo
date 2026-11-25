@@ -153,20 +153,32 @@ def simready_poroperm_fit(api, porosityCurve: str, permeabilityCurve: str, by: s
 def simready_volumetrics(api, porosity: str, ntg: str | float | None = None, sw: str | None = None, sg: str | None = None,
                          groupBy: list | None = None, contactRule: str = "partial", swKind: str = "auto",
                          polygon: list | None = None, mask: str | None = None, realisations: list | None = None,
-                         contacts: dict | None = None):
-    """In-place volumes per group and in total: GRV, NRV, PV, HCPV, STOIIP, GIIP.
+                         contacts: dict | None = None, swl: str | None = None, swModel: dict | None = None):
+    """In-place volumes per group and in total: GRV, NRV, PV, HCPV, STOIIP, GIIP, and next to
+    them what a simulator initialises from the Sw property as SWATINIT (``*Simulator``
+    quantities and the ``simulator`` comparison per fluid region; ``swl`` = an SWL property
+    the simulator would raise Sw to).
 
     ``groupBy`` lists 'zone', 'region' (fluid regions) and / or discrete property names.
     ``contactRule``: 'partial' (geometric fraction of cells above the contact) or 'centre'.
     ``swKind``: whether Sw is a whole-cell average ('cellAverage', as written by sat_grid_apply)
-    or the saturation of the part above the contact ('aboveContact'); 'auto' reads it from the
-    property's provenance.
+    or the saturation of the part above the contact ('aboveContact'); 'auto' decides from the
+    property's provenance, else from its values (``swKindBasis`` says which).
     With ``realisations`` (``[{label?, porosity?, ntg?, sw?, sg?}]``, each overriding the base
     names) the totals of every case and their statistics are added under ``realisations``.
+
+    ``swModel`` (``{model?, porosity?, permeability?, rockTypeProperty?, integration?}``) computes
+    Sw (and Sg) on the fly from the saturation-height model (``model`` override or the saved one)
+    and the ``contacts`` given here, without registering a property - for a live loop while a
+    contact is dragged. ``sw`` / ``sg`` are then ignored; the result's ``properties.sw`` is
+    '(saturation-height model)'.
     """
     grid = _grid(api)
     cm = _contacts(api, contacts)
-    kwargs = {"group_by": groupBy, "contact_rule": contactRule, "polygon": polygon, "mask": mask, "sw_kind": swKind}
+    kwargs = {"group_by": groupBy, "contact_rule": contactRule, "polygon": polygon, "mask": mask, "sw_kind": swKind,
+              "swl": swl}
+    if swModel is not None:
+        return _live_volumetrics(api, grid, cm, porosity, ntg, swModel, kwargs)
     try:
         result = vol.volumetrics(grid, cm, porosity, ntg, sw, sg, **kwargs)
         if realisations:
@@ -181,29 +193,83 @@ def simready_volumetrics(api, porosity: str, ntg: str | float | None = None, sw:
     return result
 
 
+_LIVE_SW, _LIVE_SG = "__live_sw__", "__live_sg__"
+
+
+def _live_volumetrics(api, grid: GridModel, cm: ContactModel, porosity: str, ntg, spec: dict, kwargs: dict) -> dict:
+    """Volumes from a saturation computed on the fly (see simready_volumetrics ``swModel``)."""
+    from ..saturation import gridapply as ga
+    from ..saturation.model import SaturationModel
+
+    project = api.require_project()
+    spec = dict(spec or {})
+    model = SaturationModel.from_dict(spec["model"]) if spec.get("model") else get_setup(project).model
+    if model is None:
+        raise ApiError("No saturation-height model: pass swModel.model or save one first.")
+    integration = spec.get("integration") or "cell"
+    phi = spec.get("porosity") or porosity
+    res = ga.apply_to_grid(grid, cm, model, phi, spec.get("permeability"), spec.get("rockTypeProperty"), None, integration)
+    meta = {"method": "saturation-height function", "integration": integration, "model": model.to_dict(),
+            "contacts": cm.to_dict(), "porosity": phi, "permeability": spec.get("permeability"),
+            "rockTypeProperty": spec.get("rockTypeProperty")}
+    grid.add_property(_LIVE_SW, res["sw"], meta=meta)
+    grid.add_property(_LIVE_SG, res["sg"], meta={**meta, "quantity": "sg"})
+    try:
+        result = vol.volumetrics(grid, cm, porosity, ntg, _LIVE_SW, _LIVE_SG, **kwargs)
+    except ValueError as exc:
+        raise ApiError(str(exc)) from exc
+    finally:
+        grid.remove_property(_LIVE_SW)
+        grid.remove_property(_LIVE_SG)
+    label = "(saturation-height model)"
+    result["properties"].update(sw=label, sg=label)
+    result["notes"] = [n.replace(_LIVE_SW, label) for n in result["notes"]]
+    result["realisations"] = None
+    return result
+
+
 # ----------------------------------------------------------- checks / export
 @endpoint(cache=True)
 @_user_errors
-def simready_check(api, properties: dict | None = None, thresholds: dict | None = None, contacts: dict | None = None):
+def simready_check(api, properties: dict | None = None, thresholds: dict | None = None, contacts: dict | None = None,
+                   swatinitMode: str = "conserve", swKind: str = "auto"):
     """Simulation-readiness checklist of a property set: pass / info / warn / fail items with
     cell counts and numbers. ``properties`` maps simulator roles (PORO, PERMX, PERMY, PERMZ,
     NTG, SWATINIT, SWL, ACTNUM, SATNUM, EQLNUM, FIPNUM) to grid property names (NTG may be a
-    number); defaults to ``simready_defaults().properties``."""
+    number); defaults to ``simready_defaults().properties``. ``swatinitMode`` is how the export
+    will write SWATINIT ('conserve' default, 'cellAverage', 'centre'); the simulator-equivalent
+    items look at that array."""
     grid = _grid(api)
     roles = properties if properties is not None else default_roles(grid)
-    return ck.run_checks(grid, _contacts(api, contacts), roles, thresholds)
+    return ck.run_checks(grid, _contacts(api, contacts), roles, thresholds, get_setup(api.require_project()).model,
+                         swatinitMode, swKind)
+
+
+def _read(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return None
 
 
 @endpoint
 @_user_errors
 def simready_export(api, folder: str, properties: dict | None = None, formats: list | None = None,
                     geometry: bool = True, force: bool = False, title: str | None = None,
-                    contacts: dict | None = None):
+                    contacts: dict | None = None, swatinitMode: str = "conserve", swKind: str = "auto",
+                    equilDatum: dict | list | None = None):
     """Write the property set as Eclipse include files and / or ROFF parameters plus an index.
 
     ``folder`` is created if needed (a relative path is taken inside the project folder).
     The readiness checklist is run first; with failing items the export is refused unless
     ``force`` is true. Every file is read back and verified. See simready/export.py.
+    ``swatinitMode``: 'conserve' (default; the simulator's initial hydrocarbon volume equals the
+    tool's), 'cellAverage' (the property unchanged) or 'centre' (Sw at the cell centre).
+    ``equilDatum``: ``{depth, pressure}`` (m, bar) or a list per EQLNUM for EQUIL items 1-2;
+    without it the EQUIL records are a template with placeholders.
+    The result carries the text of the index (``indexText``) and of the EQUIL / J-table files
+    (``texts``), as written.
     """
     project = api.require_project()
     grid = _grid(api)
@@ -216,7 +282,8 @@ def simready_export(api, folder: str, properties: dict | None = None, formats: l
         folder = os.path.join(project.path, folder)
     cm = _contacts(api, contacts)
     roles = properties if properties is not None else default_roles(grid)
-    checks = ck.run_checks(grid, cm, roles)
+    model = get_setup(project).model
+    checks = ck.run_checks(grid, cm, roles, None, model, swatinitMode, swKind)
     failing = [i for i in checks["items"] if i["status"] == "fail"]
     if failing and not force:
         raise ApiError(
@@ -225,10 +292,13 @@ def simready_export(api, folder: str, properties: dict | None = None, formats: l
             + "). Fix it, or export anyway with force."
         )
     try:
-        result = ex.export_model(grid, cm, roles, folder, formats, bool(geometry), get_setup(project).model,
-                                 title or project.name)
+        result = ex.export_model(grid, cm, roles, folder, formats, bool(geometry), model, title or project.name,
+                                 swatinitMode, equilDatum, swKind)
     except OSError as exc:
         raise ApiError(f"Could not write to {folder}: {exc}") from exc
     result["checks"] = {"status": checks["status"], "counts": checks["counts"],
                         "failing": [{"id": i["id"], "label": i["label"], "n": i["n"]} for i in failing]}
+    result["indexText"] = _read(result["index"])
+    result["texts"] = {f["file"]: _read(os.path.join(folder, f["file"])) for f in result["files"]
+                       if f["file"].endswith((".inc", ".txt"))}
     return result

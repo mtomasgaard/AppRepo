@@ -39,8 +39,23 @@ how HCPV is formed (``swKind``):
     the contact. Applying the above-contact fraction again would count the
     water leg twice.
 ``"auto"`` (default)
-    ``cellAverage`` when the property's provenance says it is one, else
-    ``aboveContact``.
+    Decided by :func:`logatlas.simready.simulator.sw_provenance`: from the
+    property's record when it was made by the saturation-height application,
+    else from its values (a cell average holds hydrocarbon in contact-cut
+    cells whose centre is below the contact, a centre value does not), else
+    ``aboveContact`` with a warning. The result reports the kind used, how it
+    was decided (``swKindBasis``) and whether the property is stale (made
+    with other contacts than the current ones).
+
+Simulator-equivalent volumes
+----------------------------
+Next to the tool's numbers, ``hcpvSimulator`` / ``stoiipSimulator`` /
+``giipSimulator`` are what Eclipse / OPM will initialise when the Sw property
+is exported unchanged as SWATINIT (see :mod:`logatlas.simready.simulator`):
+whole-cell pore volume x (1 - Sw) where the cell *centre* is above the FWL
+(Sw raised to SWL where an SWL property is given and Sw is below it), nothing
+where the centre is at or below the FWL; gas where the centre is above the
+GOC. The ``simulator`` block compares them per fluid region and in total.
 
 The gas share of a cell's hydrocarbon is the gas-saturation property when one
 is given (a cell average), else the share of the above-contact part of the
@@ -66,10 +81,11 @@ from ..grid.model import GridError, GridModel
 from ..saturation.contacts import ContactModel
 from ..saturation.physics import SCF_PER_SM3, STB_PER_SM3
 from .geometry import bulk_volumes, column_centres, fraction_above, points_in_polygon
+from .simulator import compare_by_region, simulator_volumes, sw_provenance
 
 SW_KINDS = ("auto", "cellAverage", "aboveContact")
 QUANTITIES = ("bulk", "grv", "nrv", "pv", "hcpv", "hcpvOil", "hcpvGas", "stoiip", "giipFree", "giipSolution",
-              "giip", "condensate")
+              "giip", "condensate", "hcpvSimulator", "stoiipSimulator", "giipSimulator")
 
 
 def _cells_per_region(contacts: ContactModel, region: np.ndarray, fn) -> np.ndarray:
@@ -85,8 +101,13 @@ def cell_volumes(
     sg: str | None = None,
     contact_rule: str = "partial",
     sw_kind: str = "auto",
+    swl: str | None = None,
 ) -> dict[str, np.ndarray]:
-    """Per-cell contributions to every quantity (arrays of the grid's shape, 0 where inactive)."""
+    """Per-cell contributions to every quantity (arrays of the grid's shape, 0 where inactive).
+
+    Also returns ``region``, ``swKind`` and ``provenance`` (see :func:`sw_provenance`), and
+    the simulator state arrays ``simIgnored`` / ``simRaised`` when an Sw is given.
+    """
     if sw_kind not in SW_KINDS:
         raise GridError(f"swKind must be one of {', '.join(SW_KINDS)}.")
     act = grid.active
@@ -116,11 +137,13 @@ def cell_volumes(
         out.update({k: zero for k in QUANTITIES[4:]})
         out["region"] = region
         out["swKind"] = None
+        out["provenance"] = None
         return out
     swv = grid.prop(sw).values.astype(np.float64)
     shc = np.where(np.isfinite(swv), np.clip(1.0 - swv, 0.0, 1.0), 0.0)
     pore = bulk * net0 * phi0
-    cell_average = sw_kind == "cellAverage" or (sw_kind == "auto" and is_cell_average(grid, sw))
+    prov = sw_provenance(grid, sw, contacts, sw_kind)
+    cell_average = prov["kind"] == "cellAverage"
     if cell_average and contact_rule == "partial":
         hcpv = pore * (f_above > 0) * shc
     else:
@@ -140,13 +163,22 @@ def cell_volumes(
     out["giipSolution"] = out["stoiip"] * rs
     out["giip"] = out["giipFree"] + out["giipSolution"]
     out["condensate"] = out["giipFree"] * rv
+    swl_values = grid.prop(swl).values.astype(np.float64) if swl else None
+    sim = simulator_volumes(grid, contacts, pore, swv, swl_values)
+    out["hcpvSimulator"] = sim["hcpv"]
+    out["stoiipSimulator"] = sim["hcpvOil"] / bo
+    out["giipSimulator"] = sim["hcpvGas"] / bg + out["stoiipSimulator"] * rs
+    out["simIgnored"] = sim["ignored"]
+    out["simRaised"] = sim["raised"]
     out["region"] = region
-    out["swKind"] = "cellAverage" if cell_average else "aboveContact"
+    out["swKind"] = prov["kind"]
+    out["provenance"] = prov
     return out
 
 
 def is_cell_average(grid: GridModel, name: str) -> bool:
-    """True when property ``name`` was written by the saturation-height application as a cell average."""
+    """True when property ``name`` was written by the saturation-height application as a cell average
+    (its record only; :func:`sw_provenance` also looks at the values)."""
     meta = grid.prop(name).meta or {}
     return meta.get("method") == "saturation-height function" and meta.get("integration") == "cell"
 
@@ -188,6 +220,7 @@ def volumetrics(
     polygon: Any = None,
     mask: str | None = None,
     sw_kind: str = "auto",
+    swl: str | None = None,
 ) -> dict:
     """Volumes per group and in total. ``group_by`` lists ``"zone"``, ``"region"`` (fluid
     regions) and / or discrete property names; rows are their combinations that hold cells.
@@ -197,9 +230,10 @@ def volumetrics(
     ACTNUM-style mask from the property calculator).
     """
     group_by = list(dict.fromkeys(group_by if group_by is not None else (["zone"] if grid.zones else [])))
-    cells = cell_volumes(grid, contacts, porosity, ntg, sw, sg, contact_rule, sw_kind)
+    cells = cell_volumes(grid, contacts, porosity, ntg, sw, sg, contact_rule, sw_kind, swl)
     region = cells.pop("region")
     used_kind = cells.pop("swKind")
+    prov = cells.pop("provenance")
     keep = grid.active.copy()
     if polygon is not None:
         cx, cy = column_centres(grid)
@@ -232,20 +266,40 @@ def volumetrics(
     regs = contacts.resolved()
     used = sorted(set(int(r) for r in np.unique(region[keep]))) if keep.any() else []
     notes = [f"{regs[i].name}: no free-water level, so nothing is counted above contact." for i in used if regs[i].fwl is None]
+    simulator = None
     if sw is None:
         notes.append("No water-saturation property given: hydrocarbon volumes are not computed.")
+    else:
+        notes += prov["warnings"]
+        swv = grid.prop(sw).values
+        pore = cells["bulk"] * np.nan_to_num(grid.prop(porosity).values) * (
+            np.nan_to_num(grid.prop(ntg).values) if isinstance(ntg, str) else (1.0 if ntg is None else float(ntg)))
+        simulator = compare_by_region(contacts, region, keep, cells["hcpv"], cells["hcpvSimulator"],
+                                      cells["simIgnored"], cells["simRaised"], pore, swv)
+        simulator["swl"] = swl
+        simulator["rule"] = ("Sw exported unchanged as SWATINIT: honoured at the cell centre where the centre is above "
+                             "the FWL (raised to SWL where below it), Sw = 1 where the centre is at or below the FWL; "
+                             "whole-cell pore volume; EQUIL item 9 = 0.")
+        rel = simulator["total"]["relative"]
+        if rel is not None and abs(rel) > 1e-3:
+            notes.append(f"A simulator initialised from {sw} as SWATINIT would hold {rel:+.2%} hydrocarbon pore volume "
+                         "relative to these volumes (see simulator); export with swatinitMode 'conserve' to match them.")
     return {
         "groupBy": group_by,
         "contactRule": contact_rule,
         "swKind": used_kind,
-        "properties": {"porosity": porosity, "ntg": ntg, "sw": sw, "sg": sg},
+        "swKindBasis": prov["basis"] if prov else None,
+        "swStale": prov["stale"] if prov else [],
+        "simulator": simulator,
+        "properties": {"porosity": porosity, "ntg": ntg, "sw": sw, "sg": sg, "swl": swl},
         "rows": rows,
         "totals": totals,
         "regions": [{"name": regs[i].name, "fwl": regs[i].fwl, "owc": regs[i].owc, "goc": regs[i].goc,
                      "bo": regs[i].bo, "bg": regs[i].bg, "rs": regs[i].rs, "rv": regs[i].rv} for i in used],
         "units": {"bulk": "m3", "grv": "m3", "nrv": "m3", "pv": "rm3", "hcpv": "rm3", "hcpvOil": "rm3",
                   "hcpvGas": "rm3", "stoiip": "Sm3", "giipFree": "Sm3", "giipSolution": "Sm3", "giip": "Sm3",
-                  "condensate": "Sm3", "stbPerSm3": STB_PER_SM3, "scfPerSm3": SCF_PER_SM3},
+                  "condensate": "Sm3", "hcpvSimulator": "rm3", "stoiipSimulator": "Sm3", "giipSimulator": "Sm3",
+                  "stbPerSm3": STB_PER_SM3, "scfPerSm3": SCF_PER_SM3},
         "notes": notes,
     }
 

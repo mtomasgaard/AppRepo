@@ -317,16 +317,31 @@ def test_export_round_trips_through_xtgeo(tmp_path):
     assert ex.read_grdecl(os.path.join(folder, "eclipse", "FIPNUM.grdecl"), "FIPNUM").reshape(grid.dims, order="F")[0, 0, 0] == 1
     roff_grid = xtgeo.grid_from_file(os.path.join(folder, "roff", "GRID.roff"))
     assert (roff_grid.ncol, roff_grid.nrow, roff_grid.nlay) == grid.dims
-    # the index lists every file, paste-ready includes, the EQUIL record and the J tables
+    # the index lists every file, the includes, the RUNSPEC context, the EQUIL template and the J tables
     index = open(out["index"]).read()
-    for needle in ("eclipse/PORO.grdecl", "INCLUDE", " 'eclipse/SWATINIT.grdecl' /", "1* 1* 2035.00 0.0 1* 0.0 /",
-                   "JFUNC", "WATER 26", "SATNUM 1: Sand", "SATNUM 2: Silt", "0.318316"):
+    for needle in ("eclipse/PORO.grdecl", "INCLUDE", " 'eclipse/SWATINIT.grdecl' /", " 'eclipse/EQUIL.inc' /",
+                   " 'eclipse/JFUNC.inc' /", "ENDSCALE", "<DATUM_DEPTH> <DATUM_PRESSURE> 2035.00 0.0 1990.00 0.0 1* 1* 0 /",
+                   "TEMPLATE", "item 9 = 0", "JFUNC", "WATER 26", "SATNUM 1: Sand", "SATNUM 2: Silt", "0.318316",
+                   "simulator-equivalent", "'conserve' is the default"):
         assert needle in index, needle
-    assert out["equil"][0]["record"] == "1* 1* 2035.00 0.0 1* 0.0 /"
+    # F2: EQUIL is an include whose missing items fail loudly; with a datum it is complete
+    assert out["equil"][0]["record"] == "<DATUM_DEPTH> <DATUM_PRESSURE> 2035.00 0.0 1990.00 0.0 1* 1* 0 /"
+    assert out["equil"][0]["complete"] is False
+    equil_inc = open(os.path.join(folder, "eclipse", "EQUIL.inc")).read()
+    assert "\nEQUIL\n <DATUM_DEPTH> <DATUM_PRESSURE> 2035.00" in equil_inc
+    done = ex.equil_records(CM, {"depth": 2035.0, "pressure": 210.0}, 2000.0)
+    assert done[0]["record"] == "2035.00 210.000 2035.00 0.0 1990.00 0.0 1* 1* 0 /" and done[0]["complete"]
+    # F9: JFUNC is a real include; the tables are data with the reason they are not an include
+    assert "JFUNC\n WATER 26 1* 0.5 0.5 XY /" in open(os.path.join(folder, "eclipse", "JFUNC.inc")).read()
+    tables = open(os.path.join(folder, "eclipse", "JTABLES.txt")).read()
+    assert "NOT an include" in tables and "relative-permeability" in tables
+    # F5: each table starts at its rock type's Swirr (the simulator's connate Sw); later rows invert the model
     jt = out["jFunction"]["tables"][0]
     sw_j = np.array(jt["rows"])
-    np.testing.assert_allclose(0.05 + 0.95 * np.minimum(1, 0.3 * sw_j[:, 1] ** -0.45), sw_j[:, 0], rtol=1e-9)  # J(Sw) inverts the model
+    assert sw_j[0, 0] == 0.05 and jt["swl"] == 0.05 and np.isfinite(sw_j[0, 1]) and sw_j[0, 1] > 1e3 * sw_j[-1, 1]
+    np.testing.assert_allclose(0.05 + 0.95 * np.minimum(1, 0.3 * sw_j[1:, 1] ** -0.45), sw_j[1:, 0], rtol=1e-9)  # J(Sw) inverts the model
     assert np.all(np.diff(sw_j[:, 0]) > 0) and np.all(np.diff(sw_j[:, 1]) < 0) and sw_j[-1, 0] == 1.0
+    assert out["jFunction"]["tables"][1]["rows"][0][0] == 0.15
 
 
 def test_export_endpoint_refuses_a_failing_set_unless_forced(tmp_path):
@@ -343,7 +358,7 @@ def test_export_endpoint_refuses_a_failing_set_unless_forced(tmp_path):
     assert chk["status"] == "pass"
     ok = call(api, "simready_export", folder="export", properties=roles, formats=["grdecl"], geometry=False)
     assert ok["verified"] and ok["folder"] == os.path.join(str(tmp_path), "export") and ok["checks"]["status"] == "pass"
-    assert sorted(os.listdir(os.path.join(ok["folder"], "eclipse")))[:2] == ["EQLNUM.grdecl", "FIPNUM.grdecl"]
+    assert sorted(os.listdir(os.path.join(ok["folder"], "eclipse")))[:3] == ["EQLNUM.grdecl", "EQUIL.inc", "FIPNUM.grdecl"]
     assert not os.path.exists(os.path.join(ok["folder"], "roff"))
     sw = grid.props["SW"].values.copy()
     sw[1, 1, 1] = 1.5

@@ -28,6 +28,7 @@ from ..saturation.errors import SaturationError
 from ..saturation.functions import FitOptions, describe_functions, get_function
 from ..saturation.model import RockTyping, SaturationModel
 from ..saturation.store import Setup, get_setup, save_setup
+from ..simready.simulator import mark_stale
 from .core import ApiError, endpoint
 
 
@@ -235,6 +236,7 @@ def _setup_dict(api, setup: Setup) -> dict:
         "defaults": {"curves": curves, "grid": default_grid_properties(project, curves["porosity"], curves["permeability"])},
         "zones": [z.name for z in project.zones],
         "gridZones": [z.name for z in grid.zones] if grid is not None else [],
+        "gridSaturation": mark_stale(grid, setup.contacts, setup.model),
         "constants": {
             "jMetric": physics.J_CONSTANT_BAR, "jField": physics.J_CONSTANT_PSI,
             "jfuncMetric": physics.JFUNC_METRIC, "jfuncField": physics.JFUNC_FIELD,
@@ -261,6 +263,7 @@ def sat_set_contacts(api, contacts: dict, notes: list | None = None):
     new = ContactModel.from_dict(contacts)
     setup = Setup(new, setup.model, setup.origin, setup.path, list(notes) if notes is not None else setup.notes)
     save_setup(project, setup)
+    mark_stale(project.grid, setup.contacts, setup.model)
     api.invalidate()
     return _setup_dict(api, setup)
 
@@ -276,6 +279,7 @@ def sat_set_model(api, model: dict | None = None):
     setup = Setup(setup.contacts, SaturationModel.from_dict(model) if model is not None else None,
                   setup.origin, setup.path, setup.notes)
     save_setup(project, setup)
+    mark_stale(project.grid, setup.contacts, setup.model)
     api.invalidate()
     return _setup_dict(api, setup)
 
