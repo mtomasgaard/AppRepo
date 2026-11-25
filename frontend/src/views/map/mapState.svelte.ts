@@ -51,6 +51,13 @@ class MapSettings {
   /** single layer (1-based) when gridZone is '' ; null = all layers */
   gridK = $state<number | null>(null);
 
+  /** draw only the path parts inside the filter's zones; null = automatic (on when zones are narrowed) */
+  zonesOnly = $state<boolean | null>(null);
+  /** surface locations as markers; null = automatic (off in zones-only mode) */
+  wellheads = $state<boolean | null>(null);
+  /** grid layers = the grid zones matching the global filter's zones */
+  gridFilterZones = $state(false);
+
   showTrajectories = $state(true);
   showLabels = $state(true);
   showPolylines = $state(true);
@@ -88,6 +95,9 @@ class MapSettings {
     this.gridProperty = '';
     this.gridZone = '';
     this.gridK = null;
+    this.gridFilterZones = false;
+    this.zonesOnly = null;
+    this.wellheads = null;
     this.markerMode = 'value';
   }
 }
