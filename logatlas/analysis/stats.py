@@ -387,7 +387,7 @@ def histogram(
     grouping = group_samples(project, s, group_by)
     v_all = s[curve].to_numpy(dtype=float)
     w_all = s["DMD"].to_numpy(dtype=float) if weighted else np.ones(len(s))
-    common = {"curve": curve, "unit": meta.unit, "groupBy": grouping.mode, "weighted": weighted,
+    common = {"curve": curve, "unit": meta.unit, "groupBy": group_by or "none", "weighted": weighted,
               "nUngrouped": grouping.n_ungrouped}
     index_sets = [(None, None)] + [(g, g.index) for g in grouping.groups]
 
@@ -637,7 +637,7 @@ def crossplot(
             "color": None if color_values is None else color_values[keep],
         },
         "color": color_info,
-        "groupBy": grouping.mode,
+        "groupBy": group_by or "none",
         "groups": [{**g.info(), "n": int(g.index.size), "fit": fit_for(g.index)} for g in grouping.groups],
         "fit": fit_for(None),
         "pearson": weighted_pearson(tx, ty, w),

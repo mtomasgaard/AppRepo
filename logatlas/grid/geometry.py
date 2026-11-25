@@ -162,15 +162,16 @@ def shell_mesh(
     faulted corner-point grids the faces along a fault are drawn from both sides
     only when one side is unselected - the standard "shell" approximation.
 
-    Every face gets its own 4 vertices (no sharing), so per-vertex values equal
-    the owning cell's value and faces render flat-coloured.
+    Every face gets its own 4 vertices (no sharing; vertex ``4f..4f+3`` belong
+    to face ``f``), so a per-face value colours the face flat. ``faceCell`` is
+    the owning cell's linear index ``i + ncol * (j + nrow * k)`` (0-based).
     """
+    nc, nr, _ = model.dims
     faces = boundary_faces(sel)
     n_faces = sum(f[0].size for f in faces)
     if 2 * n_faces > max_triangles:
         raise GridError(
-            f"The grid shell would have {2 * n_faces / 1e6:.2f} M triangles "
-            f"(limit {max_triangles / 1e6:.1f} M). Restrict it to a zone or K range, "
+            f"The grid shell would have {2 * n_faces:,} triangles (limit {max_triangles:,}). Restrict it to a zone or K range, "
             "an I/J slice, or a property range."
         )
     verts, vals, cells, kinds = [], [], [], []
@@ -183,29 +184,28 @@ def shell_mesh(
                 axis=-1,
             )
         )
-        cells.append(np.stack([ci, cj, ck], axis=-1))
+        cells.append((ci + nc * (cj + nr * ck)).astype(np.uint32))
         kinds.append(np.full(ci.size, kind, dtype=np.uint8))
         if prop is not None:
             vals.append(prop.values[ci, cj, ck])
     if n_faces:
         vertices = np.concatenate(verts).reshape(-1, 3).astype(np.float32)
-        cell_ijk = (np.concatenate(cells) + 1).astype(np.int32)
+        face_cell = np.concatenate(cells)
         face_kind = np.concatenate(kinds)
         face_vals = np.concatenate(vals).astype(np.float32) if prop is not None else None
     else:
         vertices = np.zeros((0, 3), np.float32)
-        cell_ijk = np.zeros((0, 3), np.int32)
+        face_cell = np.zeros(0, np.uint32)
         face_kind = np.zeros(0, np.uint8)
         face_vals = np.zeros(0, np.float32) if prop is not None else None
     base = (np.arange(n_faces, dtype=np.uint32) * 4)[:, None]
     indices = (base + np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)).reshape(-1)
-    vertex_vals = np.repeat(face_vals, 4) if face_vals is not None else None
     finite = face_vals[np.isfinite(face_vals)] if face_vals is not None else np.zeros(0)
     return {
         "vertices": vertices,
         "indices": indices,
-        "values": vertex_vals,
-        "faceIjk": cell_ijk,
+        "values": face_vals,
+        "faceCell": face_cell,
         "faceKind": face_kind,
         "nFaces": int(n_faces),
         "nTriangles": int(2 * n_faces),

@@ -32,6 +32,7 @@ class RawWell:
     pos_x: np.ndarray | None = None
     pos_y: np.ndarray | None = None
     pos_tvdss: np.ndarray | None = None
+    pos_is_tvd: bool = False  # pos_tvdss actually holds TVD below the depth reference (needs kb)
     source: str = ""
     notes: list[str] = field(default_factory=list)
 
