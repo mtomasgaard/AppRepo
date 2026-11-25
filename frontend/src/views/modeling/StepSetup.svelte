@@ -219,6 +219,8 @@
     </label>
     {#if outIsFile}
       <p class="hint warn">{outClean} was read from a file; choose another name (file properties are not overwritten).</p>
+    {:else if outExists && id === 'ntg' && s.ntgRoute === 'facies'}
+      <p class="hint">Writing replaces {outClean} over the whole grid.</p>
     {:else if outExists}
       <p class="hint">A run replaces {outClean} in {modeling.zone ?? 'the grid'}; other zones of it are kept.</p>
     {/if}

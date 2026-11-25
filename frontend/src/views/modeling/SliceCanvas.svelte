@@ -133,7 +133,12 @@
     values: Float32Array | null;
   }
   const frames = $derived.by<Frame[]>(() => {
-    if (layerMode) return [{ key: 'B', title: shownProperty ?? '', sub: ntgFromFacies ? 'net facies → 1, others → 0' : 'existing property', preview: null, values: null }];
+    if (layerMode)
+      return [
+        ntgFromFacies
+          ? { key: 'B', title: `N/G from ${shownProperty ?? ''}`, sub: 'net facies → 1, others → 0 (computed from the stored facies)', preview: null, values: null }
+          : { key: 'B', title: shownProperty ?? '', sub: 'existing property, as stored', preview: null, values: null },
+      ];
     if (!preview) return [];
     const cur: Frame = {
       key: 'B',
@@ -528,6 +533,8 @@
           ]
         : [],
   );
+  /** engine notes of the preview not already shown with the data analysis (left panel) */
+  const previewNotes = $derived(layerMode || !preview ? [] : preview.notes.filter((n) => !data?.notes.includes(n)));
   const fractions = $derived.by(() => {
     if (!preview || preview.kind !== 'facies' || !preview.fractions) return null;
     return preview.codes.map((c, i) => ({ code: c, result: preview.fractions!.result[i], target: preview.fractions!.target?.[i] ?? null }));
@@ -637,8 +644,8 @@
   {:else if pinned && preview}
     <div class="diff"><span class="muted">A and B have the same parameters: change something to compare (A keeps its data filter).</span></div>
   {/if}
-  {#if preview?.notes.length && !layerMode}
-    <ul class="notes">{#each preview.notes as n, i (i)}<li>{n}</li>{/each}</ul>
+  {#if previewNotes.length}
+    <ul class="notes">{#each previewNotes as n, i (i)}<li>{n}</li>{/each}</ul>
   {/if}
 </div>
 

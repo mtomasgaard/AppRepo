@@ -51,6 +51,7 @@
   let { desc, job, preview, data, run, set, sliceIndex }: Props = $props();
 
   const H = 168;
+  let qcWidth = $state(0);
   const isFacies = $derived(data?.kind === 'facies' || preview?.kind === 'facies');
   const curveInfo = $derived(job?.curve ? desc.curves.find((c) => c.name === job.curve) : undefined);
   const unit = $derived(curveInfo?.unit ?? '');
@@ -202,7 +203,7 @@
   const faciesCurve = $derived(faciesLog(desc));
 </script>
 
-<section class="qc" aria-label="Quality control">
+<section class="qc" class:narrow={qcWidth > 0 && qcWidth < 760} aria-label="Quality control" bind:clientWidth={qcWidth}>
   <div class="tabs">
     <Segmented label="QC" size="sm" bind:value={modeling.qcTab} options={TABS} />
     {#if modeling.qcTab === 'distribution'}
@@ -242,7 +243,16 @@
   </div>
 
   <div class="body">
-    {#if modeling.qcTab === 'distribution'}
+    {#if !job}
+      <EmptyState
+        compact
+        icon="info"
+        title={modeling.steps[modeling.step].source === 'existing' ? 'An existing property: nothing is modelled in this step' : 'N/G from facies is a direct mapping'}
+        message={modeling.steps[modeling.step].source === 'existing'
+          ? 'Use Grid QC to compare it with the logs.'
+          : 'N/G = 1 in net facies, 0 elsewhere; the QC of the facies model (step 1) applies.'}
+      />
+    {:else if modeling.qcTab === 'distribution'}
       {#if isFacies}
         {#if data?.facies}
           <div class="cols two">
@@ -352,7 +362,7 @@
             {#if isFacies}
               <StatTile label="Facies mismatches" value={fmt.int(c.nMismatchBeforeOverwrite ?? 0)} detail="well cells, before they are set" />
             {:else}
-              <StatTile label="Max. mismatch at wells" value={c.maxAbsError === null ? '–' : c.maxAbsError.toExponential(1)} detail="before the cells are set ({unit || 'units'})" />
+              <StatTile label="Mismatch at wells" value={c.maxAbsError === null ? '–' : c.maxAbsError.toExponential(1)} detail="before the cells are set ({unit || 'units'})" />
             {/if}
             {#if runMatches && run?.normalScores}
               <StatTile label="Simulated scores" value="{fmt.fixed(run.normalScores.mean, 2)} ± {fmt.fixed(run.normalScores.std, 2)}" detail="mean ± std, expect 0 ± 1" />
@@ -476,6 +486,18 @@
     .cols.cond .notes {
       display: none;
     }
+  }
+  .narrow .cols.dist,
+  .narrow .cols.two,
+  .narrow .cols.real,
+  .narrow .cols.cond {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .narrow .cols.vgs.three {
+    grid-template-columns: 1fr 1fr;
+  }
+  .narrow .cols.cond .notes {
+    display: flex;
   }
   .tiles {
     display: grid;

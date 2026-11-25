@@ -395,7 +395,7 @@
       {:else if stepId === 'ntg'}
         <span class="muted">from the facies of {faciesOut ?? 'step 1'}</span>
       {/if}
-      {#if dataQ.data}
+      {#if dataQ.data && job}
         <span class="chip" title="conditioning cells (blocked well cells) and wells in this zone">
           n = {fmt.int(dataQ.data.blocked.counts.nCells)} cells · {fmt.plural(dataQ.data.blocked.counts.nWells, 'well')}
         </span>
@@ -438,7 +438,7 @@
       <Stepper {desc} />
       <div class="side-scroll">
         {#if desc}
-          <StepSetup {desc} defaults={step.defaults} data={dataQ.data} />
+          <StepSetup {desc} defaults={step.defaults} data={job ? dataQ.data : undefined} />
           {#if step.source === 'model' && modelsHere(stepId)}
             {#if step.defaultsError}
               <ErrorNotice compact error={step.defaultsError} onretry={repropose} />
@@ -487,7 +487,7 @@
             geometry={geomQ.data ?? null}
             layer={shownProperty ? (layerQ.data ?? null) : null}
             {shownProperty}
-            data={dataQ.data ?? null}
+            data={job ? (dataQ.data ?? null) : null}
             curve={job?.curve ?? step.curve}
             {job}
           />
@@ -500,7 +500,7 @@
           {desc}
           {job}
           preview={previewQ.data && modelsHere(stepId) ? previewQ.data : null}
-          data={dataQ.data ?? null}
+          data={job ? (dataQ.data ?? null) : null}
           run={lastRun}
           set={lastSet}
           {sliceIndex}
@@ -631,12 +631,18 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    overflow-y: auto;
   }
   .canvas-area {
-    flex: 1;
-    min-height: 160px;
+    flex: 1 0 auto;
+    min-height: 340px;
     display: flex;
     position: relative;
+  }
+  @media (max-width: 1240px) {
+    .side {
+      width: 286px;
+    }
   }
   .pad {
     padding: 12px 16px 0;
