@@ -1102,8 +1102,8 @@ def interpolate(
             used_model, model_source, model_note = _fit_model_to_points(mx, my, resid, p if trend_order else 1)
             if model_source == "fallback":
                 warnings.append(
-                    "no variogram could be fitted: the map uses an ASSUMED model (" + model_note.split(": ", 1)[-1]
-                    + "). Its kriging standard deviation is not calibrated to the data"
+                    "no variogram could be fitted: the map uses an ASSUMED model, " + model_note.split(": ", 1)[-1]
+                    + ". Its kriging standard deviation is not calibrated to the data"
                 )
             elif n < FEW_POINTS_FOR_FIT:
                 warnings.append(
