@@ -438,3 +438,99 @@ not the arithmetic mean of k.
 * The `xtgeo` point-in-cell algorithm itself, used as is.
 * Survey files with magnetic, grid or true north handling. The docstring says convergence is
   not applied, and I did not check that further.
+
+## Resolution
+
+Fix agent, 2026-11-25. Tests: `tests/test_wellstats_review.py` (one test per finding, numeric truth
+on synthetic wells), plus updates in `test_core.py`, `test_grid_box.py`, `test_io_loaders.py`,
+`test_quality.py`, `test_spatial_variogram.py`. Commits are on the fix branch.
+
+* **E1 - fixed** (e06de3b, f74cd7d). `Project.zone_intervals` classifies every run by the
+  stratigraphic order of its neighbours (unzoned neighbours via the new `Well.unzoned_rank`: above
+  the first pick, below a Base pick, excluded zone-log codes by code order) into `top_to_base`,
+  `base_to_top` or `partial`, with entry/exit x, y, TVDSS, `offset` and `apparent_incl`. A thickness
+  exists only for one full crossing with apparent inclination <= `MAX_THICKNESS_INCLINATION` (60);
+  runs are never summed; `thickness_status` says why not. Synthetic: the lateral through the top is
+  now NaN/`partial` (was 0.0 m complete), the 0.57 deg dip lateral NaN (was 5.13 m). Drogon A-4
+  Valysar: NaN, `high_angle`, 89 deg, entry-exit 807 m (was 12.99 m complete). Volve Hugin:
+  F-15 D NaN `partial` (was 281.6), F-14 NaN `high_angle` 72 deg (was 217.5), F-1 C NaN
+  `high_angle` 81 deg (was 96.3), F-11 B 161.3 m from its one valid crossing (last run, 49 deg,
+  186 m offset; was 229.3 summed over 7 runs).
+* **E2 - fixed** (f74cd7d). `trends.zone_positions` takes positions only from runs crossing the
+  reference boundary at <= 60 deg (proportional: a full crossing), measured from the boundary
+  crossings; other runs are listed in `excludedRuns` / `excludedWells`. Synthetic VPC = truth for
+  md, tvd and equal weighting; Drogon Valysar default VPC now equals the INCL <= 60 one
+  (0.201 top ... 0.109 base; was flat 0.22-0.28). The grid-layer coordinate is not used (deferred:
+  needs a loaded grid; the crossing-based rule works without one).
+* **E3 - fixed** (e06de3b). `sample_thickness` treats an interval > 3x the local median step
+  (11-interval rolling median, so sampling-rate changes are followed) as a break: each edge sample
+  gets half the local step. 100 m gap: edge DMD 0.5 m (was 50.25 m). Docstrings corrected
+  (`model.py`, `stats.py`, `types.stats.ts`).
+* **E4 - fixed** (9f28154). Unit keys normalised (case, dots, spaces, ³/^3/**3): `p.u.`, `pu`,
+  `percent`, `perc`, `pct`, `%` and `K/M3`, `kg/m^3`, `kg/m³` convert. Values that contradict the
+  stated unit (fraction curve p99 in 1.5-100 under `v/v`/`frac`/...; density median > 100 under
+  another unit) are converted and a load warning is issued; a percent / kg/m3 unit on values that
+  are clearly fraction / g/cm3 is ignored with a warning. Missing units keep the silent
+  value-range conversion (noted in the curve description). The sample projects raise no warning.
+* **E5 - fixed** (f74cd7d). `net_tvd_thickness = ntg x tvd_thickness`; new `net_coverage`.
+  Synthetic: INCL <= 60 no longer halves the net thickness (within 10 % of the unfiltered value;
+  coverage 0.5 reported). Not NaN-ed below a coverage threshold (reported instead).
+* **E6 - fixed** (e06de3b). `zonation_from_picks` follows the direction of travel: a top crossed
+  from inside its own zone = leaving upward (to the zone it was entered from above, else the
+  stratigraphic predecessor), a Base crossed again after leaving through it = re-entry from below;
+  fault repeats still work. Improvement over the brief: with the hole going down steeper than
+  80 deg from horizontal (beds assumed to dip <= `MAX_BED_DIP` = 10 deg) such a pick cannot be an
+  upward crossing and is read as a repeated pick (zone kept). Every such case is listed in
+  `project.meta["zonation"]["notes"]`. Volve laterals: F-11 B, F-1 C unchanged; F-14 unchanged
+  (its repeated Sleipner / Hugin picks at 3286.8 and 3480 m are read as restatements; the pure
+  rule would have turned 3286.8-3480 m into Hugin + Heather Fm. Sand); F-15 D changes only its
+  last sample at TD (second "Heather Fm." pick read as leaving Heather upward).
+* **M1 - fixed** (2b879bc). `filter_summary` reports `highAngleShare`, `topWell` and the
+  weighting; the filter bar warns above 50 % with a one-click switch to vertical weighting. Drogon
+  Valysar: md 84.4 % high-angle / A-4; tvd 8 %, top well A-5 13 %. Default stays `md` (brief).
+  Per-well equalisation deferred.
+* **M2 - fixed** (c255f14, 2b879bc). Defaults checked against the OWSG/ISCWSA MWD tool code
+  A001Mc (ISCWSA Rev 5, read from the `welleng` package on PyPI; the ISCWSA site itself was not
+  reachable): sag 0.2 deg, XY misalignment 0.1 deg, z-accelerometer bias 0.004 m/s2 (~0.023 deg)
+  -> RSS 0.225 deg; depth scale factor 5.6e-4. Defaults set to 0.22 deg and 5.6e-4 (the brief
+  said 0.2; 0.2 is the sag term alone). Approximated paths add 10 % of the along-hole distance to
+  the nearest control point (F-12: rms TVD misfit of the pick-built path = 0.115 x that distance,
+  max 15.4 m). Drogon A-4 Valysar TVDUNC 4.7-7.7 m (was 3.2-5.3); Volve F-15 D in Hugin up to 55 m
+  (1089 m between picks). Text in the curve description, Data quality popover and types; 1-sigma
+  relative to a perfect reference stated. Not modelled: depth reference, stretch, lateral terms.
+  `approxFraction` is settable but not yet saved in the edits file (`edits.py` not in my files).
+* **M3 - fixed** (a16fd9e). `block_wells(..., methods)`: arithmetic / geometric / harmonic per
+  curve, default geometric for log-scale curves; reported as `methods` / `blockingMethod` /
+  `blocked.method`. The grid layer map keeps the dz-weighted arithmetic mean (correct for kh of
+  layers in parallel; documented).
+* **M4 - fixed** (a16fd9e). `grid_vertical_profile` takes `filter` (and `methods`); Grid QC sends
+  the global filter.
+* **M5 - fixed** (f74cd7d). `top_*` / `base_*` of the zone table are the first crossing of that
+  boundary with its x, y; `zone_values` and the map post top/base depth there and thickness at the
+  crossing midpoint. Synthetic: top posted at the entry, equal to the true top within 0.3 m.
+* **M6 - fixed as designed** (f74cd7d). Oblique crossings are rejected (60 deg) instead of dip
+  corrected; `offset` is reported and the error (~ offset x tan dip) stated in docstrings, types
+  and UI. TVT dip correction deferred (needs a dip / surface).
+* **M7 - fixed (report)** (f74cd7d). Zone table returns `unzoned` stretches (F-11 B 570 m, F-1 C
+  350 m, both below Hugin base); the Statistics zone table shows it. Not assigned to the next zone
+  (an unnamed unit may lie between).
+* **M8 - fixed** (a16fd9e). `grid.wells` uses `analysis.stats.weighted_quantiles` (Hazen); the
+  grid vertical profile uses `method="hazen"`.
+* **M9 - fixed** (2b879bc). Docstring, `types.stats.ts` and the crossplot fit table: OLS predicts
+  y from x (conditional mean; 10^fit is the conditional median), RMA describes the relation.
+* **Minor, unrelated pick moves a boundary - fixed** (f74cd7d): only picks named after either zone
+  (or any pick next to unzoned rock).
+* **Minor, all-zero weights - fixed** (70c733d): weight 0, NaN statistics.
+* **Minor, harmonic mean drops zeros - documented** (2b879bc); behaviour kept, `nNonPositive` shown.
+* **Minor, 180 deg dogleg - fixed** (70c733d): dogleg capped at 179 deg in the ratio factor.
+* **Minor, chord interpolation between survey stations - deferred**: needs inclination/azimuth
+  kept on the trajectory; error 0.2 m at 30 m stations.
+* **Minor, CSV / tops tables drop units - deferred**: `io/tables.py` not in this fix's files.
+* **Minor, single-sample DMD = 1 m - deferred** (harmless convention, documented).
+* **Minor, compaction fit reference - no change** (already documented as a screening fit).
+* **Minor, Drogon A-4 trajectory file MD 0-13 m - deferred** (data file, not zonation).
+* **Follow-up for geostatistics F14** (52bd412): horizontal-variogram layering uses this
+  classification (valid crossings as reference; other runs tied to their own boundary crossing;
+  samples without a defensible position left out, not clipped into the end layers). Samples
+  without a layer: Drogon Valysar 0 % (was 43 % clipped), Volve Hugin 11.6 % (was 55 %; F-1 C 1469,
+  F-11 B 118 samples).
