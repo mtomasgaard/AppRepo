@@ -570,7 +570,8 @@ fitting.
   overbank, prodelta, background, non-net ...; the most abundant of them if
   several); otherwise the most abundant facies (declustered). The other facies are
   cut rarest first. The choice and the rule that made it are reported
-  (`facies.background`, and a note). Abundance alone is not used first because
+  (`facies.background`; an order that ends with the facies the rule would pick is
+  reported with that rule). Abundance alone is not used first because
   wells over-sample the reservoir: on Drogon Valysar they see 42 % channel
   (declustered), and "most abundant = background" made channel sand the matrix of
   floodplain, crevasse and coal bodies; the name rule picks Floodplain there (and

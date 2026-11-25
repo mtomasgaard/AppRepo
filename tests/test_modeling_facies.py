@@ -204,7 +204,6 @@ def test_facies_simulation_honours_wells_and_proportions(case, rule):
     f = r["facies"]
     if rule == "hierarchical":  # F7: the background is the facies whose name denotes the matrix, not the most abundant
         assert [x["code"] for x in f["codes"]] == [1, 0] and f["background"] == {"code": 0, "name": "shale", "rule": "name"}
-        assert any("background facies shale" in note for note in r["notes"])
     else:
         assert [x["code"] for x in f["codes"]] == [0, 1] and f["background"] is None
     assert set(np.unique(prop.values[:, :, :6])) == {0.0, 1.0} and np.isnan(prop.values[:, :, 6:]).all()

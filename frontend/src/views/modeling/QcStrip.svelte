@@ -138,7 +138,9 @@
     return out;
   });
   const resultSeries = $derived.by<{ axis: string; series: VgSeries[] }[]>(() => {
-    const r = run?.variograms?.result;
+    // per facies: the selected facies' own field against its own expected model
+    const perFacies = run?.variograms?.groups?.find((g) => g.facies === group?.facies);
+    const r = perFacies?.result ?? run?.variograms?.result;
     if (!r || !runMatches) return [];
     return (['i', 'j', 'k'] as const).map((a) => {
       const rv = r[a];

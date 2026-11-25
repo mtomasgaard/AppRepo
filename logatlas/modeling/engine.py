@@ -317,14 +317,7 @@ def _prepare(session: Session, p: Params, facies_prop, sec_props: dict) -> Prepa
     weights, cell = _weights(box, scaled, p.transform.decluster_cell)
     notes: list[str] = []
     if p.kind == "facies":
-        fp = _prepare_facies(session, p, box, scaled, weights)
-        if fp.background is not None:
-            why = {"user": "set by truncation.background", "order": "last in truncation.order",
-                   "name": "its name denotes the non-reservoir matrix",
-                   "abundance": "the most abundant facies (declustered); no facies name denotes a matrix"}[fp.background["rule"]]
-            notes.append(f"hierarchical rule: background facies {fp.background['name']} ({why}); set truncation.background "
-                         "to choose another")
-        return Prepared(box, scaled, weights, cell, location, [], fp, notes)
+        return Prepared(box, scaled, weights, cell, location, [], _prepare_facies(session, p, box, scaled, weights), notes)
 
     sl = tuple(slice(o, o + n) for o, n in zip(box.offset, box.shape))
     bi, bj, bk = (cells[c].to_numpy() for c in ("bi", "bj", "bk"))
@@ -437,7 +430,11 @@ def _prepare_facies(session: Session, p: Params, box: SimBox, scaled: Scaled, we
         if spec.background is not None and spec.rule == "hierarchical" and order[-1] != spec.background:
             raise ModelingError("truncation.order must end with truncation.background (the background is the last facies).")
         if spec.rule == "hierarchical":
-            background = {"code": int(order[-1]), "rule": "order"}
+            # an order that ends with the facies the default rule picks (as modeling_defaults
+            # proposes) is reported with that rule
+            wsum = {int(c): float(weights[code == c].sum()) for c in present}
+            bg, rule = fc.background_facies([int(c) for c in present], names, wsum, spec.background)
+            background = {"code": int(order[-1]), "rule": rule if bg == order[-1] else "order"}
     elif spec.rule == "ordered":
         order = [int(c) for c in present]
     else:  # the background by the documented rule, the other facies rarest first
@@ -838,7 +835,7 @@ def _qc(session: Session, prep: Prepared, p: Params, sim: Sim, elapsed: float) -
             "model": qcm.model_curves(prep.groups[0].vario, box),
             # per facies: each group's own field (simulated over the whole box) against its own model
             "groups": [
-                {"facies": g.code, "result": qcm.result_variograms(z, box.active, box, g.vario, _expected_model(session, box, g))}
+                {"facies": g.code, "result": qcm.result_variograms(z, box.active if g.y2 is None else g.mask, box, g.vario, _expected_model(session, box, g))}
                 for g, z in zip(prep.groups, sim.fields)
             ] if len(prep.groups) > 1 else [],
         }

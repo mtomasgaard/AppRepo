@@ -746,7 +746,7 @@ export interface ModelingRun {
   variograms?: {
     result: { i: ResultVariogram; j: ResultVariogram; k: ResultVariogram };
     model: { major: ModelCurve; minor: ModelCurve; vertical: ModelCurve };
-    /** per-facies models: each facies' own field (whole box) against its own expected model; [] otherwise */
+    /** per-facies models: each facies' own field (over the whole box; with a secondary over that facies' cells, where the secondary is defined) against its own expected model; [] otherwise */
     groups: { facies: number | null; result: { i: ResultVariogram; j: ResultVariogram; k: ResultVariogram } }[];
   } | null;
   transforms?: (TransformInfo & { facies: number | null })[];
