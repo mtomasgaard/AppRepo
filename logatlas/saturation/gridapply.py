@@ -22,7 +22,10 @@ offered:
     part of a line below the contact contributes Sw = 1 exactly; the gas and
     the oil interval above it are each integrated by Gauss-Legendre
     quadrature (``n_points`` nodes per interval), so the kinks at FWL / OWC
-    and at the GOC never fall inside a quadrature interval. Porosity and
+    and at the GOC never fall inside a quadrature interval. Two kinks are not
+    split at: the entry height (where ``min(1, ...)`` starts to bite) and
+    Thomeer's Pd; the error there is small (at most about 0.001 s.u. for a
+    cell straddling the entry height, review c2_kink.py). Porosity and
     permeability are constant within a cell, so this volume average is the
     pore-volume average.
 

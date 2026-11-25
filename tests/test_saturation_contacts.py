@@ -30,7 +30,7 @@ def test_oil_water_column_height_and_pc():
 
 def test_gas_cap_pc_is_continuous_and_steepens_above_the_goc():
     goc = FWL - 30.0
-    cm = ContactModel.from_dict({"default": {**CONTACTS["default"], "goc": goc}})
+    cm = ContactModel.from_dict({"gasCapSw": "gasWater", "default": {**CONTACTS["default"], "goc": goc}})
     c = column(cm, [goc + 1e-6, goc - 1e-6, goc - 20.0])
     pc_goc = (RHO_W - RHO_O) * G * 30.0 / 1e5
     assert c.pc[0] == pytest.approx(pc_goc, rel=1e-6) and c.pc[1] == pytest.approx(pc_goc, rel=1e-6)
@@ -42,12 +42,49 @@ def test_gas_cap_pc_is_continuous_and_steepens_above_the_goc():
     assert c.pc[2] == pytest.approx((RHO_W - RHO_G) * G * (fwl_gw - (goc - 20.0)) / 1e5, rel=1e-12)
 
 
-def test_eclipse_style_gas_cap_keeps_the_oil_gradient():
+def test_eclipse_style_gas_cap_keeps_the_oil_gradient_and_is_the_default():
     goc = FWL - 30.0
-    cm = ContactModel.from_dict({"gasCapSw": "oilWater", "default": {**CONTACTS["default"], "goc": goc}})
+    cm = ContactModel.from_dict({"default": {**CONTACTS["default"], "goc": goc}})
+    assert cm.gas_cap_sw == "oilWater" and cm.to_dict()["gasCapSw"] == "oilWater"
     c = column(cm, [goc - 20.0])
     assert c.pc[0] == pytest.approx((RHO_W - RHO_O) * G * 50.0 / 1e5) and c.sigma_cos[0] == 26.0
     assert c.phase[0] == GAS  # still gas for volumetrics
+
+
+def test_gas_water_convention_makes_sw_jump_up_at_the_goc_and_is_flagged():
+    """The reviewer's example (F3): J model a = 0.3, b = -0.45, k = 100 mD, phi = 0.2, FWL 2100, GOC 2050."""
+    from logatlas.saturation.contacts import gas_cap_notes
+    from logatlas.saturation.model import SaturationModel
+
+    fluids = {"fwl": 2100.0, "goc": 2050.0, "rhoWater": 1030.0, "rhoOil": 780.0, "rhoGas": 230.0,
+              "sigmaCosOw": 26.0, "sigmaCosGw": 50.0}
+    model = SaturationModel.from_dict({"function": "leverett_j", "groups": [
+        {"code": 0, "label": "All", "params": {"a": 0.3, "b": -0.45, "swirr": 0.05}}]})
+    z = np.array([2050.001, 2049.999, 2040.0])
+
+    def sw(mode):
+        cm = ContactModel.from_dict({"gasCapSw": mode, "default": fluids})
+        return model.sw(np.zeros(3, dtype=int), column(cm, z), np.full(3, 0.2), np.full(3, 100.0)), cm
+
+    oil, cm_oil = sw("oilWater")
+    gas, cm_gas = sw("gasWater")
+    # hand calculation: J = 3.14153 Pc sqrt(k/phi) / 26 with Pc = 250 g 50 / 1e5 bar just below the GOC
+    j = 1e5 * np.sqrt(9.869233e-16) / 1e-3 * (250.0 * G * 50.0 / 1e5) * np.sqrt(100.0 / 0.2) / 26.0
+    assert oil[0] == pytest.approx(0.05 + 0.95 * 0.3 * j ** -0.45, rel=1e-4)
+    assert oil[0] == pytest.approx(0.216, abs=5e-4)
+    assert oil[1] == pytest.approx(oil[0], abs=1e-5) and oil[2] < oil[1]  # continuous, keeps falling upward
+    assert gas[0] == pytest.approx(oil[0], abs=1e-9)
+    assert gas[1] == pytest.approx(0.273, abs=1e-3) and gas[1] - gas[0] > 0.05  # jumps UP across the GOC
+    assert gas[2] == pytest.approx(0.229, abs=1e-3)
+    assert gas_cap_notes(cm_oil, model) == []
+    assert any("jumps UP" in n for n in gas_cap_notes(cm_gas, model))
+    height = SaturationModel.from_dict({"function": "sw_height", "groups": [
+        {"code": 0, "label": "All", "params": {"a": 1.0, "b": -0.5}}]})
+    assert any("height above the FWL only" in n for n in gas_cap_notes(cm_oil, height))
+    split = SaturationModel.from_dict({"function": "sw_height", "splitByFluid": True, "groups": [
+        {"code": 0, "label": "All (oil)", "fluid": "oil", "params": {"a": 1.0, "b": -0.5}},
+        {"code": 0, "label": "All (gas)", "fluid": "gas", "params": {"a": 0.8, "b": -0.5}}]})
+    assert gas_cap_notes(cm_oil, split) == []
 
 
 def test_gas_water_system_and_owc_clamp():

@@ -71,9 +71,15 @@ export interface ContactsSpec {
   /** the discrete grid property (regionBy = 'property') */
   property?: string | null;
   /**
-   * Water saturation in a gas cap. 'gasWater' (default): above the GOC capillary pressure grows with the
-   * water-gas density contrast and J uses the gas-water tension. 'oilWater': the oil gradient and oil-water
-   * tension continue above the GOC (how Eclipse / OPM EQUIL computes Sw; Sw continuous across the GOC).
+   * Water saturation in a gas cap (oil system with a GOC). 'oilWater' (default): the oil gradient and the
+   * oil-water tension continue above the GOC - the three-phase Leverett convention for a water-wet rock with
+   * oil spreading, and how Eclipse / OPM EQUIL computes Sw; Sw is continuous across the GOC.
+   * 'gasWater': above the GOC capillary pressure grows with the water-gas density contrast and J uses the
+   * gas-water tension; Pc stays continuous but J roughly halves, so a J- or Pc-based Sw JUMPS UP across the
+   * GOC (a warning is returned in sat_setup.warnings). Height-based functions (sw_height, cuddy,
+   * skelt_harrison) depend only on height above the FWL and are unaffected by this choice: they apply the
+   * oil-leg curve in the gas cap unless the model has a gas-leg (fluid 'gas') function.
+   * A region with hydrocarbon 'gas' always uses the gas-water contrast and tension.
    */
   gasCapSw?: 'gasWater' | 'oilWater';
   /** the fluid system used wherever no region applies; in results every key is filled in */
@@ -131,13 +137,27 @@ export interface RockTypeSpec {
 
 export interface SatFitOptions {
   /**
-   * 'nonlinear' (default): weighted least squares on Sw itself incl. the clip at 1, soft-L1 loss.
-   * 'sw_on_x': straight line through (ln x, ln Sw*), error in Sw. 'x_on_sw': error in the predictor
-   * (how core J data are usually fitted; "J = a Sw^b"). 'rma': reduced major axis.
+   * 'nonlinear' (default): weighted least squares on Sw itself incl. the clip at 1, soft-L1 loss. Unbiased in
+   * the quantity volumes depend on: on synthetic data with 0.03 / 0.06 s.u. Gaussian Sw noise it recovers
+   * the hydrocarbon volume within 0.1 %.
+   * Log-log lines (power-law functions and cuddy only) are biased when Sw carries noise, and the direction
+   * is fixed by which variable the error is put in (same synthetic test, Sw-height law, Swirr known,
+   * hydrocarbon volume error at 0.03 / 0.06 s.u. noise):
+   * - 'sw_on_x': straight line through (ln x, ln Sw*), error in Sw: about +0.6 % / +1.7 % (too much
+   *   hydrocarbon). The swMax cut is on the response variable, which adds truncation bias.
+   * - 'x_on_sw': error in the predictor (how core J data are usually fitted; "J = a Sw^b"): the slope comes
+   *   out too steep, about -1.3 % / -5.7 % (too little hydrocarbon).
+   * - 'rma': reduced major axis, between the two: about -0.3 % / -1.7 %.
+   * Use log-log lines for core Pc data (little Sw noise) or to compare with other software, not for volumes.
    * Aliases 'sw_on_j' / 'j_on_sw' are accepted.
    */
   regression?: SatRegression;
-  /** irreducible saturation: a fixed number (default 0) or 'fit' */
+  /**
+   * Irreducible saturation: a fixed number (default 0) or 'fit'. 'fit' is always estimated by the
+   * non-linear fit on Sw; a log-log regression then holds that value fixed (a log-log line cannot estimate
+   * Swirr when Sw is noisy - its straightness is always best at Swirr = 0). A fitted Swirr at its lower
+   * bound 0 is reported in the group's `message`; at its upper bound (0.98) the group is not usable.
+   */
   swirr?: number | 'fit';
   /** log-log regressions ignore samples with Sw at or above this (default 0.999) */
   swMax?: number;
@@ -196,7 +216,11 @@ export interface SatSetup {
   savedTo: string | null;
   /** source and reasoning of suggested contacts (show them next to the contact inputs) */
   notes: string[];
-  /** region membership that matches nothing (unknown well / zone / property) */
+  /**
+   * Region membership that matches nothing (unknown well / zone / property), and gas-cap warnings: the
+   * 'gasWater' convention's Sw jump at the GOC, a height-based model without a gas-leg function used where a
+   * gas cap exists.
+   */
   warnings: string[];
   functions: SatFunctionInfo[];
   defaults: {
@@ -209,6 +233,12 @@ export interface SatSetup {
       permeabilityCurves: string[];
       /** discrete logs usable as rock types (zone logs excluded) */
       discreteCurves: string[];
+      /**
+       * Porosity basis read from the curves' names and descriptions ('total' | 'effective' | null =
+       * unknown). The default porosity is the one on the same basis as the default Sw curve: an Sw is a
+       * fraction of the pore volume it was computed with (Archie without a shale term counts as total).
+       */
+      porosityBasis: { sw: 'total' | 'effective' | null; porosity: 'total' | 'effective' | null };
     };
     /** grid properties the grid endpoints use when none is named; null when no grid / no match */
     grid: { porosity: string | null; permeability: string | null; discrete: string[] };
@@ -216,6 +246,13 @@ export interface SatSetup {
   /** project zone names / grid zone names (for region and rock-type pickers) */
   zones: string[];
   gridZones: string[];
+  /**
+   * Grid properties made by sat_grid_apply (Sw and its companions) and whether each still matches the saved
+   * contacts and model. `stale` turns true when the contacts (depths, densities, tensions, regions, gas-cap
+   * rule - not Bo / Bg / Rs / Rv) or the model (function, rock typing, parameters) are changed after the
+   * property was made; `reasons` say which. Re-apply to clear it. simready_check reports it too.
+   */
+  gridSaturation: { name: string; quantity: string; integration: 'cell' | 'centre' | null; stale: boolean; reasons: string[] }[];
   constants: {
     /** J = jMetric * pc[bar] * sqrt(k[mD]/phi) / sigmaCos[mN/m]  (3.141534) */
     jMetric: number;
@@ -299,6 +336,8 @@ export interface SatFitGroup {
   /** false: no usable curve (too few samples, all water, Sw not falling with height) - see `message`;
    *  the rock type then carries `constant` */
   ok: boolean;
+  /** why there is no curve (ok false), or a note on a usable fit: how Swirr was estimated for a log-log
+   *  line, or that a fitted Swirr sits at its lower bound 0; '' when there is nothing to say */
   message: string;
   params: SatParams | null;
   /**
@@ -424,6 +463,8 @@ export interface SatFitResult {
     withoutCutoffs: SwStats | null;
     groupsWithout: { code: number; label: string; fluid: string; n: number; params: SatParams | null; ok: boolean }[];
   } | null;
+  /** the Sw curve and the porosity curve are on different porosity bases (total vs effective) */
+  warnings: string[];
 }
 
 // ------------------------------------------------------------------ sat_well_profile
@@ -521,7 +562,10 @@ export interface SatGridInputs {
   rockTypeProperty?: string;
   /**
    * 'cell' (default): pore-volume-weighted cell average - Sw integrated along vertical lines sampled across
-   * the cell, split exactly at FWL / OWC / GOC. 'centre': Sw at the cell-centre depth.
+   * the cell, split exactly at FWL / OWC / GOC; bulk x phi x (1 - Sw) is then the cell's exact hydrocarbon
+   * pore volume. 'centre': Sw at the cell-centre depth (what a simulator honours from SWATINIT).
+   * A cell average exported unchanged as SWATINIT loses, in the simulator, the hydrocarbon of FWL-cut cells
+   * whose centre is below the FWL; simready_export's default swatinitMode 'conserve' corrects for that.
    */
   integration?: 'cell' | 'centre';
   model?: SaturationModelSpec;
@@ -562,6 +606,12 @@ interface SatGridPreviewBase {
   permeability: string | null;
   /** always describes Sw, whatever `output` is */
   summary: SatGridSummary;
+  /**
+   * Things to know about this saturation: total / effective porosity mismatch between the Sw curve, the
+   * fitted porosity curve and the grid porosity; gas-cap treatment (see ContactsSpec.gasCapSw); Sw below
+   * 0.05 on the grid with Swirr = 0.
+   */
+  warnings: string[];
 }
 
 /** One K layer: same geometry as grid_layer (one quad per column with a value). */
@@ -612,6 +662,12 @@ export interface SatGridApplyResult {
   created: string[];
   summary: SatGridSummary;
   grid: GridSummary;
+  /**
+   * Things to know about this saturation: total / effective porosity mismatch between the Sw curve, the
+   * fitted porosity curve and the grid porosity; gas-cap treatment (see ContactsSpec.gasCapSw); Sw below
+   * 0.05 on the grid with Swirr = 0.
+   */
+  warnings: string[];
 }
 
 export interface SatGridWellsParams extends SatGridInputs {

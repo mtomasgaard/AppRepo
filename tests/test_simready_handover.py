@@ -147,6 +147,34 @@ def test_poroperm_fit_from_logs_feeds_the_calculator(tmp_path):
     assert "discrete property" in fail(api, "simready_derive", name="X", operation="linear", params={"source": "FACIES"})
 
 
+def test_poroperm_fit_defaults_to_least_squares_and_guards_weak_or_inverted_groups():
+    """F6: OLS is the default; a group with an inverted trend takes the pooled fit, a weak RMA its OLS fit."""
+    project = make_project(noise=0.0, seed=3)
+    rng = np.random.default_rng(5)
+    for well in project.wells.values():
+        d = well.data
+        poor = d["FACIES"] == 2
+        d.loc[poor, "KLOGH"] = 10.0 ** (3.0 - 10.0 * d.loc[poor, "PHIT"])  # K falls with porosity in facies 2
+        shale = d["FACIES"] == 3  # a faint positive trend buried in scatter
+        d.loc[shale, "KLOGH"] = 10.0 ** (-3.0 + 3.0 * d.loc[shale, "PHIT"] + rng.normal(0, 0.3, int(shale.sum())))
+    r = dv.poroperm_from_logs(project, "PHIT", "KLOGH", Filter(), by="curve", curve="FACIES")
+    assert r["method"] == "linear" and r["minR2"] == 0.3
+    rows = {row["key"]: row for row in r["table"]}
+    assert rows[1]["fallback"] is None and rows[1]["b"] == rows[1]["fitB"] > 0 and rows[1]["r2"] > 0.3
+    assert rows[2]["fitB"] == pytest.approx(-10.0, abs=0.5)  # the group's own fit is reported ...
+    assert rows[2]["fallback"] == "pooled" and rows[2]["b"] == r["default"]["b"] and rows[2]["a"] == r["default"]["a"]
+    assert "does not increase" in rows[2]["note"]
+    # facies 3: weak positive correlation. OLS is kept (close to the group's mean log K) with a note ...
+    shale = rows[3]
+    assert shale["r2"] < 0.3 and shale["fitB"] > 0
+    assert shale["fallback"] is None and shale["b"] == shale["fitB"] and "weak correlation" in shale["note"]
+    # ... while RMA's slope there (s_logK / s_phi, whatever r is) is several times steeper and is replaced by OLS
+    rma = {row["key"]: row for row in dv.poroperm_from_logs(project, "PHIT", "KLOGH", Filter(), by="curve",
+                                                            curve="FACIES", method="rma")["table"]}
+    assert rma[3]["fallback"] == "ols" and rma[3]["b"] == pytest.approx(shale["fitB"]) and rma[3]["fitB"] > 3 * rma[3]["b"]
+    assert rma[1]["fallback"] is None and rma[1]["b"] > rows[1]["b"]
+
+
 # ------------------------------------------------------------------ checklist
 def test_a_clean_property_set_passes():
     grid = box()
@@ -289,16 +317,31 @@ def test_export_round_trips_through_xtgeo(tmp_path):
     assert ex.read_grdecl(os.path.join(folder, "eclipse", "FIPNUM.grdecl"), "FIPNUM").reshape(grid.dims, order="F")[0, 0, 0] == 1
     roff_grid = xtgeo.grid_from_file(os.path.join(folder, "roff", "GRID.roff"))
     assert (roff_grid.ncol, roff_grid.nrow, roff_grid.nlay) == grid.dims
-    # the index lists every file, paste-ready includes, the EQUIL record and the J tables
+    # the index lists every file, the includes, the RUNSPEC context, the EQUIL template and the J tables
     index = open(out["index"]).read()
-    for needle in ("eclipse/PORO.grdecl", "INCLUDE", " 'eclipse/SWATINIT.grdecl' /", "1* 1* 2035.00 0.0 1* 0.0 /",
-                   "JFUNC", "WATER 26", "SATNUM 1: Sand", "SATNUM 2: Silt", "0.318316"):
+    for needle in ("eclipse/PORO.grdecl", "INCLUDE", " 'eclipse/SWATINIT.grdecl' /", " 'eclipse/EQUIL.inc' /",
+                   " 'eclipse/JFUNC.inc' /", "ENDSCALE", "<DATUM_DEPTH> <DATUM_PRESSURE> 2035.00 0.0 1990.00 0.0 1* 1* 0 /",
+                   "TEMPLATE", "item 9 = 0", "JFUNC", "WATER 26", "SATNUM 1: Sand", "SATNUM 2: Silt", "0.318316",
+                   "simulator-equivalent", "'conserve' is the default"):
         assert needle in index, needle
-    assert out["equil"][0]["record"] == "1* 1* 2035.00 0.0 1* 0.0 /"
+    # F2: EQUIL is an include whose missing items fail loudly; with a datum it is complete
+    assert out["equil"][0]["record"] == "<DATUM_DEPTH> <DATUM_PRESSURE> 2035.00 0.0 1990.00 0.0 1* 1* 0 /"
+    assert out["equil"][0]["complete"] is False
+    equil_inc = open(os.path.join(folder, "eclipse", "EQUIL.inc")).read()
+    assert "\nEQUIL\n <DATUM_DEPTH> <DATUM_PRESSURE> 2035.00" in equil_inc
+    done = ex.equil_records(CM, {"depth": 2035.0, "pressure": 210.0}, 2000.0)
+    assert done[0]["record"] == "2035.00 210.000 2035.00 0.0 1990.00 0.0 1* 1* 0 /" and done[0]["complete"]
+    # F9: JFUNC is a real include; the tables are data with the reason they are not an include
+    assert "JFUNC\n WATER 26 1* 0.5 0.5 XY /" in open(os.path.join(folder, "eclipse", "JFUNC.inc")).read()
+    tables = open(os.path.join(folder, "eclipse", "JTABLES.txt")).read()
+    assert "NOT an include" in tables and "relative-permeability" in tables
+    # F5: each table starts at its rock type's Swirr (the simulator's connate Sw); later rows invert the model
     jt = out["jFunction"]["tables"][0]
     sw_j = np.array(jt["rows"])
-    np.testing.assert_allclose(0.05 + 0.95 * np.minimum(1, 0.3 * sw_j[:, 1] ** -0.45), sw_j[:, 0], rtol=1e-9)  # J(Sw) inverts the model
+    assert sw_j[0, 0] == 0.05 and jt["swl"] == 0.05 and np.isfinite(sw_j[0, 1]) and sw_j[0, 1] > 1e3 * sw_j[-1, 1]
+    np.testing.assert_allclose(0.05 + 0.95 * np.minimum(1, 0.3 * sw_j[1:, 1] ** -0.45), sw_j[1:, 0], rtol=1e-9)  # J(Sw) inverts the model
     assert np.all(np.diff(sw_j[:, 0]) > 0) and np.all(np.diff(sw_j[:, 1]) < 0) and sw_j[-1, 0] == 1.0
+    assert out["jFunction"]["tables"][1]["rows"][0][0] == 0.15
 
 
 def test_export_endpoint_refuses_a_failing_set_unless_forced(tmp_path):
@@ -315,7 +358,7 @@ def test_export_endpoint_refuses_a_failing_set_unless_forced(tmp_path):
     assert chk["status"] == "pass"
     ok = call(api, "simready_export", folder="export", properties=roles, formats=["grdecl"], geometry=False)
     assert ok["verified"] and ok["folder"] == os.path.join(str(tmp_path), "export") and ok["checks"]["status"] == "pass"
-    assert sorted(os.listdir(os.path.join(ok["folder"], "eclipse")))[:2] == ["EQLNUM.grdecl", "FIPNUM.grdecl"]
+    assert sorted(os.listdir(os.path.join(ok["folder"], "eclipse")))[:3] == ["EQLNUM.grdecl", "EQUIL.inc", "FIPNUM.grdecl"]
     assert not os.path.exists(os.path.join(ok["folder"], "roff"))
     sw = grid.props["SW"].values.copy()
     sw[1, 1, 1] = 1.5
