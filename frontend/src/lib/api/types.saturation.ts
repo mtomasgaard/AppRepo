@@ -246,6 +246,13 @@ export interface SatSetup {
   /** project zone names / grid zone names (for region and rock-type pickers) */
   zones: string[];
   gridZones: string[];
+  /**
+   * Grid properties made by sat_grid_apply (Sw and its companions) and whether each still matches the saved
+   * contacts and model. `stale` turns true when the contacts (depths, densities, tensions, regions, gas-cap
+   * rule - not Bo / Bg / Rs / Rv) or the model (function, rock typing, parameters) are changed after the
+   * property was made; `reasons` say which. Re-apply to clear it. simready_check reports it too.
+   */
+  gridSaturation: { name: string; quantity: string; integration: 'cell' | 'centre' | null; stale: boolean; reasons: string[] }[];
   constants: {
     /** J = jMetric * pc[bar] * sqrt(k[mD]/phi) / sigmaCos[mN/m]  (3.141534) */
     jMetric: number;

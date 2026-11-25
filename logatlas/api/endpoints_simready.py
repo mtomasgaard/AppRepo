@@ -22,6 +22,7 @@ from ..simready import checks as ck
 from ..simready import derive as dv
 from ..simready import export as ex
 from ..simready import volumetrics as vol
+from ..simready.simulator import SWATINIT_MODES
 from .core import ApiError, endpoint
 
 
@@ -91,6 +92,7 @@ def simready_defaults(api):
         "thresholds": dict(ck.DEFAULTS),
         "formats": list(ex.FORMATS),
         "contactRules": ["partial", "centre"],
+        "swatinitModes": list(SWATINIT_MODES),
         "groupBy": (["zone"] if grid.zones else []) + ["region"] + [n for n, p in grid.props.items() if p.discrete],
         "handedness": getattr(grid.xgrid, "ijk_handedness", None),
     }
