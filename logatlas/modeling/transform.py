@@ -120,13 +120,17 @@ class NormalScoreTable:
 
     Built from values with weights: sorted value ``z_(i)`` gets the cumulative
     probability at the middle of its weight, ``p_i = (cw_i - w_i / 2) / W``.
+    Equal values (a spike of zeros, an all-net cell fraction of 1) are ranked
+    in a fixed random order - GSLIB's random despiking - so that the scores
+    inside a spike carry no spatial pattern inherited from the order of the
+    cells; all of them still map back to the one tied value.
     """
 
     def __init__(self, values: np.ndarray, weights: np.ndarray | None = None):
         v = np.asarray(values, dtype=float)
         w = np.ones(v.size) if weights is None else np.asarray(weights, dtype=float)
         w = np.maximum(w, 1e-12 * max(float(w.max()), 1.0)) if v.size else w
-        order = np.argsort(v, kind="stable")
+        order = np.lexsort((np.random.default_rng(271828).random(v.size), v))
         self.z = v[order]
         ws = w[order]
         cw = np.cumsum(ws)

@@ -42,6 +42,8 @@ MIN_GROUP_DATA = 3  # fewer blocked cells than this in a facies: pooled distribu
 EXACT_VARIANCE_BUDGET = 1.5e11  # n_data^2 x n_targets beyond which kriging variance goes Monte Carlo
 MONTE_CARLO_SIMS = 30
 MAX_REALIZATIONS = 500
+MAX_REALIZATION_BYTES = 1.5e9  # the stack of realisations kept in memory for the percentiles
+FIELD_CACHE_CELLS = 40_000_000
 
 
 class _LRU:
@@ -175,6 +177,9 @@ class Session:
         key = (box.offset, box.shape, vario)
         f = self._fields.get(key, lambda: GaussianField(box, vario))
         f.key = key
+        items = self._fields.items  # a field holds ~14 bytes per padded cell: bound the total
+        while len(items) > 1 and sum(int(np.prod(v.padded)) for v in items.values()) > FIELD_CACHE_CELLS:
+            items.popitem(last=False)
         return f
 
     def kriger(self, fld: GaussianField, idx: np.ndarray) -> Kriger:
@@ -705,6 +710,9 @@ def realizations(session: Session, p: Params, name: str, n: int, keep: int = 0) 
     t0 = time.perf_counter()
     box = session.box(p.k0, p.k1, p.zone)
     act = box.active
+    if 4.0 * n * box.n_active > MAX_REALIZATION_BYTES:
+        most = int(MAX_REALIZATION_BYTES / (4.0 * box.n_active))
+        raise ModelingError(f"{n} realisations of {box.n_active:,} cells do not fit in memory at once; use at most {most}.")
     stack = np.empty((n, int(act.sum())), dtype=np.float32)
     prep = None
     kept, per_real = [], []

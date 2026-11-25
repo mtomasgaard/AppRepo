@@ -54,6 +54,8 @@ def test_tied_values_get_distinct_scores_but_one_value_back():
     v = np.array([0.0] * 50 + [1.0] * 30 + list(np.linspace(0.1, 0.9, 20)))
     t = NormalScoreTable(v)
     assert np.unique(t.own_scores).size == v.size
+    # ties are ranked at random: no pattern follows the order of the cells
+    assert abs(np.corrcoef(np.arange(50), t.own_scores[:50])[0, 1]) < 0.4
     np.testing.assert_allclose(t.backward(t.own_scores), v, atol=1e-12)
     # half of a standard normal field falls in the spike at 0, 30 % in the spike at 1
     back = t.backward(np.random.default_rng(0).standard_normal(100_000))
