@@ -3,7 +3,7 @@
  * only). Track layouts and correlation settings are remembered per project name.
  */
 import { project } from '$lib/state/project.svelte';
-import { autoLayout, type Track } from './tracks';
+import { autoLayout, GEOMETRY_ID, type Track } from './tracks';
 
 export type Mode = 'single' | 'correlation';
 export type DepthAxis = 'md' | 'tvdss';
@@ -22,8 +22,12 @@ class LogsStore {
   mode = $state<Mode>('single');
   well = $state<string | null>(null);
   axis = $state<DepthAxis>('md');
-  showFilter = $state(false);
+  /** dim samples the analyses do not use: null = automatic (on while a cutoff or data-quality rule is active) */
+  showFilterPref = $state<boolean | null>(null);
   showPicks = $state(true);
+  /** geometry (inclination) track: null = automatic (shown for wells whose path is not vertical) */
+  showGeometryPref = $state<boolean | null>(null);
+  #geom = $state<Record<string, Track>>({});
   #layouts = $state<Record<string, Track[]>>({});
   #corr = $state<Record<string, CorrelationSettings>>({});
 
@@ -50,6 +54,14 @@ class LogsStore {
     delete this.#layouts[key];
   }
 
+  /** the slim geometry track (INCL, optionally TVDUNC), editable like any other track */
+  get geomTrack(): Track {
+    return this.#geom[project.summary?.name ?? ''] ?? GEOMETRY_TRACK;
+  }
+  set geomTrack(t: Track) {
+    this.#geom[project.summary?.name ?? ''] = t;
+  }
+
   get corr(): CorrelationSettings {
     const key = project.summary?.name ?? '';
     return this.#corr[key] ?? defaultCorrelation();
@@ -64,7 +76,7 @@ function defaultCorrelation(): CorrelationSettings {
   const curves = s?.curves ?? [];
   const pick = (fams: string[]) => curves.find((c) => c.kind === 'continuous' && fams.includes(c.family))?.name;
   const chosen = [pick(['gr']) ?? pick(['vsh']), pick(['porosity'])].filter((c): c is string => !!c);
-  const firstFocus = s?.focusZones[0] ?? s?.zones[0]?.name;
+  const firstFocus = project.primaryZone;
   return {
     wells: null,
     curves: chosen.length ? chosen : curves.filter((c) => c.kind === 'continuous').slice(0, 1).map((c) => c.name),
@@ -72,5 +84,14 @@ function defaultCorrelation(): CorrelationSettings {
     datum: firstFocus ? `zone:${firstFocus}` : 'tvdss',
   };
 }
+
+/** Inclination 0-90 deg: where the hole builds angle and goes horizontal. */
+const GEOMETRY_TRACK: Track = {
+  id: GEOMETRY_ID,
+  kind: 'curves',
+  curves: [{ curve: 'INCL', left: 0, right: 90, log: false, fill: 'left', cut: null }],
+  crossover: false,
+  weight: 0.8,
+};
 
 export const logs = new LogsStore();
