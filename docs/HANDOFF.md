@@ -23,6 +23,11 @@ of the work and what is left. Delete it when the list at the bottom is empty.
    sound" - later specified: the reviewers should be **Opus**, not Fable.
 7. "Should also be possible to filter by zones in the visualizations."
 8. Raincloud plots as inspiration (article "From Default to Publication-Ready: The Raincloud Plot").
+9. "Filtering views by clicking other views, eg selecting points from distribution plot to filter log
+   values in 2d/3d view ... a collapsable view inside the 2d/3d views where plots can be used to
+   filter displayed well data ... and possibly vice versa by clicking wells in the 2d/3d viewers ...
+   Deploy fable agent to look into these things and implement it thoughtfully as this may
+   restructure the app."
 
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
@@ -53,6 +58,12 @@ engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
   height, grid Sw, derived properties, volumes, checks, export). Both views are registered in
   `frontend/src/views/index.ts` with placeholders; the agents work on worktree branches and commit
   as they go - look for `worktree-agent-*` branches with commits not on this branch and merge them.
+* **A Fable agent ("linked views")** is designing and implementing request 9: a shared *marking*
+  (transient selection) across plots, map, 3D and logs, a collapsible plot dock in the spatial views,
+  shared brushable chart components; design note to be `docs/linked-views.md`. Brief content is
+  request 9 above; it works on a worktree branch and commits as it goes.
+* **Three Opus fix agents** are acting on the finished review reports (well-data-statistics,
+  geostatistics, saturation-volumetrics); each appends a "## Resolution" section to its report.
 * **Four Opus reviewers** are auditing the theory, each writing to `docs/review/<area>.md`
   (geostatistics, property-modelling, saturation-volumetrics, well-data-statistics) and saving as
   they go. Their findings still have to be fixed.
