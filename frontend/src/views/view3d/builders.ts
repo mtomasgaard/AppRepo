@@ -132,10 +132,11 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
     for (const p of w.marked ?? []) {
       const pts = scenePoints(f, p.x, p.y, p.tvdss);
       const r = pathR * (st.mode === 'curve' ? 1 : MARKED_RADIUS);
+      // marked parts stay solid whatever the focus well is: the marking is about samples, not wells
       const geo = tubeGeometry(pts, r, pathColor(p, 1), 10);
-      if (geo) g.add(new THREE.Mesh(geo, wellMaterial(dim)));
+      if (geo) g.add(new THREE.Mesh(geo, wellMaterial(false)));
       // under logs the silhouette goes around the (thicker) logged run instead
-      if (st.mode !== 'curve' && !dim) silhouette(g, pts, r, p.md.length);
+      if (st.mode !== 'curve') silhouette(g, pts, r, p.md.length);
     }
     for (const p of w.demoted) {
       const n = p.md.length;
@@ -171,9 +172,10 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
           rad[i] = st.radius * rScale * (st.valueT ? 0.7 + 1.5 * (Number.isFinite(t) ? t : 0) : 1.6) * (recede ? UNMARKED_RADIUS : 1);
         }
         const pts = scenePoints(f, r.x, r.y, r.tvdss);
+        const lit = marking && !!r.marked;
         const geo = tubeGeometry(pts, rad, col, 10);
-        if (geo) g.add(new THREE.Mesh(geo, wellMaterial(dim)));
-        if (marking && r.marked && !dim) silhouette(g, pts, rad, n);
+        if (geo) g.add(new THREE.Mesh(geo, wellMaterial(dim && !lit)));
+        if (lit) silhouette(g, pts, rad, n);
       }
     }
     group.add(g);
