@@ -62,11 +62,16 @@ def test_morans_i_random_vs_structured():
 def test_declustering_moves_mean_towards_truth():
     p, true_mean = clustered_project()
     for level in ("well", "sample"):
+        # default rule: cell size = nominal spacing of the sparse area (stable, conservative)
         r = ok(p, "declustering", curve=CURVE, zone="Z", level=level)
         naive, dec = r["naive"]["mean"], r["declustered"]["mean"]
         assert naive > 0.7  # cluster in the high (east) end
-        assert abs(dec - true_mean) < 0.5 * abs(naive - true_mean)
-        assert r["choice"] == "min"
+        assert r["choice"] == "spacing"
+        assert abs(dec - true_mean) < 0.6 * abs(naive - true_mean)
+        assert r["meanSpread"]["min"] == pytest.approx(min(r["declusteredMeans"]))
+        # the classic extreme-of-the-curve rule corrects more when clustering is evident
+        e = ok(p, "declustering", curve=CURVE, zone="Z", level=level, cellChoice="extreme")
+        assert e["choice"] == "min" and abs(e["declustered"]["mean"] - true_mean) < 0.5 * abs(naive - true_mean)
         assert len(r["cellSizes"]) == len(r["declusteredMeans"]) == 25
         assert sum(w["declusteredFraction"] for w in r["wells"]) == pytest.approx(1.0)
         east = [w for w in r["wells"] if int(w["well"][1:]) >= 15]  # the clustered wells
@@ -115,3 +120,97 @@ def test_every_endpoint_serialises_on_a_field():
     for method, params in calls:
         env = json.loads(api.call(method, json.dumps(params)))
         assert env["ok"], (method, env["error"])
+
+
+# ------------------------------------------- F2: Moran's I of trend residuals
+def _design(x, y, order):
+    from logatlas.analysis.kriging import _Scaler, poly_terms
+
+    return poly_terms(*_Scaler(x, y)(x, y), order)
+
+
+def test_residual_moran_expectation_is_cliff_ord():
+    from logatlas.analysis.kriging import fit_trend
+
+    rng = np.random.default_rng(3)
+    x, y = rng.uniform(0, 5000, 9), rng.uniform(0, 5000, 9)
+    xd = _design(x, y, 1)
+    r = spatial.morans_i(x, y, fit_trend(x, y, rng.normal(size=9), 1).residuals, design=xd, n_perm=99)
+    # the review's configuration: E[I] = -0.214 for plane residuals (raw-data formula: -1/8 = -0.125)
+    assert r["expected"] == pytest.approx(-0.2138, abs=1e-3) and r["null"] == "regression residuals"
+    # analytic moments agree with the simulated null distribution
+    sims = np.array([
+        spatial.morans_i(x, y, fit_trend(x, y, rng.normal(size=9), 1).residuals, design=xd, n_perm=1)["i"]
+        for _ in range(3000)
+    ])
+    assert sims.mean() == pytest.approx(r["expected"], abs=0.006)
+    assert sims.var() == pytest.approx(r["variance"], rel=0.1)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_residual_moran_test_has_the_nominal_size(order):
+    """Under H0 (iid normal errors around a polynomial trend) p <= 0.05 must occur ~5 % of the time.
+    The former permutation test rejected in 0 % of 1000 simulations with 9 wells."""
+    from logatlas.analysis.kriging import fit_trend
+
+    rng = np.random.default_rng(11 + order)
+    x, y = rng.uniform(0, 5000, 12), rng.uniform(0, 5000, 12)
+    xd = _design(x, y, order)
+    n_sim = 600
+    rej = sum(
+        spatial.morans_i(x, y, fit_trend(x, y, rng.normal(size=12), order).residuals, design=xd, n_perm=199,
+                         seed=s)["pValue"] <= 0.05
+        for s in range(n_sim)
+    )
+    assert 0.025 <= rej / n_sim <= 0.08  # 5 % +- 2.7 binomial standard errors
+
+
+def test_residual_moran_test_has_power():
+    """Correlated residuals (spherical, range 3 km, 20 wells in 5 km): the review measured power 0.17
+    for the former permutation test and 0.57 for a correct residual null."""
+    from logatlas.analysis.variogram import VariogramModel
+    from logatlas.analysis.kriging import fit_trend
+
+    rng = np.random.default_rng(7)
+    n = 20
+    x, y = rng.uniform(0, 5000, n), rng.uniform(0, 5000, n)
+    m = VariogramModel("spherical", 0, 1, 3000)
+    chol = np.linalg.cholesky(m.covariance(np.hypot(x[:, None] - x[None], y[:, None] - y[None])) + 1e-9 * np.eye(n))
+    xd = _design(x, y, 1)
+    new = old = 0
+    n_sim = 200
+    for s in range(n_sim):
+        res = fit_trend(x, y, chol @ rng.normal(size=n), 1).residuals
+        new += spatial.morans_i(x, y, res, design=xd, n_perm=199, seed=s)["pValue"] <= 0.05
+        old += spatial.morans_i(x, y, res, n_perm=199, seed=s)["pValue"] <= 0.05
+    assert new / n_sim > 0.35 and new > 1.8 * old
+
+
+def test_trend_p_value_is_labelled_indicative():
+    """F6: the F-test assumes independent residuals; with few wells it is indicative only."""
+    p = trend_project(n_wells=9)
+    r = ok(p, "lateral_trend", variable="mean", curve=CURVE, zone="Z")
+    assert r["pValueIndicative"] is True and "independent residuals" in r["pValueNote"]
+    assert r["moranResiduals"]["null"] == "regression residuals"
+    assert r["moranResiduals"]["expected"] < -1 / 8  # plane residuals: below the raw-data -1/(n-1)
+    big = ok(trend_project(n_wells=40), "lateral_trend", variable="mean", curve=CURVE, zone="Z")
+    assert big["pValueIndicative"] is False
+
+
+def test_declustering_cell_size_does_not_chase_noise():
+    """F7: with few unclustered wells the declustered mean must stay close to the naive mean and warn.
+    Picking the extreme of the noisy curve moved it by ~0.16 data standard deviations on average."""
+    rng = np.random.default_rng(2)
+    shifts_spacing, shifts_extreme = [], []
+    for s in range(40):
+        xy = rng.uniform(0, 5000, (9, 2))
+        vals = rng.normal(0.2, 0.03, 9)
+        p = project_of([vertical_well(f"W{i}", x, y, 2000, 2020, 0.5, lambda t, v=v: np.full(t.size, v))
+                        for i, ((x, y), v) in enumerate(zip(xy, vals))])
+        r = ok(p, "declustering", curve=CURVE, zone="Z")
+        e = ok(p, "declustering", curve=CURVE, zone="Z", cellChoice="extreme")
+        shifts_spacing.append(abs(r["declustered"]["mean"] - r["naive"]["mean"]) / 0.03)
+        shifts_extreme.append(abs(e["declustered"]["mean"] - e["naive"]["mean"]) / 0.03)
+        assert any("cannot be told apart" in w for w in r["warnings"])
+    assert np.mean(shifts_spacing) < 0.6 * np.mean(shifts_extreme)
+    assert np.mean(shifts_spacing) < 0.1

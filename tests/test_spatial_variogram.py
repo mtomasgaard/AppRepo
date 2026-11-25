@@ -256,3 +256,97 @@ def test_variogram_edge_cases_are_user_errors():
     coincident = project_of([vertical_well(n, 100, 100, 2000, 2050, 0.5, lambda t: np.cos(t / 3)) for n in ("A", "B")])
     res = ok(coincident, "variogram", curve=CURVE, direction="horizontal", lag=10, nLags=3, fit="none")
     assert res["lags"]["nPairs"][0] == 10
+
+
+# ------------------------------------------------- F4: fitting weights and sill
+# Drogon Valysar PHIT, vertical, default lags (the review's case): still rising at the last lags
+W1_H = np.array([0.2, 0.5, 0.9, 1.3, 1.6, 1.9, 2.3, 2.6, 3.0, 3.4, 3.7, 4.0, 4.4, 4.8, 5.2, 5.5, 5.8, 6.2, 6.5, 6.9,
+                 7.3, 7.6, 7.9, 8.3, 8.7])
+W1_N = np.array([1950, 1923, 2826, 1844, 1812, 2658, 1732, 1700, 2490, 1620, 1588, 2322, 1508, 2202, 1428, 1396, 2034,
+                 1316, 1284, 1866, 1204, 1172, 1698, 1092, 1578])
+W1_G = np.array([0.0006, 0.0013, 0.0019, 0.0021, 0.0023, 0.0026, 0.0028, 0.003, 0.0032, 0.0035, 0.0037, 0.004, 0.0043,
+                 0.0046, 0.0047, 0.0049, 0.0051, 0.0054, 0.0056, 0.0059, 0.0063, 0.0067, 0.0072, 0.0077, 0.0083])
+
+
+def test_fit_weights_are_pair_counts():
+    assert vg.fit_weights([10, 20, 30]).tolist() == [10.0, 20.0, 30.0]
+
+
+def test_first_lag_no_longer_decides_the_fit():
+    w = vg.fit_weights(W1_N)
+    assert w[0] / w.sum() < 0.05  # was 0.76 with N/h^2
+    best, _ = vg.fit_best(W1_H, W1_G, W1_N, "best", min_pairs=30)
+    q = best.quality()
+    # with N/h^2: exponential, unweighted R^2 0.80, model 40 % below the data at the last lags
+    assert q["r2Unweighted"] > 0.95 and q["r2"] > 0.95
+    assert abs(vg.tail_misfit(best.model, W1_H, W1_G, W1_N)) < 0.15
+    assert vg.sill_reached(W1_H, W1_G, W1_N) is False
+
+
+def test_sill_reached_on_a_plateau():
+    h = np.linspace(1, 30, 20)
+    m = vg.VariogramModel("spherical", 0.1, 1.0, 10.0)
+    noise = np.random.default_rng(0).normal(0, 0.03, h.size)
+    assert vg.sill_reached(h, m.gamma(h) + noise, np.full(h.size, 100)) is True
+    assert vg.sill_reached(h[:5], m.gamma(h[:5]), np.full(5, 100)) is None
+
+
+def test_still_rising_variogram_is_reported():
+    # a linear drift along depth: the vertical variogram never levels off
+    p = project_of([vertical_well(f"W{i}", 100.0 * i, 0, 2000, 2100, 0.5,
+                                  lambda t, i=i: 0.1 + 0.001 * (t - 2000) + 0.002 * np.sin(t + i)) for i in range(5)])
+    r = ok(p, "variogram", curve=CURVE, zone="Z", lag=2.0, nLags=20)
+    assert r["sillReached"] is False
+    assert any("still rising" in w for w in r["warnings"])
+
+
+def test_empty_lags_are_counted_separately():
+    assert vg.few_pairs_warning([0, 0, 5, 40]) == "fewer than 30 pairs in 1 of 4 lags; 2 of 4 lags are empty"
+    assert vg.few_pairs_warning([40, 50]) is None
+
+
+# ------------------------------------- F5 / F10: normal scores of the analysed data
+def test_normal_score_breaks_ties_at_random_not_in_data_order():
+    v = np.r_[np.zeros(200), np.ones(200), np.linspace(2, 3, 100)]
+    z = vg.normal_score(v)
+    tied = z[:200]
+    # data (depth) order used to give strictly increasing scores along the tied run
+    assert abs(np.corrcoef(np.arange(200), tied)[0, 1]) < 0.3
+    assert tied.max() < z[200:400].min()  # ties stay below the next value
+    assert np.array_equal(z, vg.normal_score(v))  # deterministic (fixed seed)
+
+
+def _dominated_project():
+    """Four vertical wells with porosity ~0.10 and one long horizontal well with ~0.25 holding most samples."""
+    rng = np.random.default_rng(4)
+    wells = [
+        vertical_well(f"V{i}", 1000.0 + 600 * i, 1000.0 + 300 * (i % 2), 2000, 2040, 0.2,
+                      lambda t, s=i: 0.10 + 0.02 * np.sin(t / 3.0 + s) + 0.005 * rng.normal(size=t.size))
+        for i in range(4)
+    ]
+    wells.append(horizontal_well("H", 1000, 2500, 90, 3000, 2000.0, 40.0, 0.2,
+                                 lambda x, y, t: 0.25 + 0.02 * np.sin(x / 200.0)))
+    return project_of(wells)
+
+
+def test_nscore_makes_the_analysed_nodes_and_blocks_standard_normal():
+    p = _dominated_project()
+    v = ok(p, "variogram", curve=CURVE, zone="Z", transform="nscore")
+    assert v["variance"] == pytest.approx(1.0, abs=0.03)  # 0.20 with the former MD-weighted sample pool
+    h = ok(p, "variogram", curve=CURVE, zone="Z", direction="horizontal", transform="nscore", nLayers=4)
+    assert h["variance"] == pytest.approx(1.0, abs=0.05)  # 1.41 before
+    assert any("well H provides" in w for w in h["warnings"])
+    m = ok(p, "variogram_map", curve=CURVE, zone="Z", transform="nscore", nLayers=4)
+    assert m["variance"] == pytest.approx(1.0, abs=0.05)
+
+
+def test_samples_outside_the_interpolated_zone_frame_are_counted():
+    """F14: a horizontal well running below the zone base interpolated from the steep wells is clipped
+    into the bottom layer - now counted and reported."""
+    wells = [vertical_well(f"V{i}", 1000.0 * i, 0.0, 2000, 2040, 0.5, lambda t: 0.2 + 0.001 * (t - 2000))
+             for i in range(3)]
+    # zone flagged from 2045 (below the steep wells' base at 2040) in the horizontal well
+    wells.append(horizontal_well("H", 500, 500, 90, 1500, 2045.0, 20.0, 0.5, lambda x, y, t: np.full(x.size, 0.25)))
+    r = ok(project_of(wells), "variogram", curve=CURVE, zone="Z", direction="horizontal", fit="none")
+    msg = [w for w in r["warnings"] if "outside the zone top/base interpolated" in w]
+    assert msg and int(msg[0].split()[0]) > 1000

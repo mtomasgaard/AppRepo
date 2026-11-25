@@ -209,3 +209,148 @@ def test_interpolate_map_edge_cases():
     assert not env["ok"] and env["error"]["kind"] == "user"
     env = run(st, variable="mean", curve=CURVE, zone="Z", algorithm="spline")
     assert not env["ok"] and env["error"]["kind"] == "user"
+
+
+# ------------------------------------------------- F1: numerical safeguards
+def _k3_case():
+    """The review's case: 9 wells in 2 x 2 km, porosity 0.146-0.226, gaussian model, range 4 km."""
+    rng = np.random.default_rng(1)
+    x = np.r_[rng.uniform(0, 2000, 8), 1000.0]
+    y = np.r_[rng.uniform(0, 2000, 8), 1030.0]
+    z = rng.normal(0.2, 0.02, 9)
+    gx, gy = np.meshgrid(np.linspace(-500, 2500, 61), np.linspace(-500, 2500, 61))
+    return x, y, z, gx.ravel(), gy.ravel()
+
+
+@pytest.mark.parametrize("rng_m", [1000.0, 2000.0, 4000.0, 10000.0])
+def test_gaussian_without_nugget_is_stabilised(rng_m):
+    x, y, z, gx, gy = _k3_case()
+    k = kr.Kriging(x, y, z, VariogramModel("gaussian", 0.0, 4e-4, rng_m))
+    # the nugget actually used is 1 % of the sill, and the caller is told
+    assert k.model.nugget == pytest.approx(0.01 * 4e-4) and k.model.sill == 4e-4
+    assert k.notes and "nugget raised" in k.notes[0]
+    est, _ = k.predict(gx, gy)
+    # without the guard: range 4 km gave -13.2 / 5.9 and weights of 214 for data in 0.146-0.226
+    assert k.max_abs_weight < 3.0
+    assert est.min() > 0.10 and est.max() < 0.29
+    assert np.allclose(k.predict(x, y)[0], z, atol=1e-6)  # still exact at the wells
+
+
+def test_gaussian_with_enough_nugget_is_left_alone():
+    x, y, z, _, _ = _k3_case()
+    k = kr.Kriging(x, y, z, VariogramModel("gaussian", 0.2, 1.0, 1500.0))
+    assert k.model.nugget == 0.2 and not k.notes
+
+
+def test_singular_system_is_refused():
+    x = np.array([0.0, 0.0, 500.0, 900.0])
+    y = np.array([0.0, 0.0, 300.0, 50.0])
+    with pytest.raises(ValueError, match="numerically singular"):
+        kr.Kriging(x, y, np.array([1.0, 2.0, 3.0, 4.0]), VariogramModel("spherical", 0.0, 1.0, 400.0))
+    # 1 m apart is fine (condition ~ 800)
+    x[1] = 1.0
+    assert kr.Kriging(x, y, np.array([1.0, 2.0, 3.0, 4.0]), VariogramModel("spherical", 0.0, 1.0, 400.0)).condition < 1e4
+
+
+def test_best_fit_never_returns_gaussian_without_nugget():
+    from logatlas.analysis.variogram import fit_best, fit_variogram
+
+    h = np.linspace(10, 400, 15)
+    true = VariogramModel("gaussian", 0.0, 1.0, 250.0)
+    g = true.gamma(h)
+    n = np.full(h.size, 100)
+    f = fit_variogram(h, g, n, "gaussian")
+    assert f.model.nugget >= 0.01 * f.model.sill - 1e-12 and f.model.range == pytest.approx(250, rel=0.05)
+    best, fits = fit_best(h, g, n, "best")
+    for cand in fits:
+        if cand.model.type == "gaussian":
+            assert cand.model.nugget >= 0.01 * cand.model.sill - 1e-12
+
+
+def _gradient_project(values_at):
+    xs = np.linspace(0, 3000, 4)
+    wells = [
+        vertical_well(f"W{i}{j}", x, y, 2000, 2050, 0.5, lambda t, v=values_at(x): np.full(t.size, v))
+        for i, x in enumerate(xs) for j, y in enumerate(xs)
+    ]
+    return project_of(wells)
+
+
+def test_values_outside_physical_limits_are_flagged_and_clipped():
+    # porosity 0.001 at the west edge rising 0.01 per km: a linear trend goes negative in the padding
+    p = _gradient_project(lambda x: 0.001 + 0.01 * x / 1000)
+    r = run(p, variable="mean", curve=CURVE, zone="Z", algorithm="trend", trendOrder=1)["result"]
+    assert r["bounds"]["min"] == 0.0 and r["bounds"]["max"] == 1.0
+    assert r["bounds"]["nOutside"] > 0 and not r["bounds"]["clipped"]
+    assert r["range"]["min"] < 0
+    assert any("below 0" in w and "physical limits" in w for w in r["warnings"])
+    c = run(p, variable="mean", curve=CURVE, zone="Z", algorithm="trend", trendOrder=1, clip=True)["result"]
+    assert c["bounds"]["clipped"] and c["range"]["min"] == 0.0
+    assert c["range"]["max"] == pytest.approx(r["range"]["max"])
+    # depth has no physical limit
+    d = run(p, variable="top_depth", zone="Z", algorithm="trend", trendOrder=1)["result"]
+    assert d["bounds"] is None
+
+
+# ------------------------------------------- F3: assumed models and calibration
+def _few_wells_project(n=7, seed=5):
+    rng = np.random.default_rng(seed)
+    xy = rng.uniform(0, 4000, (n, 2))
+    vals = rng.normal(0.2, 0.03, n)
+    return project_of([
+        vertical_well(f"W{i}", x, y, 2000, 2050, 0.5, lambda t, v=v: np.full(t.size, v))
+        for i, ((x, y), v) in enumerate(zip(xy, vals))
+    ]), vals
+
+
+def test_fallback_model_is_a_warning_and_its_std_is_not_calibrated():
+    p, vals = _few_wells_project()
+    r = run(p, variable="mean", curve=CURVE, zone="Z")["result"]
+    assert r["modelSource"] == "fallback"
+    assert any("ASSUMED model" in w and "not calibrated" in w for w in r["warnings"])
+    assert r["stdCalibrated"] is False and "assumed" in r["stdNote"]
+    # sill = unbiased variance (ddof 1 for ordinary kriging)
+    assert r["model"]["sill"] == pytest.approx(np.var(vals, ddof=1), rel=1e-4)
+
+
+def test_universal_kriging_fallback_sill_uses_ddof_p():
+    p, _ = _few_wells_project(n=7, seed=6)
+    r = run(p, variable="mean", curve=CURVE, zone="Z", trendOrder=1)["result"]
+    pts = np.array([(q["x"], q["y"], q["value"]) for q in r["points"]])
+    resid = pts[:, 2] - kr.fit_trend(pts[:, 0], pts[:, 1], pts[:, 2], 1).fitted
+    assert r["modelSource"] == "fallback"
+    assert r["model"]["sill"] == pytest.approx(resid @ resid / (7 - 3), rel=1e-4)
+
+
+def test_msse_is_interpreted():
+    from logatlas.analysis.spatial import msse_message
+
+    assert "2.3 times too small" in msse_message(5.49)
+    assert "1.5 times too large" in msse_message(0.45)
+    assert msse_message(1.3) is None
+
+
+def test_calibrate_std_scales_the_std_by_sqrt_msse_and_leaves_the_estimate():
+    p, _ = _few_wells_project(n=9, seed=8)
+    a = run(p, variable="mean", curve=CURVE, zone="Z")["result"]
+    b = run(p, variable="mean", curve=CURVE, zone="Z", calibrateStd=True)["result"]
+    msse = a["crossValidation"]["summary"]["msse"]
+    assert b["calibration"]["msseBefore"] == pytest.approx(msse)
+    assert b["calibration"]["stdFactor"] == pytest.approx(np.sqrt(msse))
+    assert b["crossValidation"]["summary"]["msse"] == pytest.approx(1.0)
+    assert b["model"]["sill"] == pytest.approx(a["model"]["sill"] * msse)
+    assert b["range"] == pytest.approx(a["range"])
+    pa = [q["std"] * np.sqrt(msse) for q in a["crossValidation"]["points"]]
+    assert [q["std"] for q in b["crossValidation"]["points"]] == pytest.approx(pa)
+    assert b["stdCalibrated"] is True
+
+
+def test_supplied_model_with_wrong_scale_is_flagged():
+    p, vals = _few_wells_project(n=9, seed=8)
+    r = run(p, variable="mean", curve=CURVE, zone="Z",
+            model={"type": "spherical", "nugget": 0.1, "sill": 1.0, "range": 2000, "units": "nscore"})["result"]
+    text = " ".join(r["warnings"])
+    assert "nscore units" in text and "times the variance" in text
+    ok = run(p, variable="mean", curve=CURVE, zone="Z",
+             model={"type": "spherical", "nugget": 0, "sill": float(np.var(vals, ddof=1)), "range": 2000})["result"]
+    assert not any("times the variance" in w for w in ok["warnings"])

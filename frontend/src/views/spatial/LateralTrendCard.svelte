@@ -156,6 +156,11 @@
     if (res.n < 4) return `Only ${res.n} wells: too few to test a lateral trend.`;
     if (p == null || !grad) return 'No trend could be fitted (constant values?).';
     const dir = compass(grad.azimuth);
+    if (res.pValueIndicative) {
+      // the F-test assumes independent residuals: with few, spatially correlated wells it is optimistic
+      if (p < 0.05) return `Indicative lateral trend: ${varLabel} increases towards ${dir} (p = ${fmt.fixed(p, 3)}, optimistic with ${res.n} wells).`;
+      return `No clear lateral trend (p = ${fmt.fixed(p, 2)}, indicative): treat ${varLabel} as stationary unless geology says otherwise.`;
+    }
     if (p < 0.05) return `Significant lateral trend: ${varLabel} increases towards ${dir}.`;
     if (p < 0.1) return `Weak indication of a trend towards ${dir} (p = ${fmt.fixed(p, 2)}); not significant at 5 %.`;
     return `No significant lateral trend (p = ${fmt.fixed(p, 2)}): treat ${varLabel} as stationary.`;
@@ -163,6 +168,8 @@
   function moranReading(m: MoranResult | null, residual: boolean) {
     if (!m) return 'needs at least 4 wells with varying values';
     if (m.pValue < 0.05) return residual ? 'spatial structure remains in the residuals – model it with a variogram' : 'neighbouring wells are alike: spatially structured';
+    // with few wells the test has little power: "not significant" is not evidence of no structure
+    if (m.n < 20) return residual ? `no structure detected in the residuals – with ${m.n} wells the test detects little` : `no autocorrelation detected – with ${m.n} wells the test detects little`;
     return residual ? 'no spatial structure left in residuals' : 'no significant spatial autocorrelation';
   }
 
@@ -280,10 +287,13 @@
         <div class="stats">
           <div><span class="lbl">r²</span><span class="v">{fmt.fixed(res.r2, 2)}</span></div>
           <div><span class="lbl">adj. r²</span><span class="v">{fmt.fixed(res.r2Adjusted, 2)}</span></div>
-          <div><span class="lbl">p-value</span><span class="v">{p == null ? '–' : p < 0.001 ? '< 0.001' : fmt.fixed(p, 3)}</span></div>
+          <div title={`F-test p-value: ${res.pValueNote}`}>
+            <span class="lbl">p-value{res.pValueIndicative ? ' (indicative)' : ''}</span><span class="v">{p == null ? '–' : p < 0.001 ? '< 0.001' : fmt.fixed(p, 3)}</span>
+          </div>
           <div><span class="lbl">residual σ</span><span class="v">{sig(res.residualStd)}</span></div>
         </div>
-        <p class="reading" class:sig={p != null && p < 0.05}>{trendReading}</p>
+        <p class="reading" class:sig={p != null && p < 0.05 && !res.pValueIndicative}>{trendReading}</p>
+        <p class="note">p-value: {res.pValueNote}</p>
         <div class="moran">
           <div class="mrow">
             <span class="lbl">Moran's I, values</span>
@@ -292,7 +302,7 @@
           </div>
           <div class="mrow">
             <span class="lbl">Moran's I, residuals</span>
-            <span class="v">{res.moranResiduals ? `${fmt.fixed(res.moranResiduals.i, 2)} (p ${fmt.fixed(res.moranResiduals.pValue, 3)})` : '–'}</span>
+            <span class="v">{res.moranResiduals ? `${fmt.fixed(res.moranResiduals.i, 2)} (E ${fmt.fixed(res.moranResiduals.expected, 2)}, p ${fmt.fixed(res.moranResiduals.pValue, 3)})` : '–'}</span>
             <span class="r">{moranReading(res.moranResiduals, true)}</span>
           </div>
         </div>
