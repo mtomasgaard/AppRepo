@@ -103,9 +103,9 @@
     realization: 'realisation',
     mean: 'mean',
     std: 'std',
-    p10: 'P10',
-    p50: 'P50',
-    p90: 'P90',
+    p10: 'P10 (low) · summary',
+    p50: 'P50 · summary',
+    p90: 'P90 (high) · summary',
     probability: 'probability',
     mode: 'most probable',
     krigingStd: 'kriging std',
@@ -126,7 +126,7 @@
           <Button size="sm" type="submit">Rename</Button>
         </form>
       {:else}
-        <div class="name"><span class="mono">{p.name}</span> <span class="role">{ROLE[p.role ?? 'property'] ?? p.role}{p.kind === 'facies' ? ' · facies' : ''}</span></div>
+        <div class="name"><span class="mono">{p.name}</span> <span class="role" title={p.label ?? undefined}>{ROLE[p.role ?? 'property'] ?? p.role}{p.kind === 'facies' ? ' · facies' : ''}{p.isSummary && !(p.role ?? '').startsWith('p') ? ' · summary' : ''}</span></div>
         <div class="sub">{p.curve ? `${p.curve} · ` : ''}{intervalsText(p)}</div>
       {/if}
     </div>

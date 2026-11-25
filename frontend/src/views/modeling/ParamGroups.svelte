@@ -53,10 +53,20 @@
     ...desc.curves.filter((c) => c.kind === 'discrete').map((c) => ({ value: c.name, label: c.name })),
   ]);
   const counts = $derived(data?.blocked.counts);
+  function targetShare(w: { well: string; blockedShare: number; declusteredShare: number }): number | null {
+    const shares = data?.groups.length === 1 ? data.groups[0].transform.distribution.wellShares : null;
+    if (shares) return shares.find((x) => x.well === w.well)?.share ?? 0;
+    const src = p.transform?.distribution?.source ?? 'blocked';
+    if (src === 'blocked') return w.blockedShare;
+    if (src === 'declustered' || src === 'logs') return w.declusteredShare;
+    return null;
+  }
   const wells = $derived(
     (data?.blocked.wells ?? []).map((w) => ({
       ...w,
-      share: counts && counts.nCells ? w.nCells / counts.nCells : 0,
+      share: w.blockedShare ?? (counts && counts.nCells ? w.nCells / counts.nCells : 0),
+      /** share in the target distribution actually in use (one population), else by the chosen source */
+      target: targetShare(w),
       lateral: w.cellsPerLayer >= 2,
       before: base?.blocked.wells.find((b) => b.well === w.well)?.nCells ?? null,
     })),
@@ -201,7 +211,9 @@
           <th class="num" title="blocked cells (before the data-quality limits)">Cells</th>
           <th class="num" title="cells per layer: above 2 = high-angle / lateral">/layer</th>
           <th class="num" title="share of the cells, counted equally">Share</th>
-          <th class="num" title="share of the declustering weight">Decl.</th>
+          <th class="num" title="share of the declustering weight (also the share in the 'raw logs' target: the samples of a cell share its weight)">Decl.</th>
+          <th class="num" title="share of the raw log samples, weighted by length only (the 'logs' histogram of the QC)">Raw</th>
+          <th class="num" title="share of this well in the target distribution in use">Target</th>
         </tr>
       </thead>
       <tbody>
@@ -217,10 +229,12 @@
             <td class="num">{fmt.fixed(w.cellsPerLayer, 1)}</td>
             <td class="num">{fmt.pct(w.share)}</td>
             <td class="num">{fmt.pct(w.declusteredShare)}</td>
+            <td class="num">{fmt.pct(w.rawSampleShare)}</td>
+            <td class="num strong">{w.target === null ? '–' : fmt.pct(w.target)}</td>
           </tr>
         {/each}
         {#each goneWells as w (w.well)}
-          <tr class="gone"><td class="wname">{w.well}</td><td class="num">0<span class="was">&nbsp;of {fmt.int(w.nCells)}</span></td><td colspan="3" class="muted">removed by the limits</td></tr>
+          <tr class="gone"><td class="wname">{w.well}</td><td class="num">0<span class="was">&nbsp;of {fmt.int(w.nCells)}</span></td><td colspan="5" class="muted">removed by the limits</td></tr>
         {/each}
       </tbody>
     </table>
@@ -300,6 +314,10 @@
         </tbody>
       </table>
       <p class="hint">
+        {#if (p.truncation?.rule ?? 'hierarchical') === 'hierarchical' && data?.facies?.background}
+          {@const bg = data.facies.background}
+          Background: {bg.name} ({bg.rule === 'name' ? 'its name denotes the non-reservoir matrix' : bg.rule === 'abundance' ? 'most abundant; no facies name denotes a matrix' : bg.rule === 'user' ? 'chosen' : 'last in the order'}) - move another facies to the bottom to change it.
+        {/if}
         Empty = the wells' declustered fraction (placeholder). {#if targetSum !== null && Math.abs(targetSum - 1) > 0.005}Targets sum to {fmt.pct(targetSum)}: they are rescaled.{/if}
       </p>
     {/if}
@@ -377,8 +395,8 @@
     {/if}
     <div class="pair">
       <span class="lbl">Output range</span>
-      <NumberField label="Output min" hideLabel placeholder={tinfo ? fmt.num(tinfo.outputRange.min) : 'min'} value={tf.outputRange?.min ?? null} width="64px" onchange={(v) => setOut('min', v)} />
-      <NumberField label="Output max" hideLabel placeholder={tinfo ? fmt.num(tinfo.outputRange.max) : 'max'} value={tf.outputRange?.max ?? null} width="64px" onchange={(v) => setOut('max', v)} />
+      <NumberField label="Output min" hideLabel placeholder={tinfo ? (tinfo.outputRange.min === null ? 'none' : fmt.num(tinfo.outputRange.min)) : 'min'} value={tf.outputRange?.min ?? null} width="64px" onchange={(v) => setOut('min', v)} />
+      <NumberField label="Output max" hideLabel placeholder={tinfo ? (tinfo.outputRange.max === null ? 'none' : fmt.num(tinfo.outputRange.max)) : 'max'} value={tf.outputRange?.max ?? null} width="64px" onchange={(v) => setOut('max', v)} />
     </div>
     {#if data?.groups.length}
       <table class="mini" class:stale={dataStale}>
@@ -409,7 +427,8 @@
 <Group id="algorithm" title="Algorithm and seed" summary="{isFacies ? 'truncated Gaussian' : (ALG_LABEL[algorithm] ?? algorithm).split(' (')[0]} · seed {p.seed ?? 1}">
   {#if isFacies}
     <p class="hint">Facies: truncated Gaussian simulation (FFT moving average fields, Gibbs-sampled at the wells).</p>
-    <NumberField label="Gibbs sweeps" value={p.truncation?.sweeps ?? 20} min={1} step={1} width="58px" onchange={(v) => (p.truncation = { ...(p.truncation ?? {}), sweeps: v ?? 20 })} />
+    <NumberField label="Gibbs sweeps" value={p.truncation?.sweeps ?? 20} min={10} max={500} step={1} width="58px" onchange={(v) => (p.truncation = { ...(p.truncation ?? {}), sweeps: Math.min(500, Math.max(10, v ?? 20)) })} />
+    <p class="hint">At least 10; doubled automatically (up to 500) while two chains disagree. A gaussian facies variogram needs a nugget of at least 0.05.</p>
   {:else}
     <Select label="Algorithm" value={algorithm} options={algOptions} onchange={(v) => (p.algorithm = v)} />
     {#if algorithm === 'kriging'}

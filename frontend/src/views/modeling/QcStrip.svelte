@@ -120,6 +120,9 @@
     out.push({ label: `Model major (${fmt.deg(vg.azimuth ?? 0)})`, color: t.ink, kind: 'line', ...modelLine(vg, vg.majorRange, hMax) });
     if ((vg.minorRange ?? vg.majorRange) !== vg.majorRange)
       out.push({ label: 'Model minor', color: t.ink2, kind: 'line', ...modelLine(vg, vg.minorRange ?? vg.majorRange, hMax) });
+    // co-simulation: the variogram the property is expected to have with this secondary and correlation
+    const sv = group?.secondary?.variogram;
+    if (sv) out.push({ label: 'Expected with secondary (I)', color: categorical(3), kind: 'line', h: sv.axes.i.h, gamma: sv.axes.i.expected });
     return out;
   });
   const verticalSeries = $derived.by<VgSeries[]>(() => {
@@ -130,6 +133,8 @@
     const out: VgSeries[] = [];
     if (ver) out.push({ label: 'Wells, along hole', color: categorical(0), kind: 'points', h: ver.h, gamma: ver.gamma, nPairs: ver.nPairs });
     out.push({ label: 'Model vertical', color: t.ink, kind: 'line', ...modelLine(vg, vg.verticalRange, hMax) });
+    const sv = group?.secondary?.variogram;
+    if (sv) out.push({ label: 'Expected with secondary (K)', color: categorical(3), kind: 'line', h: sv.axes.k.h, gamma: sv.axes.k.expected });
     return out;
   });
   const resultSeries = $derived.by<{ axis: string; series: VgSeries[] }[]>(() => {
@@ -138,7 +143,8 @@
     return (['i', 'j', 'k'] as const).map((a) => {
       const rv = r[a];
       const s: VgSeries[] = [{ label: 'Model field', color: popColor('result'), kind: 'points', h: rv.h, gamma: rv.gamma, nPairs: rv.nPairs }];
-      if (rv.model) s.push({ label: 'Variogram model', color: t.ink, kind: 'line', h: rv.h, gamma: rv.model });
+      if (rv.model) s.push({ label: rv.entered ? 'Expected (with secondary)' : 'Variogram model', color: t.ink, kind: 'line', h: rv.h, gamma: rv.model });
+      if (rv.entered) s.push({ label: 'Entered model', color: t.ink2, kind: 'line', h: rv.h, gamma: rv.entered });
       return { axis: a, series: s };
     });
   });
@@ -190,8 +196,8 @@
       [
         ['mean', 'Mean', 'shared'],
         ['std', 'Std', 'own'],
-        ['p10', 'P10 (low)', 'shared'],
-        ['p90', 'P90 (high)', 'shared'],
+        ['p10', 'P10 (low: 10 % lower)', 'shared'],
+        ['p90', 'P90 (high: 90 % lower)', 'shared'],
       ] as const
     )
       .filter(([k]) => sm[k])
@@ -321,11 +327,24 @@
             <VgPanel
               title="Result along I · J · K (last run)"
               xLabel="Lag (m)"
-              series={resultSeries.flatMap((r) => r.series.map((s) => ({ ...s, label: `${s.label} ${r.axis.toUpperCase()}`, color: s.kind === 'points' ? categorical(['i', 'j', 'k'].indexOf(r.axis) + 2) : t.ink })))}
+              series={resultSeries.flatMap((r) => r.series.map((s) => ({ ...s, label: `${s.label} ${r.axis.toUpperCase()}`, color: s.kind === 'points' ? categorical(['i', 'j', 'k'].indexOf(r.axis) + 2) : s.color })))}
               height={H - 20}
             />
           {/if}
         </div>
+        {#if group?.secondary?.variogram}
+          {@const sv = group.secondary.variogram}
+          <p class="hint" class:warn={sv.admissible === false}>
+            {#if sv.variogramOf === 'residual'}
+              Co-simulation: the entered variogram is the residual's; the property follows ρ² × the secondary's + (1 − ρ²) × the entered one (the "expected" curve, up to {fmt.fixed(sv.maxDeviation, 2)} from the entered model).
+            {:else if sv.admissible}
+              Co-simulation: the entered variogram is the property's and is reached with ρ = {fmt.fixed(group.secondary.correlation, 2)} (expected curve within {fmt.fixed(sv.maxDeviation, 2)}).
+            {:else}
+              Co-simulation: the entered variogram cannot be reached with ρ = {fmt.fixed(group.secondary.correlation, 2)} and this secondary - the property's variogram must stay above ρ² × the secondary's.
+              {sv.residualCovariance === 'projected' ? 'The closest admissible residual is used' : 'The entered model is used for the residual instead'}; the expected curve departs by up to {fmt.fixed(sv.maxDeviation, 2)}. Lengthen the range or lower ρ.
+            {/if}
+          </p>
+        {/if}
         {#if group && !isFacies}
           <p class="hint">
             {fmt.int(group.variograms.data.n)} blocked cells{group.variograms.data.decimated ? ' (decimated)' : ''}.
@@ -384,10 +403,16 @@
             {#if runMatches && run?.secondaryResult?.normalScoreCorrelation != null}
               <StatTile label="Correlation achieved" value={fmt.fixed(run.secondaryResult.normalScoreCorrelation, 2)} detail="with the secondary, normal scores" />
             {/if}
-            {#if preview?.varianceMethod}<StatTile label="Kriging variance" value={preview.varianceMethod === 'exact' ? 'exact' : 'Monte Carlo'} />{/if}
+            {#if preview?.variance}
+              <StatTile
+                label="Kriging std"
+                value={preview.variance.method === 'exact' ? 'exact' : `estimate ±${fmt.fixed(100 * preview.variance.relativeStdError, 0)} %`}
+                detail={preview.variance.method === 'exact' ? 'same method as the run' : `Monte Carlo, ${fmt.int(preview.variance.nSimulations ?? 0)} simulations, per cell`}
+              />
+            {/if}
           </div>
           <table class="mini">
-            <thead><tr><th>Field</th><th>Lattice (box + padding)</th><th>Data</th><th>Clipped spectrum</th><th>Num. nugget</th></tr></thead>
+            <thead><tr><th>Field</th><th>Lattice (box + padding)</th><th>Data</th><th>Clipped spectrum</th><th>Num. nugget</th>{#if isFacies}<th title="Gibbs sampler of the well-cell Gaussian values: sweeps run and R-hat of two chains (converged when at most 3)">Gibbs</th>{/if}</tr></thead>
             <tbody>
               {#each fields as f, i (i)}
                 <tr>
@@ -396,6 +421,11 @@
                   <td>{fmt.int(f.nData)}</td>
                   <td>{f.spectrumClipped === 0 ? '0 (exact)' : fmt.pct(f.spectrumClipped)}</td>
                   <td>{f.jitter === null ? '–' : f.jitter.toExponential(0)}</td>
+                  {#if isFacies}
+                    <td class:warn={f.gibbs ? !f.gibbs.converged : false}>
+                      {f.gibbs ? `${fmt.int(f.gibbs.sweepsRun)} sweeps · R̂ ${fmt.fixed(f.gibbs.rhatMax, 2)}${f.gibbs.converged ? '' : ' · not converged'}` : '–'}
+                    </td>
+                  {/if}
                 </tr>
               {/each}
             </tbody>
@@ -404,6 +434,8 @@
             {#if runMatches && run}
               <p class="hint">Last run: {run.property} · {run.algorithm} · seed {run.seed} · r {run.realization} · {fmt.duration(run.ms)}</p>
               {#each run.notes as n, i (i)}<p class="hint">{n}</p>{/each}
+            {:else if preview}
+              {#each preview.notes as n, i (i)}<p class="hint">{n}</p>{/each}
             {/if}
             {#if preview}<p class="hint">Preview: prepare {fmt.duration(preview.ms.prepare)}, simulate {fmt.duration(preview.ms.simulate)}.</p>{/if}
             {#if fields.some((f) => f.paddingLimited)}<p class="hint warn">The FFT padding was limited to stay in memory: the long-range covariance is approximate.</p>{/if}
@@ -434,7 +466,8 @@
             <p class="hint">Switch the canvas to a K layer to see the summary maps.</p>
           {/if}
         </div>
-        {#each set.notes as n, i (i)}<p class="hint">{n}</p>{/each}
+        <p class="hint warn">Cell-wise summaries, not realisations: smoother than any realisation - do not use P10 / P50 / P90 maps as low / base / high models for volumes or flow. P10 = 10 % of the realisations are lower (the low case), the opposite of the exceedance convention of reserves reporting (PRMS P90 = low). Std is the population standard deviation.</p>
+        {#each set.notes.filter((n) => !n.startsWith('The summaries are cell-wise')) as n, i (i)}<p class="hint">{n}</p>{/each}
       {:else}
         <EmptyState compact icon="layers" title="No realisation set for this step and zone" message="Use “Realisations…” to simulate a set; its spread (mean, std, P10 / P90, std of the zone means) appears here." />
       {/if}
@@ -564,6 +597,9 @@
     font-size: var(--fs-xs);
     color: var(--ink-2);
     line-height: 1.45;
+  }
+  td.warn {
+    color: var(--status-warning);
   }
   .hint.warn::before {
     content: '';
