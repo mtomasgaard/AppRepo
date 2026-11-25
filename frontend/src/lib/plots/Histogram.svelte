@@ -32,7 +32,7 @@
     layout?: 'multiples' | 'overlay';
     /** height of the plot area of a single / overlaid / CDF plot, px */
     plotHeight?: number;
-    /** tight chrome for small hosts (the plot dock): no reference labels, no key line */
+    /** tight chrome for small hosts (the plot dock): no reference lines, no key line */
     compact?: boolean;
     brushable?: boolean;
   }
@@ -398,7 +398,7 @@
               {/each}
             </g>
             <!-- reference lines -->
-            {#if !recede || !compact}
+            {#if !compact}
               {#each refs(f) as r (r.k)}
                 <line
                   class="ref"

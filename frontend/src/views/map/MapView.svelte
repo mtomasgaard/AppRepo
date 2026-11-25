@@ -763,7 +763,7 @@
   let rootH = $state(0);
   const narrow = $derived(rootW > 0 && rootW < 1180);
   /** little height (plot dock open, small window): the legend keeps to what the map needs to be read */
-  const short = $derived(rootH > 0 && rootH < 520);
+  const short = $derived(rootH > 0 && rootH < 600);
   const resultsOpen = $derived(settings.resultsOpen ?? !narrow);
   const highlight = (w: string | null) => (ui.highlightedWell = w);
 </script>
