@@ -22,7 +22,7 @@ from scipy.spatial import cKDTree
 from ..model import Filter, Project
 from .kriging import (
     LARGE_WEIGHT, GridSpec, Kriging, cv_summary, fit_trend, hull_area, idw, loo_generic, make_grid, map_mask,
-    merge_coincident, n_terms, nearest,
+    merge_coincident, n_terms, nearest, poly_terms,
 )
 from .variogram import (
     GAUSSIAN_MIN_NUGGET, MODEL_TYPES, VariogramModel, bin_pairs, direction_mask, evaluate_model, few_pairs_warning, fit_best,
@@ -323,13 +323,46 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
 
 
 # ------------------------------------------------------------- Moran's I
-def morans_i(x, y, v, weights: str = "idw", k: int = 6, n_perm: int = 999, seed: int = 0) -> dict | None:
-    """Global Moran's I with a permutation test (one-sided: positive autocorrelation).
+def _moran_weights(x, y, weights: str, k: int) -> np.ndarray:
+    n = x.size
+    d = np.hypot(x[:, None] - x[None, :], y[:, None] - y[None, :])
+    if weights == "knn":
+        kk = min(int(k), n - 1)
+        nn = np.argsort(d + np.diag(np.full(n, np.inf)), axis=1)[:, :kk]
+        wm = np.zeros((n, n))
+        wm[np.repeat(np.arange(n), kk), nn.ravel()] = 1.0
+        return (wm + wm.T) / 2
+    if weights == "idw":
+        off = d[np.triu_indices(n, 1)]
+        floor = max(0.01 * float(np.median(off)), 1e-6)
+        wm = 1.0 / np.maximum(d, floor)
+        np.fill_diagonal(wm, 0.0)
+        return wm
+    raise ValueError("weights must be 'idw' or 'knn'")
+
+
+def morans_i(
+    x, y, v, weights: str = "idw", k: int = 6, n_perm: int = 999, seed: int = 0, design: np.ndarray | None = None,
+) -> dict | None:
+    """Global Moran's I with a one-sided test for positive spatial autocorrelation.
 
     ``weights``: ``"idw"`` (1/d, distances floored at 1 % of the median
     separation so coincident wells do not dominate) or ``"knn"`` (binary k
-    nearest neighbours, symmetrised). I ~ E[I] = -1/(n-1) means no spatial
-    structure; p = (1 + #{I_perm >= I}) / (1 + n_perm).
+    nearest neighbours, symmetrised).
+
+    Raw values (``design=None``): E[I] = -1/(n-1) and a permutation test,
+    p = (1 + #{I_perm >= I}) / (1 + n_perm).
+
+    Regression residuals (``design`` = the n x p trend design matrix X; ``v`` =
+    the OLS residuals): residuals are NOT exchangeable - they are M e with
+    M = I - X (X'X)^-1 X', negatively correlated by construction - so a
+    permutation null is centred too high and the test almost never rejects
+    (0 % size at 5 % with 9 wells). Instead the null is that of Cliff & Ord
+    (1981, sect. 8.3): E[I] = (n/S0) tr(MW) / (n-p) and
+    Var[I] = (n/S0)^2 [tr(MWMW') + tr((MW)^2) + tr(MW)^2] / ((n-p)(n-p+2)) - E[I]^2,
+    and the p-value comes from ``n_perm`` Monte Carlo draws of the exact null
+    distribution: iid normal errors e, residuals M e, their I (I is scale
+    invariant, so this is exact for normal errors whatever their variance).
     """
     x = np.asarray(x, float)
     y = np.asarray(y, float)
@@ -337,32 +370,39 @@ def morans_i(x, y, v, weights: str = "idw", k: int = 6, n_perm: int = 999, seed:
     n = v.size
     if n < 4 or np.std(v) == 0:
         return None
-    d = np.hypot(x[:, None] - x[None, :], y[:, None] - y[None, :])
-    if weights == "knn":
-        kk = min(int(k), n - 1)
-        nn = np.argsort(d + np.diag(np.full(n, np.inf)), axis=1)[:, :kk]
-        wm = np.zeros((n, n))
-        wm[np.repeat(np.arange(n), kk), nn.ravel()] = 1.0
-        wm = (wm + wm.T) / 2
-    elif weights == "idw":
-        off = d[np.triu_indices(n, 1)]
-        floor = max(0.01 * float(np.median(off)), 1e-6)
-        wm = 1.0 / np.maximum(d, floor)
-        np.fill_diagonal(wm, 0.0)
-    else:
-        raise ValueError("weights must be 'idw' or 'knn'")
+    wm = _moran_weights(x, y, weights, k)
     s0 = wm.sum()
-    z = v - v.mean()
-    denom = float(z @ z)
-    i_obs = float(n / s0 * (z @ wm @ z) / denom)
     rng = np.random.default_rng(seed)
-    zp = rng.permuted(np.tile(z, (n_perm, 1)), axis=1)
-    i_perm = n / s0 * np.einsum("ij,jk,ik->i", zp, wm, zp) / denom
+    if design is None:
+        z = v - v.mean()
+        i_obs = float(n / s0 * (z @ wm @ z) / float(z @ z))
+        zp = rng.permuted(np.tile(z, (n_perm, 1)), axis=1)
+        i_null = n / s0 * np.einsum("ij,jk,ik->i", zp, wm, zp) / float(z @ z)
+        expected, variance, null = -1.0 / (n - 1), None, "permutation"
+    else:
+        xd = np.asarray(design, float)
+        p = xd.shape[1]
+        if n - p < 2:
+            return None
+        m = np.eye(n) - xd @ np.linalg.pinv(xd)
+        z = m @ v  # = v for OLS residuals; guards against a non-residual input
+        i_obs = float(n / s0 * (z @ wm @ z) / float(z @ z))
+        mw = m @ wm
+        tr = float(np.trace(mw))
+        expected = n / s0 * tr / (n - p)
+        variance = (n / s0) ** 2 * (
+            float(np.trace(mw @ m @ wm.T)) + float(np.trace(mw @ mw)) + tr * tr
+        ) / ((n - p) * (n - p + 2)) - expected**2
+        e = rng.standard_normal((n_perm, n)) @ m
+        i_null = n / s0 * np.einsum("ij,jk,ik->i", e, wm, e) / np.einsum("ij,ij->i", e, e)
+        null = "regression residuals"
     return {
         "i": i_obs,
-        "expected": -1.0 / (n - 1),
-        "pValue": float((1 + np.sum(i_perm >= i_obs)) / (1 + n_perm)),
+        "expected": float(expected),
+        "variance": None if variance is None else float(variance),
+        "pValue": float((1 + np.sum(i_null >= i_obs - 1e-12)) / (1 + n_perm)),
         "nPermutations": int(n_perm),
+        "null": null,
         "weights": weights,
         "k": int(k) if weights == "knn" else None,
         "n": int(n),
@@ -1134,6 +1174,9 @@ def interpolate(
     }
 
 
+#: below this many wells the trend F-test p-value is labelled indicative (see lateral_trend)
+FEW_WELLS_FOR_F_TEST = 30
+
 TERM_NAMES = {1: ["1", "u", "v"], 2: ["1", "u", "v", "u^2", "uv", "v^2"]}
 
 
@@ -1166,11 +1209,26 @@ def lateral_trend(
     warnings = []
     if len(z) < 3 * p:
         warnings.append(f"only {len(z)} wells for {p} trend coefficients: treat the trend with caution")
+    moran_values = morans_i(x, y, z, weights, k, n_permutations)
+    moran_resid = morans_i(x, y, tf.residuals, weights, k, n_permutations, design=poly_terms(*tf.scaler(x, y), order))
+    # The F-test assumes independent residuals. Spatially continuous properties violate that and
+    # make it anti-conservative: with 9 wells in 5 km and NO trend it rejects at 5 % in 7 / 22 / 40 %
+    # of stationary fields with ranges 1 / 3 / 6 km (geostatistics review F6). With few wells the
+    # residual Moran test cannot rule correlation out (power ~0.1-0.3), so the p-value is indicative.
+    resid_correlated = moran_resid is not None and moran_resid["pValue"] <= 0.05
+    indicative = len(z) < FEW_WELLS_FOR_F_TEST or resid_correlated
+    p_note = "assumes independent residuals; spatially correlated residuals make it too small (optimistic)"
+    if resid_correlated:
+        p_note += " - and the residuals ARE spatially correlated here (Moran's I)"
+    elif len(z) < FEW_WELLS_FOR_F_TEST:
+        p_note += f" - with {len(z)} wells that cannot be ruled out: indicative only"
+    p_note += ". Compare kriging with and without the trend by cross-validation instead."
     return {
         "variable": variable, "zone": zone, "curve": curve, "order": order, "n": int(len(z)),
         "coefficients": [{"term": t, "value": float(c)} for t, c in zip(TERM_NAMES[order], tf.coef)],
         "centre": {"x": tf.scaler.cx, "y": tf.scaler.cy}, "scale": tf.scaler.s,
         "r2": tf.r2, "r2Adjusted": tf.r2_adj, "fStatistic": tf.f_stat, "pValue": tf.p_value,
+        "pValueIndicative": bool(indicative), "pValueNote": p_note,
         "residualStd": float(np.std(tf.residuals, ddof=min(p, len(z) - 1))) if len(z) > p else None,
         "gradient": gradient,
         "grid": spec.to_dict(), "surface": surface,
@@ -1178,8 +1236,8 @@ def lateral_trend(
             {"well": str(w), "x": float(a), "y": float(b), "value": float(c), "fitted": float(f), "residual": float(r)}
             for w, a, b, c, f, r in zip(vals["well"], x, y, z, tf.fitted, tf.residuals)
         ],
-        "moranValues": morans_i(x, y, z, weights, k, n_permutations),
-        "moranResiduals": morans_i(x, y, tf.residuals, weights, k, n_permutations),
+        "moranValues": moran_values,
+        "moranResiduals": moran_resid,
         "warnings": warnings,
     }
 

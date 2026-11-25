@@ -372,7 +372,13 @@ class TrendFit:
 
 
 def fit_trend(x, y, z, order: int = 1) -> TrendFit:
-    """Least-squares polynomial trend surface with an overall F-test."""
+    """Least-squares polynomial trend surface with an overall F-test.
+
+    The F-test (trend vs a constant) assumes independent, normal residuals. For a
+    spatially continuous property they are correlated and the test is
+    anti-conservative: it finds "significant" trends in stationary fields
+    (Haining 2003, ch. 9; Clifford, Richardson & Hemon 1989).
+    """
     from scipy import stats
 
     x = np.asarray(x, float)

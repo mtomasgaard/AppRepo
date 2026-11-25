@@ -115,3 +115,78 @@ def test_every_endpoint_serialises_on_a_field():
     for method, params in calls:
         env = json.loads(api.call(method, json.dumps(params)))
         assert env["ok"], (method, env["error"])
+
+
+# ------------------------------------------- F2: Moran's I of trend residuals
+def _design(x, y, order):
+    from logatlas.analysis.kriging import _Scaler, poly_terms
+
+    return poly_terms(*_Scaler(x, y)(x, y), order)
+
+
+def test_residual_moran_expectation_is_cliff_ord():
+    from logatlas.analysis.kriging import fit_trend
+
+    rng = np.random.default_rng(3)
+    x, y = rng.uniform(0, 5000, 9), rng.uniform(0, 5000, 9)
+    xd = _design(x, y, 1)
+    r = spatial.morans_i(x, y, fit_trend(x, y, rng.normal(size=9), 1).residuals, design=xd, n_perm=99)
+    # the review's configuration: E[I] = -0.214 for plane residuals (raw-data formula: -1/8 = -0.125)
+    assert r["expected"] == pytest.approx(-0.2138, abs=1e-3) and r["null"] == "regression residuals"
+    # analytic moments agree with the simulated null distribution
+    sims = np.array([
+        spatial.morans_i(x, y, fit_trend(x, y, rng.normal(size=9), 1).residuals, design=xd, n_perm=1)["i"]
+        for _ in range(3000)
+    ])
+    assert sims.mean() == pytest.approx(r["expected"], abs=0.006)
+    assert sims.var() == pytest.approx(r["variance"], rel=0.1)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_residual_moran_test_has_the_nominal_size(order):
+    """Under H0 (iid normal errors around a polynomial trend) p <= 0.05 must occur ~5 % of the time.
+    The former permutation test rejected in 0 % of 1000 simulations with 9 wells."""
+    from logatlas.analysis.kriging import fit_trend
+
+    rng = np.random.default_rng(11 + order)
+    x, y = rng.uniform(0, 5000, 12), rng.uniform(0, 5000, 12)
+    xd = _design(x, y, order)
+    n_sim = 600
+    rej = sum(
+        spatial.morans_i(x, y, fit_trend(x, y, rng.normal(size=12), order).residuals, design=xd, n_perm=199,
+                         seed=s)["pValue"] <= 0.05
+        for s in range(n_sim)
+    )
+    assert 0.025 <= rej / n_sim <= 0.08  # 5 % +- 2.7 binomial standard errors
+
+
+def test_residual_moran_test_has_power():
+    """Correlated residuals (spherical, range 3 km, 20 wells in 5 km): the review measured power 0.17
+    for the former permutation test and 0.57 for a correct residual null."""
+    from logatlas.analysis.variogram import VariogramModel
+    from logatlas.analysis.kriging import fit_trend
+
+    rng = np.random.default_rng(7)
+    n = 20
+    x, y = rng.uniform(0, 5000, n), rng.uniform(0, 5000, n)
+    m = VariogramModel("spherical", 0, 1, 3000)
+    chol = np.linalg.cholesky(m.covariance(np.hypot(x[:, None] - x[None], y[:, None] - y[None])) + 1e-9 * np.eye(n))
+    xd = _design(x, y, 1)
+    new = old = 0
+    n_sim = 200
+    for s in range(n_sim):
+        res = fit_trend(x, y, chol @ rng.normal(size=n), 1).residuals
+        new += spatial.morans_i(x, y, res, design=xd, n_perm=199, seed=s)["pValue"] <= 0.05
+        old += spatial.morans_i(x, y, res, n_perm=199, seed=s)["pValue"] <= 0.05
+    assert new / n_sim > 0.35 and new > 1.8 * old
+
+
+def test_trend_p_value_is_labelled_indicative():
+    """F6: the F-test assumes independent residuals; with few wells it is indicative only."""
+    p = trend_project(n_wells=9)
+    r = ok(p, "lateral_trend", variable="mean", curve=CURVE, zone="Z")
+    assert r["pValueIndicative"] is True and "independent residuals" in r["pValueNote"]
+    assert r["moranResiduals"]["null"] == "regression residuals"
+    assert r["moranResiduals"]["expected"] < -1 / 8  # plane residuals: below the raw-data -1/(n-1)
+    big = ok(trend_project(n_wells=40), "lateral_trend", variable="mean", curve=CURVE, zone="Z")
+    assert big["pValueIndicative"] is False
