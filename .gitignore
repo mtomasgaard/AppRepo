@@ -9,3 +9,5 @@ frontend/dist/
 data/_raw/
 .DS_Store
 tests/e2e/out/
+# agent worktrees
+.claude/worktrees/
