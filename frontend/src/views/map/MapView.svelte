@@ -13,7 +13,9 @@
   import { ticks as d3ticks } from 'd3-array';
   import { call } from '$lib/api/client';
   import { createQuery } from '$lib/api/query.svelte';
-  import type { Cutoff, Filter, Trajectories } from '$lib/api/types';
+  import type { Cutoff, Filter, Trajectories, WellsCurve } from '$lib/api/types';
+  import type { FilterIntervals } from '$lib/api/types.quality';
+  import { quality, WELL_TYPES } from '$lib/state/quality.svelte';
   import type { ZoneTableResult } from '$lib/api/types.stats';
   import type { InterpolateMapResult, LateralTrendResult, WellSpacingResult } from '$lib/api/types.spatial';
   import type { GridLayer, GridOutline, GridSummary } from '$lib/api/types.grid';
@@ -26,12 +28,13 @@
   import Colorbar from '$lib/ui/Colorbar.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
   import Icon from '$lib/ui/Icon.svelte';
-  import MapCanvas, { type Contour, type GridCells, type Hit, type Marker, type TipContent, type TrajectoryPath } from './MapCanvas.svelte';
+  import MapCanvas, { type Contour, type GridCells, type Hit, type Lateral, type Marker, type TipContent, type TrajectoryPath } from './MapCanvas.svelte';
   import ControlPanel from './ControlPanel.svelte';
   import InterpolationCards from './InterpolationCards.svelte';
   import TrendCard from './TrendCard.svelte';
   import WellValuesCard from './WellValuesCard.svelte';
   import SpacingCard from './SpacingCard.svelte';
+  import Warnings from './Warnings.svelte';
   import { settings } from './mapState.svelte';
   import { buildRaster, contourSegments, sampleGrid, type Raster } from './geo';
   import { formatValue, rowValue, variableDef, variableTitle, variableUnit, type WellValue } from './variables';
@@ -52,7 +55,11 @@
   // ------------------------------------------------------------ request inputs
   const def = $derived(variableDef(settings.variable));
   const curveInfo = $derived(def.curve ? project.curve(settings.curve) : undefined);
-  const globalCuts = $derived(filter.value.cutoffs ?? []);
+  /** the derived geometry curves: their cutoffs are data-quality rules, never a net definition */
+  const GEOMETRY = new Set(['INCL', 'TVDUNC']);
+  const allCuts = $derived(filter.value.cutoffs ?? []);
+  const qualityCuts = $derived(allCuts.filter((c) => GEOMETRY.has(c.curve)));
+  const globalCuts = $derived(allCuts.filter((c) => !GEOMETRY.has(c.curve)));
   const localNet = $derived<Cutoff[]>(
     settings.netLocal
       .filter((c) => c.curve && (Number.isFinite(c.min ?? NaN) || Number.isFinite(c.max ?? NaN)))
@@ -62,7 +69,11 @@
   const net = $derived<Cutoff[] | null>(def.net ? (globalCuts.length ? globalCuts : localNet) : null);
   const baseFilter = $derived.by<Filter>(() => {
     const f: Filter = { ...filter.value };
-    if (def.net && globalCuts.length) delete f.cutoffs;
+    if (def.net && globalCuts.length) {
+      // the property cutoffs define net; the data-quality limits stay a sample filter
+      if (qualityCuts.length) f.cutoffs = qualityCuts;
+      else delete f.cutoffs;
+    }
     return f;
   });
   const netMissing = $derived(def.net && !net?.length);
@@ -91,6 +102,35 @@
             ...(net?.length ? { net } : {}),
           },
         }
+      : null,
+  );
+
+  // data quality: which parts of each path pass the filter
+  const qualityActive = $derived(!!allCuts.length || (filter.applyExclusions && quality.exclusions.length > 0));
+  /** pass runs inside the filter's zones (for drawing used / excluded path parts) */
+  const intervals = createQuery<FilterIntervals>(() =>
+    qualityActive && filter.activeWells.length
+      ? { method: 'filter_intervals', params: { filter: filter.value, wells: filter.activeWells } }
+      : null,
+  );
+  /** pass runs inside the mapped zone (for "x of y m excluded" in the tooltip) */
+  const zoneIntervals = createQuery<FilterIntervals>(() =>
+    qualityActive && settings.zone && filter.activeWells.length
+      ? { method: 'filter_intervals', params: { filter: { ...baseFilter, zones: [settings.zone] }, wells: filter.activeWells } }
+      : null,
+  );
+  /** zone geometry along the path, ignoring cutoffs: inclination and position uncertainty in the zone */
+  const ztGeom = createQuery<ZoneTableResult>(() => {
+    if (!settings.zone || !project.curve('INCL')) return null;
+    const f: Filter = { ...baseFilter, zones: [settings.zone] };
+    delete f.cutoffs;
+    return { method: 'zone_table', params: { curves: ['INCL', ...(project.curve('TVDUNC') ? ['TVDUNC'] : [])], filter: f } };
+  });
+  const geomByWell = $derived(new Map((ztGeom.data?.rows ?? []).filter((r) => r.zone === settings.zone).map((r) => [r.well, r])));
+  /** along-hole curve values inside the mapped zone (samples passing the filter) */
+  const alongHole = createQuery<WellsCurve>(() =>
+    settings.colourLaterals && def.curve && settings.curve && settings.zone
+      ? { method: 'wells_curve', params: { curve: settings.curve, filter: { ...baseFilter, zones: [settings.zone] } } }
       : null,
   );
 
@@ -158,6 +198,7 @@
     try {
       await call<GridSummary>('grid_load', {});
       gridSum.refetch();
+      await project.refreshSummary(); // other views see the grid too
     } catch (e) {
       gridError = e;
     } finally {
@@ -217,6 +258,16 @@
     return lo <= hi ? [lo, hi] : null;
   }
 
+  /** P2-P98 of the along-hole values painted on the paths (they share the colour scale) */
+  const showAlongHole = $derived(settings.colourLaterals && def.curve && !!alongHole.data && !(bg === 'trend' && settings.markerMode === 'residual'));
+  const alongHoleRange = $derived.by<[number, number] | null>(() => {
+    if (!showAlongHole || !alongHole.data) return null;
+    const all: number[] = [];
+    for (const w of alongHole.data.wells) for (const v of w.value) if (Number.isFinite(v)) all.push(v);
+    if (all.length < 2) return null;
+    all.sort((a, b) => a - b);
+    return [all[Math.floor(all.length * 0.02)], all[Math.min(all.length - 1, Math.floor(all.length * 0.98))]];
+  });
   const logScale = $derived(
     curveInfo?.scale === 'log' && ['mean', 'mean_net', 'min', 'max'].includes(settings.variable) && valued.every((v) => v.value! > 0),
   );
@@ -225,6 +276,7 @@
     const add = (r: [number, number] | null | undefined) => r && vals.push(r[0], r[1]);
     const markersOnScale = bg !== 'grid' || gridComparable;
     if (markersOnScale) for (const v of valued) vals.push(v.value!);
+    if (markersOnScale && alongHoleRange) add(alongHoleRange);
     if (bg === 'interp' && surf.data) add(finiteRange(surf.data.estimate));
     if (bg === 'trend' && trend.data) add(finiteRange(trend.data.surface));
     if (bg === 'grid' && gridLayer.data?.kind === 'continuous') {
@@ -374,9 +426,38 @@
         x[i] = w.x[i] - origin[0];
         y[i] = w.y[i] - origin[1];
       }
-      return { name: w.name, x, y, zone: w.zone };
+      return { name: w.name, x, y, zone: w.zone, md: w.md, pass: passByWell?.get(w.name) ?? null };
     }),
   );
+  /** pass runs per well when a data-quality / cutoff rule is active; null = everything is used */
+  const passByWell = $derived(
+    qualityActive && intervals.data ? new Map(intervals.data.wells.map((w) => [w.name, w.pass])) : null,
+  );
+  const anyExcluded = $derived(!!intervals.data && qualityActive && intervals.data.nPass < intervals.data.nTotal);
+  /** curve values along the zone part of each path, coloured on the shared scale */
+  const laterals = $derived.by<Lateral[]>(() => {
+    if (!showAlongHole || !alongHole.data || markersNeutral) return [];
+    const seq = sequential('blue');
+    return alongHole.data.wells
+      .filter((w) => activeWells.has(w.name) && w.md.length > 1)
+      .map((w) => {
+        const n = w.md.length;
+        const x = new Float64Array(n);
+        const y = new Float64Array(n);
+        const color: string[] = new Array(n);
+        const steps: number[] = [];
+        for (let i = 0; i < n; i++) {
+          x[i] = w.x[i] - origin[0];
+          y[i] = w.y[i] - origin[1];
+          color[i] = Number.isFinite(w.value[i]) ? seq(toT(w.value[i])) : '';
+          if (i) steps.push(w.md[i] - w.md[i - 1]);
+        }
+        steps.sort((a, b) => a - b);
+        // a gap of several sample steps (excluded / missing samples) breaks the painted path
+        const maxGap = Math.max(1, 4 * (steps[Math.floor(steps.length / 2)] ?? 1));
+        return { name: w.name, x, y, md: w.md, color, maxGap };
+      });
+  });
   const activeWells = $derived(new Set(filter.activeWells));
   const zoneCodes = $derived(new Set(filter.activeZones.map((z) => project.zone(z)?.code ?? -99)));
   /**
@@ -449,6 +530,20 @@
       } else {
         subtitle = 'not in the filter';
       }
+      const type = quality.wellType(hit.well);
+      if (type !== 'unknown') rows.push({ label: 'well type', value: WELL_TYPES.find((t) => t.type === type)?.label ?? type });
+      if (v) {
+        rows.push({ label: `along hole in ${settings.zone}`, value: fmt.metres(v.row.mdThickness) });
+        const ex = excludedInZone(hit.well, v.row.mdThickness);
+        if (ex) rows.push({ label: 'excluded by the filter', value: ex });
+      }
+      const g = geomByWell.get(hit.well);
+      const incl = g?.curves.INCL;
+      if (incl?.max != null) rows.push({ label: `max incl. in ${settings.zone}`, value: fmt.deg(incl.max) });
+      const wmax = quality.geometry?.wells.find((q) => q.name === hit.well)?.maxInclination ?? w?.maxInclination;
+      if (wmax != null) rows.push({ label: 'max incl. of the well', value: fmt.deg(wmax) });
+      const unc = g?.curves.TVDUNC;
+      if (unc?.mean != null) rows.push({ label: 'TVDUNC at zone (1σ, mean)', value: `±${fmt.num(unc.mean)} m` });
       if (w) {
         rows.push({ label: 'MD', value: fmt.range(w.mdMin, w.mdMax, 'm') });
         rows.push({ label: 'TVDSS', value: fmt.range(w.tvdssMin, w.tvdssMax, 'm') });
@@ -488,6 +583,16 @@
     }
     return null;
   }
+  /** "412 of 806 m" when the filter dropped part of the well's zone interval, else null */
+  function excludedInZone(well: string, gross: number): string | null {
+    if (!qualityActive || !zoneIntervals.data || !(gross > 0)) return null;
+    const w = zoneIntervals.data.wells.find((ww) => ww.name === well);
+    if (!w || !w.nTotal) return null;
+    const used = w.pass.reduce((acc, [a, b]) => acc + Math.max(0, b - a), 0);
+    const excluded = Math.max(0, gross - used);
+    if (excluded < Math.max(1, 0.02 * gross)) return null;
+    return `${fmt.int(excluded)} of ${fmt.int(gross)} m`;
+  }
   function zoneSummary(z: string[]): string {
     if (z.length <= 3) return z.join(', ') || '–';
     return `${z[0]} … ${z[z.length - 1]} (${z.length})`;
@@ -511,6 +616,29 @@
   const busy = $derived(
     (bg === 'interp' && surf.loading) || (bg === 'trend' && trend.loading) || (bg === 'grid' && gridLayer.loading) || zt.loading || traj.loading,
   );
+
+  // ---------------------------------------------------- data-quality notices
+  const WEIGHTING: Record<string, string> = {
+    tvd: 'Zone means and statistics are weighted by vertical (TVD) sample thickness, not along-hole length.',
+    equal: 'Zone means and statistics weight every sample equally (not by along-hole length).',
+  };
+  const qualityNotes = $derived.by<string[]>(() => {
+    const out: string[] = [];
+    if (filter.weighting !== 'md') out.push(WEIGHTING[filter.weighting]);
+    if (filter.wellTypes && quality.geometry) {
+      const selected = filter.wells ?? s.wells.map((w) => w.name);
+      const dropped = selected.filter((w) => !activeWells.has(w));
+      if (dropped.length) {
+        const kept = filter.wellTypes.map((t) => WELL_TYPES.find((d) => d.type === t)?.label.toLowerCase() ?? t).join(', ');
+        out.push(`${fmt.plural(dropped.length, 'well')} dropped by the well-type selection (keeping ${kept}): ${dropped.slice(0, 6).join(', ')}${dropped.length > 6 ? ', …' : ''}.`);
+      }
+    }
+    if (filter.maxInclination != null) out.push(`Samples steeper than ${fmt.deg(filter.maxInclination)} from vertical are excluded.`);
+    if (filter.maxTvdUncertainty != null) out.push(`Samples with vertical position uncertainty above ±${fmt.num(filter.maxTvdUncertainty)} m (1σ) are excluded.`);
+    if (filter.applyExclusions && quality.exclusions.length) out.push(`${fmt.plural(quality.exclusions.length, 'manual exclusion interval')} applied.`);
+    if (!filter.applyExclusions && quality.exclusions.length) out.push('Manual exclusion intervals are switched off.');
+    return out;
+  });
 
   // --------------------------------------------------------- legend content
   const filterZonesColoured = $derived(filter.activeZones.filter((z) => colouredZones().includes(z)));
@@ -553,6 +681,7 @@
       {zoneCodes}
       {markers}
       {raster}
+      {laterals}
       {contours}
       grid={gridCells}
       gridOutline={grid && settings.showGridOutline ? gridRings : []}
@@ -598,6 +727,8 @@
         <div class="keys">
           <span class="key"><span class="sw dot filled"></span>value</span>
           <span class="key"><span class="sw dot hollow"></span>no value (see tooltip)</span>
+          {#if anyExcluded}<span class="key"><span class="sw line excl"></span>excluded by data-quality filter</span>{/if}
+          {#if showAlongHole && laterals.length}<span class="key"><span class="sw line grad"></span>{settings.curve} along hole</span>{/if}
           {#if markersNeutral}<span class="key note">markers not on the grid's scale</span>{/if}
         </div>
         {#if settings.showTrajectories && filterZonesColoured.length && !narrow}
@@ -624,6 +755,12 @@
           <span>Results</span>
           <IconButton icon="x" label="Hide results panel" onclick={() => (settings.resultsOpen = false)} />
         </div>
+      {/if}
+      {#if qualityNotes.length}
+        <section class="qnotes" aria-label="Data-quality filter in force">
+          <h4>Data-quality filter</h4>
+          <Warnings tone="info" items={qualityNotes} />
+        </section>
       {/if}
       {#if bg === 'interp'}
         <InterpolationCards data={surf.data} loading={surf.loading} stale={surf.stale} error={surf.error} onretry={surf.refetch} curve={curveInfo} />
@@ -659,6 +796,11 @@
     gap: 12px;
     background: var(--page);
     border-left: 1px solid var(--border);
+  }
+  .qnotes h4 {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    margin: 0 0 6px;
   }
   .rhead {
     display: flex;
@@ -775,6 +917,14 @@
     width: 12px;
     height: 3px;
     border-radius: 1px;
+  }
+  .sw.line.excl {
+    height: 2px;
+    background: repeating-linear-gradient(to right, var(--ink-2) 0 4px, transparent 4px 7px);
+  }
+  .sw.line.grad {
+    height: 4px;
+    background: linear-gradient(to right, var(--seq-200), var(--seq-650));
   }
   .sw.rect {
     width: 10px;

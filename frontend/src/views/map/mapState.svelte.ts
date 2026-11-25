@@ -61,14 +61,18 @@ class MapSettings {
   /** project generation the defaults were chosen for */
   generation = -1;
 
-  /** Pick defaults for the open project (first focus zone, a porosity curve). */
+  /** paint the zone part of each path with the curve's values along hole */
+  colourLaterals = $state(true);
+
+  /** Pick defaults for the open project (its primary zone, a porosity curve). */
   ensureDefaults() {
     const s = project.summary;
     if (!s || this.generation === project.generation) return;
     this.generation = project.generation;
     const zones = s.zones.map((z) => z.name);
-    this.zone = s.focusZones.find((z) => zones.includes(z)) ?? zones[0] ?? '';
-    const cont = s.curves.filter((c) => c.kind === 'continuous');
+    const primary = project.primaryZone;
+    this.zone = (primary && zones.includes(primary) ? primary : zones[0]) ?? '';
+    const cont = s.curves.filter((c) => c.kind === 'continuous' && c.family !== 'geometry');
     const poro = cont.find((c) => c.name === 'PHIT') ?? cont.find((c) => c.family === 'porosity') ?? cont[0];
     this.curve = poro?.name ?? '';
     this.variable = this.curve ? 'mean' : 'thickness';

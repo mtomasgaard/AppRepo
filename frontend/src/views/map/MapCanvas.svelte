@@ -27,6 +27,19 @@
     x: Float64Array; // local
     y: Float64Array; // local
     zone: Int16Array;
+    md: Float32Array;
+    /** MD runs passing the filter; null = the whole path is used */
+    pass: [number, number][] | null;
+  }
+  /** curve values along a path, colours already on the shared scale ('' = no value) */
+  export interface Lateral {
+    name: string;
+    x: Float64Array; // local
+    y: Float64Array; // local
+    md: Float32Array;
+    color: string[];
+    /** MD gap (m) that breaks the painted line */
+    maxGap: number;
   }
   export interface GridCells {
     /** n x 4 x 2 local corner coordinates */
@@ -88,6 +101,7 @@
     /** well -> label anchor (local coords), wells without one are labelled at their path end */
     markers: Marker[];
     raster: Raster | null;
+    laterals: Lateral[];
     rasterOpacity?: number;
     contours: Contour[];
     grid: GridCells | null;
@@ -103,7 +117,7 @@
     stale?: boolean;
   }
   let {
-    origin, extent, polylines, trajectories, activeWells, zoneCodes, markers, raster, rasterOpacity = 1, contours,
+    origin, extent, polylines, trajectories, activeWells, zoneCodes, markers, raster, laterals, rasterOpacity = 1, contours,
     grid, gridOutline, arrow, highlighted, showTrajectories, showLabels, tooltip, onpick, children, stale = false,
   }: Props = $props();
 
@@ -224,7 +238,7 @@
 
   $effect(() => {
     // dependencies of a frame
-    void [view, size, raster, rasterOpacity, contours, grid, gridOutline, polylines, trajectories, activeWells,
+    void [view, size, raster, laterals, rasterOpacity, contours, grid, gridOutline, polylines, trajectories, activeWells,
       zoneCodes, markers, arrow, highlighted, showTrajectories, showLabels, hover, chartTheme()];
     untrack(requestDraw);
   });
@@ -299,6 +313,8 @@
     }
     const hiTraj = trajectories.find((tr) => tr.name === highlighted);
     if (hiTraj) drawTrajectory(ctx, v, hiTraj, true);
+
+    if (laterals.length) drawLaterals(ctx, v);
 
     // markers
     for (const m of markers) {
@@ -382,27 +398,38 @@
     ctx.strokeStyle = hi ? t.highlight : active ? t.ink2 : withAlpha(t.ink3, 0.6);
     ctx.lineWidth = hi ? 2.5 : active ? 1.25 : 1;
     ctx.stroke();
-    // parts inside the filter's zones, in zone colours
+    // parts inside the filter's zones: zone colour where the samples pass the filter, a thin
+    // dashed trace where the data-quality filter (or a cutoff) excludes them
     if (active || hi) {
-      ctx.lineWidth = hi ? 4 : 3;
+      const used: Piece[] = [];
+      const excluded: Piece[] = [];
       for (let i = 0; i < n - 1; i++) {
         const z = tr.zone[i];
         if (z < 0 || !zoneCodes.has(z) || tr.zone[i + 1] !== z) continue;
+        splitByPass(tr, i, z, used, excluded);
+      }
+      const stroke = (pieces: Piece[], style: string, width: number) => {
+        ctx.lineWidth = width;
+        ctx.strokeStyle = style;
         ctx.beginPath();
-        ctx.moveTo(toX(v, tr.x[i]), toY(v, tr.y[i]));
-        let k = i + 1;
-        while (k < n && tr.zone[k] === z) {
-          ctx.lineTo(toX(v, tr.x[k]), toY(v, tr.y[k]));
-          k++;
+        for (const p of pieces) {
+          ctx.moveTo(toX(v, p.x0), toY(v, p.y0));
+          ctx.lineTo(toX(v, p.x1), toY(v, p.y1));
         }
-        // surface halo so a zone colour stays legible on a surface of a similar hue
-        ctx.strokeStyle = withAlpha(t.surface, 0.85);
-        ctx.lineWidth = hi ? 6.5 : 5;
         ctx.stroke();
-        ctx.strokeStyle = zoneColorByCode(z);
-        ctx.lineWidth = hi ? 4 : 3;
-        ctx.stroke();
-        i = k - 2;
+      };
+      // surface halo first (all pieces), so a zone colour stays legible on a surface of a similar hue
+      stroke(used, withAlpha(t.surface, 0.85), hi ? 6.5 : 5);
+      const byZone = new Map<number, Piece[]>();
+      for (const p of used) byZone.set(p.z, [...(byZone.get(p.z) ?? []), p]);
+      for (const [z, pieces] of byZone) stroke(pieces, zoneColorByCode(z), hi ? 4 : 3);
+      if (excluded.length) {
+        ctx.lineCap = 'butt';
+        stroke(excluded, withAlpha(t.surface, 0.8), 4);
+        ctx.setLineDash([4, 3]);
+        stroke(excluded, t.ink2, 1.75);
+        ctx.setLineDash([]);
+        ctx.lineCap = 'round';
       }
     }
     // surface location
@@ -412,6 +439,70 @@
     ctx.arc(sx, sy, hi ? 3.5 : 2.5, 0, Math.PI * 2);
     ctx.fillStyle = hi ? t.highlight : active ? t.ink2 : t.ink3;
     ctx.fill();
+  }
+
+  interface Piece {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    z: number;
+  }
+  /** Split path segment i -> i+1 by the well's pass runs (MD), interpolating positions along MD. */
+  function splitByPass(tr: TrajectoryPath, i: number, z: number, used: Piece[], excluded: Piece[]) {
+    const m0 = tr.md[i];
+    const m1 = tr.md[i + 1];
+    const at = (m: number) => {
+      const f = m1 > m0 ? (m - m0) / (m1 - m0) : 0;
+      return [tr.x[i] + f * (tr.x[i + 1] - tr.x[i]), tr.y[i] + f * (tr.y[i + 1] - tr.y[i])];
+    };
+    const push = (list: Piece[], a: number, b: number) => {
+      const [x0, y0] = at(a);
+      const [x1, y1] = at(b);
+      list.push({ x0, y0, x1, y1, z });
+    };
+    if (!tr.pass) return push(used, m0, m1);
+    // runs are [first, last] passing sample MD: pad by half a typical step so slivers between
+    // a run end and the zone boundary do not show as "excluded"
+    const PAD = 0.5;
+    let cur = m0;
+    for (const [a0, b0] of tr.pass) {
+      const a = Math.max(m0, a0 - PAD);
+      const b = Math.min(m1, b0 + PAD);
+      if (b <= cur || a >= m1) continue;
+      if (a > cur) push(excluded, cur, a);
+      push(used, Math.max(a, cur), b);
+      cur = b;
+    }
+    if (cur < m1) push(excluded, cur, m1);
+  }
+
+  /** Curve values painted along the zone part of each path (same colour scale as the markers). */
+  function drawLaterals(ctx: CanvasRenderingContext2D, v: View) {
+    const t = chartTheme();
+    ctx.lineCap = 'round';
+    for (const L of laterals) {
+      const hi = L.name === highlighted;
+      // halo under the whole painted run
+      ctx.strokeStyle = hi ? t.highlight : withAlpha(t.surface, 0.9);
+      ctx.lineWidth = hi ? 9 : 7.5;
+      ctx.beginPath();
+      for (let i = 1; i < L.x.length; i++) {
+        if (L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
+        ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
+        ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
+      }
+      ctx.stroke();
+      ctx.lineWidth = 5;
+      for (let i = 1; i < L.x.length; i++) {
+        if (L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
+        ctx.strokeStyle = L.color[i];
+        ctx.beginPath();
+        ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
+        ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
+        ctx.stroke();
+      }
+    }
   }
 
   function drawGrid(ctx: CanvasRenderingContext2D, v: View, g: GridCells) {
