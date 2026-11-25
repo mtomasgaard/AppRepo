@@ -57,8 +57,9 @@ def mean_sw(z_top, z_bot, fwl, n=200001, **kw):
     return float(np.trapezoid(sw_truth(z, fwl, **kw), z) / (z_bot - z_top))
 
 
-def contacts(fwl, **extra) -> ContactModel:
-    return ContactModel.from_dict({"default": {**CONTACTS["default"], "fwl": fwl, **extra}})
+def contacts(fwl, gas_cap="gasWater", **extra) -> ContactModel:
+    """The hand-written truth above uses the gas-water convention in the gas cap; say so explicitly."""
+    return ContactModel.from_dict({"gasCapSw": gas_cap, "default": {**CONTACTS["default"], "fwl": fwl, **extra}})
 
 
 def test_cell_centre_value_is_the_function_at_the_centre():
@@ -315,6 +316,35 @@ def test_preview_apply_and_wells_endpoints(tmp_path):
     # a model that needs permeability says so when the grid has none
     grid.remove_property("PERMX")
     assert "needs a grid permeability property" in fail(api, "sat_grid_apply")
+
+
+def test_default_porosity_follows_the_basis_of_the_sw_curve(tmp_path):
+    """F7: an Archie Sw (total-porosity basis) is paired with total porosity by default, even when the grid
+    models effective porosity; mismatches are reported."""
+    grid = box()
+    api, project = project_with_grid(tmp_path, grid)
+    df = project.wells["W1"].data
+    df["PHIE"] = 0.8 * df["PHIT"]
+    project.curves = {"PHIE": CurveMeta("PHIE", "porosity", description="Effective porosity"),
+                      "PHIT": CurveMeta("PHIT", "porosity", description="Total porosity"),
+                      "KLOGH": project.curves["KLOGH"],
+                      "SW": CurveMeta("SW", "sw", description="Water saturation, Archie a=1 m=2 n=2")}
+    grid.add_property("PHIF", grid.props["PORO"].values * 0.8, curve="PHIE")  # the grid models effective porosity
+    api.invalidate()
+    d = call(api, "sat_setup")["defaults"]["curves"]
+    assert d["porosity"] == "PHIT" and d["porosityBasis"] == {"sw": "total", "porosity": "total"}
+    assert d["porosityCurves"] == ["PHIT", "PHIE"]
+    fit = call(api, "sat_fit", porosityCurve="PHIE", contacts={"default": {**CONTACTS["default"], "fwl": 2096.0}})
+    assert any("total-porosity basis" in w for w in fit["warnings"])
+    ok = call(api, "sat_fit", contacts={"default": {**CONTACTS["default"], "fwl": 2096.0}})
+    assert ok["warnings"] == [] and ok["model"]["source"]["porosityCurve"] == "PHIT"
+    applied = call(api, "sat_grid_preview", k=1, model=ok["model"], contacts={"default": {**CONTACTS["default"], "fwl": 2096.0}},
+                   porosity="PHIF", permeability="PERMX")
+    assert any("Grid porosity PHIF is effective porosity" in w for w in applied["warnings"])
+    # an Sw whose description says nothing keeps the old rule (the grid-linked porosity first)
+    project.curves["SW"] = CurveMeta("SW", "sw")
+    api.invalidate()
+    assert call(api, "sat_setup")["defaults"]["curves"]["porosity"] == "PHIE"
 
 
 def test_blocked_sw_is_pore_volume_weighted(tmp_path):

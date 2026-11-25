@@ -56,14 +56,24 @@
       <Warnings items={data.warnings} />
       <dl class="kv">
         <dt>R²</dt><dd>{fmt.fixed(data.r2, 2)} (adjusted {fmt.fixed(data.r2Adjusted, 2)})</dd>
-        <dt>Significance</dt><dd>F = {fmt.num(data.fStatistic)}, p {pv(data.pValue)}{data.pValue != null && data.pValue > 0.05 ? ' – not significant at 5 %' : ''}</dd>
+        <dt>Significance</dt>
+        <dd>
+          F = {fmt.num(data.fStatistic)}, p {pv(data.pValue)}{data.pValueIndicative ? ' (indicative)' : ''}{data.pValue != null && data.pValue > 0.05 ? ' – not significant at 5 %' : ''}
+          <span class="note block">p {data.pValueNote}</span>
+        </dd>
         {#if data.gradient}
           <dt>Gradient</dt>
           <dd>increases towards {fmt.deg(data.gradient.azimuth)} at {fmt.num(data.gradient.perKm)}{perKmUnit}</dd>
         {/if}
         <dt>Residual std</dt><dd>{fr(data.residualStd)}</dd>
         <dt>Moran's I, values</dt><dd>{moran(data.moranValues)}</dd>
-        <dt>…of residuals</dt><dd>{moran(data.moranResiduals)}</dd>
+        <dt>…of residuals</dt>
+        <dd>
+          {moran(data.moranResiduals)}
+          {#if data.moranResiduals && data.moranResiduals.pValue > 0.05 && data.n < 20}
+            <span class="note block">not significant – but with {data.n} wells this test detects little: no evidence either way</span>
+          {/if}
+        </dd>
       </dl>
       <p class="note">Markers can show residuals (value − trend) on the diverging scale: red above the trend, blue below.</p>
     </div>
@@ -95,6 +105,10 @@
   .note {
     color: var(--ink-2);
     font-size: var(--fs-xs);
+  }
+  .note.block {
+    display: block;
+    margin-top: 2px;
   }
   .ph {
     position: relative;

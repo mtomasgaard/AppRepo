@@ -39,6 +39,8 @@
   const t = $derived(chartTheme());
   const hl = $derived(ui.highlightedWell);
 
+  /** how the cell size was chosen (backend rule: nominal spacing of the sparse area by default) */
+  const CHOICE: Record<string, string> = { spacing: 'well spacing', min: 'minimum', max: 'maximum', given: 'given' };
   const curvePts = $derived(res ? res.cellSizes.map((c, i) => ({ c, m: res.declusteredMeans[i] })) : []);
   const diff = $derived(res ? res.declustered.mean - res.naive.mean : null);
   const rel = $derived(res && res.naive.mean ? (diff ?? 0) / Math.abs(res.naive.mean) : null);
@@ -120,7 +122,7 @@
           Plot.text([{ c: res.chosenCellSize, m: res.declustered.mean }], {
             x: 'c',
             y: 'm',
-            text: () => `chosen ${fmt.int(res.chosenCellSize)} m (${res.choice === 'min' ? 'minimum' : 'maximum'})`,
+            text: () => `chosen ${fmt.int(res.chosenCellSize)} m (${CHOICE[res.choice] ?? res.choice})`,
             dy: -12,
             textAnchor: res.chosenCellSize > (res.cellSizes[res.cellSizes.length - 1] ?? 0) * 0.6 ? 'end' : 'start',
             fill: ctx.theme.ink,

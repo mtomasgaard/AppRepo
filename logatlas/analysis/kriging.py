@@ -15,7 +15,7 @@ import numpy as np
 from scipy import linalg
 from scipy.spatial import ConvexHull, QhullError, cKDTree
 
-from .variogram import VariogramModel
+from .variogram import GAUSSIAN_MIN_NUGGET, VariogramModel
 
 
 # ------------------------------------------------------------------- grid
@@ -197,6 +197,35 @@ def n_terms(order: int) -> int:
 
 
 # --------------------------------------------------------------- kriging
+#: GAUSSIAN_MIN_NUGGET (see .variogram) is enforced on every gaussian model kriged here.
+
+#: Refuse to solve a kriging system whose condition number (2-norm, covariance
+#: block expressed as correlation so the number does not depend on units) exceeds
+#: this: the solution would be dominated by round-off.
+CONDITION_LIMIT = 1e10
+
+#: Kriging weights larger than this in absolute value (anywhere on the map) are
+#: reported: they mean strong screening / extrapolation and estimates that
+#: overshoot the data range. Well-behaved OK systems stay near 1.
+LARGE_WEIGHT = 3.0
+
+
+def stabilised_model(model: VariogramModel) -> tuple[VariogramModel, str | None]:
+    """The model actually kriged with: a gaussian model gets a nugget of at least
+    ``GAUSSIAN_MIN_NUGGET`` x sill (the total sill is kept). Returns the model and
+    a note when it was changed."""
+    if model.type != "gaussian" or model.nugget >= GAUSSIAN_MIN_NUGGET * model.sill:
+        return model, None
+    new = VariogramModel(
+        model.type, GAUSSIAN_MIN_NUGGET * model.sill, model.sill, model.range, model.azimuth, model.ratio
+    )
+    return new, (
+        f"gaussian variogram: nugget raised from {model.nugget:.3g} to {new.nugget:.3g} "
+        f"({GAUSSIAN_MIN_NUGGET:.0%} of the sill) - a gaussian model without a nugget makes the kriging system "
+        "near-singular and the map oscillate"
+    )
+
+
 class Kriging:
     """Ordinary (trend_order 0) or universal kriging (trend_order 1/2) in dual form.
 
@@ -206,12 +235,19 @@ class Kriging:
     with near-coincident points; exact duplicates must be merged beforehand.
     The estimate honours the data exactly at data locations (also with a
     nugget: the nugget is treated as micro-scale variance, not measurement error).
+
+    Numerical safeguards: a gaussian model is kriged with a nugget of at least
+    ``GAUSSIAN_MIN_NUGGET`` x sill (``self.model`` is the model actually used,
+    ``self.notes`` says what was changed), and a system whose condition number
+    exceeds ``CONDITION_LIMIT`` is refused with a ``ValueError``.
     """
 
     def __init__(self, x, y, z, model: VariogramModel, trend_order: int = 0):
         self.x = np.asarray(x, float)
         self.y = np.asarray(y, float)
         self.z = np.asarray(z, float)
+        model, note = stabilised_model(model)
+        self.notes: list[str] = [note] if note else []
         self.model = model
         self.order = int(trend_order)
         n = self.x.size
@@ -227,8 +263,18 @@ class Kriging:
         k[:n, n:] = f
         k[n:, :n] = f.T
         self.K = k
+        kn = k.copy()
+        kn[:n, :n] /= model.sill
+        self.condition = float(np.linalg.cond(kn))
+        if not self.condition <= CONDITION_LIMIT:
+            raise ValueError(
+                f"the kriging system is numerically singular (condition number {self.condition:.1e}): the variogram "
+                "model is too continuous for this well configuration, or wells nearly coincide. Add a nugget, "
+                "shorten the range or merge close wells (mergeDistance)."
+            )
         self.lu = linalg.lu_factor(k, check_finite=False)
         self.n, self.p = n, p
+        self.max_abs_weight = 0.0  # largest |weight| seen by predict()
 
     def rhs(self, xo, yo) -> np.ndarray:
         xo = np.asarray(xo, float)
@@ -250,6 +296,8 @@ class Kriging:
         for s in range(0, xo.size, chunk):
             b = self.rhs(xo[s: s + chunk], yo[s: s + chunk])
             sol = linalg.lu_solve(self.lu, b, check_finite=False)
+            if sol.size:
+                self.max_abs_weight = max(self.max_abs_weight, float(np.abs(sol[: self.n]).max()))
             est[s: s + chunk] = sol[: self.n].T @ self.z
             var[s: s + chunk] = self.model.sill - np.einsum("ij,ij->j", sol, b)
         return est, np.sqrt(np.clip(var, 0, None))
@@ -324,7 +372,13 @@ class TrendFit:
 
 
 def fit_trend(x, y, z, order: int = 1) -> TrendFit:
-    """Least-squares polynomial trend surface with an overall F-test."""
+    """Least-squares polynomial trend surface with an overall F-test.
+
+    The F-test (trend vs a constant) assumes independent, normal residuals. For a
+    spatially continuous property they are correlated and the test is
+    anti-conservative: it finds "significant" trends in stationary fields
+    (Haining 2003, ch. 9; Clifford, Richardson & Hemon 1989).
+    """
     from scipy import stats
 
     x = np.asarray(x, float)

@@ -23,6 +23,11 @@ of the work and what is left. Delete it when the list at the bottom is empty.
    sound" - later specified: the reviewers should be **Opus**, not Fable.
 7. "Should also be possible to filter by zones in the visualizations."
 8. Raincloud plots as inspiration (article "From Default to Publication-Ready: The Raincloud Plot").
+9. "Filtering views by clicking other views, eg selecting points from distribution plot to filter log
+   values in 2d/3d view ... a collapsable view inside the 2d/3d views where plots can be used to
+   filter displayed well data ... and possibly vice versa by clicking wells in the 2d/3d viewers ...
+   Deploy fable agent to look into these things and implement it thoughtfully as this may
+   restructure the app."
 
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
@@ -42,37 +47,44 @@ engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 * Verification: `python -m pytest`, `npm run e2e`, `tests/desktop_smoke.py` (real pywebview window,
   asserts no listening TCP socket).
 
-## In progress when this note was last updated
+## State when this note was last updated
 
-* **Both engines are merged and tested**: `logatlas/modeling/` (finished, methods note
-  `docs/modeling.md`) and `logatlas/saturation/` + `logatlas/simready/` (code, endpoints, types and
-  tests finished; its Fable agent was cut off by a usage limit before writing the methods notes
-  `docs/saturation.md` and `docs/simulation-ready.md` - its own status is `docs/saturation-STATUS.md`).
-* **Two Opus view agents** are building `frontend/src/views/modeling/` (facies, porosity,
-  permeability, N/G with live preview) and `frontend/src/views/simready/` (contacts, saturation
-  height, grid Sw, derived properties, volumes, checks, export). Both views are registered in
-  `frontend/src/views/index.ts` with placeholders; the agents work on worktree branches and commit
-  as they go - look for `worktree-agent-*` branches with commits not on this branch and merge them.
-* **Four Opus reviewers** are auditing the theory, each writing to `docs/review/<area>.md`
-  (geostatistics, property-modelling, saturation-volumetrics, well-data-statistics) and saving as
-  they go. Their findings still have to be fixed.
+Finished and merged: both engines (`logatlas/modeling/`, `logatlas/saturation/`, `logatlas/simready/`)
+with methods notes `docs/modeling.md`, `docs/saturation.md`, `docs/simulation-ready.md`; the
+Modelling and Simulation model views; four expert reviews (`docs/review/*.md`); the review fixes for
+**geostatistics** and **saturation / volumetrics / hand-over** (each report ends with a
+"## Resolution" section listing what was fixed, deferred or disputed).
+
+Still running when this was written (each on a `worktree-agent-*` branch, committing as it goes -
+merge any such branch that has commits not on this branch):
+
+* fix agent for `docs/review/well-data-statistics.md` (horizontal-well thickness, vertical trends,
+  zonation of climbing wells, sample weighting, units ...);
+* fix agent for `docs/review/property-modelling.md` (target-distribution weights, bounded parametric
+  laws, co-simulation variogram semantics, kriging-std method, facies Gibbs sampler ...);
+* a Fable agent on request 9 (linked views: a shared *marking* across plots, map, 3D and logs, a
+  plot dock in the spatial views, shared brushable charts; design note to be `docs/linked-views.md`).
 
 ## Still to do
 
-1. Merge the two views when finished; rebuild the bundle (`cd frontend && npm run build`); smoke test.
-2. Fix the reviewers' `error` and `misleading` findings (and decide on the `gap`s); keep the review
-   reports in `docs/review/` with a note on what was fixed.
-3. Methods notes for saturation height and the simulation hand-over (`docs/saturation.md`,
-   `docs/simulation-ready.md`), written from the code and `docs/saturation-STATUS.md`.
-4. Grid backend refinements requested by the Grid QC view: per-zone std / percentiles in
-   `grid_compare.byZone`, I/J/K and zone on its `pairs`, per-well zone agreement, and
-   `grid_vertical_profile` blocked means honouring the filter; `grid_layer` taking a list of zones.
-5. README: add the modelling / saturation / export workflow and fresh screenshots (`docs/img`).
-6. Cloud environment: the session moved to a personal environment `apprepo` (allows the Substack
+1. Merge the three branches above when finished; after each: `cd frontend && npm run build`,
+   `npm run check`, `python -m pytest -q`, `node tests/e2e/smoke.mjs`.
+2. Check that the two review reports still open have a "## Resolution" section, and that the
+   deferred items across all four are acceptable or get done (notably: a better stratigraphic
+   layering frame for high-angle wells in the horizontal variogram, which needs the zone-crossing
+   information the well-data fixes add; exact geometry of cells with diverging pillars in the
+   above-contact fraction; simulator-side verification with OPM Flow, whose Python bindings could
+   not be installed here).
+3. Grid backend refinements requested by views: `grid_compare.byZone` with std / percentiles,
+   I/J/K and zone on its `pairs`, per-well zone agreement; `grid_layer` for a list of zones;
+   `grid_section` for an existing property (I / J sections in the Modelling view).
+4. README: add the modelling / saturation / export workflow, the linked views, and fresh
+   screenshots (`docs/img`); delete `docs/modeling-STATUS.md` once nothing in it is unique.
+5. Cloud environment: the session moved to a personal environment `apprepo` (allows the Substack
    hosts used for request 8). A setup script (uv venv, `pip install -e ".[desktop,grid,dev]"
    "pywebview[qt]"`, apt libs `libegl1 libxkbcommon-x11-0 libxcb-cursor0`, `npm ci` in `frontend/`)
    was not yet saved to it.
-7. Decide whether to commit the sample grids (`data/*/grid`, ~37 MB, git-ignored; rebuilt by
+6. Decide whether to commit the sample grids (`data/*/grid`, ~37 MB, git-ignored; rebuilt by
    `scripts/fetch_sample_grids.py`). The Volve grid comes via a CC BY-NC-SA repository - see
    `data/volve/NOTICE.md`.
 

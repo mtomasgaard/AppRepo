@@ -27,6 +27,21 @@ from scipy import optimize, stats
 
 MODEL_TYPES = ("spherical", "exponential", "gaussian")
 
+#: Smallest nugget (fraction of the total sill) a gaussian model is kriged with.
+#: A gaussian structure is infinitely differentiable at the origin, so with no
+#: nugget its covariance matrix is near-singular as soon as the range is not small
+#: compared with the data spacing: the weights blow up and the map oscillates far
+#: outside the data range (Wackernagel 2003, ch. 8; Armstrong 1998, sect. 4.4).
+#: On 9 wells in 2 km x 2 km (range 2 km) 0.1 % of the sill still gives weights of
+#: 5.6 and estimates of -0.06 for porosities 0.15-0.23; 1 % keeps weights <= 2.7
+#: and the estimate within 0.13-0.23.
+GAUSSIAN_MIN_NUGGET = 0.01
+
+
+def min_nugget_fraction(model_type: str) -> float:
+    """Lower bound of nugget / sill when fitting: ``GAUSSIAN_MIN_NUGGET`` for gaussian, else 0."""
+    return GAUSSIAN_MIN_NUGGET if model_type == "gaussian" else 0.0
+
 
 # --------------------------------------------------------------------- models
 def structure(model_type: str, h: np.ndarray, range_: float) -> np.ndarray:
@@ -107,11 +122,14 @@ class VariogramModel:
 
 
 # -------------------------------------------------------------- transforms
-def normal_score(values: np.ndarray, weights: np.ndarray | None = None) -> np.ndarray:
+def normal_score(values: np.ndarray, weights: np.ndarray | None = None, seed: int = 0) -> np.ndarray:
     """Weighted normal-score transform (NaN stays NaN).
 
     Each value maps to the standard-normal quantile of the mid-point of its
-    cumulative weight, so the result has mean ~0 and variance ~1.
+    cumulative weight, so the result has mean ~0 and variance ~1 under the
+    weights. Ties (e.g. clipped Vsh = 0 or 1) are broken at random with a fixed
+    ``seed`` (GSLIB ``nscore`` practice), not in data order: breaking them in
+    depth order would give tied runs artificial vertical continuity.
     """
     v = np.asarray(values, dtype=float)
     out = np.full(v.shape, np.nan)
@@ -121,7 +139,8 @@ def normal_score(values: np.ndarray, weights: np.ndarray | None = None) -> np.nd
     w = np.ones(v.shape) if weights is None else np.asarray(weights, dtype=float)
     w = np.where(ok & (w > 0), w, 0.0)
     idx = np.flatnonzero(ok)
-    order = idx[np.argsort(v[idx], kind="stable")]
+    jitter = np.random.default_rng(seed).random(idx.size)
+    order = idx[np.lexsort((jitter, v[idx]))]
     cw = np.cumsum(w[order])
     total = cw[-1]
     if total <= 0:
@@ -327,20 +346,81 @@ class FitResult:
     model: VariogramModel
     wsse: float  # weighted SSE / sum of weights
     rmse: float  # unweighted RMS misfit over fitted lags
-    r2: float  # weighted coefficient of determination
+    r2: float  # weighted (pair-count) coefficient of determination
+    r2_unweighted: float  # every fitted lag counts equally
     n_lags: int  # lags used in the fit
     at_range_bound: bool
     max_h: float
 
     def quality(self) -> dict:
-        return {"wsse": self.wsse, "rmse": self.rmse, "r2": self.r2, "nLagsUsed": self.n_lags}
+        return {
+            "wsse": self.wsse, "rmse": self.rmse, "r2": self.r2, "r2Unweighted": self.r2_unweighted,
+            "nLagsUsed": self.n_lags,
+        }
 
 
-def fit_weights(h, n_pairs):
-    """Weighted-least-squares weights N_j / h_j^2 (gstat fit.method 7): favours
-    well-populated short lags, which control the behaviour near the origin."""
-    h = np.maximum(np.asarray(h, dtype=float), 1e-12)
-    return np.asarray(n_pairs, dtype=float) / h**2
+def fit_weights(n_pairs):
+    """Weighted-least-squares weights: the pair count N_j of each lag (gstat
+    ``fit.method = 1``; Cressie 1993, sect. 2.6.2).
+
+    Chosen after comparing three standard schemes on the bundled samples
+    (Drogon Valysar / all zones vertical and horizontal, Volve Hugin vertical and
+    horizontal, Volve VSH vertical):
+
+    * N_j / h_j^2 (gstat method 7, the former default): with automatic vertical
+      lags h spans 0.2-8.7 m, so lag 1 carried 72-95 % of the weight and the fit
+      ignored the long lags (Valysar: model 40 % below the experimental variogram
+      at the last lags, unweighted R^2 0.80).
+    * Cressie (1985) N_j / gamma_model(h_j)^2: still gives lag 1 25-68 % of the
+      weight, because gamma is smallest there, and the criterion is biased towards
+      over-estimating gamma (Mueller 1999).
+    * N_j alone: lag 1 gets 4-24 %, highest unweighted R^2 in 5 of 6 cases (e.g.
+      Valysar 0.98, Drogon all zones 0.96-0.98 vs 0.30-0.63 with N/h^2).
+    """
+    return np.asarray(n_pairs, dtype=float)
+
+
+def _r2(pred, gs, wn) -> float:
+    gbar = float(np.sum(wn * gs))
+    sst = float(np.sum(wn * (gs - gbar) ** 2))
+    return float(1 - np.sum(wn * (pred - gs) ** 2) / sst) if sst > 0 else math.nan
+
+
+#: the experimental variogram counts as "still rising" when the mean of its last
+#: third of lags exceeds the mean of the middle third by more than this fraction
+RISING_TOLERANCE = 0.10
+
+
+def sill_reached(h, gamma, n_pairs, min_pairs: int = 1, max_h: float | None = None) -> bool | None:
+    """False when the experimental variogram is still rising at the last lags: the
+    pair-weighted mean gamma of the last third of usable lags exceeds that of the
+    middle third by more than ``RISING_TOLERANCE``. None with fewer than 6 usable
+    lags (cannot tell). A rising tail means no sill within the analysed distance
+    (range longer than the lags, or a trend)."""
+    sel = _fit_selection(h, gamma, n_pairs, min_pairs, max_h)
+    k = int(sel.sum())
+    if k < 6:
+        return None
+    g = np.asarray(gamma, float)[sel]
+    n = np.asarray(n_pairs, float)[sel]
+    third = k // 3
+    mid = slice(third, k - third)
+    last = slice(k - third, k)
+    g_mid = float(np.average(g[mid], weights=n[mid]))
+    g_last = float(np.average(g[last], weights=n[last]))
+    return not g_last > (1 + RISING_TOLERANCE) * g_mid
+
+
+def tail_misfit(model: VariogramModel, h, gamma, n_pairs, min_pairs: int = 1, max_h: float | None = None) -> float | None:
+    """Relative misfit (experimental / model - 1) over the last third of usable lags
+    (None with fewer than 3). Positive = the model is below the data at long lags."""
+    sel = _fit_selection(h, gamma, n_pairs, min_pairs, max_h)
+    k = int(sel.sum())
+    if k < 3:
+        return None
+    hs, gs, ns = (np.asarray(a, float)[sel][k - max(1, k // 3):] for a in (h, gamma, n_pairs))
+    pred = float(np.average(model.gamma(hs), weights=ns))
+    return float(np.average(gs, weights=ns) / pred - 1) if pred > 0 else None
 
 
 def _fit_selection(h, gamma, n_pairs, min_pairs, max_h):
@@ -367,7 +447,7 @@ def fit_variogram(
     if sel.sum() < 3:
         return None
     hs, gs, ns = np.asarray(h, float)[sel], np.asarray(gamma, float)[sel], np.asarray(n_pairs)[sel]
-    w = fit_weights(hs, ns)
+    w = fit_weights(ns)
     sw = np.sqrt(w / w.sum())
     hmax = float(hs.max())
     gmax = float(gs.max())
@@ -380,12 +460,13 @@ def fit_variogram(
         return sw * (model - gs)
 
     tail = float(np.mean(gs[-max(1, len(gs) // 3):]))
+    f_lo = min_nugget_fraction(model_type)
     best = None
     for a0 in (0.2 * hmax, 0.5 * hmax, hmax):
         for f0 in (0.05, 0.4):
             p0 = [min(max(tail, 1e-12), s_hi * 0.99), f0, min(max(a0, a_lo * 1.01), a_hi * 0.99)]
             try:
-                res = optimize.least_squares(resid, p0, bounds=([0, 0, a_lo], [s_hi, 1, a_hi]), method="trf")
+                res = optimize.least_squares(resid, p0, bounds=([0, f_lo, a_lo], [s_hi, 1, a_hi]), method="trf")
             except ValueError:
                 continue
             if best is None or res.cost < best.cost:
@@ -397,13 +478,12 @@ def fit_variogram(
     pred = model.gamma(hs)
     wn = w / w.sum()
     wsse = float(np.sum(wn * (pred - gs) ** 2))
-    gbar = float(np.sum(wn * gs))
-    sst = float(np.sum(wn * (gs - gbar) ** 2))
     return FitResult(
         model=model,
         wsse=wsse,
         rmse=float(np.sqrt(np.mean((pred - gs) ** 2))),
-        r2=float(1 - wsse / sst) if sst > 0 else math.nan,
+        r2=_r2(pred, gs, wn),
+        r2_unweighted=_r2(pred, gs, np.full(gs.size, 1.0 / gs.size)),
         n_lags=int(sel.sum()),
         at_range_bound=a >= a_hi * 0.98,
         max_h=hmax,
@@ -423,17 +503,17 @@ def evaluate_model(model: VariogramModel, h, gamma, n_pairs, min_pairs: int = 1,
     """Fit-quality numbers for a fixed model against an experimental variogram."""
     sel = _fit_selection(h, gamma, n_pairs, min_pairs, max_h)
     if not sel.any():
-        return {"wsse": None, "rmse": None, "r2": None, "nLagsUsed": 0}
+        return {"wsse": None, "rmse": None, "r2": None, "r2Unweighted": None, "nLagsUsed": 0}
     hs, gs = np.asarray(h, float)[sel], np.asarray(gamma, float)[sel]
-    w = fit_weights(hs, np.asarray(n_pairs)[sel])
+    w = fit_weights(np.asarray(n_pairs)[sel])
     wn = w / w.sum()
     pred = model.gamma(hs)
-    wsse = float(np.sum(wn * (pred - gs) ** 2))
-    sst = float(np.sum(wn * (gs - np.sum(wn * gs)) ** 2))
+    r2w, r2u = _r2(pred, gs, wn), _r2(pred, gs, np.full(gs.size, 1.0 / gs.size))
     return {
-        "wsse": wsse,
+        "wsse": float(np.sum(wn * (pred - gs) ** 2)),
         "rmse": float(np.sqrt(np.mean((pred - gs) ** 2))),
-        "r2": float(1 - wsse / sst) if sst > 0 else None,
+        "r2": r2w if math.isfinite(r2w) else None,
+        "r2Unweighted": r2u if math.isfinite(r2u) else None,
         "nLagsUsed": int(sel.sum()),
     }
 
@@ -461,7 +541,7 @@ def fit_directional(
         return None
     hs = [np.asarray(curves[i][0], float)[sels[i]] for i in usable]
     gs = [np.asarray(curves[i][1], float)[sels[i]] for i in usable]
-    ws = [fit_weights(hs[k], np.asarray(curves[i][2])[sels[i]]) for k, i in enumerate(usable)]
+    ws = [fit_weights(np.asarray(curves[i][2])[sels[i]]) for i in usable]
     wtot = sum(w.sum() for w in ws)
     sws = [np.sqrt(w / wtot) for w in ws]
     hmax = max(float(h.max()) for h in hs)
@@ -482,7 +562,7 @@ def fit_directional(
     for a0 in (0.3 * hmax, 0.7 * hmax):
         p0 = [min(max(tail, 1e-12), s_hi * 0.99), 0.1] + [min(max(a0, a_lo * 1.01), a_hi * 0.99)] * k
         res = optimize.least_squares(
-            resid, p0, bounds=([0, 0] + [a_lo] * k, [s_hi, 1] + [a_hi] * k), method="trf"
+            resid, p0, bounds=([0, min_nugget_fraction(model_type)] + [a_lo] * k, [s_hi, 1] + [a_hi] * k), method="trf"
         )
         if best is None or res.cost < best.cost:
             best = res
@@ -511,7 +591,7 @@ def fit_anisotropic(
     through independently fitted ranges, because poorly informed directions
     are constrained by the others.
 
-    Returns ``(VariogramModel, wsse)`` or None. ``azimuth`` is in [0, 180).
+    Returns ``(VariogramModel, wsse, major_range_at_bound)`` or None. ``azimuth`` is in [0, 180).
     """
     az = np.asarray(azimuths_deg, dtype=float)
     sels = [_fit_selection(h, g, n, min_pairs, None) for h, g, n in curves]
@@ -520,7 +600,7 @@ def fit_anisotropic(
         return None
     hs = [np.asarray(curves[k][0], float)[sels[k]] for k in use]
     gs = [np.asarray(curves[k][1], float)[sels[k]] for k in use]
-    ws = [fit_weights(hs[i], np.asarray(curves[k][2])[sels[k]]) for i, k in enumerate(use)]
+    ws = [fit_weights(np.asarray(curves[k][2])[sels[k]]) for k in use]
     wtot = sum(w.sum() for w in ws)
     sws = [np.sqrt(w / wtot) for w in ws]
     hmax = max(float(h.max()) for h in hs)
@@ -543,7 +623,8 @@ def fit_anisotropic(
     for phi0 in starts:
         p0 = [min(max(tail, 1e-12), s_hi * 0.99), 0.1, min(max(0.6 * hmax, a_lo * 1.01), a_hi * 0.99), 0.5, phi0]
         res = optimize.least_squares(
-            resid, p0, bounds=([0, 0, a_lo, 0.02, phi0 - 90], [s_hi, 1, a_hi, 1, phi0 + 90]), method="trf",
+            resid, p0, bounds=([0, min_nugget_fraction(model_type), a_lo, 0.02, phi0 - 90], [s_hi, 1, a_hi, 1, phi0 + 90]),
+            method="trf",
             ftol=1e-6, xtol=1e-6, max_nfev=200,
         )
         if best is None or res.cost < best.cost:
@@ -560,8 +641,13 @@ def lag_edges(lag: float, n_lags: int) -> np.ndarray:
 
 
 def few_pairs_warning(n_pairs, threshold: int = 30) -> str | None:
+    """Thin and empty lags, counted separately."""
     n_pairs = np.asarray(n_pairs)
-    few = int(np.sum(n_pairs < threshold))
+    empty = int(np.sum(n_pairs == 0))
+    few = int(np.sum((n_pairs > 0) & (n_pairs < threshold)))
+    parts = []
     if few:
-        return f"fewer than {threshold} pairs in {few} of {len(n_pairs)} lags"
-    return None
+        parts.append(f"fewer than {threshold} pairs in {few} of {len(n_pairs)} lags")
+    if empty:
+        parts.append(f"{empty} of {len(n_pairs)} lags are empty")
+    return "; ".join(parts) or None

@@ -226,7 +226,7 @@ def fit_groups(t: Table, spec: FitSpec) -> tuple[SaturationModel, list[dict]]:
             message = res.message
         if res is not None and res.ok:
             groups.append(GroupFunction(code, label, _FLUID_NAME[fl], res.params))
-            fact.update(ok=True, message="", params=res.params, derived=res.derived, constant=None,
+            fact.update(ok=True, message=res.message, params=res.params, derived=res.derived, constant=None,
                         nFit=res.n_fit, r2Log=res.r2_log)
         else:
             # no usable curve: carry the mean log Sw as a constant so the rock type is not left empty
