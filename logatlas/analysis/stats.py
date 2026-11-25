@@ -2,11 +2,13 @@
 
 Conventions used throughout (the API types repeat them for the UI):
 
-* **Weights.** Sample statistics are weighted by along-hole sample thickness
-  (``DMD`` from :meth:`Project.samples`) unless ``weighted=False``. A 0.5 ft
-  sampled well and a 0.5 m sampled well then count per metre of rock, not per
-  sample, and gaps or irregular sampling do not bias the result. The raw sample
-  count ``n`` is always reported alongside.
+* **Weights.** Sample statistics are weighted by the ``W`` column of
+  :meth:`Project.samples` unless ``weighted=False``. ``W`` follows the filter's
+  ``weighting``: along-hole sample length by default (a 0.5 ft sampled well and
+  a 0.5 m sampled well then count per metre of rock, not per sample, and gaps
+  or irregular sampling do not bias the result), vertical thickness (long
+  laterals stop dominating) or equal. The raw sample count ``n`` is always
+  reported alongside.
 * **Percentiles** are plain statistical percentiles (p10 < p50 < p90), *not*
   the oil-industry exceedance convention. They are read from the (weighted)
   empirical CDF with each sample placed at the middle of its weight
@@ -227,13 +229,28 @@ def _runs(keys: np.ndarray) -> dict:
     return {sk[a].item(): order[a:b] for a, b in zip(starts, ends)}
 
 
-def group_samples(project: Project, s: pd.DataFrame, group_by: str | None) -> Grouping:
+def group_samples(
+    project: Project, s: pd.DataFrame, group_by: str | None, values: list[str] | None = None
+) -> Grouping:
     """Split the sample table ``s`` (from ``Project.samples``) into ordered groups.
 
     Zones come in stratigraphic order, wells in project order, discrete groups
     by code. Samples without a zone (``ZONE == -1``) or without a code are left
     out of the groups and counted in ``n_ungrouped``; empty groups are omitted.
+    With ``values`` (curve names) a group must also hold at least one valid
+    value of one of them - a well with a path but no logs is not a group.
     """
+    grouping = _group_rows(project, s, group_by)
+    if values and grouping.groups:
+        has = np.zeros(len(s), dtype=bool)
+        for c in values:
+            if c in s.columns:
+                has |= np.isfinite(s[c].to_numpy(dtype=float))
+        grouping.groups = [g for g in grouping.groups if has[g.index].any()]
+    return grouping
+
+
+def _group_rows(project: Project, s: pd.DataFrame, group_by: str | None) -> Grouping:
     mode = group_by or "none"
     n = len(s)
     if mode == "none":
@@ -293,8 +310,8 @@ def statistics(
     Returns ``{"groups": [info + {"stats": {curve: describe()}}], "overall":
     {"stats": ...}, "nUngrouped": int}``.
     """
-    grouping = group_samples(project, s, group_by)
-    w_all = s["DMD"].to_numpy(dtype=float) if weighted else None
+    grouping = group_samples(project, s, group_by, values=curves)
+    w_all = s["W"].to_numpy(dtype=float) if weighted else None
     opts = {}
     for c in curves:
         meta = curve_meta(project, c)
@@ -395,9 +412,9 @@ def histogram(
 ) -> dict:
     """Histogram of a continuous curve (shared bin edges across groups) or proportions of a discrete one."""
     meta = curve_meta(project, curve)
-    grouping = group_samples(project, s, group_by)
+    grouping = group_samples(project, s, group_by, values=[curve])
     v_all = s[curve].to_numpy(dtype=float)
-    w_all = s["DMD"].to_numpy(dtype=float) if weighted else np.ones(len(s))
+    w_all = s["W"].to_numpy(dtype=float) if weighted else np.ones(len(s))
     common = {"curve": curve, "unit": meta.unit, "groupBy": group_by or "none", "weighted": weighted,
               "nUngrouped": grouping.n_ungrouped}
     index_sets = [(None, None)] + [(g, g.index) for g in grouping.groups]
@@ -585,7 +602,7 @@ def crossplot(
     xv, yv = xv[ok], yv[ok]
     tx = np.log10(xv) if lx else xv
     ty = np.log10(yv) if ly else yv
-    w = sub["DMD"].to_numpy(dtype=float) if weighted else None
+    w = sub["W"].to_numpy(dtype=float) if weighted else None
     well_idx = sub["WELL"].cat.codes.to_numpy(dtype=np.int64)
     zone = sub["ZONE"].to_numpy(dtype=np.int64)
 
@@ -680,7 +697,7 @@ def correlation_matrix(
         if c in log:
             v = np.where(v > 0, np.log10(np.where(v > 0, v, 1.0)), np.nan)
         cols[c] = v
-    w_all = s["DMD"].to_numpy(dtype=float) if weighted else None
+    w_all = s["W"].to_numpy(dtype=float) if weighted else None
     k = len(curves)
     r = np.full((k, k), np.nan)
     n = np.zeros((k, k), dtype=int)

@@ -84,9 +84,11 @@ def well_zone_table(
 
     For each curve ``c`` the columns ``c__mean, c__std, c__min, c__max, c__n,
     c__coverage`` are computed from the samples passing the *whole* filter
-    (cutoffs, discrete codes, depth ranges). Mean and std are weighted by
-    along-hole sample thickness, so irregular sampling does not bias them.
-    ``coverage`` is the valid-sample thickness as a fraction of ``md_thickness``.
+    (cutoffs, discrete codes, depth ranges, manual exclusions). Mean and std
+    use the filter's sample weighting (along-hole length by default, so
+    irregular sampling does not bias them; vertical thickness or equal weights
+    on request). ``coverage`` is the valid along-hole length as a fraction of
+    ``md_thickness``.
 
     With ``net`` cutoffs (e.g. VSH <= 0.4 and PHIT >= 0.1) the table also has
     ``net_md_thickness``, ``net_tvd_thickness`` (scaled by the interval's
@@ -110,7 +112,8 @@ def well_zone_table(
     needed = list(dict.fromkeys(curves + net_curves))
     s = project.samples(needed, flt)
     s = s[s["ZONE"] >= 0]
-    dmd = s["DMD"].to_numpy(dtype=float)
+    dmd = s["DMD"].to_numpy(dtype=float)  # along-hole length: thickness, coverage, net
+    wgt = s["W"].to_numpy(dtype=float)  # statistical weight (filter.weighting): means and std
 
     # group id of each sample = row of `table` for its (well, zone); every zoned sample has one
     row_of = {(w, int(c)): i for i, (w, c) in enumerate(zip(table["well"], table["zone_code"]))}
@@ -149,13 +152,13 @@ def well_zone_table(
             v = s[c].to_numpy(dtype=float)
             valid = ~np.isnan(v)
             v0 = np.where(valid, v, 0.0)
-            w = total(dmd, valid)
+            w = total(wgt, valid)
             n = total(np.ones(len(s)), valid)
-            has = n > 0
-            mean = total(dmd * v0, valid) / w
+            has = (n > 0) & (w > 0)
+            mean = total(wgt * v0, valid) / w
             # second pass around the group mean: stable where sum(w v^2)/W - mean^2 would cancel
-            dev = v0 - np.where(keep, mean[np.clip(gid, 0, None)], 0.0)
-            var = total(dmd * dev * dev, valid) / w
+            dev = v0 - np.where(keep, np.nan_to_num(mean)[np.clip(gid, 0, None)], 0.0)
+            var = total(wgt * dev * dev, valid) / w
             vmin = np.full(n_rows, np.inf)
             vmax = np.full(n_rows, -np.inf)
             m = keep & valid
@@ -166,10 +169,10 @@ def well_zone_table(
             table[stat_column(c, "min")] = np.where(has, vmin, np.nan)
             table[stat_column(c, "max")] = np.where(has, vmax, np.nan)
             table[stat_column(c, "n")] = n.astype(int)
-            table[stat_column(c, "coverage")] = np.where(md_thick > 0, w / md_thick, np.nan)
+            table[stat_column(c, "coverage")] = np.where(md_thick > 0, total(dmd, valid) / md_thick, np.nan)
             if net:
-                wn = total(dmd, valid & is_net)
-                table[stat_column(c, "mean_net")] = np.where(wn > 0, total(dmd * v0, valid & is_net) / wn, np.nan)
+                wn = total(wgt, valid & is_net)
+                table[stat_column(c, "mean_net")] = np.where(wn > 0, total(wgt * v0, valid & is_net) / wn, np.nan)
 
     well_order = {w: i for i, w in enumerate(project.wells)}
     zone_order = {z.code: i for i, z in enumerate(project.zones)}

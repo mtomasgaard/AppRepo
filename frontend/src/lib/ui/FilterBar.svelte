@@ -15,6 +15,7 @@
   import IconButton from './IconButton.svelte';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
+  import QualityFilter from './QualityFilter.svelte';
   import { keepInViewport } from './popover';
 
   const s = $derived(project.summary!);
@@ -26,6 +27,10 @@
     s.zones.map((z) => ({ value: z.name, color: zoneColor(z.name), hint: fmt.plural(z.nWells, 'well') })),
   );
   const continuous = $derived(s.curves.filter((c) => c.kind === 'continuous'));
+  /** cutoffs typed by the user (the Data quality control adds its own INCL / TVDUNC limits) */
+  const userCuts = $derived(
+    filter.cutoffs.filter((c) => c.curve && (Number.isFinite(c.min as number) || Number.isFinite(c.max as number))),
+  );
 
   // MultiSelect works on explicit lists; null in the filter means "all".
   const wellsValue = $derived(filter.wells ?? s.wells.map((w) => w.name));
@@ -53,14 +58,19 @@
     if (hasMax) return `${c.curve} ≤ ${fmt.num(c.max)}${unit && unit !== 'v/v' ? ' ' + unit : ''}`;
     return null;
   }
-  const validCuts = $derived(filter.value.cutoffs ?? []);
+  const validCuts = $derived(userCuts);
 
   const isDefault = $derived.by(() => {
     const dz = filter.defaultZones();
     return (
       filter.wells === null &&
       JSON.stringify(filter.zones) === JSON.stringify(dz) &&
-      validCuts.length === 0
+      validCuts.length === 0 &&
+      filter.wellTypes === null &&
+      filter.maxInclination === null &&
+      filter.maxTvdUncertainty === null &&
+      filter.weighting === 'md' &&
+      filter.applyExclusions
     );
   });
 
@@ -123,6 +133,8 @@
       </div>
     {/if}
   </div>
+
+  <QualityFilter />
 
   {#if !isDefault}
     <Button size="sm" variant="ghost" icon="refresh" onclick={() => filter.reset()} title="Back to the project defaults">Reset</Button>

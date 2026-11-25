@@ -183,3 +183,19 @@ def test_import_files_and_extend(tmp_path):
     p2 = import_files([t], base=p)
     assert [z.name for z in p2.zones] == ["Upper", "Lower"]
     assert set(p2.wells["A-1"].data["ZONE"]) == {-1, 0, 1}
+
+
+def test_density_in_kg_m3_converted_on_load(tmp_path):
+    (tmp_path / "wells").mkdir()
+    # RMS logs carry no units ("UNK"): a density median > 100 can only be kg/m3
+    write_rms_well(tmp_path / "wells" / "D-1.rmswell", "D-1", 0.0, 0.0, 25.0, np.zeros(3), np.zeros(3),
+                   np.array([100.0, 101.0, 102.0]),
+                   {"MDepth": (np.array([125.0, 126.0, 127.0]), None), "DENS": (np.array([2200.0, 2300.0, np.nan]), None)})
+    (tmp_path / "wells" / "e.csv").write_text("WELL,MD,DEN\nE-1,1,2.3\nE-1,2,2.4\n")  # already g/cm3
+    p = load_project(tmp_path)
+    np.testing.assert_allclose(p.wells["D-1"].data["RHOB"].to_numpy()[:2], [2.2, 2.3])
+    np.testing.assert_allclose(p.wells["E-1"].data["RHOB"].to_numpy(), [2.3, 2.4])
+    assert "kg/m3" in p.curves["RHOB"].description and "D-1" in p.curves["RHOB"].description
+    assert not any("RHOB" in w or "kg/m3" in w for w in p.meta["warnings"])
+    v, note = normalise_units("RHOB", "kg/m3", np.array([2.0]))  # explicit unit converts whatever the values
+    assert v[0] == pytest.approx(0.002) and note

@@ -113,7 +113,7 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
         with np.errstate(invalid="ignore", divide="ignore"):
             v = np.where(bad, np.nan, np.log10(np.where(bad, 1.0, v)))
     elif transform == "nscore":
-        v = normal_score(v, s["DMD"].to_numpy(dtype=float))
+        v = normal_score(v, s["W"].to_numpy(dtype=float))
     frame = pd.DataFrame(
         {
             "WELL": pd.Categorical(s["WELL"]), "MD": s["MD"].to_numpy(float), "X": s["X"].to_numpy(float),
@@ -992,7 +992,7 @@ def declustering(
         if s.empty:
             raise ValueError(f"no valid {curve} samples in the selection")
         sv = s[curve].to_numpy(float)
-        sw = np.maximum(s["DMD"].to_numpy(float), 1e-6)
+        sw = np.maximum(s["W"].to_numpy(float), 1e-6)
         xs, ys = s["X"].to_numpy(float), s["Y"].to_numpy(float)
         ext = max(float(np.ptp(xs)), float(np.ptp(ys)), 1.0)
         q = ext / 2000.0  # pre-aggregate samples on a fine lateral lattice: exact enough, fast
@@ -1017,18 +1017,18 @@ def declustering(
     naive_w = pw / pw.sum()
     naive_mean, naive_std = weighted_moments(pv, naive_w)
     if level == "sample":  # std from the samples themselves
-        naive_mean, naive_std = weighted_moments(hist_v, np.maximum(s["DMD"].to_numpy(float), 1e-6))
+        naive_mean, naive_std = weighted_moments(hist_v, np.maximum(s["W"].to_numpy(float), 1e-6))
     means, weights = cell_declustering(px, py, pv, pw, cell_sizes, n_offsets)
     choose_min = float(np.mean(means)) < naive_mean
     k = int(np.argmin(means) if choose_min else np.argmax(means))
     w = weights[k]
     point_sample_w = w / pw  # per unit of base weight
-    sample_w = (point_sample_w[hist_point] * (np.maximum(s["DMD"].to_numpy(float), 1e-6) if level == "sample" else 1.0))
+    sample_w = (point_sample_w[hist_point] * (np.maximum(s["W"].to_numpy(float), 1e-6) if level == "sample" else 1.0))
     dec_mean, dec_std = weighted_moments(hist_v, sample_w)
     wells = pd.DataFrame({"well": point_well, "naive": naive_w, "decl": w}).groupby("well", sort=False).sum()
     lo, hi = float(np.min(hist_v)), float(np.max(hist_v))
     edges = np.linspace(lo, hi if hi > lo else lo + 1.0, int(bins) + 1)
-    hn, _ = np.histogram(hist_v, edges, weights=(np.maximum(s["DMD"].to_numpy(float), 1e-6) if level == "sample" else None))
+    hn, _ = np.histogram(hist_v, edges, weights=(np.maximum(s["W"].to_numpy(float), 1e-6) if level == "sample" else None))
     hd, _ = np.histogram(hist_v, edges, weights=sample_w)
     if len(px) < 5:
         warnings.append(f"only {len(px)} data locations: declustering is not meaningful")

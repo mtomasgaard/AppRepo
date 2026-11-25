@@ -7,9 +7,9 @@
   a linear fit and an exponential compaction fit for porosity.
 
 Positions inside a zone are measured vertically (TVDSS), which approximates
-stratigraphic position for gently dipping beds. Weights are along-hole sample
-thickness (``DMD``) unless ``weighted=False`` - the same convention as
-``analysis/stats.py``.
+stratigraphic position for gently dipping beds. Weights are the ``W`` column
+of the samples (the filter's ``weighting``; along-hole length by default)
+unless ``weighted=False`` - the same convention as ``analysis/stats.py``.
 """
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ def vertical_trend(
 
     ok = np.isfinite(pos)
     v = s[curve].to_numpy(dtype=float)
-    w = s["DMD"].to_numpy(dtype=float) if weighted else np.ones(len(s))
+    w = s["W"].to_numpy(dtype=float) if weighted else np.ones(len(s))
     layer = np.clip(np.floor(pos[ok] / step).astype(int), 0, n_layers - 1)
     lv, lw = v[ok], w[ok]
     lwell = s["WELL"].cat.codes.to_numpy(dtype=np.int64)[ok]
@@ -259,7 +259,7 @@ def depth_trend(
     s = s[np.isfinite(s["TVDSS"].to_numpy(dtype=float))].reset_index(drop=True)
     v = s[curve].to_numpy(dtype=float)
     z = s["TVDSS"].to_numpy(dtype=float)
-    w = s["DMD"].to_numpy(dtype=float) if weighted else np.ones(len(s))
+    w = s["W"].to_numpy(dtype=float) if weighted else np.ones(len(s))
     well_idx = s["WELL"].cat.codes.to_numpy(dtype=np.int64)
     well_names = list(project.wells)
 
@@ -335,7 +335,7 @@ def depth_trend(
             z_ref = float(np.dot(ww, z[pos]) / ww.sum())
             fits["exponential"] = {"phi0": phi0, "c": c, "r2": r2, "n": int(pos.sum()),
                                    "zRef": z_ref, "phiRef": phi0 * math.exp(-c * z_ref),
-                                   "equation": f"{curve} = {phi0:.4g}*exp(-{c:.4g}*TVDSS)"}
+                                   "equation": f"{curve} = {phi0:.4g}*exp({-c:.4g}*TVDSS)"}
         else:
             fits["exponential"] = {"phi0": math.nan, "c": math.nan, "r2": math.nan, "n": int(pos.sum()),
                                    "zRef": math.nan, "phiRef": math.nan, "equation": ""}

@@ -354,7 +354,7 @@ def compare(
     blocked_grid = prop.values[ci, cj, ck].astype(float)
 
     pops = {
-        "logs": (raw[curve].to_numpy(dtype=float), raw["DMD"].to_numpy(dtype=float)),
+        "logs": (raw[curve].to_numpy(dtype=float), raw["W"].to_numpy(dtype=float)),
         "blocked": (blocked_log, None),
         "grid": (grid_vals.astype(float), None),
     }
@@ -365,7 +365,7 @@ def compare(
         "zones": zone_names_selected(model, project, flt),
         "notes": notes,
         "location": blk.location,
-        "weights": {"logs": "DMD", "blocked": "cell", "grid": "cell"},
+        "weights": {"logs": flt.weighting if flt is not None else "md", "blocked": "cell", "grid": "cell"},
     }
     if discrete:
         codes = sorted(
@@ -435,7 +435,7 @@ def _by_zone(model, project, curve, prop, raw, cells, blocked_log, flt, discrete
         code = next((z.code for z in project.zones if z.name == name), None)
         gz = next((z for z in model.zones if z.name == name), None)
         rv = raw.loc[raw["ZONE"] == code, curve].to_numpy(float) if code is not None else np.zeros(0)
-        rw = raw.loc[raw["ZONE"] == code, "DMD"].to_numpy(float) if code is not None else np.zeros(0)
+        rw = raw.loc[raw["ZONE"] == code, "W"].to_numpy(float) if code is not None else np.zeros(0)
         bm = cells["GRID_ZONE"].to_numpy() == code if code is not None else np.zeros(len(cells), bool)
         bv = blocked_log[bm]
         if gz is not None:

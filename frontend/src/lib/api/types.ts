@@ -23,6 +23,14 @@ export interface Filter {
   discrete?: Record<string, number[]>;
   tvdssRange?: [number, number];
   mdRange?: [number, number];
+  /**
+   * How samples are weighted in every statistic: 'md' (default) = along-hole length each
+   * sample represents; 'tvd' = its vertical thickness (along-hole length x |cos(inclination)|),
+   * which stops long laterals from dominating; 'equal' = one count per sample.
+   */
+  weighting?: 'md' | 'tvd' | 'equal';
+  /** honour the project's manual exclude-intervals (default true); see types.quality.ts */
+  applyExclusions?: boolean;
 }
 
 export interface Cutoff {

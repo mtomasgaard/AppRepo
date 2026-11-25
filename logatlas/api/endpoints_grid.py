@@ -66,7 +66,7 @@ def _codes(model: GridModel, name: str | None) -> list[dict]:
 
 
 # ------------------------------------------------------------------- loading
-@endpoint
+@endpoint(mutates=True)
 @_grid_errors
 def grid_load(api, geometry: str | None = None, properties: list | None = None, zones: list | None = None,
               name: str | None = None):
@@ -102,7 +102,7 @@ def grid_load(api, geometry: str | None = None, properties: list | None = None, 
     return model.summary()
 
 
-@endpoint
+@endpoint(mutates=True)
 @_grid_errors
 def grid_unload(api):
     """Remove the 3D grid from the project."""
@@ -110,6 +110,34 @@ def grid_unload(api):
     project.grid = None
     api.invalidate()
     return {"unloaded": True}
+
+
+@endpoint(mutates=True)
+@_grid_errors
+def grid_property_remove(api, name: str):
+    """Forget a grid property (files on disk are not touched). Returns the GridSummary."""
+    model = _grid(api)
+    model.remove_property(name)
+    api.invalidate()
+    return model.summary()
+
+
+@endpoint
+@_grid_errors
+def grid_property_export(api, name: str, path: str, format: str | None = None):
+    """Write a property to ``path`` as ROFF (RMS / Petrel) or GRDECL (Eclipse keyword include).
+
+    ``format`` is 'roff' or 'grdecl'; by default taken from the file extension (.roff, else
+    grdecl). A relative path is written inside the project folder.
+    """
+    project = api.require_project()
+    model = _grid(api)
+    if not path:
+        raise ApiError("Choose a file to export to.")
+    if not os.path.isabs(path) and project.path:
+        path = os.path.join(project.path, path)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    return {"path": model.export_property(name, path, format), "format": (format or ("roff" if path.lower().endswith(".roff") else "grdecl")).lower()}
 
 
 @endpoint

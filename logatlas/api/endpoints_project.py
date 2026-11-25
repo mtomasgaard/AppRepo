@@ -191,7 +191,7 @@ def app_info(api):
     }
 
 
-@endpoint
+@endpoint(mutates=True)
 def open_sample(api, id: str):
     """Open a bundled sample project by id ('volve', 'drogon')."""
     s = get_sample(id)
@@ -202,7 +202,7 @@ def open_sample(api, id: str):
     return _open(api, s["path"])
 
 
-@endpoint
+@endpoint(mutates=True)
 def open_project(api, path: str):
     """Open a project folder (or the folder of a project.json)."""
     p = Path(path).expanduser()
@@ -298,7 +298,8 @@ def filter_summary(api, filter: dict | None = None):
     log value), wells and zones they fall in, and their along-hole length (sum of DMD, m)."""
     project = api.require_project()
     hidden = set(_zone_curves(project))
-    curves = [c for c in project.curves if c not in hidden]
+    # derived geometry curves exist in every well, so they do not make a sample "logged"
+    curves = [c for c, m in project.curves.items() if c not in hidden and m.family != "geometry"]
     s = project.samples(curves, Filter.from_dict(filter))
     if curves:
         s = s[s[curves].notna().any(axis=1).to_numpy()]
@@ -432,7 +433,7 @@ def pick_path(api, kind: str = "files", title: str | None = None, fileTypes: lis
     return {"paths": [str(p) for p in result]}
 
 
-@endpoint
+@endpoint(mutates=True)
 def import_data(api, paths: list, mode: str = "new"):
     """Build a project from arbitrary files (logs, picks, surveys...) classified by content.
 
@@ -455,7 +456,7 @@ def import_data(api, paths: list, mode: str = "new"):
     return project_summary_dict(project)
 
 
-@endpoint
+@endpoint(mutates=True)
 def set_zonation(api, source: str, curve: str | None = None, exclude: list | None = None):
     """Re-derive zones from the picks (``source='tops'``) or a discrete zone log (``'curve'``)."""
     project = api.require_project()
@@ -463,6 +464,7 @@ def set_zonation(api, source: str, curve: str | None = None, exclude: list | Non
         apply_zonation(project, source, curve, exclude or [])
     except ValueError as exc:
         raise ApiError(f"Cannot build zones: {exc}") from exc
+    project.update_geometry_curves()
     api.invalidate()
     return project_summary_dict(project)
 

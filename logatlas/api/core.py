@@ -21,6 +21,10 @@ Writing an endpoint::
   traceback.
 * ``cache=True`` memoises the encoded response per (method, params) until the
   project changes. Use it for pure, expensive computations only.
+* ``mutates=True`` marks an endpoint that changes application state (opens a
+  project, loads a grid, edits exclusions...). It runs alone: calls already in
+  flight finish first and later calls wait, so readers never see a half-changed
+  project whichever transport delivers the calls.
 """
 
 from __future__ import annotations
@@ -47,13 +51,47 @@ class ApiError(Exception):
     """An expected failure whose message is shown to the user as-is."""
 
 
-class _Endpoint:
-    __slots__ = ("name", "fn", "cache", "params", "accepts_kwargs", "doc")
+class _ReadWriteLock:
+    """Many concurrent readers or one writer; a waiting writer holds new readers back."""
 
-    def __init__(self, name: str, fn: Callable, cache: bool):
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._readers = 0
+        self._writer = False
+        self._writers_waiting = 0
+
+    def acquire(self, write: bool) -> None:
+        with self._cond:
+            if write:
+                self._writers_waiting += 1
+                try:
+                    while self._writer or self._readers:
+                        self._cond.wait()
+                finally:
+                    self._writers_waiting -= 1
+                self._writer = True
+            else:
+                while self._writer or self._writers_waiting:
+                    self._cond.wait()
+                self._readers += 1
+
+    def release(self, write: bool) -> None:
+        with self._cond:
+            if write:
+                self._writer = False
+            else:
+                self._readers -= 1
+            self._cond.notify_all()
+
+
+class _Endpoint:
+    __slots__ = ("name", "fn", "cache", "mutates", "params", "accepts_kwargs", "doc")
+
+    def __init__(self, name: str, fn: Callable, cache: bool, mutates: bool = False):
         self.name = name
         self.fn = fn
         self.cache = cache
+        self.mutates = mutates
         sig = inspect.signature(fn)
         self.params = list(sig.parameters)[1:]
         self.accepts_kwargs = any(
@@ -62,7 +100,9 @@ class _Endpoint:
         self.doc = inspect.getdoc(fn) or ""
 
 
-def endpoint(fn: Callable | None = None, *, name: str | None = None, cache: bool = False):
+def endpoint(
+    fn: Callable | None = None, *, name: str | None = None, cache: bool = False, mutates: bool = False
+):
     """Register ``fn(api, **params)`` as an API method. Usable bare or with options."""
 
     def register(f: Callable) -> Callable:
@@ -71,7 +111,9 @@ def endpoint(fn: Callable | None = None, *, name: str | None = None, cache: bool
             raise RuntimeError(
                 f"endpoint {key!r} is defined in both {_REGISTRY[key].fn.__module__} and {f.__module__}"
             )
-        _REGISTRY[key] = _Endpoint(key, f, cache)
+        if cache and mutates:
+            raise RuntimeError(f"endpoint {key!r}: a state-changing endpoint cannot be cached")
+        _REGISTRY[key] = _Endpoint(key, f, cache, mutates)
         return f
 
     return register(fn) if fn is not None else register
@@ -102,9 +144,16 @@ def warm_up() -> threading.Thread:
 def list_endpoints() -> dict[str, dict]:
     _discover()
     return {
-        n: {"params": e.params, "cache": e.cache, "doc": e.doc.split("\n\n")[0]}
+        n: {"params": e.params, "cache": e.cache, "mutates": e.mutates, "doc": e.doc.split("\n\n")[0]}
         for n, e in sorted(_REGISTRY.items())
     }
+
+
+def is_mutating(method: str) -> bool:
+    """Whether ``method`` changes application state (unknown methods: False)."""
+    _discover()
+    ep = _REGISTRY.get(method)
+    return bool(ep and ep.mutates)
 
 
 class Api:
@@ -117,11 +166,24 @@ class Api:
         self._generation = 0
         self._cache: OrderedDict[tuple, str] = OrderedDict()
         self._lock = threading.RLock()
+        self._state_lock = _ReadWriteLock()
 
     # ------------------------------------------------------------------ state
     def set_project(self, project) -> None:
+        """Make ``project`` current and drop cached results.
+
+        Applies the user's saved data-quality edits (exclusions, position-uncertainty
+        settings) and adds the derived geometry curves.
+        """
+        edits_path = None
+        if project is not None:
+            from ..edits import load_edits
+
+            edits_path = load_edits(project)
+            project.update_geometry_curves()
         with self._lock:
             self.project = project
+            self.state["editsPath"] = str(edits_path) if edits_path else None
             self.invalidate()
 
     def invalidate(self) -> None:
@@ -169,7 +231,12 @@ class Api:
                     if hit is not None:
                         self._cache.move_to_end(key)
                         return hit
-            body = dumps(self.invoke(method, **params))
+            write = bool(ep is not None and ep.mutates)
+            self._state_lock.acquire(write)
+            try:
+                body = dumps(self.invoke(method, **params))
+            finally:
+                self._state_lock.release(write)
             ms = round((time.perf_counter() - t0) * 1000, 1)
             out = f'{{"ok":true,"ms":{ms},"result":{body}}}'
             if key is not None and key[2] == self._generation:

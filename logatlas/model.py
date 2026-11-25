@@ -14,6 +14,12 @@ Conventions (everything downstream relies on these):
 * Missing values are ``NaN``. Discrete curves are stored as float columns
   holding integer codes (NaN where missing); their code->name table lives in
   ``CurveMeta.codes``.
+* Two *geometry curves* are derived from every well path and behave like any
+  other curve (plot them, colour by them, put cutoffs on them): ``INCL``
+  (inclination from vertical, degrees: 0 = vertical, 90 = horizontal) and
+  ``TVDUNC`` (indicative 1-sigma vertical position uncertainty, metres). They
+  are how high-angle and horizontal sections are filtered - e.g. the cutoff
+  ``INCL <= 60`` keeps only the low-angle part of every well.
 """
 
 from __future__ import annotations
@@ -27,6 +33,12 @@ import pandas as pd
 
 RESERVED_COLUMNS = ("MD", "X", "Y", "TVDSS", "ZONE")
 NO_ZONE = -1
+GEOMETRY_CURVES = ("INCL", "TVDUNC")
+WEIGHTINGS = ("md", "tvd", "equal")
+
+# Defaults of the first-order survey error model behind TVDUNC (see `path_geometry`).
+DEFAULT_INCLINATION_SIGMA_DEG = 0.15
+DEFAULT_DEPTH_SIGMA_FRACTION = 0.0005
 
 
 @dataclass
@@ -74,12 +86,40 @@ class Well:
 
     @property
     def curve_names(self) -> list[str]:
-        """Log curves present in this well with at least one valid sample."""
+        """Log curves present in this well with at least one valid sample.
+
+        The derived geometry curves (``GEOMETRY_CURVES``) exist in every well and
+        are not logs, so they are not listed here.
+        """
         return [
             c
             for c in self.data.columns
-            if c not in RESERVED_COLUMNS and self.data[c].notna().any()
+            if c not in RESERVED_COLUMNS and c not in GEOMETRY_CURVES and self.data[c].notna().any()
         ]
+
+
+@dataclass
+class Exclusion:
+    """A stretch of a well the user has marked as not to be used.
+
+    With ``curves`` empty every sample in ``[md_min, md_max]`` is dropped from
+    analysis; with ``curves`` given only those curves are blanked there (e.g.
+    resistivity-derived Sw in a lateral, while GR stays usable).
+    """
+
+    well: str
+    md_min: float
+    md_max: float
+    reason: str = ""
+    curves: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Exclusion":
+        lo, hi = float(d["mdMin"]), float(d["mdMax"])
+        return cls(str(d["well"]), min(lo, hi), max(lo, hi), str(d.get("reason") or ""), list(d.get("curves") or []))
+
+    def to_dict(self) -> dict:
+        return {"well": self.well, "mdMin": self.md_min, "mdMax": self.md_max, "reason": self.reason, "curves": list(self.curves)}
 
 
 @dataclass
@@ -99,7 +139,18 @@ class Filter:
          "zones": ["Hugin Fm.", ...],      # zone names; default: all samples (incl. unzoned)
          "cutoffs": [{"curve": "VSH", "max": 0.4}, {"curve": "PHIT", "min": 0.1}],
          "discrete": {"FACIES": [1, 2]},   # keep samples whose code is in the list
-         "tvdssRange": [2700, 3100], "mdRange": [..]}
+         "tvdssRange": [2700, 3100], "mdRange": [..],
+         "weighting": "md",                # how samples are weighted in statistics, see below
+         "applyExclusions": true}          # honour the project's manual exclude-intervals
+
+    Geometry filters are ordinary cutoffs on the derived curves, e.g.
+    ``{"curve": "INCL", "max": 60}`` or ``{"curve": "TVDUNC", "max": 3}``.
+
+    ``weighting`` sets the ``W`` column of :meth:`Project.samples`, the weight
+    every statistic uses: ``"md"`` (default) = along-hole length a sample
+    represents; ``"tvd"`` = its vertical thickness (along-hole length x
+    |cos(inclination)|), which stops long laterals from dominating averages;
+    ``"equal"`` = one count per sample.
     """
 
     wells: list[str] | None = None
@@ -108,6 +159,8 @@ class Filter:
     discrete: dict[str, list[int]] = field(default_factory=dict)
     tvdss_range: tuple[float, float] | None = None
     md_range: tuple[float, float] | None = None
+    weighting: str = "md"
+    apply_exclusions: bool = True
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Filter":
@@ -129,6 +182,8 @@ class Filter:
             discrete={k: [int(x) for x in v] for k, v in (d.get("discrete") or {}).items() if v},
             tvdss_range=_range("tvdssRange"),
             md_range=_range("mdRange"),
+            weighting=d.get("weighting") if d.get("weighting") in WEIGHTINGS else "md",
+            apply_exclusions=d.get("applyExclusions", True) is not False,
         )
 
     @property
@@ -156,6 +211,68 @@ def sample_thickness(md: np.ndarray) -> np.ndarray:
     return w
 
 
+def path_geometry(
+    md: np.ndarray,
+    x: np.ndarray,
+    y: np.ndarray,
+    tvdss: np.ndarray,
+    kb: float = 0.0,
+    wellhead: tuple[float, float] | None = None,
+    inclination_sigma_deg: float = DEFAULT_INCLINATION_SIGMA_DEG,
+    depth_sigma_fraction: float = DEFAULT_DEPTH_SIGMA_FRACTION,
+    window: float = 10.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Inclination (degrees from vertical) and indicative TVD uncertainty along a well path.
+
+    Inclination is the direction of the chord over ``window`` metres of hole
+    centred on each sample, which is insensitive to coordinate rounding in
+    densely sampled files. 0 = straight down, 90 = horizontal, > 90 = climbing.
+
+    ``TVDUNC`` is a first-order, 1-sigma estimate of how well the vertical
+    position is known, combining the two terms that dominate survey error
+    models (ISCWSA-style) for the vertical component, both treated as
+    systematic along the well:
+
+    * inclination error: ``radians(inclination_sigma_deg) x horizontal displacement``
+      - about 2.6 m per km of lateral for 0.15 degrees;
+    * along-hole depth error: ``depth_sigma_fraction x vertical depth below the datum``.
+
+    The horizontal displacement is the along-path horizontal distance, started
+    at the closure distance from the wellhead when the path does not start
+    there (trimmed logs). It is a screening number for "how far can I trust
+    the stratigraphic position of this sample", not a substitute for the
+    survey contractor's error ellipsoids.
+    """
+    md = np.asarray(md, dtype=float)
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    z = np.asarray(tvdss, dtype=float)
+    n = md.size
+    if n == 0:
+        return np.zeros(0), np.zeros(0)
+    ok = np.isfinite(md) & np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+    incl = np.zeros(n)
+    hd = np.zeros(n)
+    if ok.sum() >= 2:
+        m, xs, ys, zs = md[ok], x[ok], y[ok], z[ok]
+        lo = np.clip(md - window / 2, m[0], m[-1])
+        hi = np.clip(md + window / 2, m[0], m[-1])
+        dx = np.interp(hi, m, xs) - np.interp(lo, m, xs)
+        dy = np.interp(hi, m, ys) - np.interp(lo, m, ys)
+        dz = np.interp(hi, m, zs) - np.interp(lo, m, zs)
+        dh = np.hypot(dx, dy)
+        moved = (dh > 0) | (dz != 0)
+        incl = np.where(moved, np.degrees(np.arctan2(dh, dz)), 0.0)
+        step = np.hypot(np.diff(xs), np.diff(ys))
+        start = 0.0
+        if wellhead is not None and all(math.isfinite(v) for v in wellhead):
+            start = float(math.hypot(xs[0] - wellhead[0], ys[0] - wellhead[1]))
+        hd = np.interp(md, m, start + np.r_[0.0, np.cumsum(step)])
+    depth = np.clip(np.nan_to_num(z, nan=0.0) + kb, 0.0, None)
+    unc = np.hypot(math.radians(inclination_sigma_deg) * hd, depth_sigma_fraction * depth)
+    return incl, unc
+
+
 class Project:
     """A set of wells with harmonised curves, a zonation and (optionally) a 3D grid."""
 
@@ -175,6 +292,49 @@ class Project:
         self.zones: list[Zone] = list(zones)
         self.meta: dict[str, Any] = dict(meta or {})
         self.grid: Any = None  # logatlas.grid.GridModel when a grid is loaded
+        self.exclusions: list[Exclusion] = []  # manual exclude-intervals (user data-quality edits)
+
+    # --------------------------------------------------------------- geometry
+    def position_uncertainty_settings(self) -> dict[str, float]:
+        """Parameters of the TVDUNC model: ``meta["positionUncertainty"]`` over the defaults."""
+        user = self.meta.get("positionUncertainty") or {}
+        return {
+            "inclinationDeg": float(user.get("inclinationDeg", DEFAULT_INCLINATION_SIGMA_DEG)),
+            "depthFraction": float(user.get("depthFraction", DEFAULT_DEPTH_SIGMA_FRACTION)),
+        }
+
+    def update_geometry_curves(self) -> None:
+        """(Re)compute the derived ``INCL`` / ``TVDUNC`` columns of every well.
+
+        Call after loading or changing trajectories, or after editing the
+        position-uncertainty settings. Registers the two curves in ``self.curves``.
+        """
+        settings = self.position_uncertainty_settings()
+        for well in self.wells.values():
+            df = well.data
+            if df.empty:
+                continue
+            incl, unc = path_geometry(
+                df["MD"].to_numpy(), df["X"].to_numpy(), df["Y"].to_numpy(), df["TVDSS"].to_numpy(),
+                kb=well.kb if math.isfinite(well.kb) else 0.0,
+                wellhead=(well.x, well.y),
+                inclination_sigma_deg=settings["inclinationDeg"],
+                depth_sigma_fraction=settings["depthFraction"],
+            )
+            df["INCL"] = incl
+            df["TVDUNC"] = unc
+        self.curves["INCL"] = CurveMeta(
+            "INCL", family="geometry", unit="deg", display_min=0.0, display_max=90.0,
+            description="Hole inclination from vertical (derived from the well path): 0 = vertical, 90 = horizontal",
+        )
+        self.curves["TVDUNC"] = CurveMeta(
+            "TVDUNC", family="geometry", unit="m", display_min=0.0,
+            description=(
+                "Indicative 1-sigma vertical position uncertainty (derived): "
+                f"{settings['inclinationDeg']:g} deg inclination error x horizontal displacement, "
+                f"plus {settings['depthFraction'] * 100:g}% of vertical depth"
+            ),
+        )
 
     # ------------------------------------------------------------------ zones
     def zone_by_name(self, name: str) -> Zone | None:
@@ -199,8 +359,14 @@ class Project:
         """Long table of log samples across wells.
 
         Columns: ``WELL`` (categorical, project well order), ``MD, X, Y, TVDSS,
-        ZONE``, ``DMD`` (along-hole sample thickness, for weighting) and the
-        requested ``curves`` (NaN where a well lacks the curve).
+        ZONE``, ``DMD`` (along-hole length each sample represents - a geometric
+        quantity), ``W`` (the statistical weight chosen by ``flt.weighting``;
+        equals ``DMD`` by default) and the requested ``curves`` (NaN where a well
+        lacks the curve).
+
+        Manual exclude-intervals (``self.exclusions``) are honoured unless
+        ``flt.apply_exclusions`` is False: whole-sample exclusions drop rows,
+        curve-specific ones blank those curves.
 
         ``dropna`` is ``'any'`` / ``'all'`` over the requested curves, or None.
         """
@@ -215,10 +381,33 @@ class Project:
             if df.empty:
                 continue
             out = pd.DataFrame({c: df[c].to_numpy() for c in RESERVED_COLUMNS})
-            out["DMD"] = sample_thickness(out["MD"].to_numpy())
+            dmd = sample_thickness(out["MD"].to_numpy())
+            out["DMD"] = dmd
+            if flt.weighting == "tvd":
+                if "INCL" in df.columns:
+                    incl = df["INCL"].to_numpy(dtype=float)
+                else:
+                    incl = path_geometry(out["MD"], out["X"], out["Y"], out["TVDSS"])[0]
+                out["W"] = dmd * np.abs(np.cos(np.radians(incl)))
+            elif flt.weighting == "equal":
+                out["W"] = 1.0
+            else:
+                out["W"] = dmd
             for c in needed:
-                out[c] = df[c].to_numpy(dtype=float) if c in df.columns else np.nan
+                out[c] = df[c].to_numpy(dtype=float, copy=True) if c in df.columns else np.nan
             mask = np.ones(len(out), dtype=bool)
+            if flt.apply_exclusions and self.exclusions:
+                m = out["MD"].to_numpy()
+                for ex in self.exclusions:
+                    if ex.well != wn:
+                        continue
+                    inside = (m >= ex.md_min) & (m <= ex.md_max)
+                    if not ex.curves:
+                        mask &= ~inside
+                    else:
+                        for c in ex.curves:
+                            if c in out.columns and c not in RESERVED_COLUMNS:
+                                out.loc[inside, c] = np.nan
             if zone_codes is not None:
                 mask &= np.isin(out["ZONE"].to_numpy(), zone_codes)
             for cut in flt.cutoffs:
@@ -242,14 +431,14 @@ class Project:
                 continue
             out.insert(0, "WELL", wn)
             frames.append(out)
-        columns = ["WELL", *RESERVED_COLUMNS, "DMD", *needed]
+        columns = ["WELL", *RESERVED_COLUMNS, "DMD", "W", *needed]
         if not frames:
             res = pd.DataFrame({c: pd.Series(dtype=float) for c in columns})
             res["WELL"] = pd.Categorical([], categories=list(self.wells))
-            return res[["WELL", *RESERVED_COLUMNS, "DMD", *curves]]
+            return res[["WELL", *RESERVED_COLUMNS, "DMD", "W", *curves]]
         res = pd.concat(frames, ignore_index=True)
         res["WELL"] = pd.Categorical(res["WELL"], categories=list(self.wells))
-        res = res[["WELL", *RESERVED_COLUMNS, "DMD", *curves]]
+        res = res[["WELL", *RESERVED_COLUMNS, "DMD", "W", *curves]]
         if dropna and curves:
             res = res.dropna(subset=curves, how=dropna).reset_index(drop=True)
         return res

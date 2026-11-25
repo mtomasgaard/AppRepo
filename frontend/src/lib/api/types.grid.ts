@@ -30,8 +30,10 @@ export interface GridPropertyInfo {
   kind: 'continuous' | 'discrete';
   /** canonical well-log curve this property models (e.g. 'PHIT'), or null when not linked */
   curve: string | null;
-  /** source file (absolute path) */
+  /** source file (absolute path); null for a property computed in this session */
   file: string | null;
+  /** 'file' = read from disk; 'computed' = made in this session (modelling result, derived property) */
+  origin: 'file' | 'computed';
   /** active cells with a defined value */
   nDefined: number;
   min: number | null;
@@ -117,6 +119,29 @@ export interface GridLoadParams {
 }
 /** `grid_load` result: GridSummary. `grid_unload` result: { unloaded: true }. `grid_summary`: GridSummary | null. */
 export type GridLoadResult = GridSummary;
+
+// ------------------------------------------------------- grid_property_remove / _export
+
+/** `grid_property_remove` params; result: GridSummary. Files on disk are never touched. */
+export interface GridPropertyRemoveParams {
+  name: string;
+}
+
+/**
+ * `grid_property_export` params. ROFF (binary) is read by RMS and Petrel; GRDECL is an Eclipse
+ * keyword include (keyword = property name upper-cased, max 8 characters; undefined and inactive
+ * cells are written as 0). A relative path is written inside the project folder.
+ */
+export interface GridPropertyExportParams {
+  name: string;
+  path: string;
+  /** default: from the extension (.roff -> roff, anything else -> grdecl) */
+  format?: 'roff' | 'grdecl';
+}
+export interface GridPropertyExportResult {
+  path: string;
+  format: 'roff' | 'grdecl';
+}
 
 // --------------------------------------------------------------------------- grid_layer
 
@@ -401,7 +426,8 @@ interface GridCompareBase {
   /** location of the filtered samples used for blocking */
   location: GridLocationStats;
   /** weighting of each population: logs by along-hole sample length; blocked and grid one per cell */
-  weights: { logs: 'DMD'; blocked: 'cell'; grid: 'cell' };
+  /** how each population is weighted: logs by the filter's `weighting` (default 'md' = along-hole length), cells one count each */
+  weights: { logs: 'md' | 'tvd' | 'equal'; blocked: 'cell'; grid: 'cell' };
 }
 
 /** Continuous pair: histograms on shared edges + CDF + stats for the three populations. */

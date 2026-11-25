@@ -8,7 +8,10 @@ Used by the end-to-end tests (a headless browser loads ``web/index.html`` from
     {"id":1,"ok":true,"ms":0.4,"result":{...}}
 
 One request per line; one response per line, carrying the request ``id``.
-Requests are answered concurrently, so responses may arrive out of order.
+Read-only requests are answered concurrently, so their responses may arrive
+out of order. A state-changing request (open a project, load a grid, edit
+exclusions...) waits for everything before it and is finished before anything
+after it starts - so a script can pipe ``open_sample`` followed by queries.
 """
 
 from __future__ import annotations
@@ -16,9 +19,9 @@ from __future__ import annotations
 import json
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
-from .api import Api, warm_up
+from .api import Api, is_mutating, warm_up
 
 
 def serve(api: Api | None = None, stdin=None, stdout=None) -> None:
@@ -52,8 +55,22 @@ def serve(api: Api | None = None, stdin=None, stdout=None) -> None:
                 json.dumps({"ok": False, "error": {"kind": "protocol", "message": str(exc), "trace": None}}),
             )
 
+    def mutating(line: str) -> bool:
+        try:
+            return is_mutating(json.loads(line).get("method", ""))
+        except (ValueError, AttributeError):
+            return False
+
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="logatlas") as pool:
+        pending: list = []
         for raw in stdin:
             raw = raw.strip()
-            if raw:
-                pool.submit(handle, raw)
+            if not raw:
+                continue
+            if mutating(raw):
+                wait(pending)
+                pending.clear()
+                handle(raw)
+            else:
+                pending = [f for f in pending if not f.done()]
+                pending.append(pool.submit(handle, raw))

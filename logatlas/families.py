@@ -196,7 +196,8 @@ def normalise_units(name: str, unit: str, values: np.ndarray) -> tuple[np.ndarra
     Returns (values, note) - ``note`` describes a conversion that was applied.
     Handles percent -> fraction for porosity/saturation/shale/neutron curves
     (by unit, or by value range when the unit is missing), us/m -> us/ft for
-    sonic, kg/m3 -> g/cm3 for density and mm -> in for calipers.
+    sonic, kg/m3 -> g/cm3 for bulk density (by unit, or when the unit is missing and
+    the median exceeds 100) and mm -> in for calipers.
     """
     d = BY_NAME.get(name)
     if d is None:
@@ -210,8 +211,13 @@ def normalise_units(name: str, unit: str, values: np.ndarray) -> tuple[np.ndarra
             return v / 100.0, f"{name}: converted percent to fraction"
     if d.family == "sonic" and u in ("us/m", "usec/m", "µs/m"):
         return v * 0.3048, f"{name}: converted us/m to us/ft"
-    if d.family == "density" and name == "RHOB" and u in ("kg/m3", "kg/m^3"):
-        return v / 1000.0, f"{name}: converted kg/m3 to g/cm3"
+    if name == "RHOB":
+        finite = v[np.isfinite(v)]
+        med = float(np.median(finite)) if finite.size else 0.0
+        explicit = u in ("kg/m3", "kg/m^3", "kg/m**3", "kgm3")
+        ambiguous = u in ("", "unk", "unknown", "none", "-")
+        if explicit or (ambiguous and med > 100):
+            return v / 1000.0, "converted kg/m3 to g/cm3" + ("" if explicit else " (unit missing; values in the kg/m3 range)")
     if d.family == "caliper" and u == "mm":
         return v / 25.4, f"{name}: converted mm to in"
     return v, None

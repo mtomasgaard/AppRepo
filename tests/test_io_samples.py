@@ -98,19 +98,27 @@ def test_endpoints(sample, tmp_path, monkeypatch):
     ps = _call(api, "project_summary")
     assert all("ZONELOG" not in w["curves"] and set(w["curveSamples"]) == set(w["curves"]) for w in ps["wells"])
     assert "ZONELOG" not in [c["name"] for c in ps["curves"]]
+    geo = {c["name"]: c["family"] for c in ps["curves"] if c["name"] in ("INCL", "TVDUNC")}
+    assert geo == {"INCL": "geometry", "TVDUNC": "geometry"}
+    assert all(not {"INCL", "TVDUNC"} & (set(w["curves"]) | set(w["curveSamples"])) for w in ps["wells"])
+    g = _call(api, "well_logs", well=well, curves=["INCL", "TVDUNC"])
+    assert set(g["curves"]) == {"INCL", "TVDUNC"}
     assert ps["zoneCurves"] == (["ZONELOG"] if sample == "drogon" else [])
     fs_all = _call(api, "filter_summary")
     fs = _call(api, "filter_summary", filter={"zones": summary["focusZones"][:1]})
     assert 0 < fs["nSamples"] < fs_all["nSamples"] and fs["nZones"] == 1 and fs["loggedMetres"] > 0
     assert fs_all["nWells"] == sum(1 for w in summary["wells"] if w["nSamples"] > 0)
-    _call(api, "set_zonation", **({"source": "tops", "exclude": ["Seabed"]} if sample == "volve"
+    zs = _call(api, "set_zonation", **({"source": "tops", "exclude": ["Seabed"]} if sample == "volve"
                                   else {"source": "curve", "curve": "Zone", "exclude": ["Above", "Below"]}))
+    assert "TVDUNC" in {c["name"] for c in zs["curves"]}
     assert _call(api, "pick_path", kind="files") == {"paths": []}
     monkeypatch.setenv("HOME", str(tmp_path))
     out = _call(api, "export_csv", defaultName="table", columns=["a", "b"], rows=[[1, None], [2.5, "x"]])
     assert out["path"].startswith(str(tmp_path)) and open(out["path"]).read().splitlines() == ["a,b", "1,", "2.5,x"]
     summary2 = _call(api, "import_data", paths=[str(sample_path(sample) / "tops.csv")], mode="extend")
     assert len(summary2["wells"]) == len(summary["wells"])
+    assert {"INCL", "TVDUNC"} <= {c["name"] for c in summary2["curves"]}
+    assert "INCL" in api.project.wells[well].data.columns
     bad = json.loads(api.call("well_logs", json.dumps({"well": "no such well"})))
     assert bad["ok"] is False and bad["error"]["kind"] == "user"
 
@@ -123,3 +131,9 @@ def test_decimation_preserves_spike():
     first, last = _minmax_decimate(v.size, 100)
     a, b = _bucket_minmax(v, first, last)
     assert max(a.max(), b.max()) == 100.0
+
+
+def test_drogon_density_is_g_cm3():
+    p = load_project(sample_path("drogon"))
+    med = np.nanmedian(np.concatenate([w.data["RHOB"].to_numpy() for w in p.wells.values()]))
+    assert 1.9 < med < 2.9

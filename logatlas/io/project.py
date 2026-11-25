@@ -443,10 +443,17 @@ def build_project(src: Sources) -> Project:
             if meta.family == "other" and unit:
                 meta.unit = unit
             curves[c] = meta
+    conversions: dict[str, dict[str, list[str]]] = {}
     for w in wells:
-        for key in [k for k in w.meta if k.startswith("_unit:")]:
+        for key in [k for k in w.meta if k.startswith("_unit:") or k.startswith("_conv:")]:
+            if key.startswith("_conv:"):
+                conversions.setdefault(key[6:], {}).setdefault(w.meta[key], []).append(w.name)
             del w.meta[key]
-    for cname, o in (m.get("curves") or {}).items():
+    for cname, notes in conversions.items():
+        if cname in curves:
+            extra = "; ".join(f"{note} in {', '.join(ws) if len(ws) <= 5 else f'{len(ws)} wells'}" for note, ws in notes.items())
+            curves[cname].description = f"{curves[cname].description} (on load: {extra})"
+    for cname, o in (m.get("curves") or {}).items():  # manifest overrides come last
         meta = curves.get(cname)
         if meta is None:
             continue
@@ -633,8 +640,8 @@ def _build_well(
         for src_name, canon in mapping.items():
             c = raw.curves[src_name]
             vals, note = normalise_units(canon, c.unit, np.asarray(c.values, dtype=float))
-            if note:
-                warnings.append(f"{name}: {note}")
+            if note:  # recorded in the curve description (not a problem, so not a warning)
+                meta[f"_conv:{canon}"] = note
             if c.codes:
                 vals = _unify_codes(canon, c.codes, vals, discrete_codes)
             cols[canon] = vals

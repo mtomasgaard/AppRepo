@@ -16,7 +16,7 @@ from logatlas.api import Api, ApiError, endpoint
 from logatlas.bridge_stdio import serve
 from logatlas.encoding import dumps, nd
 from logatlas.model import (
-    Cutoff, CurveMeta, Filter, Project, Top, Well, Zone, sample_thickness,
+    Cutoff, CurveMeta, Exclusion, Filter, Project, Top, Well, Zone, path_geometry, sample_thickness,
 )
 
 
@@ -69,7 +69,8 @@ def test_samples_filtering_and_missing_curve():
     assert s["NOT_THERE"].isna().all()
     # cutoff on a curve that is not in the requested list still applies
     net = p.samples(["PHIT"], Filter.from_dict({"zones": ["Upper"], "cutoffs": [{"curve": "VSH", "max": 0.4}]}))
-    assert list(net.columns) == ["WELL", "MD", "X", "Y", "TVDSS", "ZONE", "DMD", "PHIT"]
+    assert list(net.columns) == ["WELL", "MD", "X", "Y", "TVDSS", "ZONE", "DMD", "W", "PHIT"]
+    assert (net["W"] == net["DMD"]).all()  # default weighting is along-hole length
     assert 0 < len(net) < len(p.samples(["PHIT"], Filter.from_dict({"zones": ["Upper"]})))
     empty = p.samples(["PHIT"], Filter.from_dict({"wells": []}))
     assert empty.empty and "PHIT" in empty.columns
@@ -245,3 +246,161 @@ def test_endpoint_may_take_a_param_named_method():
     api = Api()
     assert api.invoke("_test_method_param", method="idw") == {"method": "idw"}
     assert json.loads(api.call("_test_method_param", json.dumps({"method": "idw"})))["result"] == {"method": "idw"}
+
+
+# ------------------------------------------------------- horizontal wells and filtering
+def make_build_and_hold_well() -> Well:
+    """Vertical to 2000 m MD, then a 90-degree build over 300 m, then a 1000 m lateral heading east.
+
+    PHIT is 0.10 in the vertical/build part and 0.30 along the lateral.
+    """
+    md = np.arange(0.0, 3300.01, 1.0)
+    radius = 300.0 / (math.pi / 2)
+    x = np.zeros(md.size)
+    z = md.copy()
+    build = (md > 2000) & (md <= 2300)
+    theta = (md[build] - 2000) / radius
+    x[build] = radius * (1 - np.cos(theta))
+    z[build] = 2000 + radius * np.sin(theta)
+    lateral = md > 2300
+    x[lateral] = radius + (md[lateral] - 2300)
+    z[lateral] = 2000 + radius
+    phit = np.where(lateral, 0.30, 0.10)
+    zone = np.where(md >= 1900, 0, -1)
+    df = pd.DataFrame({"MD": md, "X": x, "Y": 0.0, "TVDSS": z - 25.0, "ZONE": zone, "PHIT": phit, "SW": 0.5})
+    return Well("H-1", 0.0, 0.0, 25.0, df)
+
+
+def make_horizontal_project() -> Project:
+    p = Project(
+        "hz", wells=[make_build_and_hold_well()],
+        curves=[CurveMeta("PHIT", "porosity"), CurveMeta("SW", "sw")], zones=[Zone(0, "Res")],
+    )
+    p.update_geometry_curves()
+    return p
+
+
+def test_path_geometry_inclination_and_uncertainty():
+    w = make_build_and_hold_well()
+    d = w.data
+    incl, unc = path_geometry(d["MD"], d["X"], d["Y"], d["TVDSS"], kb=w.kb, wellhead=(w.x, w.y))
+    md = d["MD"].to_numpy()
+    assert incl[md < 1990] == pytest.approx(0.0, abs=1e-6)
+    assert incl[md > 2310] == pytest.approx(90.0, abs=1e-6)
+    assert incl[md == 2150][0] == pytest.approx(45.0, abs=0.5)  # halfway through the build
+    assert np.all(np.diff(unc) >= -1e-12)  # never shrinks along the hole
+    # vertical section: only the depth term (0.05% of TVD)
+    assert unc[md == 1000][0] == pytest.approx(0.0005 * 1000, rel=1e-6)
+    # end of the lateral: 0.15 deg x ~1191 m horizontal displacement, plus the depth term in quadrature
+    hd = 300.0 / (math.pi / 2) + 1000.0
+    tvd = 2000 + 300.0 / (math.pi / 2)
+    expected = math.hypot(math.radians(0.15) * hd, 0.0005 * tvd)
+    assert unc[-1] == pytest.approx(expected, rel=1e-3)
+    assert 3.0 < unc[-1] < 3.5
+    assert path_geometry([], [], [], [])[0].size == 0
+
+
+def test_geometry_curves_are_filterable_but_not_logs():
+    p = make_horizontal_project()
+    w = p.wells["H-1"]
+    assert {"INCL", "TVDUNC"} <= set(w.data.columns)
+    assert w.curve_names == ["PHIT", "SW"]  # derived geometry is not a log
+    assert p.curves["INCL"].family == "geometry"
+    everything = p.samples(["PHIT"], Filter.from_dict({"zones": ["Res"]}))
+    low_angle = p.samples(["PHIT"], Filter.from_dict({"zones": ["Res"], "cutoffs": [{"curve": "INCL", "max": 60}]}))
+    assert 0 < len(low_angle) < len(everything)
+    assert low_angle["PHIT"].max() == pytest.approx(0.10)  # the lateral is gone
+    confident = p.samples(["PHIT"], Filter.from_dict({"cutoffs": [{"curve": "TVDUNC", "max": 1.5}]}))
+    assert confident["MD"].max() < 2600
+
+
+def test_weighting_controls_how_much_a_lateral_counts():
+    p = make_horizontal_project()
+    md_w = well_zone_table(p, ["PHIT"], Filter.from_dict({"weighting": "md"})).iloc[0]
+    tvd_w = well_zone_table(p, ["PHIT"], Filter.from_dict({"weighting": "tvd"})).iloc[0]
+    eq_w = well_zone_table(p, ["PHIT"], Filter.from_dict({"weighting": "equal"})).iloc[0]
+    # along hole: 100 m vertical + 300 m build at 0.10, 1000 m lateral at 0.30
+    assert md_w[stat_column("PHIT", "mean")] == pytest.approx((400 * 0.10 + 1000 * 0.30) / 1400, abs=2e-3)
+    assert eq_w[stat_column("PHIT", "mean")] == pytest.approx(md_w[stat_column("PHIT", "mean")], abs=2e-3)
+    # by vertical thickness the lateral (cos 90 = 0) all but vanishes
+    assert tvd_w[stat_column("PHIT", "mean")] == pytest.approx(0.10, abs=2e-3)
+    # geometry is not touched by the weighting
+    assert tvd_w["md_thickness"] == md_w["md_thickness"]
+    assert tvd_w[stat_column("PHIT", "coverage")] == pytest.approx(1.0, abs=1e-3)
+    assert Filter.from_dict({"weighting": "nonsense"}).weighting == "md"
+
+
+def test_manual_exclusions_drop_rows_or_blank_curves():
+    p = make_horizontal_project()
+    n_all = len(p.samples(["PHIT", "SW"]))
+    p.exclusions = [Exclusion.from_dict({"well": "H-1", "mdMin": 3000, "mdMax": 2800, "reason": "washout"})]
+    s = p.samples(["PHIT", "SW"])
+    assert len(s) == n_all - 201 and not ((s["MD"] >= 2800) & (s["MD"] <= 3000)).any()
+    assert len(p.samples(["PHIT"], Filter.from_dict({"applyExclusions": False}))) == n_all
+    p.exclusions = [Exclusion("H-1", 2300.0, 3300.0, "Rt unreliable in lateral", curves=["SW"])]
+    s = p.samples(["PHIT", "SW"])
+    assert len(s) == n_all  # rows stay
+    assert s.loc[s["MD"] > 2300, "SW"].isna().all() and s.loc[s["MD"] > 2300, "PHIT"].notna().all()
+    assert p.wells["H-1"].data["SW"].notna().all()  # the stored data are never modified
+    assert Exclusion.from_dict(p.exclusions[0].to_dict()) == p.exclusions[0]
+    p.exclusions = [Exclusion("other-well", 0.0, 9999.0)]
+    assert len(p.samples(["PHIT"])) == n_all
+
+
+def test_set_project_adds_geometry_curves():
+    p = make_project()
+    assert "INCL" not in p.curves
+    api = Api()
+    api.set_project(p)
+    assert "INCL" in p.curves and "TVDUNC" in p.wells["W0"].data.columns
+    assert p.wells["W0"].data["INCL"].abs().max() == pytest.approx(0.0)
+
+
+# ------------------------------------------------------------- state-changing endpoints
+@endpoint(name="_test_set_value", mutates=True)
+def _set_value(api, value: int = 0, hold: float = 0.0):
+    import time
+
+    api.state["_test_value"] = "changing"
+    time.sleep(hold)
+    api.state["_test_value"] = value
+    return {"value": value}
+
+
+@endpoint(name="_test_get_value")
+def _get_value(api):
+    return {"value": api.state.get("_test_value")}
+
+
+def test_mutating_endpoint_runs_alone():
+    import threading
+    import time
+
+    api = Api()
+    api.call("_test_set_value", json.dumps({"value": 1}))
+    seen = []
+    writer = threading.Thread(target=lambda: api.call("_test_set_value", json.dumps({"value": 2, "hold": 0.3})))
+    writer.start()
+    time.sleep(0.1)  # the writer is now inside its endpoint
+    readers = [threading.Thread(target=lambda: seen.append(json.loads(api.call("_test_get_value"))["result"]["value"])) for _ in range(4)]
+    for r in readers:
+        r.start()
+    for t in [writer, *readers]:
+        t.join()
+    assert seen == [2, 2, 2, 2]  # nobody saw "changing"
+
+
+def test_stdio_bridge_runs_state_changes_in_order():
+    lines = [json.dumps({"id": 1, "method": "_test_set_value", "params": {"value": 7, "hold": 0.2}})]
+    lines += [json.dumps({"id": 10 + i, "method": "_test_get_value"}) for i in range(3)]
+    lines += [json.dumps({"id": 2, "method": "_test_set_value", "params": {"value": 8}})]
+    lines += [json.dumps({"id": 20, "method": "_test_get_value"})]
+    stdout = io.StringIO()
+    serve(Api(), stdin=io.StringIO("\n".join(lines) + "\n"), stdout=stdout)
+    by_id = {r["id"]: r["result"]["value"] for r in map(json.loads, stdout.getvalue().splitlines())}
+    assert [by_id[10], by_id[11], by_id[12]] == [7, 7, 7] and by_id[20] == 8
+
+
+def test_cached_endpoint_cannot_be_mutating():
+    with pytest.raises(RuntimeError):
+        endpoint(name="_test_bad", cache=True, mutates=True)(lambda api: None)
