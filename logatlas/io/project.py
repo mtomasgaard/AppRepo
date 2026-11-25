@@ -31,7 +31,7 @@ from typing import Any, Iterable
 import numpy as np
 import pandas as pd
 
-from ..families import AliasTable, assign_canonical, curve_meta, normalise_units
+from ..families import AliasTable, assign_canonical, curve_meta, normalise_units_checked
 from ..model import NO_ZONE, RESERVED_COLUMNS, CurveMeta, Project, Top, Well, Zone
 from .csvlogs import read_log_table
 from .las import read_las
@@ -641,9 +641,11 @@ def _build_well(
         cols = {}
         for src_name, canon in mapping.items():
             c = raw.curves[src_name]
-            vals, note = normalise_units(canon, c.unit, np.asarray(c.values, dtype=float))
+            vals, note, unit_warning = normalise_units_checked(canon, c.unit, np.asarray(c.values, dtype=float))
             if note:  # recorded in the curve description (not a problem, so not a warning)
                 meta[f"_conv:{canon}"] = note
+            if unit_warning:  # the values contradict the stated unit: the user should check
+                warnings.append(f"{name}: {unit_warning}")
             if c.codes:
                 vals = _unify_codes(canon, c.codes, vals, discrete_codes)
             cols[canon] = vals
