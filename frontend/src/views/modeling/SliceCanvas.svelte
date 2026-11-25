@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
   import type { GridCode, GridLayer } from '$lib/api/types.grid';
-  import type { ModelingData, ModelingDescription, ModelingPreview, SimBoxInfo } from '$lib/api/types.modeling';
+  import type { ModelingData, ModelingDescription, ModelingParams, ModelingPreview, SimBoxInfo } from '$lib/api/types.modeling';
   import type { ApiCallError } from '$lib/api/client';
   import { chartTheme, sequential, withAlpha, type Interpolator } from '$lib/charts/colors';
   import { setupCanvas } from '$lib/charts/canvas';
@@ -40,8 +40,10 @@
     shownProperty: string | null;
     data: ModelingData | null;
     curve: string | null;
+    /** the job of the current step (for the A/B difference) */
+    job: ModelingParams | null;
   }
-  let { desc, simbox, sliceIndex, preview, previewLoading, previewError, pinned, geometry, layer, shownProperty, data, curve }: Props = $props();
+  let { job, desc, simbox, sliceIndex, preview, previewLoading, previewError, pinned, geometry, layer, shownProperty, data, curve }: Props = $props();
 
   const NB = 64;
   const s = $derived(modeling.steps[modeling.step]);
@@ -152,12 +154,7 @@
     if (p.algorithm === 'movingAverage') return 'moving-average interpolation';
     return `${p.algorithm === 'sgs' ? 'SGS' : 'GRFS'} · one realisation of many (seed ${p.seed}, r ${p.realization})`;
   }
-  const diff = $derived(modeling.pin && preview && pinned ? paramDiff(modeling.pin.params, currentParams()) : []);
-  function currentParams() {
-    // the job of the current step as the workspace builds it is not passed in; compare with the
-    // step's editable params (zone and filter added by the workspace are the same for both)
-    return { ...(s.params ?? { variogram: { type: 'spherical', majorRange: 0, verticalRange: 0 } }) } as NonNullable<typeof s.params>;
-  }
+  const diff = $derived(modeling.pin && preview && pinned && job ? paramDiff(modeling.pin.params, job) : []);
 
   // ------------------------------------------------------------ geometry lookup
   const geo = $derived.by(() => {

@@ -169,13 +169,29 @@ export function paramDiff(a: ModelingParams, b: ModelingParams): string[] {
   const fa = flat(plain(a));
   const fb = flat(plain(b));
   const keys = new Set([...Object.keys(fa), ...Object.keys(fb)]);
+  const fd = [describeFilter(a.filter), describeFilter(b.filter)];
+  if (fd[0] !== fd[1]) out.push(`data filter: ${fd[0]} → ${fd[1]}`);
   for (const k of keys) {
-    if (k.startsWith('filter')) continue;
+    if (k.startsWith('filter') || k === 'zone') continue;
     const va = JSON.stringify(fa[k] ?? null);
     const vb = JSON.stringify(fb[k] ?? null);
     if (va !== vb) out.push(`${k.replace(/^variogram\./, '')}: ${fmtShort(fa[k])} → ${fmtShort(fb[k])}`);
   }
   return out;
+}
+
+/** "INCL ≤ 60, TVDUNC ≤ 5" - the parts of a filter that change what a model sees. */
+export function describeFilter(f: Filter | undefined): string {
+  if (!f) return 'none';
+  const parts: string[] = [];
+  for (const c of f.cutoffs ?? []) {
+    if (c.min != null && c.max != null) parts.push(`${c.min} ≤ ${c.curve} ≤ ${c.max}`);
+    else if (c.max != null) parts.push(`${c.curve} ≤ ${c.max}`);
+    else if (c.min != null) parts.push(`${c.curve} ≥ ${c.min}`);
+  }
+  if (f.wells) parts.push(`${f.wells.length} wells`);
+  if (f.applyExclusions === false) parts.push('exclusions off');
+  return parts.length ? parts.join(', ') : 'none';
 }
 
 function fmtShort(v: unknown): string {

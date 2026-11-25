@@ -36,7 +36,7 @@
   const id = $derived(modeling.step);
   const s = $derived(modeling.steps[id]);
   const curves = $derived(candidateCurves(desc, id));
-  const props = $derived(candidateProperties(desc, id));
+  const propList = $derived(candidateProperties(desc, id));
   const faciesOut = $derived(stepOutput('facies', desc));
   const poroOut = $derived(stepOutput('porosity', desc));
   const faciesCodes = $derived<GridCode[]>(propertyCodes(desc, faciesOut));
@@ -47,7 +47,7 @@
   );
 
   const curveOptions = $derived(curves.map((c) => ({ value: c.name, label: c.unit ? `${c.name} (${c.unit})` : c.name })));
-  const propOptions = $derived(props.map((p) => ({ value: p.name, label: `${p.name}${p.origin === 'computed' ? ' · computed' : ''}` })));
+  const propOptions = $derived(propList.map((p) => ({ value: p.name, label: `${p.name}${p.origin === 'computed' ? ' · computed' : ''}` })));
 
   function setCurve(v: string) {
     const was = defaultOutName(id, s.curve);

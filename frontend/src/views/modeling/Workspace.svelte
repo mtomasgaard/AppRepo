@@ -406,13 +406,16 @@
         <span class="busy" role="status"><span class="spinner"></span>{busyLabel} {fmt.duration(now - busyStarted)}</span>
         {#if busy === 'realizations'}<Button size="sm" variant="ghost" onclick={supersede}>Stop waiting</Button>{/if}
       {/if}
-      <IconButton
-        icon="chart"
-        label={modeling.pin?.step === stepId ? 'Unpin A (stop comparing)' : 'Pin these parameters as A and compare with your next changes'}
-        pressed={modeling.pin?.step === stepId}
-        disabled={!job}
+      <Button
+        size="md"
+        variant={modeling.pin?.step === stepId ? 'primary' : 'default'}
+        disabled={!job && modeling.pin?.step !== stepId}
+        title={modeling.pin?.step === stepId ? 'Stop comparing' : 'Pin these parameters as A and compare them with your next changes (B)'}
+        aria-pressed={modeling.pin?.step === stepId}
         onclick={pinCurrent}
-      />
+      >
+        {modeling.pin?.step === stepId ? 'Unpin A' : 'Pin as A'}
+      </Button>
       <RunMenu
         disabled={!job || busy !== null}
         defaultName={`${outName || 'SET'}_set`}
@@ -486,10 +489,13 @@
             {shownProperty}
             data={dataQ.data ?? null}
             curve={job?.curve ?? step.curve}
+            {job}
           />
         {/if}
       </div>
-      {#if modeling.qcOpen}
+      {#if !modeling.qcOpen}
+        <div class="qc-closed"><Button size="sm" variant="ghost" icon="chart" onclick={() => (modeling.qcOpen = true)}>Show QC</Button></div>
+      {:else if desc}
         <QcStrip
           {desc}
           {job}
@@ -637,6 +643,11 @@
   }
   .pad-s {
     padding: 8px 12px;
+  }
+  .qc-closed {
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    padding: 4px 12px;
   }
   .notice-line {
     margin: 0;
