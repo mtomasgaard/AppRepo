@@ -522,9 +522,25 @@ development: 0.95 instead of 0.80).
 
 With `perFacies.property` (an existing discrete property, or a facies model made
 here) each facies is a separate population: its blocked cells are those whose
-*cell* carries that facies, with their own transform, target distribution,
-variogram (overridable per code) and secondary correlation; each is simulated
-over the whole simbox and the results are merged by the facies of each cell.
+*cell* carries that facies, with their own fitted transform (trends, target
+distribution, normal-score table) and conditioning data; each is simulated over
+the whole simbox and the results are merged by the facies of each cell.
+
+By default every facies uses the job's `transform` settings, `variogram` and
+`secondary`. `perFacies.overrides` sets them per facies code:
+
+```
+perFacies: { property: "FACIES_model",
+             overrides: { "1": { variogram: {...}, transform: {...}, secondary: {property, correlation, variogramOf} },
+                          "0": { secondary: { property: "PHIT_model", correlation: 0.3 } } } }
+```
+
+Each key given **replaces** the job's object of that name for that facies (it is not
+merged field by field: an override `transform` must be complete); keys left out
+fall back to the job's. Codes without an entry use the job's settings. The QC
+reports each group's transform, variogram in effect and secondary
+(`modeling_data` `groups[]`), and the run's `variograms.groups` compares each
+facies' own field with its own expected variogram.
 
 * A facies with fewer than three blocked cells is simulated unconditionally from
   the distribution of all blocked cells (noted in the result).
@@ -712,10 +728,18 @@ simulation of alternative well positions).
 * the simulated normal scores: mean and standard deviation over the interval
   (0 and 1 up to ergodic fluctuation and the pull of the wells);
 * experimental variograms of the simulated normal-score field along the simbox
-  I, J and K axes with the model evaluated along the same axes, and the model
-  along its principal directions. These are computed on the conditional
+  I, J and K axes with the model the field is expected to follow evaluated along
+  the same axes (with a secondary: the variogram the co-simulation gives, next to
+  the entered one; per facies: each facies' own field against its own model), and
+  the model along its principal directions. These are computed on the conditional
   realisation, so at long lags they include ergodic fluctuation and the
   influence of the data;
+* co-simulation: whether the entered variogram is reached (`admissible`), the
+  secondary's experimental variogram and the expected one (section 7.6);
+* kriging: the method and precision of the kriging standard deviation
+  (`variance`);
+* facies: the Gibbs sampler's convergence per field (`gibbs`) and the background
+  facies of the hierarchical rule;
 * the data variograms of section 6;
 * per-layer mean of the result against the declustered blocked mean;
 * the fitted transforms: trends, normal-score table, moments;
@@ -768,7 +792,7 @@ works but can stall under load.
 | Filters, exclusions, zone match reach the blocked data | `test_filters_change...`, `test_manual_exclusion...`, `test_zone_match...` | exact counts |
 | Preview = slice of the full run | `test_preview_is_exactly_a_slice_of_the_full_run` | bit-identical, K / I / J slices |
 | Co-simulation: correlation, no variance inflation, independent streams | `test_collocated_cosimulation...` | std 1.00 ± 0.04 |
-| Co-simulation reproduces the ENTERED variogram (`variogramOf: property`); inadmissible combinations projected and the obtained curve reported | `test_cosimulation_residual_makes_the_property...`, `test_cosimulation_with_an_inadmissible...` | within 0.06 of the entered model (the old meaning was off by > 0.08); result within 0.05 of the reported curve; Volve PERM on PHIE at ρ = 0.7 with one variogram: 0.055 from the entered model |
+| Co-simulation reproduces the ENTERED variogram (`variogramOf: property`); inadmissible combinations projected and the obtained curve reported | `test_cosimulation_residual_makes_the_property...`, `test_cosimulation_with_an_inadmissible...` | within 0.06 of the entered model (the old meaning was off by > 0.08); result within 0.05 of the reported curve; Volve PERM on PHIE at ρ = 0.7 with one variogram: within 0.06 of the entered model |
 | Per-facies, facies rules, proportion curves, truncated-normal sampler | `test_modeling_facies.py` | fractions within 0.06 of the curves |
 | Gibbs sampler = exact rejection sampling; minimum sweeps; R-hat diagnostic flags a stuck chain; gaussian facies variogram without nugget refused | `test_gibbs_sampler_against_exact_rejection_sampling...` | means within 0.06, std within 0.05; sequential start alone off by > 0.3 |
 | Coupled facies -> porosity -> permeability -> N/G realisations | `test_facies_porosity_permeability_ntg_chain...` | - |
@@ -797,13 +821,13 @@ be set by hand (`proportions.target`).
 
 **Volve** (Hugin Fm.; 5 wells with porosity logs inside the grid). PHIE from the
 LogAtlas quick-look logs: model mean 0.177, std 0.085 against blocked 0.172,
-0.087. The simulation model's PHIF has mean 0.200, std 0.069: a different
+0.086. The simulation model's PHIF has mean 0.200, std 0.069: a different
 interpretation on a different support (correlation with the blocked logs at the
 well cells is only 0.26), so only the order of magnitude is comparable.
 Permeability co-simulated with the modelled porosity at ρ = 0.7 (the porosity's
 variogram entered for permeability, `variogramOf: property`) has simulated score
 correlation 0.70 and standard deviation 1.00; the variogram obtained is within
-0.055 of the entered one along the box axes.
+0.06 of the entered one along the box axes.
 
 ## 14. Mapping to Petrel- and RMS-style workflows
 
