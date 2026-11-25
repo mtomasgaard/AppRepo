@@ -49,7 +49,8 @@ def test_volve_specifics():
         assert c in p.curves
     assert p.wells["15/9-F-12"].meta["trajectory"] == "survey (minimum curvature)"
     zi = p.zone_intervals()
-    hugin = zi[(zi.zone == "Hugin Fm.") & ~zi.open_top & ~zi.open_base]
+    assert not zi[zi.zone == "Hugin Fm."][["open_top", "open_base"]].any().any()
+    hugin = zi[zi.zone == "Hugin Fm."]
     tvt = hugin.groupby("well")["tvd_thickness"].sum()
     # Hugin is a few to ~150 m thick (vertical thickness along hole; horizontal wells re-enter)
     assert (tvt > 0).all() and tvt.median() == pytest.approx(90, abs=60)
@@ -66,6 +67,9 @@ def test_drogon_specifics():
     assert p.meta["grid"]["zones"][0] == {"zone": "Valysar", "k0": 1, "k1": 20}
     zi = p.zone_intervals()
     assert set(zi.zone) == {"Valysar", "Therys", "Volon"}
+    # position rows are kept above/below the logged interval: zone tops/bases are real boundaries
+    assert not zi.open_top.any()
+    assert zi[zi.open_base].well.tolist() == ["55_33-A-4"]  # the horizontal well reaches TD in Volon
     assert len(p.meta["polylines"]) == 2
 
 

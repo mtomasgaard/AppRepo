@@ -16,7 +16,9 @@ Rebuild with `python scripts/prepare_samples.py --fetch --only drogon` (grid: `p
 ## Modifications
 
 * **Wells** (`wells/*.rmswell`, RMS ASCII well format): trimmed to the logged reservoir
-  interval (first to last sample with any of PHIT, KLOGH, Sw, VSH, Facies); log SI dropped;
+  interval (first to last sample with any of PHIT, KLOGH, Sw, VSH, Facies) plus 25 m MD of
+  the original rows above and below it (logs missing there, Zone = Above/Below), so the
+  top and base of the zoned interval are real boundaries; log SI dropped;
   kept: MDepth, PHIT, KLOGH, Sw, VSH, VPHYL, Zone, Facies, VP, VS, AI, DENS, VPVS. Values
   rewritten with 5 significant digits (coordinates 3 decimals).
 * **Trajectories** (`trajectories/*.csv`): the full well paths from the original files

@@ -312,8 +312,9 @@ export type ZoneVariable =
   | 'mean' | 'mean_net' | 'std' | 'min' | 'max'
   | 'thickness' | 'md_thickness' | 'net_thickness' | 'ntg' | 'top_depth' | 'base_depth';
 
-/** Map grid request. Square cells. Priority: cellSize; else nx and/or ny; else 100 cells along the
- *  longer side. padding (metres added on every side of the data extent) defaults to 10 % of the
+/** Map grid request. Priority: cellSize (square cells); else both nx and ny (exact counts, cells may
+ *  be rectangular); else one of them (square cells, the other count from the aspect ratio); else
+ *  100 square cells along the longer side. padding (metres added on every side of the data extent) defaults to 10 % of the
  *  longer extent (>= 100 m) for interpolate_map and to 0 for lateral_trend. */
 export interface GridRequest {
   nx?: number;

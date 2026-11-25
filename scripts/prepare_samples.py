@@ -560,6 +560,7 @@ Rebuild everything with `python scripts/prepare_samples.py --fetch --only volve`
 
 # ===================================================================== DROGON
 DROGON_ATTRIBUTION = "Drogon synthetic field © Equinor ASA, from equinor/xtgeo-testdata (LGPL-3.0-or-later)"
+DROGON_MARGIN = 25.0  # m MD of position-only rows kept above and below the logged interval
 DROGON_LOGS = ["MDepth", "PHIT", "KLOGH", "Sw", "VSH", "VPHYL", "Zone", "Facies", "VP", "VS", "AI", "DENS", "VPVS"]
 
 
@@ -581,6 +582,10 @@ def build_drogon(raw: Path, out: Path, with_grid: bool) -> dict:
         for c in ("PHIT", "KLOGH", "Sw", "VSH", "Facies"):
             logged |= np.isfinite(rw.curves[c].values)
         i0, i1 = np.flatnonzero(logged)[[0, -1]]
+        # keep position rows (logs missing, Zone = Above/Below) around the logged interval so the
+        # top of the first zone and the base of the last are real boundaries, not data edges
+        i0 = int(np.searchsorted(rw.md, rw.md[i0] - DROGON_MARGIN, side="left"))
+        i1 = int(np.searchsorted(rw.md, rw.md[i1] + DROGON_MARGIN, side="right")) - 1
         sl = slice(i0, i1 + 1)
         logs = {"MDepth": (rw.md[sl], None)}
         for c in DROGON_LOGS[1:]:
@@ -690,7 +695,9 @@ Rebuild with `python scripts/prepare_samples.py --fetch --only drogon` (grid: `p
 ## Modifications
 
 * **Wells** (`wells/*.rmswell`, RMS ASCII well format): trimmed to the logged reservoir
-  interval (first to last sample with any of PHIT, KLOGH, Sw, VSH, Facies); log SI dropped;
+  interval (first to last sample with any of PHIT, KLOGH, Sw, VSH, Facies) plus 25 m MD of
+  the original rows above and below it (logs missing there, Zone = Above/Below), so the
+  top and base of the zoned interval are real boundaries; log SI dropped;
   kept: MDepth, PHIT, KLOGH, Sw, VSH, VPHYL, Zone, Facies, VP, VS, AI, DENS, VPVS. Values
   rewritten with 5 significant digits (coordinates 3 decimals).
 * **Trajectories** (`trajectories/*.csv`): the full well paths from the original files
