@@ -29,9 +29,22 @@ export function installTestHook() {
     openSample: (id: string) => project.openSample(id),
     openProject: (path: string) => project.openProject(path),
     highlight: (well: string | null) => (ui.highlightedWell = well),
-    setFilter: (f: { wells?: string[] | null; zones?: string[] | null }) => {
+    setFilter: (f: {
+      wells?: string[] | null;
+      zones?: string[] | null;
+      cutoffs?: { curve: string; min?: number | null; max?: number | null }[];
+      maxInclination?: number | null;
+      maxTvdUncertainty?: number | null;
+      weighting?: 'md' | 'tvd' | 'equal';
+      applyExclusions?: boolean;
+    }) => {
       if ('wells' in f) filter.wells = f.wells ?? null;
       if ('zones' in f) filter.zones = f.zones ?? null;
+      if (f.cutoffs) filter.cutoffs = f.cutoffs.map((c) => ({ curve: c.curve, min: c.min ?? null, max: c.max ?? null }));
+      if ('maxInclination' in f) filter.maxInclination = f.maxInclination ?? null;
+      if ('maxTvdUncertainty' in f) filter.maxTvdUncertainty = f.maxTvdUncertainty ?? null;
+      if (f.weighting) filter.weighting = f.weighting;
+      if (typeof f.applyExclusions === 'boolean') filter.applyExclusions = f.applyExclusions;
     },
     state: () => ({
       bridge: project.bridge,
