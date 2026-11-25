@@ -21,13 +21,13 @@ from scipy.spatial import cKDTree
 
 from ..model import Filter, Project
 from .kriging import (
-    GridSpec, Kriging, cv_summary, fit_trend, hull_area, idw, loo_generic, make_grid, map_mask,
-    merge_coincident, n_terms, nearest,
+    LARGE_WEIGHT, GridSpec, Kriging, cv_summary, fit_trend, hull_area, idw, loo_generic, make_grid, map_mask,
+    merge_coincident, n_terms, nearest, poly_terms,
 )
 from .variogram import (
-    MODEL_TYPES, VariogramModel, bin_pairs, direction_mask, evaluate_model, few_pairs_warning, fit_best,
+    GAUSSIAN_MIN_NUGGET, MODEL_TYPES, VariogramModel, bin_pairs, direction_mask, evaluate_model, few_pairs_warning, fit_best,
     fit_anisotropic, fit_directional, lag_edges, model_curve, normal_score, point_pairs, series_variogram,
-    variogram_map_bins,
+    sill_reached, tail_misfit, variogram_map_bins,
 )
 from .zones import well_zone_table, zone_values
 
@@ -45,12 +45,26 @@ class PreparedSamples:
     warnings: list[str] = field(default_factory=list)
 
 
+def _anchor(iv) -> dict:
+    """The first boundary a run crosses (zone top preferred) and where: a pick that ties the
+    local stratigraphic frame of a high-angle run (see :func:`stratigraphic_position`)."""
+    if iv is not None:
+        for side in ("top", "base"):
+            for s, x, y, z in ((iv.entry_side, iv.entry_x, iv.entry_y, iv.entry_tvdss),
+                               (iv.exit_side, iv.exit_x, iv.exit_y, iv.exit_tvdss)):
+                if s == side:
+                    return {"anchor_side": side, "anchor_x": float(x), "anchor_y": float(y), "anchor_tvdss": float(z)}
+    return {"anchor_side": None, "anchor_x": np.nan, "anchor_y": np.nan, "anchor_tvdss": np.nan}
+
+
 def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = "none", zoned_only: bool = False) -> PreparedSamples:
     """Filtered, valid samples of ``curve`` tagged with their contiguous zone run.
 
-    ``transform`` is applied to the pooled filtered samples: ``"nscore"`` is a
-    DMD-weighted normal-score transform, ``"log"`` is log10 (non-positive
-    values dropped). Runs are contiguous stretches of one ZONE code in the
+    ``transform``: ``"log"`` is applied here, to the samples (log10,
+    non-positive values dropped). ``"nscore"`` is NOT applied here: the
+    normal-score transform must make the ANALYSED data (resampled nodes or
+    pseudo-blocks) standard normal, so the workflows apply
+    :func:`analysed_normal_score` after blocking. Runs are contiguous stretches of one ZONE code in the
     *unfiltered* well data; ``-1`` (unzoned) stretches count as runs unless
     ``zoned_only``.
     """
@@ -87,23 +101,30 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
                 i0, i1 = int(starts[r]), int(ends[r])
                 iv = by_start.get((wn, i0))
                 if iv is not None:
+                    # `complete` = a valid low-angle top<->base crossing (Project.zone_intervals); its
+                    # top_/base_tvdss are then the zone top and base, also for a well climbing through
+                    up = iv.crossing == "base_to_top"
                     row = {
-                        "well": wn, "zone_code": int(iv.zone_code), "top_tvdss": iv.top_tvdss,
-                        "base_tvdss": iv.base_tvdss, "md_thickness": iv.md_thickness,
-                        "tvd_thickness": iv.tvd_thickness, "complete": not (iv.open_top or iv.open_base),
+                        "well": wn, "zone_code": int(iv.zone_code),
+                        "top_tvdss": iv.base_tvdss if up else iv.top_tvdss,
+                        "base_tvdss": iv.top_tvdss if up else iv.base_tvdss, "md_thickness": iv.md_thickness,
+                        "tvd_thickness": iv.tvd_thickness, "complete": iv.thickness_status == "ok",
+                        **_anchor(iv),
                     }
                 else:
                     row = {
                         "well": wn, "zone_code": int(zone[i0]), "top_tvdss": float(tvd[i0]),
                         "base_tvdss": float(tvd[i1 - 1]), "md_thickness": float(md[i1 - 1] - md[i0]),
                         "tvd_thickness": float(abs(tvd[i1 - 1] - tvd[i0])), "complete": False,
+                        **_anchor(None),
                     }
                 mapping[r] = next_id
                 run_rows.append(row)
                 next_id += 1
             run_ids[sel] = mapping[local]
     runs = pd.DataFrame(
-        run_rows, columns=["well", "zone_code", "top_tvdss", "base_tvdss", "md_thickness", "tvd_thickness", "complete"]
+        run_rows, columns=["well", "zone_code", "top_tvdss", "base_tvdss", "md_thickness", "tvd_thickness", "complete",
+                           "anchor_side", "anchor_x", "anchor_y", "anchor_tvdss"]
     )
     v = s[curve].to_numpy(dtype=float)
     if transform == "log":
@@ -112,8 +133,6 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
             warnings.append(f"log transform: dropped {int(bad.sum())} non-positive values")
         with np.errstate(invalid="ignore", divide="ignore"):
             v = np.where(bad, np.nan, np.log10(np.where(bad, 1.0, v)))
-    elif transform == "nscore":
-        v = normal_score(v, s["W"].to_numpy(dtype=float))
     frame = pd.DataFrame(
         {
             "WELL": pd.Categorical(s["WELL"]), "MD": s["MD"].to_numpy(float), "X": s["X"].to_numpy(float),
@@ -124,6 +143,41 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
     frame = frame[np.isfinite(frame["VALUE"].to_numpy()) & np.isfinite(frame["X"].to_numpy())
                   & np.isfinite(frame["Y"].to_numpy()) & np.isfinite(frame["TVDSS"].to_numpy())]
     return PreparedSamples(frame.reset_index(drop=True), runs, n_raw, warnings)
+
+
+#: one well providing more than this share of the analysed nodes / blocks is reported
+DOMINANT_WELL_SHARE = 0.5
+
+
+def analysed_normal_score(values: np.ndarray, transform: str) -> np.ndarray:
+    """Normal-score transform of the ANALYSED population (resampled nodes or
+    pseudo-blocks), each counted once - the same equal weighting the
+    experimental variogram and its reported ``variance`` use - so the analysed
+    data are N(0, 1) and the variogram sill is ~1, as SGS needs (GSLIB nscore /
+    sgsim: transform the data that are modelled). Identity for other transforms.
+
+    The former transform of the pooled log samples weighted by measured depth
+    let horizontal wells dominate the reference distribution (Drogon: one well
+    79 % of the weight), so the analysed nodes had variance 0.8-2.3."""
+    if transform != "nscore":
+        return values
+    return normal_score(values)
+
+
+def dominance_warning(wells: np.ndarray, what: str) -> str | None:
+    """Warn when one well provides most of the analysed values (nodes / blocks)."""
+    wells = np.asarray(wells)
+    if wells.size == 0:
+        return None
+    names, counts = np.unique(wells, return_counts=True)
+    k = int(np.argmax(counts))
+    share = counts[k] / wells.size
+    if share <= DOMINANT_WELL_SHARE:
+        return None
+    return (
+        f"well {names[k]} provides {share:.0%} of the analysed {what}: the variogram (and a normal-score "
+        "reference distribution) mostly describe that well"
+    )
 
 
 # ---------------------------------------------------------- vertical nodes
@@ -224,14 +278,20 @@ def _idw_surface(px, py, pv, qx, qy, power: float = 2.0) -> np.ndarray:
     return (w @ pv) / w.sum(axis=1)
 
 
-def stratigraphic_position(prep: PreparedSamples) -> np.ndarray:
-    """Proportional position (0 = zone top, 1 = zone base) of each sample.
+def stratigraphic_position(prep: PreparedSamples) -> tuple[np.ndarray, int]:
+    """Proportional position (0 = zone top, 1 = zone base) of each sample, and the
+    number of samples that got no defensible position.
 
-    Steep (inclination < 60 deg), fully penetrated runs use their own top and
-    base. High-angle or partial runs take the zone top/base TVDSS interpolated
-    (inverse distance) from the steep complete runs of the same zone at the
-    sample's X,Y - a local stratigraphic frame for horizontal wells. With no
-    such reference the run's own TVDSS range is used.
+    Runs that cross the zone once from top to base (or back) at a low apparent
+    inclination (``runs.complete``, see ``Project.zone_intervals``) use their
+    own top and base crossings. Other runs (laterals, high-angle crossings,
+    runs cut by the data) take the zone top/base TVDSS interpolated (inverse
+    distance) from those reference runs of the same zone at the sample's X,Y,
+    shifted so the frame passes through the boundary crossing the run itself
+    makes (``anchor_*``: its entry or exit pick) - a local stratigraphic frame
+    for horizontal wells. Samples that still fall more than 2 % outside [0, 1],
+    and samples of runs with neither a reference nor an anchor, get NaN: they
+    are not forced into the top or bottom layer.
     """
     f = prep.frame
     runs = prep.runs
@@ -239,30 +299,39 @@ def stratigraphic_position(prep: PreparedSamples) -> np.ndarray:
     tvd = f["TVDSS"].to_numpy(float)
     top = runs["top_tvdss"].to_numpy(float)[run].copy()
     base = runs["base_tvdss"].to_numpy(float)[run].copy()
-    with np.errstate(invalid="ignore", divide="ignore"):
-        steep_run = runs["complete"].to_numpy(bool) & (
-            runs["tvd_thickness"].to_numpy(float) >= 0.5 * runs["md_thickness"].to_numpy(float)
-        ) & (runs["tvd_thickness"].to_numpy(float) > 0.1)
+    steep_run = runs["complete"].to_numpy(bool) & (np.abs(runs["base_tvdss"] - runs["top_tvdss"]).to_numpy(float) > 0.1)
     steep = steep_run[run] if len(run) else np.zeros(0, bool)
-    # reference points: the steep complete runs, located at the mean X,Y of their samples
+    # reference points: the valid crossings, located at the mean X,Y of their samples
     ref = f[steep].groupby("RUN").agg(x=("X", "mean"), y=("Y", "mean"))
     ref = ref.join(runs[["zone_code", "top_tvdss", "base_tvdss"]], how="left")
     zc_sample = runs["zone_code"].to_numpy()[run] if len(run) else np.zeros(0, int)
     for zc in np.unique(zc_sample[~steep]) if (~steep).any() else []:
         sel = np.flatnonzero(~steep & (zc_sample == zc))
         r = ref[ref["zone_code"] == zc]
-        if len(r):
-            qx, qy = f["X"].to_numpy(float)[sel], f["Y"].to_numpy(float)[sel]
-            top[sel] = _idw_surface(r["x"].to_numpy(), r["y"].to_numpy(), r["top_tvdss"].to_numpy(), qx, qy)
-            base[sel] = _idw_surface(r["x"].to_numpy(), r["y"].to_numpy(), r["base_tvdss"].to_numpy(), qx, qy)
-        else:
-            rs = run[sel]
-            lo = pd.Series(tvd[sel]).groupby(rs).transform("min").to_numpy()
-            hi = pd.Series(tvd[sel]).groupby(rs).transform("max").to_numpy()
-            top[sel], base[sel] = lo, hi
+        if not len(r):
+            top[sel] = base[sel] = np.nan
+            continue
+        rx, ry = r["x"].to_numpy(), r["y"].to_numpy()
+        qx, qy = f["X"].to_numpy(float)[sel], f["Y"].to_numpy(float)[sel]
+        top[sel] = _idw_surface(rx, ry, r["top_tvdss"].to_numpy(), qx, qy)
+        base[sel] = _idw_surface(rx, ry, r["base_tvdss"].to_numpy(), qx, qy)
+        # tie each run's frame to its own boundary crossing (constant shift, isochore kept)
+        for rid in np.unique(run[sel]):
+            a = runs.iloc[rid]
+            if a["anchor_side"] not in ("top", "base"):
+                continue
+            ax, ay = np.array([a["anchor_x"]]), np.array([a["anchor_y"]])
+            surface = r["top_tvdss" if a["anchor_side"] == "top" else "base_tvdss"].to_numpy()
+            shift = float(a["anchor_tvdss"]) - float(_idw_surface(rx, ry, surface, ax, ay)[0])
+            if np.isfinite(shift):
+                m = sel[run[sel] == rid]
+                top[m] += shift
+                base[m] += shift
     with np.errstate(invalid="ignore", divide="ignore"):
         p = (tvd - top) / (base - top)
-    return np.clip(np.nan_to_num(p, nan=0.5), 0.0, 1.0 - 1e-9)
+    bad = ~np.isfinite(p) | (p < -0.02) | (p > 1.02)
+    p = np.where(bad, np.nan, np.clip(p, 0.0, 1.0 - 1e-9))
+    return p, int(bad.sum())
 
 
 def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: float = 50.0) -> pd.DataFrame:
@@ -275,7 +344,9 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
     DMD-weighted mean, position = mean X,Y of its samples.
 
     Columns: ``well, zone_code, layer, group (= zone_code * n_layers + layer),
-    x, y, value, thickness (sum of DMD), n``.
+    x, y, value, thickness (sum of DMD), n``. ``attrs["nClipped"]`` counts the
+    zoned samples left out because they have no defensible stratigraphic position
+    (see :func:`stratigraphic_position`), ``attrs["nZoned"]`` the zoned samples.
     """
     f = prep.frame
     cols = ["well", "zone_code", "layer", "group", "x", "y", "value", "thickness", "n"]
@@ -283,8 +354,18 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
     if f.empty:
         return pd.DataFrame(columns=cols)
     sub = PreparedSamples(f.reset_index(drop=True), prep.runs, prep.n_raw)
-    f = sub.frame
-    layer = np.minimum((stratigraphic_position(sub) * n_layers).astype(np.int64), n_layers - 1)
+    position, n_clipped = stratigraphic_position(sub)
+    n_zoned = len(sub.frame)
+    if n_layers == 1:  # one layer per zone: the position inside the zone does not matter
+        position, n_clipped = np.where(np.isfinite(position), position, 0.5), 0
+    keep = np.isfinite(position)
+    f = sub.frame[keep].reset_index(drop=True)
+    position = position[keep]
+    if f.empty:
+        out = pd.DataFrame(columns=cols)
+        out.attrs.update({"nClipped": n_clipped, "nZoned": n_zoned})
+        return out
+    layer = np.minimum((position * n_layers).astype(np.int64), n_layers - 1)
     run = f["RUN"].to_numpy()
     md = f["MD"].to_numpy(float)
     order = np.lexsort((md, layer, run))
@@ -306,7 +387,7 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
     first = np.unique(block, return_index=True)[1]
     zc = prep.runs["zone_code"].to_numpy()[run_o[first]]
     lay = layer_o[first]
-    return pd.DataFrame(
+    out = pd.DataFrame(
         {
             "well": prep.runs["well"].to_numpy()[run_o[first]],
             "zone_code": zc.astype(int),
@@ -320,16 +401,51 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
         },
         columns=cols,
     )
+    out.attrs.update({"nClipped": n_clipped, "nZoned": n_zoned})
+    return out
 
 
 # ------------------------------------------------------------- Moran's I
-def morans_i(x, y, v, weights: str = "idw", k: int = 6, n_perm: int = 999, seed: int = 0) -> dict | None:
-    """Global Moran's I with a permutation test (one-sided: positive autocorrelation).
+def _moran_weights(x, y, weights: str, k: int) -> np.ndarray:
+    n = x.size
+    d = np.hypot(x[:, None] - x[None, :], y[:, None] - y[None, :])
+    if weights == "knn":
+        kk = min(int(k), n - 1)
+        nn = np.argsort(d + np.diag(np.full(n, np.inf)), axis=1)[:, :kk]
+        wm = np.zeros((n, n))
+        wm[np.repeat(np.arange(n), kk), nn.ravel()] = 1.0
+        return (wm + wm.T) / 2
+    if weights == "idw":
+        off = d[np.triu_indices(n, 1)]
+        floor = max(0.01 * float(np.median(off)), 1e-6)
+        wm = 1.0 / np.maximum(d, floor)
+        np.fill_diagonal(wm, 0.0)
+        return wm
+    raise ValueError("weights must be 'idw' or 'knn'")
+
+
+def morans_i(
+    x, y, v, weights: str = "idw", k: int = 6, n_perm: int = 999, seed: int = 0, design: np.ndarray | None = None,
+) -> dict | None:
+    """Global Moran's I with a one-sided test for positive spatial autocorrelation.
 
     ``weights``: ``"idw"`` (1/d, distances floored at 1 % of the median
     separation so coincident wells do not dominate) or ``"knn"`` (binary k
-    nearest neighbours, symmetrised). I ~ E[I] = -1/(n-1) means no spatial
-    structure; p = (1 + #{I_perm >= I}) / (1 + n_perm).
+    nearest neighbours, symmetrised).
+
+    Raw values (``design=None``): E[I] = -1/(n-1) and a permutation test,
+    p = (1 + #{I_perm >= I}) / (1 + n_perm).
+
+    Regression residuals (``design`` = the n x p trend design matrix X; ``v`` =
+    the OLS residuals): residuals are NOT exchangeable - they are M e with
+    M = I - X (X'X)^-1 X', negatively correlated by construction - so a
+    permutation null is centred too high and the test almost never rejects
+    (0 % size at 5 % with 9 wells). Instead the null is that of Cliff & Ord
+    (1981, sect. 8.3): E[I] = (n/S0) tr(MW) / (n-p) and
+    Var[I] = (n/S0)^2 [tr(MWMW') + tr((MW)^2) + tr(MW)^2] / ((n-p)(n-p+2)) - E[I]^2,
+    and the p-value comes from ``n_perm`` Monte Carlo draws of the exact null
+    distribution: iid normal errors e, residuals M e, their I (I is scale
+    invariant, so this is exact for normal errors whatever their variance).
     """
     x = np.asarray(x, float)
     y = np.asarray(y, float)
@@ -337,32 +453,39 @@ def morans_i(x, y, v, weights: str = "idw", k: int = 6, n_perm: int = 999, seed:
     n = v.size
     if n < 4 or np.std(v) == 0:
         return None
-    d = np.hypot(x[:, None] - x[None, :], y[:, None] - y[None, :])
-    if weights == "knn":
-        kk = min(int(k), n - 1)
-        nn = np.argsort(d + np.diag(np.full(n, np.inf)), axis=1)[:, :kk]
-        wm = np.zeros((n, n))
-        wm[np.repeat(np.arange(n), kk), nn.ravel()] = 1.0
-        wm = (wm + wm.T) / 2
-    elif weights == "idw":
-        off = d[np.triu_indices(n, 1)]
-        floor = max(0.01 * float(np.median(off)), 1e-6)
-        wm = 1.0 / np.maximum(d, floor)
-        np.fill_diagonal(wm, 0.0)
-    else:
-        raise ValueError("weights must be 'idw' or 'knn'")
+    wm = _moran_weights(x, y, weights, k)
     s0 = wm.sum()
-    z = v - v.mean()
-    denom = float(z @ z)
-    i_obs = float(n / s0 * (z @ wm @ z) / denom)
     rng = np.random.default_rng(seed)
-    zp = rng.permuted(np.tile(z, (n_perm, 1)), axis=1)
-    i_perm = n / s0 * np.einsum("ij,jk,ik->i", zp, wm, zp) / denom
+    if design is None:
+        z = v - v.mean()
+        i_obs = float(n / s0 * (z @ wm @ z) / float(z @ z))
+        zp = rng.permuted(np.tile(z, (n_perm, 1)), axis=1)
+        i_null = n / s0 * np.einsum("ij,jk,ik->i", zp, wm, zp) / float(z @ z)
+        expected, variance, null = -1.0 / (n - 1), None, "permutation"
+    else:
+        xd = np.asarray(design, float)
+        p = xd.shape[1]
+        if n - p < 2:
+            return None
+        m = np.eye(n) - xd @ np.linalg.pinv(xd)
+        z = m @ v  # = v for OLS residuals; guards against a non-residual input
+        i_obs = float(n / s0 * (z @ wm @ z) / float(z @ z))
+        mw = m @ wm
+        tr = float(np.trace(mw))
+        expected = n / s0 * tr / (n - p)
+        variance = (n / s0) ** 2 * (
+            float(np.trace(mw @ m @ wm.T)) + float(np.trace(mw @ mw)) + tr * tr
+        ) / ((n - p) * (n - p + 2)) - expected**2
+        e = rng.standard_normal((n_perm, n)) @ m
+        i_null = n / s0 * np.einsum("ij,jk,ik->i", e, wm, e) / np.einsum("ij,ij->i", e, e)
+        null = "regression residuals"
     return {
         "i": i_obs,
-        "expected": -1.0 / (n - 1),
-        "pValue": float((1 + np.sum(i_perm >= i_obs)) / (1 + n_perm)),
+        "expected": float(expected),
+        "variance": None if variance is None else float(variance),
+        "pValue": float((1 + np.sum(i_null >= i_obs - 1e-12)) / (1 + n_perm)),
         "nPermutations": int(n_perm),
+        "null": null,
         "weights": weights,
         "k": int(k) if weights == "knn" else None,
         "n": int(n),
@@ -469,6 +592,11 @@ def _finish(
         out_model = VariogramModel.from_dict(model)
         quality = evaluate_model(out_model, h, gamma, n_pairs, min_pairs=1)
         source = "given"
+        if out_model.type == "gaussian" and out_model.nugget < GAUSSIAN_MIN_NUGGET * out_model.sill:
+            warnings.append(
+                f"gaussian model with a nugget below {GAUSSIAN_MIN_NUGGET:.0%} of the sill: kriging with it is numerically "
+                "unstable, so the map raises the nugget to that level"
+            )
     elif fit == "auto":
         if model_type not in (*MODEL_TYPES, "best"):
             raise ValueError(f"modelType must be one of {(*MODEL_TYPES, 'best')}")
@@ -485,8 +613,21 @@ def _finish(
                 warnings.append("fitted range ran into its upper limit: no clear sill within the lags (trend or too short lags?)")
     elif fit != "none":
         raise ValueError("fit must be 'auto' or 'none'")
+    fit_pairs = min_pairs if source == "fitted" else 1
+    reached = sill_reached(h, gamma, n_pairs, fit_pairs)
+    if reached is False:
+        warnings.append(
+            f"the experimental variogram is still rising at the last lags: no sill reached within {h_top:.3g} m - "
+            "the model's sill and range describe only the part seen (longer lags, or a trend?)"
+        )
     if out_model is not None:
         curve = model_curve(out_model, h_top)
+        miss = tail_misfit(out_model, h, gamma, n_pairs, fit_pairs)
+        if miss is not None and abs(miss) > 0.15:
+            warnings.append(
+                f"the model is {abs(miss):.0%} {'below' if miss > 0 else 'above'} the experimental variogram over the "
+                "last third of the lags"
+            )
     w = few_pairs_warning(n_pairs)
     if w:
         warnings.append(w)
@@ -499,11 +640,20 @@ def _finish(
             "type": out_model.type, "nugget": out_model.nugget, "sill": out_model.sill, "range": out_model.range,
         },
         "modelSource": source,
+        "sillReached": reached,
         "fitQuality": quality,
         "candidates": candidates,
         "modelCurve": curve,
         "warnings": warnings,
     }
+
+
+def model_units(transform: str, standardize: bool) -> str:
+    """Units of a variogram model fitted here, carried with the model so that
+    interpolate_map can tell when it is applied to data in other units."""
+    if standardize:
+        return "standardized"
+    return {"none": "raw", "nscore": "nscore", "log": "log"}[transform]
 
 
 def _zone_filter(flt: Filter, zone: str | None) -> Filter:
@@ -512,7 +662,9 @@ def _zone_filter(flt: Filter, zone: str | None) -> Filter:
     return Filter(**{**flt.__dict__, "zones": [zone]})
 
 
-def _pilot_vertical_max_lag(prep, coord, native: float, max_lag: float, bandwidth: float | None) -> float:
+def _pilot_vertical_max_lag(
+    prep, coord, native: float, max_lag: float, bandwidth: float | None, transform: str = "none",
+) -> float:
     """Data-driven default maximum lag for a vertical variogram.
 
     A fine pilot variogram (one class per resampling step) finds the first
@@ -523,6 +675,7 @@ def _pilot_vertical_max_lag(prep, coord, native: float, max_lag: float, bandwidt
     step = max(native, max_lag / 200)
     bw = bandwidth if bandwidth is not None else max(5.0, 0.1 * max_lag)
     nodes = vertical_nodes(prep, coord, step, bw)
+    nodes.values = analysed_normal_score(nodes.values, transform)
     k = int(max_lag / step)
     if k < 4:
         return max_lag
@@ -569,17 +722,33 @@ def vertical_variogram(
     max_lag = max(max_lag, 4 * native)
     auto_lag = lag is None
     if auto_lag:
-        max_lag = _pilot_vertical_max_lag(prep, coord, native, max_lag, bandwidth)
+        max_lag = _pilot_vertical_max_lag(prep, coord, native, max_lag, bandwidth, transform)
     lag, n_lags = _lag_setup(max_lag, lag, n_lags, 25)
+    step_given = step
     # fine enough not to smooth the short-scale structure, coarse enough to stay fast
-    step = float(step) if step else max(native, lag / 5, lag * n_lags / 200)
-    if step > lag:
-        warnings.append(f"resampling step {step:.3g} m exceeds the lag {lag:.3g} m; some lags will be empty")
+    step = float(step_given) if step_given else max(native, lag / 5, lag * n_lags / 200)
     bandwidth = float(bandwidth) if bandwidth is not None else max(5.0, 2 * lag)
     edges = lag_edges(lag, n_lags)
     nodes = vertical_nodes(prep, coord, step, bandwidth)
+    if auto_lag:
+        # pairs end where the runs (or the bandwidth along deviated runs) end: shrink the automatic
+        # maximum lag to the last lag class that has pairs, so no trailing lag classes stay empty
+        _, _, n0 = series_variogram(nodes.values, nodes.x, nodes.y, nodes.starts, step, edges, bandwidth)
+        filled = np.flatnonzero(n0 > 0)
+        if filled.size and filled[-1] < n_lags - 1:
+            lag = float(edges[filled[-1] + 1]) / n_lags
+            step = float(step_given) if step_given else max(native, lag / 5, lag * n_lags / 200)
+            edges = lag_edges(lag, n_lags)
+            nodes = vertical_nodes(prep, coord, step, bandwidth)
+    if step > lag:
+        warnings.append(f"resampling step {step:.3g} m exceeds the lag {lag:.3g} m; some lags will be empty")
     if nodes.n_rejected_spread:
         warnings.append(f"{nodes.n_rejected_spread} resampled nodes dropped: high-angle hole (lateral spread > bandwidth)")
+    nodes.values = analysed_normal_score(nodes.values, transform)
+    valid = np.isfinite(nodes.values)
+    dom = dominance_warning(np.asarray(nodes.wells, dtype=object)[nodes.well_index[valid]] if nodes.wells else [], "nodes")
+    if dom:
+        warnings.append(dom)
     nw = len(nodes.wells)
     if per_well:
         h, gamma, n, wh, wg, wn = series_variogram(
@@ -599,6 +768,8 @@ def vertical_variogram(
     if not contributing:
         warnings.append("no vertical pairs: check the bandwidth (high-angle wells) and the lag")
     out = _finish(h, gamma, n, edges, variance, standardize, model, fit, model_type, min_pairs, warnings)
+    if out["model"] is not None:
+        out["model"]["units"] = model_units(transform, standardize)
     scale = variance if (standardize and variance > 0) else 1.0
     out.update(
         {
@@ -621,6 +792,20 @@ def _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
     if prep.frame.empty:
         raise ValueError(f"no valid zoned {curve} samples in the selection")
     blocks = pseudo_blocks(prep, int(n_layers), float(horizontal_step))
+    clipped = int(blocks.attrs.get("nClipped", 0))
+    if clipped:
+        zoned = int(blocks.attrs.get("nZoned", clipped))
+        prep.warnings.append(
+            f"{clipped} of {zoned} samples ({clipped / max(zoned, 1):.0%}) of high-angle or partial runs have no "
+            "defensible stratigraphic position (outside the zone frame tied to the run's own boundary crossing, or "
+            "no low-angle reference well in the zone) and were left out of the layered blocks"
+        )
+    if blocks.empty:
+        raise ValueError(f"no {curve} sample in the selection has a defensible stratigraphic position for layering")
+    blocks["value"] = analysed_normal_score(blocks["value"].to_numpy(float), transform)
+    dom = dominance_warning(blocks["well"].to_numpy(), "blocks")
+    if dom:
+        prep.warnings.append(dom)
     return prep, blocks
 
 
@@ -652,6 +837,8 @@ def horizontal_variogram(
     vals = blocks["value"].to_numpy()
     variance = float(np.var(vals)) if vals.size > 1 else 0.0
     out = _finish(h, gamma, n, edges, variance, standardize, model, fit, model_type, min_pairs, warnings)
+    if out["model"] is not None:
+        out["model"]["units"] = model_units(transform, standardize)
     out.update(
         {
             "direction": "horizontal", "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),
@@ -785,25 +972,99 @@ def well_values(project, zone, variable, curve, flt, net, require_complete=True)
     return vals
 
 
-def _fit_model_to_points(x, y, z, model_type: str = "spherical") -> tuple[VariogramModel, str, str]:
-    """Variogram model for kriging from per-well values, with a robust fallback."""
+def point_variance(z, p: int = 1) -> float:
+    """Unbiased variance of per-well values (``p = 1``) or of the residuals of an
+    OLS trend with ``p`` coefficients: sum of squared deviations / (n - p)."""
+    z = np.asarray(z, float)
+    n = z.size
+    if n <= p:
+        return 0.0
+    r = z - z.mean() if p == 1 else z  # OLS residuals with an intercept already have mean 0
+    return float(r @ r / (n - p))
+
+
+#: fewer per-well values than this: an automatically fitted map variogram is flagged as poorly
+#: constrained (true range 2 km, 9 wells: fitted ranges P10-P90 0.7-3.1 km; 20 wells: 1.2-3.9 km)
+FEW_POINTS_FOR_FIT = 20
+
+
+def _fit_model_to_points(x, y, z, p: int = 1, model_type: str = "spherical") -> tuple[VariogramModel, str, str]:
+    """Variogram model for kriging from per-well values (or trend residuals with ``p``
+    trend coefficients), with a fallback when it cannot be fitted.
+
+    The fallback is an ASSUMPTION, not a result: spherical, nugget 0, sill = the
+    unbiased variance (ddof = p), range = half the maximum well separation.
+    """
     n = len(z)
-    var = float(np.var(z)) if n > 1 else 0.0
+    var = point_variance(z, p) if n > p else 0.0
     sill = var if var > 0 else 1.0
     pairs = point_pairs(x, y, z)
     max_sep = float(pairs["d"].max()) if pairs["d"].size else 0.0
     fallback_range = 0.5 * max_sep if max_sep > 0 else 1000.0
     fallback = VariogramModel("spherical", 0.0, sill, fallback_range)
-    note = f"spherical, nugget 0, sill = data variance, range = half the maximum well separation ({fallback_range:.0f} m)"
+    what = "trend residuals" if p > 1 else "values"
+    note = (
+        f"spherical, nugget 0, sill = variance of the {what} ({sill:.3g}), range = half the maximum well "
+        f"separation ({fallback_range:.0f} m)"
+    )
     if n < 8 or var <= 0:
-        return fallback, "fallback", f"{n} points are too few to fit a variogram; using {note}"
+        return fallback, "fallback", f"{n} points are too few to fit a variogram; assumed model: {note}"
     n_lags = int(min(10, max(4, n // 3)))
     edges = lag_edges(0.5 * max_sep / n_lags, n_lags)
     h, g, cnt = bin_pairs(pairs["d"], pairs["sq"], edges)
     best, _ = fit_best(h, g, cnt, model_type, min_pairs=3, sill_hint=var)
     if best is None or best.at_range_bound or not (best.r2 > 0):
-        return fallback, "fallback", f"the per-well variogram could not be fitted reliably; using {note}"
-    return best.model, "fitted", f"{best.model.type} fitted to the experimental variogram of the {n} per-well values"
+        return fallback, "fallback", f"the per-well variogram could not be fitted reliably; assumed model: {note}"
+    return best.model, "fitted", f"{best.model.type} fitted to the experimental variogram of the {n} per-well {what}"
+
+
+#: curve families whose values are fractions in [0, 1]
+_FRACTION_FAMILIES = {"porosity", "sw", "vsh", "netflag"}
+#: curve families that cannot be negative
+_NONNEGATIVE_FAMILIES = {"perm", "resistivity", "gr"}
+
+
+def physical_bounds(project: Project, variable: str, curve: str | None) -> tuple[float | None, float | None, str] | None:
+    """Physical limits of a per-well zone variable: ``(min, max, what)`` or None when unbounded.
+
+    Thicknesses and standard deviations cannot be negative, net-to-gross lies in
+    [0, 1]; statistics of a curve inherit the curve's limits (fractions such as
+    porosity, Sw, Vsh: [0, 1]; permeability, resistivity, GR: >= 0). Depths are unbounded.
+    """
+    if variable in ("thickness", "md_thickness", "net_thickness"):
+        return 0.0, None, "a thickness"
+    if variable == "ntg":
+        return 0.0, 1.0, "net-to-gross"
+    if variable == "std":
+        return 0.0, None, "a standard deviation"
+    if variable in ("mean", "mean_net", "min", "max") and curve:
+        meta = project.curves.get(curve)
+        family = getattr(meta, "family", None)
+        if family in _FRACTION_FAMILIES:
+            return 0.0, 1.0, f"{curve} (a fraction)"
+        if family in _NONNEGATIVE_FAMILIES:
+            return 0.0, None, f"{curve}"
+    return None
+
+
+def msse_message(msse: float | None) -> str | None:
+    """Plain-language reading of the cross-validation mean squared standardised error.
+
+    MSSE ~ 1 means the kriging standard deviation matches the actual leave-one-out
+    errors; the std is off by a factor of about sqrt(MSSE). Outside [0.5, 2] the
+    factor exceeds ~1.4 and is reported.
+    """
+    if msse is None or not math.isfinite(msse) or msse <= 0:
+        return None
+    f = math.sqrt(msse)
+    if msse > 2:
+        return (
+            f"cross-validation MSSE {msse:.2g}: the kriging standard deviation is about {f:.1f} times too small "
+            "(the map is less certain than it shows)"
+        )
+    if msse < 0.5:
+        return f"cross-validation MSSE {msse:.2g}: the kriging standard deviation is about {1 / f:.1f} times too large"
+    return None
 
 
 def interpolate(
@@ -811,9 +1072,20 @@ def interpolate(
     method: str = "kriging", model: dict | None = None, grid: dict | None = None, power: float = 2.0,
     neighbours: int | None = None, trend_order: int = 0, cross_validate: bool = True,
     max_distance: float | None = None, hull_margin: float | None = None, merge_distance: float | None = None,
-    require_complete: bool = True,
+    require_complete: bool = True, clip: bool = False, calibrate_std: bool = False,
 ) -> dict:
-    """One value per well -> regular map grid, with leave-one-out cross-validation."""
+    """One value per well -> regular map grid, with leave-one-out cross-validation.
+
+    Kriging safeguards and diagnostics: a gaussian model is kriged with a nugget of
+    at least 1 % of the sill; a numerically singular system is refused; an assumed
+    (fallback) model, a poorly constrained fit, a model whose sill does not match
+    the mapped values, and a cross-validation MSSE outside [0.5, 2] are reported in
+    ``warnings``. ``clip`` truncates the estimate to the variable's physical limits
+    (see :func:`physical_bounds`); without it values outside them are only counted
+    and reported. ``calibrate_std`` multiplies the model's nugget and sill by the
+    cross-validation MSSE, which scales the kriging standard deviation by sqrt(MSSE)
+    (the estimate is unchanged: kriging weights do not depend on a common scale).
+    """
     if method not in ("kriging", "idw", "nearest", "trend"):
         raise ValueError("method must be 'kriging', 'idw', 'nearest' or 'trend'")
     if trend_order not in (0, 1, 2):
@@ -843,22 +1115,82 @@ def interpolate(
     cv_pred = cv_std = None
     used_model = None
     model_source = model_note = None
+    std_calibrated = std_note = None
+    diagnostics = None
+    calibration = None
     if method == "kriging":
         p = n_terms(trend_order)
         if n < p:
             raise ValueError(f"kriging with trendOrder {trend_order} needs at least {p} wells (have {n})")
+        resid = mz - fit_trend(mx, my, mz, trend_order).fitted if (trend_order and n > p) else mz
         if model is not None:
             used_model = VariogramModel.from_dict(model)
             model_source, model_note = "given", "variogram model supplied by the caller"
+            units = (model.get("units") or "raw") if isinstance(model, dict) else "raw"
+            if units != "raw":
+                warnings.append(
+                    f"the supplied variogram model is in {units} units, but the map is of raw per-well values: the "
+                    "kriging weights are unaffected by a common scale, the kriging standard deviation is not"
+                )
+            target = point_variance(resid, p if trend_order else 1)
+            if target > 0 and not 0.5 <= used_model.sill / target <= 2:
+                warnings.append(
+                    f"the supplied model's sill ({used_model.sill:.3g}) is {used_model.sill / target:.2g} times the "
+                    f"variance of the mapped per-well {'trend residuals' if trend_order else 'values'} ({target:.3g}): "
+                    "it was probably fitted on other data or support (log samples, standardised or normal-score "
+                    "units). The estimate is unaffected by a common scale, the kriging standard deviation is not"
+                )
         else:
-            resid = mz - fit_trend(mx, my, mz, trend_order).fitted if (trend_order and n > p) else mz
-            used_model, model_source, model_note = _fit_model_to_points(mx, my, resid)
-            if trend_order:
-                model_note += " (fitted to the residuals of the polynomial trend)"
-        kr = Kriging(mx, my, mz, used_model, trend_order)
+            # with a trend the model describes the residuals of the polynomial trend (the note says so)
+            used_model, model_source, model_note = _fit_model_to_points(mx, my, resid, p if trend_order else 1)
+            if model_source == "fallback":
+                warnings.append(
+                    "no variogram could be fitted: the map uses an ASSUMED model, " + model_note.split(": ", 1)[-1]
+                    + ". Its kriging standard deviation is not calibrated to the data"
+                )
+            elif n < FEW_POINTS_FOR_FIT:
+                warnings.append(
+                    f"the variogram is fitted to only {n} per-well values: its range and nugget are poorly constrained"
+                )
+        kr = Kriging(mx, my, mz, used_model, trend_order)  # ValueError when numerically singular
+        warnings.extend(kr.notes)
+        used_model = kr.model
         est, std = kr.predict(gx, gy)
+        diagnostics = {"condition": kr.condition, "maxAbsWeight": kr.max_abs_weight}
+        if kr.max_abs_weight > LARGE_WEIGHT:
+            warnings.append(
+                f"kriging weights reach {kr.max_abs_weight:.2g} (well-behaved systems stay near 1): the estimate "
+                "overshoots the data in places - consider a larger nugget or a shorter range"
+            )
+        msse = None
         if cross_validate and n > p:
             cv_pred, cv_std = kr.leave_one_out()
+            msse = cv_summary(mz, cv_pred, cv_std)["msse"]
+            if calibrate_std and msse is not None and msse > 0:
+                factor = math.sqrt(msse)
+                std = std * factor
+                cv_std = cv_std * factor
+                used_model = VariogramModel(
+                    used_model.type, used_model.nugget * msse, used_model.sill * msse, used_model.range,
+                    used_model.azimuth, used_model.ratio,
+                )
+                calibration = {"msseBefore": msse, "stdFactor": factor}
+                warnings.append(
+                    f"kriging standard deviation multiplied by {factor:.2g} (nugget and sill by {msse:.2g}) so that the "
+                    "cross-validation MSSE is 1 (calibrateStd)"
+                )
+        elif calibrate_std:
+            warnings.append("calibrateStd needs cross-validation: the standard deviation was not rescaled")
+        msse_ok = msse is not None and 0.5 <= msse <= 2
+        std_calibrated = calibration is not None or (model_source != "fallback" and msse_ok)
+        if calibration is not None:
+            std_note = f"scaled by {calibration['stdFactor']:.2g} to match the cross-validation errors (MSSE 1)"
+        elif model_source == "fallback":
+            std_note = "not calibrated: computed from an assumed variogram model, not from the data"
+        elif not std_calibrated:
+            std_note = "not calibrated: cross-validation MSSE is outside 0.5-2 (or unavailable)"
+        else:
+            std_note = "consistent with the cross-validation errors (MSSE within 0.5-2)"
     elif method == "idw":
         est = idw(mx, my, mz, gx, gy, power, neighbours)
         if cross_validate:
@@ -881,6 +1213,33 @@ def interpolate(
     est = np.where(mask, np.nan, est)
     if std is not None:
         std = np.where(mask, np.nan, std)
+    limits = physical_bounds(project, variable, curve)
+    bounds = None
+    if limits is not None:
+        lo, hi, what = limits
+        finite = np.isfinite(est)
+        below = finite & (est < lo) if lo is not None else np.zeros(est.shape, bool)
+        above = finite & (est > hi) if hi is not None else np.zeros(est.shape, bool)
+        n_out = int(below.sum() + above.sum())
+        bounds = {"min": lo, "max": hi, "nOutside": n_out, "clipped": bool(clip and n_out)}
+        if n_out:
+            frac = n_out / max(int(finite.sum()), 1)
+            parts = []
+            if below.any():
+                parts.append(f"below {lo:g} (down to {float(est[below].min()):.3g})")
+            if above.any():
+                parts.append(f"above {hi:g} (up to {float(est[above].max()):.3g})")
+            if clip:
+                est = np.clip(est, lo if lo is not None else -np.inf, hi if hi is not None else np.inf)
+                warnings.append(
+                    f"{n_out} map cells ({frac:.1%}) were {' and '.join(parts)}, outside the physical limits of "
+                    f"{what}; they were clipped to the limit"
+                )
+            else:
+                warnings.append(
+                    f"{n_out} map cells ({frac:.1%}) are {' and '.join(parts)}, outside the physical limits of {what} "
+                    "(kriging / trends extrapolate); use clipping to truncate them"
+                )
     cross = None
     if cv_pred is not None:
         err = cv_pred - mz
@@ -896,6 +1255,18 @@ def interpolate(
             ],
             "summary": cv_summary(mz, cv_pred, cv_std),
         }
+        summary = cross["summary"]
+        summary["stdRatio"] = math.sqrt(summary["msse"]) if summary.get("msse") else None
+        if method == "kriging":
+            msg = msse_message(summary.get("msse"))
+            if msg:
+                warnings.append(msg)
+        r = summary.get("r")
+        if n >= 5 and (r is None or r < 0.3):
+            warnings.append(
+                f"cross-validation correlation r = {'n/a' if r is None else f'{r:.2f}'}: the wells hardly predict each "
+                "other, so the map is little better than the mean of the wells"
+            )
     elif cross_validate:
         warnings.append("too few wells for cross-validation")
     shown = est[np.isfinite(est)]
@@ -908,6 +1279,8 @@ def interpolate(
         ],
         "n": int(len(z)), "nLocations": n, "merged": merged, "mergeDistance": tol,
         "model": None if used_model is None else used_model.to_dict(), "modelSource": model_source, "modelNote": model_note,
+        "stdCalibrated": std_calibrated, "stdNote": std_note, "calibration": calibration,
+        "krigingDiagnostics": diagnostics, "bounds": bounds,
         "trendOrder": trend_order, "power": power if method == "idw" else None,
         "neighbours": neighbours if method == "idw" else None,
         "crossValidation": cross,
@@ -917,6 +1290,9 @@ def interpolate(
         "warnings": warnings,
     }
 
+
+#: below this many wells the trend F-test p-value is labelled indicative (see lateral_trend)
+FEW_WELLS_FOR_F_TEST = 30
 
 TERM_NAMES = {1: ["1", "u", "v"], 2: ["1", "u", "v", "u^2", "uv", "v^2"]}
 
@@ -950,11 +1326,26 @@ def lateral_trend(
     warnings = []
     if len(z) < 3 * p:
         warnings.append(f"only {len(z)} wells for {p} trend coefficients: treat the trend with caution")
+    moran_values = morans_i(x, y, z, weights, k, n_permutations)
+    moran_resid = morans_i(x, y, tf.residuals, weights, k, n_permutations, design=poly_terms(*tf.scaler(x, y), order))
+    # The F-test assumes independent residuals. Spatially continuous properties violate that and
+    # make it anti-conservative: with 9 wells in 5 km and NO trend it rejects at 5 % in 7 / 22 / 40 %
+    # of stationary fields with ranges 1 / 3 / 6 km (geostatistics review F6). With few wells the
+    # residual Moran test cannot rule correlation out (power ~0.1-0.3), so the p-value is indicative.
+    resid_correlated = moran_resid is not None and moran_resid["pValue"] <= 0.05
+    indicative = len(z) < FEW_WELLS_FOR_F_TEST or resid_correlated
+    p_note = "assumes independent residuals; spatially correlated residuals make it too small (optimistic)"
+    if resid_correlated:
+        p_note += " - and the residuals ARE spatially correlated here (Moran's I)"
+    elif len(z) < FEW_WELLS_FOR_F_TEST:
+        p_note += f" - with {len(z)} wells that cannot be ruled out: indicative only"
+    p_note += ". Compare kriging with and without the trend by cross-validation instead."
     return {
         "variable": variable, "zone": zone, "curve": curve, "order": order, "n": int(len(z)),
         "coefficients": [{"term": t, "value": float(c)} for t, c in zip(TERM_NAMES[order], tf.coef)],
         "centre": {"x": tf.scaler.cx, "y": tf.scaler.cy}, "scale": tf.scaler.s,
         "r2": tf.r2, "r2Adjusted": tf.r2_adj, "fStatistic": tf.f_stat, "pValue": tf.p_value,
+        "pValueIndicative": bool(indicative), "pValueNote": p_note,
         "residualStd": float(np.std(tf.residuals, ddof=min(p, len(z) - 1))) if len(z) > p else None,
         "gradient": gradient,
         "grid": spec.to_dict(), "surface": surface,
@@ -962,20 +1353,62 @@ def lateral_trend(
             {"well": str(w), "x": float(a), "y": float(b), "value": float(c), "fitted": float(f), "residual": float(r)}
             for w, a, b, c, f, r in zip(vals["well"], x, y, z, tf.fitted, tf.residuals)
         ],
-        "moranValues": morans_i(x, y, z, weights, k, n_permutations),
-        "moranResiduals": morans_i(x, y, tf.residuals, weights, k, n_permutations),
+        "moranValues": moran_values,
+        "moranResiduals": moran_resid,
         "warnings": warnings,
     }
 
 
+#: fewer data locations than this: the declustered mean is reported as indistinguishable from noise
+FEW_LOCATIONS_FOR_DECLUSTERING = 20
+
+#: percentile of the nearest-other-well distances taken as the nominal spacing of the sparse area
+SPACING_PERCENTILE = 90
+
+
+def sparse_spacing(x, y, well) -> float:
+    """Nominal data spacing of the sparsely sampled area: the ``SPACING_PERCENTILE``
+    percentile of the distance from each location to the nearest location of
+    ANOTHER well (so points along one horizontal well do not count as neighbours)."""
+    x, y, well = np.asarray(x, float), np.asarray(y, float), np.asarray(well)
+    d = np.full(x.size, np.nan)
+    pts = np.column_stack([x, y])
+    for w in np.unique(well):
+        mine = well == w
+        if mine.all():
+            continue
+        dist, _ = cKDTree(pts[~mine]).query(pts[mine])
+        d[mine] = dist
+    d = d[np.isfinite(d)]
+    return float(np.percentile(d, SPACING_PERCENTILE)) if d.size else math.nan
+
+
 def declustering(
     project: Project, curve: str, flt: Filter, zone: str | None = None, cell_sizes=None, level: str | None = None,
-    n_offsets: int = 5, bins: int = 30,
+    n_offsets: int = 5, bins: int = 30, cell_choice: str = "spacing",
 ) -> dict:
-    """Naive vs cell-declustered mean over a range of cell sizes."""
+    """Naive vs cell-declustered mean over a range of cell sizes.
+
+    Choice of the cell size (``cell_choice``):
+
+    * ``"spacing"`` (default): the nominal spacing of the sparsely sampled area,
+      :func:`sparse_spacing` (Deutsch 1989; Pyrcz & Deutsch, CCG guidebook on
+      declustering). It depends on the well positions only, not on the noisy
+      declustered-mean curve. On 200 synthetic clustered configurations it removes
+      ~2/3 of the clustering bias (mean error 0.087 vs naive 0.26); on 9 unclustered
+      wells it moves the mean by 0.06 standard deviations of the data where picking
+      the curve's extreme moves it by 0.16 - pure noise, i.e. over-correction.
+    * ``"extreme"``: the classic rule - the cell size of the minimum declustered
+      mean when the curve lies below the naive mean (high values clustered), else
+      the maximum. Use only when preferential sampling is evident.
+
+    With exactly one cell size given, that size is used.
+    """
     level = level or ("well" if zone else "sample")
     if level not in ("well", "sample"):
         raise ValueError("level must be 'well' or 'sample'")
+    if cell_choice not in ("spacing", "extreme"):
+        raise ValueError("cellChoice must be 'spacing' or 'extreme'")
     warnings: list[str] = []
     if level == "well":
         if zone is None:
@@ -1019,9 +1452,18 @@ def declustering(
     if level == "sample":  # std from the samples themselves
         naive_mean, naive_std = weighted_moments(hist_v, np.maximum(s["W"].to_numpy(float), 1e-6))
     means, weights = cell_declustering(px, py, pv, pw, cell_sizes, n_offsets)
-    choose_min = float(np.mean(means)) < naive_mean
-    k = int(np.argmin(means) if choose_min else np.argmax(means))
-    w = weights[k]
+    if cell_sizes.size == 1:
+        choice, chosen, w = "given", float(cell_sizes[0]), weights[0]
+    elif cell_choice == "extreme":
+        choice = "min" if float(np.mean(means)) < naive_mean else "max"
+        k = int(np.argmin(means) if choice == "min" else np.argmax(means))
+        chosen, w = float(cell_sizes[k]), weights[k]
+    else:
+        choice = "spacing"
+        chosen = sparse_spacing(px, py, point_well)
+        if not chosen > 0:  # one well only
+            chosen = float(cell_sizes[len(cell_sizes) // 2])
+        w = cell_declustering(px, py, pv, pw, [chosen], n_offsets)[1][0]
     point_sample_w = w / pw  # per unit of base weight
     sample_w = (point_sample_w[hist_point] * (np.maximum(s["W"].to_numpy(float), 1e-6) if level == "sample" else 1.0))
     dec_mean, dec_std = weighted_moments(hist_v, sample_w)
@@ -1032,11 +1474,18 @@ def declustering(
     hd, _ = np.histogram(hist_v, edges, weights=sample_w)
     if len(px) < 5:
         warnings.append(f"only {len(px)} data locations: declustering is not meaningful")
+    elif len(px) < FEW_LOCATIONS_FOR_DECLUSTERING:
+        warnings.append(
+            f"only {len(px)} data locations: the declustered mean ({dec_mean:.4g}) cannot be told apart from the naive "
+            f"mean ({naive_mean:.4g}) unless the clustering is strong - over the cell sizes tried it ranges "
+            f"{float(np.min(means)):.4g} to {float(np.max(means)):.4g}"
+        )
     return {
         "curve": curve, "zone": zone, "level": level, "n": int(len(hist_v)), "nSamples": n_samples,
         "nLocations": int(len(px)), "nWells": int(wells.shape[0]),
         "cellSizes": cell_sizes, "declusteredMeans": means, "nOffsets": int(n_offsets),
-        "choice": "min" if choose_min else "max", "chosenCellSize": float(cell_sizes[k]),
+        "choice": choice, "chosenCellSize": chosen,
+        "meanSpread": {"min": float(np.min(means)), "max": float(np.max(means))},
         "naive": {"mean": naive_mean, "std": naive_std},
         "declustered": {"mean": dec_mean, "std": dec_std},
         "wells": [

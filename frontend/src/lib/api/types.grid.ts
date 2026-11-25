@@ -269,7 +269,18 @@ export interface GridVerticalProfileParams {
   kRange?: [number, number];
   /** add the blocked-well counterpart (needs a linked curve); default true */
   blocked?: boolean;
+  /** samples the blocked side is built from (wells, INCL / TVDUNC cutoffs, exclusions ...) */
+  filter?: Filter;
+  /** blocking average per curve, see `BlockingAverage` */
+  methods?: Record<string, BlockingAverage>;
 }
+
+/**
+ * How the samples in a cell are averaged (each weighted by its along-hole length): default
+ * 'geometric' for log-scale curves (permeability, resistivity), 'arithmetic' otherwise.
+ * Geometric and harmonic use positive values only.
+ */
+export type BlockingAverage = 'arithmetic' | 'geometric' | 'harmonic';
 
 /**
  * Per-layer statistics over the active cells of each layer (one count per cell). Arrays have
@@ -297,8 +308,8 @@ export interface GridVerticalProfile {
   /** discrete only: shape (nLayers, codes.length) flattened; proportion of cells per code */
   fraction?: Float32Array;
   /**
-   * blocked-well cells in the same layers (all wells, no filter), using the property's linked
-   * curve; null when the property has no linked curve or blocked=false
+   * blocked-well cells in the same layers, blocked from the samples passing `filter`, using the
+   * property's linked curve; null when the property has no linked curve or blocked=false
    */
   blocked: {
     curve: string;
@@ -306,6 +317,8 @@ export interface GridVerticalProfile {
     n: Int32Array;
     /** continuous: mean of the blocked values per layer (NaN where n = 0) */
     mean?: Float32Array;
+    /** continuous: the in-cell averaging used for the blocked values */
+    method?: BlockingAverage;
     /** discrete: shape (nLayers, codes.length) flattened */
     fraction?: Float32Array;
   } | null;
@@ -318,6 +331,8 @@ export interface GridBlockedWellsParams {
   curves?: string[];
   /** samples to use (cutoffs, wells, zones by the zone log...) */
   filter?: Filter;
+  /** blocking average per curve (default geometric for log-scale curves, else arithmetic) */
+  methods?: Record<string, BlockingAverage>;
 }
 
 /** How samples are located and upscaled (human-readable, show in a tooltip). */
@@ -361,6 +376,8 @@ export interface GridBlockedWells {
   curves: string[];
   properties: string[];
   method: GridBlockingMethod;
+  /** averaging used per continuous curve */
+  methods: Record<string, BlockingAverage>;
   location: GridLocationStats;
   zoneAgreement: GridZoneAgreement;
   nCells: number;
@@ -403,8 +420,11 @@ export interface GridCompareParams {
   filter?: Filter;
   /** histogram bins (5..200, default 40) */
   bins?: number;
+  /** blocking average per curve (default geometric for log-scale curves, else arithmetic) */
+  methods?: Record<string, BlockingAverage>;
 }
 
+/** Percentiles: Hazen (type 5), the same definition as the statistics endpoints. */
 export interface GridStats {
   n: number;
   mean: number | null;
@@ -425,9 +445,10 @@ interface GridCompareBase {
   notes: string[];
   /** location of the filtered samples used for blocking */
   location: GridLocationStats;
-  /** weighting of each population: logs by along-hole sample length; blocked and grid one per cell */
   /** how each population is weighted: logs by the filter's `weighting` (default 'md' = along-hole length), cells one count each */
   weights: { logs: 'md' | 'tvd' | 'equal'; blocked: 'cell'; grid: 'cell' };
+  /** in-cell averaging of the blocked curve ('mode' for a discrete curve) */
+  blockingMethod: BlockingAverage | 'mode';
 }
 
 /** Continuous pair: histograms on shared edges + CDF + stats for the three populations. */

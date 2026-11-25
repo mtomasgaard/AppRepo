@@ -6,8 +6,11 @@
 * :func:`depth_trend` - property against TVDSS over all filtered samples, with
   a linear fit and an exponential compaction fit for porosity.
 
-Positions inside a zone are measured vertically (TVDSS), which approximates
-stratigraphic position for gently dipping beds. Weights are the ``W`` column
+Positions inside a zone are measured vertically (TVDSS) from the zone top or
+base where the well crosses it, which approximates stratigraphic position for
+gently dipping beds. Only zone runs that cross the reference boundary at a low
+apparent angle provide a position (see :func:`zone_positions`); samples of
+laterals are reported as unpositioned, never spread over the zone. Weights are the ``W`` column
 of the samples (the filter's ``weighting``; along-hole length by default)
 unless ``weighted=False`` - the same convention as ``analysis/stats.py``.
 """
@@ -19,7 +22,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from ..model import Filter, Project
+from ..model import MAX_THICKNESS_INCLINATION, Filter, Project
 from .stats import (
     curve_meta,
     describe,
@@ -48,36 +51,57 @@ def nice_step(raw: float) -> float:
     return 10 ** (exp + 1)
 
 
-def zone_positions(project: Project, zone: str, s: pd.DataFrame, reference: str) -> tuple[np.ndarray, pd.DataFrame]:
-    """Vertical position of each sample of ``s`` inside its run of ``zone``.
+def zone_positions(
+    project: Project, zone: str, s: pd.DataFrame, reference: str,
+    max_inclination: float = MAX_THICKNESS_INCLINATION,
+) -> tuple[np.ndarray, pd.DataFrame]:
+    """Stratigraphic position of each sample of ``s`` inside its run of ``zone``.
 
     Returns ``(pos, runs)``: ``pos`` is NaN for samples whose zone run cannot
     define the position, else the fraction 0 (top) .. 1 (base) for
     ``proportional``, metres below the zone top for ``top`` or metres above
     the base for ``base`` (all along TVDSS). ``runs`` lists each zone run met
-    with its ``usable`` flag and ``reason`` when not usable.
+    (see :meth:`Project.zone_intervals`) with its ``usable`` flag and the
+    ``reason`` when not usable.
 
-    The zone top/base of a run are its shallower/deeper TVDSS ends, so a well
-    climbing up through the zone is handled too. A run needs a real boundary
-    on the side(s) the reference uses: a well that reached TD inside the zone
-    has no known base, a log that starts inside it has no known top.
+    The position of a sample within a zone is only known where the well
+    crosses the boundary it is measured from, at a low enough angle that the
+    TVD difference reflects stratigraphy rather than structure along the path:
+
+    * ``proportional`` needs a full crossing (top to base or base to top)
+      with apparent inclination <= ``max_inclination`` - the same test that
+      makes a zone thickness valid;
+    * ``top`` (``base``) needs a run that crosses the zone top (base), whose
+      other end is the opposite boundary or the end of the data, again with
+      apparent inclination <= ``max_inclination``.
+
+    Laterals that enter and leave through the same boundary, or sail through
+    the zone, are rejected: stretching their samples over the zone's TVD span
+    put them at the wrong stratigraphic level. A run thinner than
+    ``MIN_RUN_TVD`` is rejected for ``proportional`` too.
     """
     z = project.zone_by_name(zone)
     pos = np.full(len(s), np.nan)
-    runs = project.zone_intervals(wells=list(s["WELL"].astype(str).unique()))
+    runs = project.zone_intervals(wells=list(s["WELL"].astype(str).unique()), max_inclination=max_inclination)
     runs = runs[runs["zone_code"] == z.code].reset_index(drop=True)
     usable, reasons = [], []
     for r in runs.itertuples():
-        down = r.base_tvdss >= r.top_tvdss
-        shallow, deep = (r.top_tvdss, r.base_tvdss) if down else (r.base_tvdss, r.top_tvdss)
-        open_shallow, open_deep = (r.open_top, r.open_base) if down else (r.open_base, r.open_top)
+        ends = {r.entry_side: (r.entry_tvdss, "entry"), r.exit_side: (r.exit_tvdss, "exit")}
+        oblique = r.apparent_incl > max_inclination
         reason = None
-        if reference in ("proportional", "base") and open_deep:
-            reason = "no zone base (log ends inside the zone)"
-        elif reference in ("proportional", "top") and open_shallow:
-            reason = "no zone top (log starts inside the zone)"
-        elif reference == "proportional" and deep - shallow < MIN_RUN_TVD:
-            reason = f"zone run thinner than {MIN_RUN_TVD:g} m TVD (near-horizontal)"
+        if r.crossing == "partial" and r.entry_side == r.exit_side and r.entry_side in ("top", "base"):
+            reason = f"enters and leaves through the zone {r.entry_side} (lateral: stratigraphic position unknown)"
+        elif reference in ("proportional", "top") and "top" not in ends:
+            reason = "does not cross the zone top" + (" (log starts inside the zone)" if r.open_top else "")
+        elif reference in ("proportional", "base") and "base" not in ends:
+            reason = "does not cross the zone base" + (" (log ends inside the zone)" if r.open_base else "")
+        elif reference != "proportional" and "unknown" in ends:
+            reason = "the zone next to this run is not known"
+        elif oblique:
+            reason = (f"crosses the zone at {r.apparent_incl:.0f} deg apparent inclination "
+                      f"(> {max_inclination:g}; entry and exit {r.offset:.0f} m apart)")
+        elif reference == "proportional" and r.tvd_thickness < MIN_RUN_TVD:
+            reason = f"zone run thinner than {MIN_RUN_TVD:g} m TVD"
         usable.append(reason is None)
         reasons.append(reason)
         if reason is not None:
@@ -90,11 +114,12 @@ def zone_positions(project: Project, zone: str, s: pd.DataFrame, reference: str)
         )
         tvd = s["TVDSS"].to_numpy(dtype=float)[sel]
         if reference == "proportional":
-            pos[sel] = np.clip((tvd - shallow) / (deep - shallow), 0.0, 1.0)
+            top, base = ends["top"][0], ends["base"][0]
+            pos[sel] = np.clip((tvd - top) / (base - top), 0.0, 1.0)
         elif reference == "top":
-            pos[sel] = np.clip(tvd - shallow, 0.0, None)
+            pos[sel] = np.clip(tvd - ends["top"][0], 0.0, None)
         else:
-            pos[sel] = np.clip(deep - tvd, 0.0, None)
+            pos[sel] = np.clip(ends["base"][0] - tvd, 0.0, None)
     runs["usable"] = usable
     runs["reason"] = reasons
     return pos, runs
@@ -120,21 +145,26 @@ def vertical_trend(
     s = project.samples([curve], flt)
     pos, runs = zone_positions(project, zone, s, reference)
 
-    # wells excluded because none of their runs of the zone is usable
+    # wells excluded because none of their runs of the zone is usable; runs excluded individually
     wells_with_data = set(s["WELL"].astype(str))
-    by_well = runs[runs["well"].isin(wells_with_data)].groupby("well", sort=False)
+    met = runs[runs["well"].isin(wells_with_data)]
     excluded = []
-    for well, g in by_well:
+    for well, g in met.groupby("well", sort=False):
         if not g["usable"].any():
             excluded.append({"well": well, "reason": next(r for r in g["reason"] if r)})
     excluded.sort(key=lambda e: list(project.wells).index(e["well"]))
+    excluded_runs = [
+        {"well": r.well, "run": int(r.run), "mdTop": float(r.top_md), "mdBase": float(r.base_md),
+         "crossing": r.crossing, "apparentIncl": float(r.apparent_incl), "offset": float(r.offset), "reason": r.reason}
+        for r in met.itertuples() if not r.usable
+    ]
 
     if reference == "proportional":
         n_layers = int(np.clip(n_layers or 20, 1, 200))
         edges = np.linspace(0.0, 1.0, n_layers + 1)
         step = 1.0 / n_layers
     else:
-        complete = runs[~runs["open_top"] & ~runs["open_base"]]
+        complete = runs[runs["thickness_status"] == "ok"]
         thick = complete["tvd_thickness"].to_numpy() if len(complete) else runs["tvd_thickness"].to_numpy()
         if layer_thickness:
             step = float(layer_thickness)
@@ -168,6 +198,8 @@ def vertical_trend(
         "wells": [well_names[i] for i in contributing],
         "excludedWells": excluded,
         "nWellsExcluded": len(excluded),
+        "excludedRuns": excluded_runs,
+        "maxInclination": MAX_THICKNESS_INCLINATION,
     }
 
     if is_discrete(meta):

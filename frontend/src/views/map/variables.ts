@@ -25,7 +25,7 @@ export const VARIABLES: VariableDef[] = [
   { value: 'min', label: 'Minimum', curve: true, net: false },
   { value: 'max', label: 'Maximum', curve: true, net: false },
   { value: 'thickness', label: 'Thickness (TVD)', curve: false, net: false },
-  { value: 'md_thickness', label: 'Thickness (MD)', curve: false, net: false },
+  { value: 'md_thickness', label: 'Along-hole length (MD)', curve: false, net: false },
   { value: 'net_thickness', label: 'Net thickness (TVD)', curve: false, net: true },
   { value: 'ntg', label: 'Net-to-gross', curve: false, net: true },
   { value: 'top_depth', label: 'Top depth (TVDSS)', curve: false, net: false },
@@ -60,7 +60,8 @@ export function formatValue(v: number | null | undefined, variable: ZoneVariable
 
 export interface WellValue {
   well: string;
-  /** zone midpoint in the well (map coordinates) */
+  /** where the value is posted (map coordinates): the zone midpoint in the well; the crossing
+   *  for thickness; the top / base crossing for top / base depth */
   x: number;
   y: number;
   value: number | null;
@@ -72,10 +73,24 @@ export interface WellValue {
   row: ZoneTableRow;
 }
 
-function partialReason(r: ZoneTableRow): string {
-  if (r.openTop && r.openBase) return 'partial penetration (no top or base)';
-  if (r.openTop) return 'partial penetration (no top)';
-  return 'partial penetration (no base)';
+/** Why a well has no zone thickness (from `thicknessStatus`), with the entry-exit offset. */
+export function thicknessReason(r: ZoneTableRow): string {
+  const off = Number.isFinite(r.offset) ? `, entry and exit ${fmt.num(r.offset)} m apart` : '';
+  switch (r.thicknessStatus) {
+    case 'ok':
+      return '';
+    case 'open_top':
+      return 'partial penetration (no top)';
+    case 'open_base':
+      return 'partial penetration (no base)';
+    case 'partial':
+      return `lateral: enters and leaves through the same boundary${off}`;
+    case 'high_angle':
+      return `high-angle crossing (${fmt.num(r.apparentIncl)}° apparent inclination${off})`;
+    case 'multiple_crossings':
+      return 'several crossings of the zone (repeated section): no single thickness';
+  }
+  return 'no valid crossing';
 }
 
 /** Value of `variable` for one (well, zone) row, following zone_values' rules. */
@@ -92,21 +107,29 @@ export function rowValue(r: ZoneTableRow, variable: ZoneVariable, curve: string,
       else if (variable === 'mean_net') reason = 'no net samples in the zone';
       else reason = 'no value';
     } else if (!r.complete) {
-      reason = partialReason(r) + '; value of the logged part';
+      reason = thicknessReason(r) + '; value of the logged part';
     }
     return { ...base, value, n, reason };
   }
-  const raw = {
-    thickness: r.tvdThickness,
-    md_thickness: r.mdThickness,
-    net_thickness: r.netTvdThickness,
-    ntg: r.ntg,
-    top_depth: r.topTvdss,
-    base_depth: r.baseTvdss,
-  }[variable as 'thickness'];
-  const needs =
-    variable === 'top_depth' ? !r.openTop : variable === 'base_depth' ? !r.openBase : r.complete;
-  if (!needs) return { ...base, value: null, n: 1, reason: partialReason(r) };
-  const value = fin(raw);
+  // geometric values are posted where they were measured: the valid crossing (thickness) or the
+  // boundary crossing (top / base depth), not the zone midpoint
+  if (variable === 'top_depth' || variable === 'base_depth') {
+    const top = variable === 'top_depth';
+    const value = fin(top ? r.topTvdss : r.baseTvdss);
+    const x = fin(top ? r.topX : r.baseX);
+    const y = fin(top ? r.topY : r.baseY);
+    if (value == null || x == null || y == null)
+      return { ...base, value: null, n: 1, reason: `the well does not cross the zone ${top ? 'top' : 'base'}` };
+    return { ...base, x, y, value, n: 1, reason: null };
+  }
+  if (variable === 'thickness' || variable === 'net_thickness') {
+    const value = fin(variable === 'thickness' ? r.tvdThickness : r.netTvdThickness);
+    const x = fin(r.thicknessX);
+    const y = fin(r.thicknessY);
+    if (!r.complete || x == null || y == null) return { ...base, value: null, n: 1, reason: thicknessReason(r) };
+    return { ...base, x, y, value, n: 1, reason: value == null ? 'no evaluated samples in the zone' : null };
+  }
+  if (!r.complete) return { ...base, value: null, n: 1, reason: thicknessReason(r) };
+  const value = fin(variable === 'ntg' ? r.ntg : r.mdThickness);
   return { ...base, value, n: 1, reason: value == null ? 'no evaluated samples in the zone' : null };
 }

@@ -35,19 +35,44 @@ Contacts
 Capillary pressure in a gas-oil-water column
 --------------------------------------------
 Between FWL and GOC the water-oil capillary pressure grows with the
-water-oil density contrast. Above the GOC the hydrocarbon column is gas, so
-the water-hydrocarbon capillary pressure keeps growing with the *water-gas*
-contrast (``gasCapSw = "gasWater"``, the default and what log-derived Sw
-responds to)::
+water-oil density contrast. Two conventions exist for the water saturation
+above the GOC (``gasCapSw``):
 
-    z >= GOC:  Pc = (rho_w - rho_o) g (FWL - z)
-    z <  GOC:  Pc = (rho_w - rho_o) g (FWL - GOC) + (rho_w - rho_g) g (GOC - z)
+``"oilWater"`` (default)
+    The oil gradient is continued through the gas cap and the oil-water
+    interfacial tension is kept::
 
-and the interfacial tension switches from the oil-water to the gas-water
-value. ``gasCapSw = "oilWater"`` instead continues the oil gradient above the
-GOC, which is how Eclipse / OPM equilibration computes the water saturation
-(from Pcow with the oil-phase pressure extrapolated upward); Sw is then
-continuous across the GOC.
+        Pc = (rho_w - rho_o) g (FWL - z)      everywhere above the FWL
+
+    This is the three-phase Leverett (1941) picture for a water-wet rock with
+    oil spreading between water and gas: the water is in contact with oil
+    films, so its saturation is set by Pcow even in the gas cap. It is how
+    Eclipse / OPM equilibration computes Sw (Pcow from the oil pressure
+    extrapolated upward), so a SWATINIT made this way is what the simulator
+    would make itself, and Sw is continuous across the GOC.
+``"gasWater"``
+    Above the GOC the water-hydrocarbon capillary pressure grows with the
+    *water-gas* contrast and the gas-water interfacial tension is used::
+
+        z >= GOC:  Pc = (rho_w - rho_o) g (FWL - z)
+        z <  GOC:  Pc = (rho_w - rho_o) g (FWL - GOC) + (rho_w - rho_g) g (GOC - z)
+
+    Pc is continuous at the GOC, but J (and so Sw of a J-function) is not:
+    sigma cos(theta) jumps from the oil-water to the gas-water value, so J
+    roughly halves and **Sw jumps upward** across the GOC (with 26 and 50
+    mN/m, from 0.216 to 0.273 in the example of docs/saturation.md) and
+    stays above the oil-leg value for some metres into the gas cap. Use it
+    only when gas and water are in direct contact (no oil films), and expect
+    the discontinuity. :func:`gas_cap_notes` warns about it.
+
+A region whose ``hydrocarbon`` is ``"gas"`` (a gas-water system, no oil leg)
+always uses the water-gas contrast and the gas-water tension, in both modes.
+
+Height-based functions (``sw_height``, ``cuddy``, ``skelt_harrison``) depend
+only on ``FWL - z``; the gas-cap convention does not change them. A
+function fitted on oil-leg samples is applied unchanged in the gas cap unless
+the model is split by fluid leg with a gas-leg function; :func:`gas_cap_notes`
+says so when it applies.
 """
 
 from __future__ import annotations
@@ -178,7 +203,7 @@ class ContactModel:
         property: str | None = None,
         default: dict | None = None,
         regions: list[dict] | None = None,
-        gas_cap_sw: str = "gasWater",
+        gas_cap_sw: str = "oilWater",
     ):
         self.region_by = region_by
         self.property = property
@@ -195,7 +220,7 @@ class ContactModel:
         region_by = d.get("regionBy") or "all"
         if region_by not in REGION_MODES:
             raise ContactError(f"regionBy must be one of {', '.join(REGION_MODES)}.")
-        gas_cap = d.get("gasCapSw") or "gasWater"
+        gas_cap = d.get("gasCapSw") or "oilWater"
         if gas_cap not in GAS_CAP_MODES:
             raise ContactError(f"gasCapSw must be one of {', '.join(GAS_CAP_MODES)}.")
         default = _clean_fluids(d.get("default") or {}, "Default fluid system")
@@ -374,15 +399,46 @@ class ContactModel:
 
         h = fwl - z
         in_gas = z < gas_top
-        if self.gas_cap_sw == "gasWater":
+        if self.gas_cap_sw == "gasWater":  # see the module docstring: Sw jumps up across the GOC
             oil_column = np.where(gas_system, 0.0, fwl - np.where(np.isfinite(gas_top), gas_top, fwl))
             pc_gas = d_ow * G * oil_column + d_gw * G * (np.where(np.isfinite(gas_top), gas_top, fwl) - z)
             pc = np.where(in_gas, pc_gas, d_ow * G * h) / BAR_PA
             sigma = np.where(in_gas, s_gw, s_ow)
-        else:  # oil gradient continued through the gas cap (Eclipse EQUIL convention for Sw)
+        else:  # oil gradient continued through the gas cap (default; Eclipse / OPM EQUIL convention for Sw)
             pc = np.where(gas_system, d_gw, d_ow) * G * h / BAR_PA
             sigma = np.where(gas_system, s_gw, s_ow)
         phase = np.where(h > 0, np.where(in_gas, GAS, OIL), WATER).astype(np.int8)
         with np.errstate(invalid="ignore"):
             water = ~(z < water_top)  # also True where no contact is defined (NaN)
         return Column(h, pc, sigma, phase, water)
+
+
+def gas_cap_notes(contacts: ContactModel, model=None) -> list[str]:
+    """Warnings about how a gas cap is treated by these contacts and (optionally) a saturation model.
+
+    * ``gasCapSw = "gasWater"`` with an oil leg under a GOC: Sw of a J- or
+      Pc-function jumps upward across the GOC (sigma cos(theta) switches).
+    * A height-based function (predictor = height above the FWL) without a
+      gas-leg function, used where a gas cap exists: the oil-leg curve is
+      applied in the gas cap at the same height, whatever ``gasCapSw`` says.
+    """
+    notes: list[str] = []
+    regs = contacts.resolved()
+    oil_gas = [r.name for r in regs if r.hydrocarbon == "oil" and r.goc is not None and r.fwl is not None]
+    any_gas = oil_gas or [r.name for r in regs if r.hydrocarbon == "gas" and r.fwl is not None]
+    if contacts.gas_cap_sw == "gasWater" and oil_gas:
+        notes.append(
+            "gasCapSw = 'gasWater': above the GOC the gas-water interfacial tension replaces the oil-water one, so "
+            "J halves and a J- or Pc-based Sw jumps UP across the GOC (" + ", ".join(oil_gas) + "). Eclipse / OPM "
+            "equilibrate with the oil gradient continued through the gas cap ('oilWater'); use that unless gas and "
+            "water are in direct contact in this rock."
+        )
+    if model is not None and any_gas and getattr(model.fn, "predictor", None) == "H":
+        has_gas_leg = any(g.fluid == "gas" for g in model.groups)
+        if not has_gas_leg:
+            notes.append(
+                f"{model.fn.label} depends on height above the FWL only: in the gas cap ("
+                + ", ".join(any_gas) + ") it gives the oil-leg Sw at the same height, whichever gasCapSw is chosen. "
+                "Fit with splitByFluid to get a separate gas-leg function if gas-cap samples exist."
+            )
+    return notes

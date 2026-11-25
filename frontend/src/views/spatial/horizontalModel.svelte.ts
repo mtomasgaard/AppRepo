@@ -24,7 +24,7 @@ export interface ExportedHorizontalModel {
   variance: number;
   /** the model as shown in the view (standardised units when `standardize`), with azimuth/ratio
    *  set from the anisotropy ellipse when the user chose to include it (else 0 / 1) */
-  model: Required<VariogramModelSpec>;
+  model: Omit<Required<VariogramModelSpec>, 'units'>;
   source: 'fitted' | 'manual';
 }
 
@@ -34,7 +34,7 @@ class HorizontalModelStore {
   /** Model in the data's own units (standardised nugget/sill scaled back by the variance);
    *  null when nothing is set or when a transform was applied (the model then describes the
    *  transformed variable, not the raw one). */
-  forKriging(): Required<VariogramModelSpec> | null {
+  forKriging(): Omit<Required<VariogramModelSpec>, 'units'> | null {
     const c = this.current;
     if (!c || c.transform !== 'none') return null;
     if (!c.standardize) return c.model;

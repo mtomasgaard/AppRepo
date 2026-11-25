@@ -202,6 +202,7 @@
             <p class="note">Give at least the sill and range; until then the auto-fitted model is used.</p>
           {/if}
         {/if}
+        <Toggle label="Calibrate std to cross-validation" bind:checked={settings.calibrateStd} />
       {:else if settings.algorithm === 'trend'}
         <div class="fld">
           <span class="fl">Order</span>
@@ -225,6 +226,7 @@
           <NumberField label="Mask cells farther than this from a well" hideLabel bind:value={settings.maxDistance} placeholder="none" unit="m" width="100%" />
         </div>
       </div>
+      <Toggle label="Clip to physical limits" bind:checked={settings.clip} />
     {:else if settings.background === 'trend'}
       <div class="fld">
         <span class="fl">Trend order</span>

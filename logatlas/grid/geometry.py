@@ -53,6 +53,9 @@ def layer_map(model: GridModel, prop: GridProp | None, k0: int, k1: int, stat: s
       * ``mean`` - thickness (dz)-weighted mean of a continuous property over the
         active cells of the range; for a discrete property the code with the
         largest total thickness. With a single layer this is the cell value.
+        The arithmetic mean is deliberate: for horizontal permeability it is
+        the effective kh of the layers flowing in parallel (vertical
+        permeability across layers would need the harmonic mean).
       * ``isochore`` - summed vertical thickness of the active cells (m).
       * ``top`` - depth (TVDSS, m, positive down) of the top face of the first
         active cell in the range (mean of its 4 corners).

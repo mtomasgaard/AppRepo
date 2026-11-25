@@ -9,7 +9,7 @@ import type { SatFitResult, SaturationModelSpec } from '$lib/api/types.saturatio
 import type { SimreadyVolumetrics, SimreadyVolumetricsParams } from '$lib/api/types.simready';
 import { filter } from '$lib/state/filter.svelte';
 import { project } from '$lib/state/project.svelte';
-import { sr, withOverrides } from './store.svelte';
+import { applyKey, sr, withOverrides } from './store.svelte';
 
 export interface SimQueries {
   fit: Query<SatFitResult>;
@@ -51,6 +51,13 @@ export function createSimQueries(): SimQueries {
     if (sr.volNtg != null) p.ntg = sr.volNtg;
     if (sr.volSw && grid.properties.some((q) => q.name === sr.volSw)) p.sw = sr.volSw;
     const set = sr.realSet ? sr.modeling?.sets.find((s) => s.name === sr.realSet) : null;
+    // Live loop: while the applied Sw property lags behind the working contacts / function (a contact is being
+    // dragged), compute the volumes straight from the model instead of waiting for sat_grid_apply.
+    const a = sr.applied;
+    if (!set && model && a && p.sw === a.name && applyKey(sr.contacts, model, sr.gridInputs) !== a.key) {
+      delete p.sw;
+      p.swModel = { ...sr.gridInputs, model };
+    }
     if (set) {
       const role = realisationRole(set.name);
       p.realisations = set.realizations.map((name, i) => ({ label: `#${i + 1}`, [role]: name }));

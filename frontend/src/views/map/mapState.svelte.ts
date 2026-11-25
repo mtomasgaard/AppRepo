@@ -34,6 +34,10 @@ class MapSettings {
   /** mask cells farther than this from a well (m); null = no mask */
   maxDistance = $state<number | null>(null);
   variogramMode = $state<'auto' | 'manual'>('auto');
+  /** truncate the surface to the variable's physical limits (thickness >= 0, fractions in [0, 1]) */
+  clip = $state(false);
+  /** kriging: rescale the std so the cross-validation MSSE is 1 (explicit, never automatic) */
+  calibrateStd = $state(false);
   model = $state<{ type: ModelType; nugget: number | null; sill: number | null; range: number | null }>({
     type: 'spherical',
     nugget: null,
@@ -90,6 +94,8 @@ class MapSettings {
     ];
     this.background = 'interp';
     this.variogramMode = 'auto';
+    this.clip = false;
+    this.calibrateStd = false;
     this.model = { type: 'spherical', nugget: null, sill: null, range: null };
     this.gridStat = 'isochore';
     this.gridProperty = '';

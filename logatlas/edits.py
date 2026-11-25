@@ -53,7 +53,7 @@ def load_edits(project: Project) -> Path | None:
             settings = data.get("positionUncertainty")
             if isinstance(settings, dict):
                 project.meta["positionUncertainty"] = {
-                    k: float(settings[k]) for k in ("inclinationDeg", "depthFraction") if k in settings
+                    k: float(settings[k]) for k in ("inclinationDeg", "depthFraction", "approxFraction") if k in settings
                 }
             return path
         except (OSError, ValueError, KeyError, TypeError) as exc:

@@ -1,5 +1,6 @@
 <!--
-  Per-well, per-zone table: top/base, thickness, completeness of the penetration, net-to-gross
+  Per-well, per-zone table: top/base, thickness (only where the well crosses the zone once, top to
+  base, at a low angle - otherwise the reason), along-hole length, net-to-gross
   for optional net cutoffs, and the mean of selected curves. Zone chips narrow the rows; a row
   click highlights the well.
 -->
@@ -23,6 +24,7 @@
   import Toggle from '$lib/ui/Toggle.svelte';
   import Button from '$lib/ui/Button.svelte';
   import { st, continuousCurves, scopeText } from './shared.svelte';
+  import { thicknessReason } from '../map/variables';
 
   const items = $derived(continuousCurves().map((c) => ({ value: c.name, color: curveColor(c), hint: c.family })));
   const curves = $derived(continuousCurves().map((c) => c.name).filter((c) => st.ztCurves.includes(c)));
@@ -66,7 +68,7 @@
         const row: Row = {
           ...r,
           key: `${r.well}|${r.zone}`,
-          status: r.complete ? 'complete' : r.openTop && r.openBase ? 'open top and base' : r.openTop ? 'open top' : 'open base',
+          status: r.complete ? '' : thicknessReason(r),
         };
         for (const c of Object.keys(r.curves)) {
           row[`m_${c}`] = r.curves[c].mean;
@@ -81,16 +83,17 @@
     const cols: Column<Row>[] = [
       { key: 'well', label: 'Well' },
       { key: 'zone', label: 'Zone', swatch: (r) => zoneColor(r.zone), sortValue: (r) => r.zoneCode },
-      { key: 'topMd', label: 'Top MD', unit: 'm', format: (v) => fmt.fixed(v as number, 1) },
-      { key: 'topTvdss', label: 'Top TVDSS', unit: 'm', format: (v) => fmt.fixed(v as number, 1) },
-      { key: 'mdThickness', label: 'MD thick.', unit: 'm', format: (v, r) => (r.complete ? '' : '≥ ') + fmt.fixed(v as number, 1), title: 'along-hole thickness, summed over re-entries; ≥ = minimum (incomplete penetration)' },
-      { key: 'tvdThickness', label: 'TVD thick.', unit: 'm', format: (v, r) => (r.complete ? '' : '≥ ') + fmt.fixed(v as number, 1), title: 'vertical thickness along the path (not corrected for dip)' },
-      { key: 'status', label: 'Incomplete', format: (v, r) => (r.complete ? '' : `⚠ ${v}`), sortValue: (r) => (r.complete ? 1 : 0), title: 'incomplete: data start or end inside the zone, so thickness is a minimum' },
+      { key: 'topMd', label: 'Top MD', unit: 'm', format: (v) => fmt.fixed(v as number, 1), title: 'where the well first crosses the zone top (empty: it never does)' },
+      { key: 'topTvdss', label: 'Top TVDSS', unit: 'm', format: (v) => fmt.fixed(v as number, 1), title: 'TVDSS of the zone top where the well first crosses it' },
+      { key: 'mdThickness', label: 'Along hole', unit: 'm', format: (v) => fmt.fixed(v as number, 1), title: 'length of hole inside the zone, summed over re-entries - not a thickness of rock' },
+      { key: 'tvdThickness', label: 'TVD thick.', unit: 'm', format: (v) => fmt.fixed(v as number, 1), title: `vertical zone thickness, only from a single crossing top to base at ≤ ${d?.maxInclination ?? 60}° apparent inclination; measured along the well path, not corrected for dip (error ≈ entry-exit offset × tan dip)` },
+      { key: 'offset', label: 'Offset', unit: 'm', format: (v) => fmt.fixed(v as number, 0), title: 'horizontal distance between where the well enters and leaves the zone' },
+      { key: 'status', label: 'No thickness', format: (v, r) => (r.complete ? '' : `⚠ ${v}`), sortValue: (r) => (r.complete ? 1 : 0), title: 'why the well gives no zone thickness: partial penetration, lateral, high-angle or repeated crossing' },
     ];
     if (net.length) {
       cols.push(
-        { key: 'ntg', label: 'N/G', format: (v) => fmt.pct(v as number), title: 'net / evaluated thickness for the net cutoffs' },
-        { key: 'netTvdThickness', label: 'Net TVD', unit: 'm', format: (v) => fmt.fixed(v as number, 1) },
+        { key: 'ntg', label: 'N/G', format: (v) => fmt.pct(v as number), title: 'net / evaluated along-hole length for the net cutoffs (filtered samples)' },
+        { key: 'netTvdThickness', label: 'Net TVD', unit: 'm', format: (v) => fmt.fixed(v as number, 1), title: 'N/G × TVD thickness (needs a valid thickness)' },
       );
     }
     for (const c of d?.curves ?? []) {
@@ -118,13 +121,20 @@
       selKey = r.key;
     }
   }
+  /** logged hole below a well's first zone that is in no zone (drops out of zone-filtered results) */
+  function unzonedText() {
+    const u = d?.unzoned ?? [];
+    if (!u.length) return '';
+    const metres = u.reduce((a, w) => a + w.metres, 0);
+    return `${fmt.num(metres)} m of hole in no zone (${u.map((w) => w.well).join(', ')})`;
+  }
   function netText() {
     return net
       .map((c) => (c.min != null && c.max != null ? `${c.min} ≤ ${c.curve} ≤ ${c.max}` : c.min != null ? `${c.curve} ≥ ${c.min}` : `${c.curve} ≤ ${c.max}`))
       .join(', ');
   }
   const subtitle = $derived(
-    [scopeText(), d ? `${fmt.plural(rows.length, 'well-zone')}` : '', nIncomplete ? `${nIncomplete} incomplete penetration${nIncomplete === 1 ? '' : 's'} (thickness is a minimum)` : '', net.length ? `net: ${netText()}` : '']
+    [scopeText(), d ? `${fmt.plural(rows.length, 'well-zone')}` : '', nIncomplete ? `${nIncomplete} without a valid thickness` : '', unzonedText(), net.length ? `net: ${netText()}` : '']
       .filter(Boolean)
       .join(' · '),
   );

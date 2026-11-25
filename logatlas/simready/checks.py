@@ -36,6 +36,7 @@ from scipy import ndimage
 from ..grid.model import GridError, GridModel
 from ..saturation.contacts import ContactModel
 from .geometry import bulk_volumes, fraction_above
+from .simulator import SWATINIT_MODES, compare_by_region, simulator_volumes, sw_provenance, swatinit_for_export, table_swl
 
 ROLES = ("PORO", "PERMX", "PERMY", "PERMZ", "NTG", "SWATINIT", "SWL", "ACTNUM", "SATNUM", "EQLNUM", "FIPNUM")
 REGION_ROLES = ("SATNUM", "EQLNUM", "FIPNUM")
@@ -48,7 +49,8 @@ DEFAULTS = {
     "poroPermOutlierDecades": 3.0,  # |log10 K - trend| beyond this is an outlier
     "poroPermOutlierFraction": 0.01,  # share of outliers above which the poro-perm check warns
     "swTolerance": 1.0e-4,  # saturations this close to a bound count as on it
-    "hcBelowFwlFailShare": 0.001,  # hydrocarbon pore volume below the FWL, as a share of the total, that fails
+    "hcBelowFwlFailShare": 0.001,  # hydrocarbon pore volume the simulator would drop, as a share of the total, that fails
+    "simulatorHcpvWarnShare": 0.001,  # |simulator-equivalent HCPV / tool HCPV - 1| above which the check warns
     "isolatedWarnFraction": 0.001,  # isolated-cell share of active cells above which the check warns
 }
 
@@ -106,8 +108,17 @@ def isolated_cells(active: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
 
 
 def run_checks(grid: GridModel, contacts: ContactModel | None, properties: dict | None,
-               thresholds: dict | None = None) -> dict:
-    """Run the checklist. Returns ``{properties, thresholds, items, summary, counts}``."""
+               thresholds: dict | None = None, saturation_model=None, swatinit_mode: str = "conserve",
+               sw_kind: str = "auto") -> dict:
+    """Run the checklist. Returns ``{properties, thresholds, items, summary, counts}``.
+
+    ``swatinit_mode`` is how the export will write SWATINIT (see simready/simulator.py); the
+    simulator-equivalent checks look at that array, the others at the assigned property.
+    ``saturation_model`` (the saved one) is used to find the connate saturation of the exported
+    J tables and to tell whether a saturation-height Sw is stale.
+    """
+    if swatinit_mode not in SWATINIT_MODES:
+        raise GridError(f"swatinitMode must be one of {', '.join(SWATINIT_MODES)}.")
     roles = normalise_roles(grid, properties)
     th = {**DEFAULTS, **{k: float(v) for k, v in (thresholds or {}).items() if k in DEFAULTS and v is not None}}
     items: list[dict] = []
@@ -274,8 +285,23 @@ def run_checks(grid: GridModel, contacts: ContactModel | None, properties: dict 
                                detail="Where SWATINIT < SWL the simulator resets Sw to SWL and the hydrocarbon volume changes."))
             badl = act & np.isfinite(swl) & ((swl < -tol) | (swl > 1 + tol))
             items.append(_item("swl-range", "SWL within 0 - 1", "fail" if badl.any() else "pass", int(badl.sum()), n_act))
+        floor = swl
+        tswl = None
+        if swl is None and saturation_model is not None:
+            tswl = table_swl(grid, saturation_model, kx)
+            if tswl is not None:
+                below = act & np.isfinite(sw) & np.isfinite(tswl) & (sw < tswl - tol)
+                hc_change = float((pv * np.clip(np.nan_to_num(tswl) - np.nan_to_num(sw), 0, 1))[below].sum()) if pv is not None else None
+                items.append(_item(
+                    "sw-below-table-swl", "Sw not below the first Sw of the exported J tables", "fail" if below.any() else "pass",
+                    int(below.sum()), n_act, value={"hcpvRemoved": hc_change},
+                    detail="No SWL property is assigned, so the connate saturation is the first Sw of each J table (the "
+                           "rock type's Swirr). Where SWATINIT is below it the simulator raises Sw to it"
+                           + (f", removing {hc_change:.4g} rm3 of hydrocarbon." if below.any() and hc_change is not None else ".")))
+                floor = tswl
         if contacts is not None:
-            items.extend(_contact_checks(grid, contacts, act, sw, pv, th))
+            items.extend(_contact_checks(grid, contacts, act, sw, pv, th, roles, swatinit_mode, floor, saturation_model,
+                                         sw_kind))
     # ---- regions
     for role in REGION_ROLES:
         v = _values(grid, roles[role])
@@ -308,9 +334,22 @@ def run_checks(grid: GridModel, contacts: ContactModel | None, properties: dict 
     return _finish(roles, th, items, n_act)
 
 
+_WORSE = {"pass": 0, "info": 1, "warn": 2, "fail": 3}
+
+
+def _worst(*statuses: str) -> str:
+    return max(statuses, key=lambda s: _WORSE[s])
+
+
 def _contact_checks(grid: GridModel, contacts: ContactModel, act: np.ndarray, sw: np.ndarray,
-                    pv: np.ndarray | None, th: dict) -> list[dict]:
-    """Sw against the contacts: hydrocarbon below the FWL, full water saturation above it."""
+                    pv: np.ndarray | None, th: dict, roles: dict, mode: str, floor: np.ndarray | None,
+                    saturation_model, sw_kind: str) -> list[dict]:
+    """Sw against the contacts and what the simulator will initialise from it.
+
+    The simulator honours SWATINIT at the cell centre and ignores it where the centre is at or below
+    the FWL (simready/simulator.py). ``hc-below-fwl`` looks at the assigned property; the
+    ``swatinit-*`` and ``simulator-hcpv`` items at the array the export writes in ``mode``.
+    """
     regs = contacts.resolved()
     region = contacts.cell_regions(grid)
     fwl = np.array([np.nan if r.fwl is None else r.fwl for r in regs])[region]
@@ -320,25 +359,91 @@ def _contact_checks(grid: GridModel, contacts: ContactModel, act: np.ndarray, sw
     n_act = int(act.sum())
     top = grid.Z[..., :4].min(axis=-1)
     bottom = grid.Z[..., 4:].max(axis=-1)
+    centre = grid.Z.mean(axis=-1)
     with np.errstate(invalid="ignore"):
         wholly_below = act & (top >= fwl)
         wholly_above = act & (bottom <= fwl)
-    hc_below = wholly_below & np.isfinite(sw) & (sw < 1 - tol)
+        centre_below = act & (centre >= fwl)
+    has_hc = np.isfinite(sw) & (sw < 1 - tol)
+    hc_wholly = wholly_below & has_hc
+    hc_cut = centre_below & ~wholly_below & has_hc
     items = []
-    detail = "Cells entirely below the free-water level with Sw < 1."
+    hc = pv * np.clip(1 - np.nan_to_num(sw, nan=1.0), 0, 1) if pv is not None else None
+    total = float(hc[act].sum()) if hc is not None else 0.0
+
+    def share(m):
+        return float(hc[m].sum() / total) if hc is not None and total > 0 else None
+
+    s_wholly, s_cut = share(hc_wholly), share(hc_cut)
+    status_w = "pass" if not hc_wholly.any() else ("fail" if (s_wholly or 0) > th["hcBelowFwlFailShare"] else "warn")
+    if not hc_cut.any():
+        status_c = "pass"
+    elif mode == "cellAverage":
+        status_c = "fail" if (s_cut or 0) > th["hcBelowFwlFailShare"] else "warn"
+    else:
+        status_c = "info"
+    detail = ("Eclipse / OPM honour SWATINIT at the cell centre and ignore it where the centre is at or below the FWL, "
+              "so hydrocarbon there is not initialised.")
+    if hc_wholly.any():
+        detail += (f" {int(hc_wholly.sum())} cells lie wholly below the FWL with Sw < 1"
+                   + (f" ({hc[hc_wholly].sum():.4g} rm3, {s_wholly:.2%} of the hydrocarbon pore volume)" if hc is not None else "")
+                   + ": the Sw does not follow these contacts.")
+    if hc_cut.any():
+        detail += (f" {int(hc_cut.sum())} cells are cut by the FWL with their centre below it and hold hydrocarbon "
+                   "(a cell-average Sw does this)"
+                   + (f": {hc[hc_cut].sum():.4g} rm3, {s_cut:.2%} of the hydrocarbon pore volume" if hc is not None else "")
+                   + {"cellAverage": ". Exported unchanged (swatinitMode 'cellAverage') this is lost in the simulator.",
+                      "conserve": ". The export (swatinitMode 'conserve') moves it into the cell above.",
+                      "centre": ". The export (swatinitMode 'centre') writes the centre value, Sw = 1, in these cells."}[mode])
     value = None
-    status = "pass"
-    if hc_below.any():
-        status = "warn"
-        if pv is not None:
-            hc = pv * np.clip(1 - np.nan_to_num(sw, nan=1.0), 0, 1)
-            share = float(hc[hc_below].sum() / hc[act].sum()) if hc[act].sum() > 0 else 0.0
-            value = {"hcpv": float(hc[hc_below].sum()), "shareOfHcpv": share}
-            status = "fail" if share > th["hcBelowFwlFailShare"] else "warn"
-            detail += (f" They hold {hc[hc_below].sum():.3g} rm3 of hydrocarbon ({share:.2%} of the total), which an "
-                       "equilibrated simulator will not initialise (SWATINIT is ignored below the contact).")
-    items.append(_item("hc-below-fwl", "No hydrocarbon below the free-water level", status, int(hc_below.sum()), n_act,
-                       value=value, detail=detail))
+    if hc is not None:
+        value = {"hcpv": float(hc[hc_wholly | hc_cut].sum()), "shareOfHcpv": share(hc_wholly | hc_cut),
+                 "nWhollyBelow": int(hc_wholly.sum()), "hcpvWhollyBelow": float(hc[hc_wholly].sum()),
+                 "nCutCentreBelow": int(hc_cut.sum()), "hcpvCutCentreBelow": float(hc[hc_cut].sum())}
+    items.append(_item("hc-below-fwl", "No hydrocarbon where the simulator ignores SWATINIT (cell centre at or below the FWL)",
+                       _worst(status_w, status_c), int((hc_wholly | hc_cut).sum()), n_act, value=value, detail=detail))
+
+    # provenance of the assigned Sw: cell average or not, stale or not
+    name = roles["SWATINIT"]
+    prov = sw_provenance(grid, name, contacts, sw_kind, saturation_model)
+    items.append(_item(
+        "swatinit-provenance", "SWATINIT matches the current contacts and model", "warn" if prov["stale"] else "info",
+        value={"kind": prov["kind"], "basis": prov["basis"], "stale": prov["stale"]},
+        detail=(f"{name} is read as {'a cell average' if prov['kind'] == 'cellAverage' else 'the Sw of the part above the contact'}"
+                f" ({prov['basis']}). " + " ".join(prov["warnings"])).strip()))
+
+    # what the export writes and what the simulator makes of it
+    if roles.get("PORO") is None or pv is None:
+        items.append(_item("simulator-hcpv", "Simulator initial hydrocarbon volume equals the tool's", "info",
+                           detail="No porosity assigned: the simulator-equivalent volume cannot be computed."))
+        return items
+    from .volumetrics import cell_volumes
+
+    ntg = roles.get("NTG")
+    try:
+        export = swatinit_for_export(grid, contacts, name, roles["PORO"], ntg, mode, floor, prov["kind"] if sw_kind == "auto" else sw_kind,
+                                     saturation_model)
+    except GridError as exc:
+        items.append(_item("swatinit-export", f"SWATINIT written as '{mode}'", "fail", detail=str(exc)))
+        return items
+    lost_share = export["hcpvLost"] / total if total > 0 else 0.0
+    items.append(_item("swatinit-export", f"SWATINIT written as '{mode}'",
+                       "warn" if lost_share > th["hcBelowFwlFailShare"] else "info", export["nAdjusted"], n_act,
+                       value={k: export[k] for k in ("mode", "kind", "nAdjusted", "nDonors", "hcpvMoved", "hcpvLost")},
+                       detail=export["note"]))
+    tool = cell_volumes(grid, contacts, roles["PORO"], ntg, name, None, "partial", prov["kind"])["hcpv"]
+    simv = simulator_volumes(grid, contacts, pv, export["values"], floor)
+    cmp_ = compare_by_region(contacts, region, act, tool, simv["hcpv"], simv["ignored"], simv["raised"], pv, export["values"])
+    rel = cmp_["total"]["relative"]
+    bad = rel is not None and abs(rel) > th["simulatorHcpvWarnShare"]
+    items.append(_item(
+        "simulator-hcpv", "Simulator initial hydrocarbon volume equals the tool's", "warn" if bad else "pass",
+        cmp_["total"]["nCellsIgnored"], n_act, value=cmp_,
+        detail=(f"Initialised from the exported SWATINIT (centre rule, EQUIL item 9 = 0) a simulator holds "
+                f"{cmp_['total']['hcpvSimulator']:.6g} rm3 of hydrocarbon pore volume against the tool's "
+                f"{cmp_['total']['hcpvTool']:.6g} rm3"
+                + (f" ({rel:+.3%})." if rel is not None else ".")
+                + (" Compare per region in the value; export with swatinitMode 'conserve' to match." if bad and mode != "conserve" else ""))))
     wet_above = wholly_above & np.isfinite(sw) & (sw >= 1 - tol)
     if pv is not None:
         wet_above &= pv > 0
@@ -350,7 +455,12 @@ def _contact_checks(grid: GridModel, contacts: ContactModel, act: np.ndarray, sw
     f = fraction_above(grid, fwl, "partial")
     straddle = act & (f > 0) & (f < 1)
     items.append(_item("contact-cells", "Cells cut by the free-water level", "info", int(straddle.sum()), n_act,
-                       detail="Their Sw should be a cell average (saturation applied with integration = 'cell')."))
+                       detail="A simulator gives each of these cells one saturation, honoured at its centre. A cell-average "
+                              "Sw gives the right volume in the tool but the simulator drops it where the centre is below "
+                              "the FWL; a centre Sw is reproduced exactly but its volume differs from the cell average by "
+                              "the centre-rule error (it misses the upper part of these cells). 'conserve' keeps the "
+                              "cell average and moves the dropped part into the cell above. Thinner cells at the contact "
+                              "make all three agree."))
     return items
 
 

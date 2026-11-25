@@ -252,7 +252,7 @@ def test_blocked_wells_exact():
 
 def test_blocked_dmd_weighting():
     """Irregular sampling: the blocked value is the DMD-weighted mean, not the sample mean."""
-    md = np.array([0.0, 0.2, 0.4, 1.9])  # all four in cell K=0 (z 1500.2 .. 1501.9)
+    md = np.array([0.0, 0.2, 0.4, 0.9])  # all four in cell K=0 (z 1500.2 .. 1501.9); 0.5 m step is not a gap
     z = 1500.0 + md + 0.0
     z[0] = 1500.1
     x = X0 + 5.0
@@ -262,7 +262,7 @@ def test_blocked_dmd_weighting():
     prj = project([Well("W", x, y, data=data)])
     m = model_with(zones=ZONES)
     c = gw.block_wells(m, prj, ["PHIT"]).cells
-    w = np.array([0.1, 0.2, 0.85, 0.75])  # half-gaps to neighbours
+    w = np.array([0.1, 0.2, 0.35, 0.25])  # half-intervals to neighbours
     assert c["PHIT"].iloc[0] == pytest.approx(np.sum(w * v) / w.sum())
 
 
@@ -306,11 +306,53 @@ def test_compare_and_profile_on_box():
 
 
 def test_weighted_quantiles_match_numpy():
+    """One percentile definition everywhere (review M8): Hazen, as in analysis/stats.py."""
+    from logatlas.analysis import stats as st
+
     rng = np.random.default_rng(1)
     v = rng.normal(size=101)
     np.testing.assert_allclose(
-        gw.weighted_quantiles(v, np.ones_like(v), [0.1, 0.5, 0.9]), np.percentile(v, [10, 50, 90])
+        gw.weighted_quantiles(v, np.ones_like(v), [0.1, 0.5, 0.9]), np.percentile(v, [10, 50, 90], method="hazen")
     )
+    w = rng.uniform(0.1, 1, v.size)
+    d, g = st.describe(v, w), gw.wstats(v, w)
+    assert (g["p10"], g["p50"], g["p90"]) == pytest.approx((d["p10"], d["p50"], d["p90"]))
+
+
+def test_blocking_average_per_curve():
+    """Review M3: geometric by default for log-scale curves, selectable per curve, reported."""
+    md = np.array([0.0, 0.2, 0.4, 0.6])
+    z = 1500.1 + md
+    x, y = X0 + 5.0, Y0 + 10.0
+    k = np.array([1.0, 10.0, 100.0, 1000.0])
+    data = pd.DataFrame({"MD": md, "X": x, "Y": y, "TVDSS": z, "ZONE": 0, "PHIT": k / 1000, "KLOGH": k, "FAC": np.nan})
+    prj = project([Well("W", x, y, data=data)])
+    prj.curves["KLOGH"] = CurveMeta("KLOGH", family="perm", scale="log")
+    m = model_with(zones=ZONES)
+    w = np.array([0.1, 0.2, 0.2, 0.1])
+    b = gw.block_wells(m, prj, ["PHIT", "KLOGH"])
+    assert b.methods == {"PHIT": "arithmetic", "KLOGH": "geometric"}
+    assert b.cells["KLOGH"].iloc[0] == pytest.approx(np.exp(np.dot(w, np.log(k)) / w.sum()))
+    assert b.cells["PHIT"].iloc[0] == pytest.approx(np.dot(w, k / 1000) / w.sum())
+    b = gw.block_wells(m, prj, ["KLOGH"], methods={"KLOGH": "harmonic"})
+    assert b.cells["KLOGH"].iloc[0] == pytest.approx(w.sum() / np.dot(w, 1 / k))
+    b = gw.block_wells(m, prj, ["KLOGH"], methods={"KLOGH": "arithmetic"})
+    assert b.cells["KLOGH"].iloc[0] == pytest.approx(np.dot(w, k) / w.sum())
+    with pytest.raises(gw.GridError):
+        gw.block_wells(m, prj, ["KLOGH"], methods={"KLOGH": "rms"})
+
+
+def test_vertical_profile_blocked_side_honours_filter():
+    """Review M4: the blocked side of the vertical profile uses the request's filter."""
+    wells = [vertical_well("W1", 1, 1), vertical_well("W2", 3, 2)]
+    prj = project(wells)
+    m = model_with([GridProp("V", kvalues(), curve="PHIT")], zones=ZONES)
+    allw = gw.vertical_profile(m, m.prop("V"), 0, NZ, prj)
+    one = gw.vertical_profile(m, m.prop("V"), 0, NZ, prj, flt=Filter(wells=["W1"]))
+    assert allw["blocked"]["n"].tolist() == [2] * NZ and one["blocked"]["n"].tolist() == [1] * NZ
+    shallow = gw.vertical_profile(m, m.prop("V"), 0, NZ, prj, flt=Filter(tvdss_range=(1500.0, 1504.0)))
+    assert shallow["blocked"]["n"].tolist() == [2, 2, 0, 0, 0]
+    assert one["blocked"]["method"] == "arithmetic"
 
 
 # ------------------------------------------------------------- files + API

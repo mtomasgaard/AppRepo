@@ -49,6 +49,21 @@ Fitting
 Log-log regressions use only samples with ``Swirr < Sw < swMax`` (a sample
 with Sw = 1 carries no information about the slope and ln(Sw*) weights low
 saturations heavily); the non-linear fit uses every sample above the FWL.
+
+Biases under Sw noise (docs/saturation.md has the numbers): without noise
+all four regressions return the true curve. With noise in Sw the non-linear
+fit stays unbiased in hydrocarbon volume (within 0.1 % at 0.03 - 0.06 s.u.),
+while the log-log lines are biased in a direction set by where they put the
+error: ``sw_on_x`` gives too much hydrocarbon (its swMax cut also truncates
+the response variable), ``x_on_sw`` too little (slope too steep), ``rma``
+lies between them.
+
+A fitted Swirr (``swirr = None``) always comes from the non-linear fit. A
+log-log line cannot estimate it under noise: ``ln(Sw - Swirr)`` explodes for
+samples near Swirr, so the straightness of the log-log cloud is always best
+at Swirr = 0. The log-log regressions therefore hold the non-linear Swirr
+fixed and say so in the result's message; a fitted Swirr at a bound of its
+range is reported too.
 """
 
 from __future__ import annotations
@@ -203,6 +218,24 @@ def _line(x: np.ndarray, y: np.ndarray, w: np.ndarray, method: str) -> tuple[flo
     return float(slope), float(my - slope * mx), float(r2)
 
 
+SWIRR_QUANTILE = 0.01  # the fitted Swirr is searched below this (thickness-weighted) quantile of the sample Sw
+
+
+def swirr_search_top(sw: np.ndarray, w: np.ndarray) -> float:
+    """Upper end of the Swirr search of the log-log regressions.
+
+    The irreducible saturation cannot exceed the low end of the observed Sw,
+    but the *minimum* is the wrong bound: one noisy sample read as Sw = 0 (a
+    log clipped at 0) would force Swirr = 0. The weighted 1 % quantile is used
+    instead; samples below a candidate Swirr are left out of that candidate's
+    log-log line, as they carry no slope information.
+    """
+    from ..analysis.stats import weighted_quantiles
+
+    q = float(weighted_quantiles(sw, w, [SWIRR_QUANTILE])[0])
+    return max(0.0, q - 1e-3)
+
+
 class PowerLaw(SaturationFunction):
     """``Sw* = a x^b`` with ``Sw* = (Sw - Swirr)/(1 - Swirr)`` clipped at 1."""
 
@@ -260,7 +293,7 @@ class PowerLaw(SaturationFunction):
         if opts.swirr is not None:
             candidates = [opts.swirr]
         else:  # profile the irreducible saturation: the value that best straightens the log-log cloud
-            top = max(0.0, float(np.min(sw)) - 1e-3)
+            top = swirr_search_top(sw, w)
             candidates = list(np.linspace(0.0, top, 21)) if top > 0 else [0.0]
         best = None
         for swirr in candidates:
@@ -510,13 +543,28 @@ def fit(fn: SaturationFunction, x, sw, phi, w, opts: FitOptions | None = None) -
         return FitResult({}, False, "Too few samples above the free-water level to fit a function.", int(x.size))
     if opts.bins > 0:
         x, sw, phi, w = bin_medians(x, sw, phi, w, opts.bins)
+    note = ""
+    if opts.regression != "nonlinear" and opts.swirr is None and isinstance(fn, PowerLaw):
+        # A log-log line cannot estimate Swirr under Sw noise: ln(Sw - Swirr) explodes for samples near Swirr,
+        # so the straightness (r2) of the cloud is always best at Swirr = 0 (or at the lowest reading). Swirr is
+        # taken from the non-linear least-squares fit on Sw instead, then held fixed for the log-log line.
+        nl = fit(fn, x, sw, phi, w, FitOptions(**{**opts.__dict__, "regression": "nonlinear", "bins": 0}))
+        if not nl.ok:
+            return FitResult({}, False, "Swirr could not be estimated: " + nl.message, int(x.size))
+        opts = FitOptions(**{**opts.__dict__, "swirr": nl.params["swirr"]})
+        note = (f"Swirr = {nl.params['swirr']:.3f} estimated by non-linear least squares on Sw, then held fixed for "
+                "the log-log line (a log-log line cannot estimate Swirr when Sw carries noise).")
+        if nl.message:
+            note += " " + nl.message
     starts, r2_log, n_log = fn._starts(x, sw, phi, w, opts)
     if not starts:
         return FitResult({}, False, "No samples with hydrocarbon saturation to fit (all Sw at or above swMax).", int(x.size))
 
     if opts.regression != "nonlinear":
-        p = starts[0]
-        return _finish(fn, p, n_log, r2_log)
+        res = _finish(fn, starts[0], n_log, r2_log)
+        if note and res.ok:
+            res.message = note
+        return res
 
     lo, hi = fn._bounds(opts, x, sw)
     sq = np.sqrt(w / w.mean())
@@ -538,7 +586,16 @@ def fit(fn: SaturationFunction, x, sw, phi, w, opts: FitOptions | None = None) -
             best = res
     if best is None:
         return FitResult({}, False, "The fit did not converge.", int(x.size))
-    return _finish(fn, fn._from_theta(best.x, opts), int(x.size), r2_log)
+    res = _finish(fn, fn._from_theta(best.x, opts), int(x.size), r2_log)
+    if res.ok and opts.swirr is None and "swirr" in res.params:
+        top = float(hi[-1])
+        if res.params["swirr"] <= 1e-6:
+            res.message = ("Fitted Swirr is at its lower bound 0: the samples show no irreducible saturation "
+                           "(Sw keeps falling with height), or the Sw log reads 0 in places.")
+        elif res.params["swirr"] >= top - 1e-6:
+            res.message = f"Fitted Swirr is at its upper bound {top:g}; the fit is not meaningful."
+            res.ok = False
+    return res
 
 
 def _finish(fn: SaturationFunction, p: dict, n: int, r2_log: float | None) -> FitResult:

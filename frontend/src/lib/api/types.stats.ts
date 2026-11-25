@@ -6,9 +6,12 @@
  * -----------------------------------------
  * - Every method takes the standard `filter` param (see `Filter` in ./types).
  * - WEIGHTING: sample statistics (means, std, percentiles, histograms, fits, Pearson r) are
- *   weighted by along-hole sample thickness (DMD, metres) by default, so irregular or mixed
- *   sample rates do not bias results. Pass `weighted: false` for per-sample statistics.
- *   The raw sample count `n` is always reported.
+ *   weighted by the filter's `weighting` - along-hole sample length (DMD, metres) by default, so
+ *   irregular or mixed sample rates do not bias results (a sample beside a gap in the log
+ *   represents at most half the local sampling step on that side). Along-hole weighting lets a
+ *   long lateral carry most of the weight of a pooled number: `filter_summary` reports that
+ *   share, and `weighting: 'tvd'` (vertical thickness) stops it. Pass `weighted: false` for
+ *   per-sample statistics. The raw sample count `n` is always reported.
  * - PERCENTILES are plain statistical percentiles: p10 < p50 < p90 (NOT the oil-industry
  *   exceedance convention where P90 is the low case). Computed from the (weighted) empirical
  *   CDF with each sample at the middle of its weight (Hazen / Hyndman-Fan type 5), linearly
@@ -74,7 +77,9 @@ export interface SummaryStats {
   n: number;
   /** samples in the set where this curve is NaN */
   nMissing: number;
-  /** summed sample thickness of the valid samples (m) when weighted, else equal to n */
+  /** summed weight of the valid samples (m of hole for 'md', of vertical thickness for 'tvd') when
+   *  weighted, else equal to n. 0 when every weight is 0 (e.g. 'tvd' on horizontal hole): mean,
+   *  std and percentiles are then null */
   weight: number;
   mean: number | null;
   std: number | null;
@@ -95,7 +100,12 @@ export interface SummaryStats {
 
 /** Straight-line fit, computed in transformed (log10) space when an axis is logarithmic. */
 export interface LineFit {
-  /** 'linear' = OLS of y on x; 'rma' = reduced major axis (slope sign(r)*sy/sx) */
+  /**
+   * 'linear' = OLS of y on x: PREDICTS y from x (conditional mean) - the one to use as a model
+   * transform, e.g. log10(k) from porosity; 'rma' = reduced major axis (slope sign(r)*sy/sx):
+   * DESCRIBES the relation when both carry error, reproduces the spread, but is not a predictor.
+   * In log10 space the back-transform 10^fit is the conditional median (geometric mean).
+   */
   method: 'linear' | 'rma';
   slope: number | null;
   intercept: number | null;
@@ -135,40 +145,86 @@ export interface ZoneCurveStats {
 }
 
 /**
+ * Why a (well, zone) has - or has no - zone thickness:
+ * - 'ok'                 one full crossing (zone above -> zone below, or back) at an apparent
+ *                        inclination <= `ZoneTableResult.maxInclination`: tvdThickness is valid
+ * - 'open_top' / 'open_base'  the zone top / base is not reached (the log starts / ends inside the
+ *                        zone, or the neighbouring rock is unknown)
+ * - 'partial'            entered and left through the same boundary (a lateral in the zone)
+ * - 'high_angle'         a full crossing, but too oblique: the TVD difference would mostly be
+ *                        structure along the path (error ~ offset x tan(dip))
+ * - 'multiple_crossings' more than one valid crossing (repeated section): ambiguous, not summed
+ */
+export type ThicknessStatus = 'ok' | 'open_top' | 'open_base' | 'partial' | 'high_angle' | 'multiple_crossings';
+
+/**
  * One row per (well, zone) penetrated. Geometry ignores the filter's cutoffs (it is the gross
- * zone interval); curve statistics use the whole filter. Rows: project well order, then
- * stratigraphic zone order.
+ * zone in the well); curve statistics use the whole filter. Rows: project well order, then
+ * stratigraphic zone order. Map positions are absolute map coordinates.
  */
 export interface ZoneTableRow {
   well: string;
   zone: string;
   zoneCode: number;
-  /** thickness-weighted midpoint of the zone in the well (map coordinates) */
+  /** along-hole-length-weighted midpoint of the zone in the well: where curve statistics are posted */
   x: number;
   y: number;
-  /** first entry / last exit */
-  topMd: number;
-  baseMd: number;
-  topTvdss: number;
-  baseTvdss: number;
-  /** summed over re-entries */
+  /** MD, TVDSS and map position where the well FIRST crosses the zone top; null if it never does */
+  topMd: number | null;
+  topTvdss: number | null;
+  topX: number | null;
+  topY: number | null;
+  /** the same for the zone base (a well climbing through the zone meets the base first) */
+  baseMd: number | null;
+  baseTvdss: number | null;
+  baseX: number | null;
+  baseY: number | null;
+  /** first entry into / last exit from the zone (MD) */
+  entryMd: number;
+  exitMd: number;
+  /** along-hole length inside the zone, summed over the runs - a length of hole, not of rock */
   mdThickness: number;
-  /** vertical thickness along the path, not corrected for dip */
-  tvdThickness: number;
+  /**
+   * vertical thickness of the one valid crossing (thicknessStatus 'ok'), measured along the well
+   * path and NOT corrected for dip (error ~ offset x tan(dip)); null otherwise. Never summed over
+   * re-entries.
+   */
+  tvdThickness: number | null;
+  /** why there is (no) thickness */
+  thicknessStatus: ThicknessStatus;
+  /** horizontal distance (m) between entry and exit of the crossing used (or of the run that
+   *  explains the status) */
+  offset: number;
+  /** apparent inclination (deg from vertical) of the straight line entry -> exit of that run */
+  apparentIncl: number;
+  /** midpoint of the valid crossing (where a thickness is posted); null without one */
+  thicknessX: number | null;
+  thicknessY: number | null;
   /** number of separate entries into the zone */
   nRuns: number;
-  /** data starts inside the zone (no real top) */
+  /** the well's data starts inside the zone */
   openTop: boolean;
-  /** data ends inside the zone, e.g. TD in zone (no real base) */
+  /** the well's data ends inside the zone, e.g. TD in zone */
   openBase: boolean;
-  /** neither open: thicknesses are real, not minima */
+  /** has a valid thickness (thicknessStatus === 'ok') */
   complete: boolean;
-  /** only with `net` */
+  /** only with `net`: net along-hole length (m) */
   netMdThickness?: number | null;
+  /** only with `net`: ntg x tvdThickness (null without a valid thickness) */
   netTvdThickness?: number | null;
-  /** net / evaluated thickness (0..1) */
+  /** net / evaluated along-hole length over the filtered samples (0..1) */
   ntg?: number | null;
+  /** evaluated (filtered, net curves valid) along-hole length / mdThickness (0..1) */
+  netCoverage?: number | null;
   curves: Record<string, ZoneCurveStats>;
+}
+
+/** A logged stretch below a well's first zone that belongs to no zone (e.g. below a "Base" pick). */
+export interface UnzonedStretch {
+  well: string;
+  /** total along-hole length (m) */
+  metres: number;
+  intervals: { mdTop: number; mdBase: number; metres: number; /** zone it lies under, if known */ below: string | null }[];
 }
 
 /** Column descriptor so a generic table can render the rows. */
@@ -191,6 +247,10 @@ export interface ZoneTableResult {
   net: { curve: string; min: number | null; max: number | null }[];
   /** number of rows */
   n: number;
+  /** apparent-inclination limit (deg) of a valid thickness crossing */
+  maxInclination: number;
+  /** wells with unzoned stretches below their first zone (they drop out of zone-filtered results) */
+  unzoned: UnzonedStretch[];
 }
 
 // --------------------------------------------------------------------- statistics
@@ -478,15 +538,18 @@ export interface VerticalTrendParams {
   zone: string;
   filter?: Filter;
   /** proportional: number of layers (default 20, 1..200). top/base: used only to choose an
-   *  automatic layerThickness (median complete-zone TVD thickness / nLayers, rounded to 1/2/2.5/5) */
+   *  automatic layerThickness (median valid zone thickness / nLayers, rounded to 1/2/2.5/5) */
   nLayers?: number;
   /**
-   * - 'proportional' (default): each zone run stretched 0 (top) .. 1 (base) along TVDSS
+   * - 'proportional' (default): 0 (zone top) .. 1 (zone base) along TVDSS between the points
+   *   where the well crosses them
    * - 'top':  metres below the zone top (TVDSS)
    * - 'base': metres above the zone base (TVDSS)
-   * The top/base of a run are its shallower/deeper ends. Runs without the needed boundary
-   * (log starts / TD inside the zone) or, for proportional, thinner than 1 m TVD
-   * (near-horizontal) are excluded.
+   * A sample's stratigraphic position is only known where its run crosses the reference
+   * boundary at a low apparent inclination (<= `maxInclination`, 60 deg): proportional needs a
+   * full top<->base crossing, top / base need a crossing of that boundary. Laterals (entered and
+   * left through the same boundary), high-angle crossings and runs cut by the data are excluded
+   * and listed in `excludedRuns` / `excludedWells` - their samples are NOT spread over the zone.
    */
   reference?: 'proportional' | 'top' | 'base';
   /** top/base only: layer thickness in metres (default automatic, see nLayers) */
@@ -513,10 +576,25 @@ interface VerticalTrendBase {
   nSamplesUnpositioned: number;
   /** wells contributing to the layers (rows of `perWell`), project order */
   wells: string[];
-  /** wells with data in the zone whose every run of it was excluded, with the reason
-   *  (e.g. "no zone base (log ends inside the zone)") */
+  /** wells with data in the zone whose every run of it was excluded, with the reason of the
+   *  first one (e.g. "enters and leaves through the zone top (lateral: ...)") */
   excludedWells: { well: string; reason: string }[];
   nWellsExcluded: number;
+  /** every excluded zone run (also of wells with another, usable run) */
+  excludedRuns: {
+    well: string;
+    run: number;
+    mdTop: number;
+    mdBase: number;
+    crossing: 'top_to_base' | 'base_to_top' | 'partial';
+    /** deg from vertical, entry -> exit */
+    apparentIncl: number;
+    /** horizontal entry-exit distance (m) */
+    offset: number;
+    reason: string;
+  }[];
+  /** apparent-inclination limit (deg) for a run to give positions */
+  maxInclination: number;
   /** samples per layer */
   n: number[];
   /** wells contributing per layer */

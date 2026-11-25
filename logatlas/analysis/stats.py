@@ -5,10 +5,13 @@ Conventions used throughout (the API types repeat them for the UI):
 * **Weights.** Sample statistics are weighted by the ``W`` column of
   :meth:`Project.samples` unless ``weighted=False``. ``W`` follows the filter's
   ``weighting``: along-hole sample length by default (a 0.5 ft sampled well and
-  a 0.5 m sampled well then count per metre of rock, not per sample, and gaps
-  or irregular sampling do not bias the result), vertical thickness (long
-  laterals stop dominating) or equal. The raw sample count ``n`` is always
-  reported alongside.
+  a 0.5 m sampled well then count per metre of hole, not per sample, and
+  irregular sampling does not bias the result; a sample beside a gap in the
+  log represents at most half the local sampling step on that side, see
+  ``model.sample_thickness``), vertical thickness (long laterals stop
+  dominating) or equal. Along-hole weighting lets a long lateral carry most of
+  the weight of a pooled statistic - ``filter_summary`` reports that share.
+  The raw sample count ``n`` is always reported alongside.
 * **Percentiles** are plain statistical percentiles (p10 < p50 < p90), *not*
   the oil-industry exceedance convention. They are read from the (weighted)
   empirical CDF with each sample placed at the middle of its weight
@@ -112,8 +115,13 @@ def describe(
 
     Returns ``n, nMissing, weight, mean, std, min, p10, p25, p50, p75, p90, max``
     and, with ``log``, ``geomean`` and ``nNonPositive``; with ``harmonic`` also
-    ``harmean``. ``weight`` is the summed sample thickness (m) of the valid
-    samples when weighted, else ``n``.
+    ``harmean``. ``weight`` is the summed weight of the valid samples when
+    weighted, else ``n``. When weights are given but sum to zero (e.g. ``tvd``
+    weighting of a purely horizontal subset) the weighted statistics are
+    undefined: ``weight`` is 0 and mean, std and percentiles are NaN (``min`` /
+    ``max`` still describe the values). Geometric and harmonic means use the
+    positive values only; zeros would make the harmonic mean 0, so dropping them
+    biases it high - check ``nNonPositive``.
     """
     v = np.asarray(values, dtype=float)
     valid = np.isfinite(v)
@@ -129,7 +137,13 @@ def describe(
         out.update({k: (0 if k == "nNonPositive" else math.nan) for k in keys})
         out["weight"] = 0.0
         return out
-    ww = np.ones_like(v) if w is None or not w.sum() > 0 else w
+    if w is not None and not w.sum() > 0:
+        out.update({k: (0 if k == "nNonPositive" else math.nan) for k in keys})
+        out.update({"weight": 0.0, "min": float(v.min()), "max": float(v.max())})
+        if log:
+            out["nNonPositive"] = int((v <= 0).sum())
+        return out
+    ww = np.ones_like(v) if w is None else w
     wsum = float(ww.sum())
     mean = float(np.dot(ww, v) / wsum)
     out["weight"] = wsum if w is not None else float(v.size)
@@ -633,10 +647,19 @@ def fit_line(
 ) -> dict:
     """Straight-line fit of y on x: ``linear`` (OLS of y on x) or ``rma`` (reduced major axis).
 
-    RMA (geometric-mean regression) uses slope ``sign(r) * sy / sx``: symmetric
-    in x and y, the usual choice for poro-perm where both carry error. OLS
-    slope is ``r * sy / sx`` and is biased low when x is noisy. Both pass
-    through the (weighted) means. Returns slope, intercept, r, r2, n.
+    * OLS, slope ``r * sy / sx``, *predicts y from x*: it is the conditional
+      mean of y given x, which is what a transform used to fill a model (e.g.
+      log10(k) from porosity) should be. Its slope is attenuated when x itself
+      is noisy.
+    * RMA (geometric-mean regression), slope ``sign(r) * sy / sx``, is
+      symmetric in x and y: it *describes the relation* when both carry error
+      and reproduces the spread of y, but it is not a predictor.
+
+    Both pass through the (weighted) means. Fitted in log10(y), the
+    back-transform ``10**fit`` is the conditional median (geometric mean) of
+    y, not its arithmetic mean (Jensen et al., Statistics for Petroleum
+    Engineers and Geoscientists, regression chapters). Returns slope,
+    intercept, r, r2, n.
     """
     n = int(x.size)
     nan = {"slope": math.nan, "intercept": math.nan, "r": math.nan, "r2": math.nan, "n": n}

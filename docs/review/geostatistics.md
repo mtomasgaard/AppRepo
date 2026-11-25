@@ -356,3 +356,83 @@ distance from each horizontal-well block to the nearest steep reference.
 * `merge_coincident` (union-find): read only.
 * The UI rendering of these results (whether `modelNote`, `reasons` and `warnings` are shown).
 * Performance and large-grid behaviour.
+
+## Resolution
+
+Fixed on branch `worktree-agent-a548ee97f524b49a3` (commits below). Each fix has a test that asserts
+numbers; the reviewer's scripts were re-run against the fixed code. Test suite: 346 passed, 1 skipped;
+svelte-check clean; e2e smoke passed.
+
+* **F1 - fixed** (7821f9f). A gaussian model is always kriged with a nugget of at least 1 % of the sill
+  (`GAUSSIAN_MIN_NUGGET`; 0.1 % still gave weights of 5.6 and negative porosity on the review's case), and
+  the change is reported in `warnings`. Every fit (`fit_variogram`, `fit_directional`, `fit_anisotropic`, so
+  also `modelType: 'best'`) bounds the gaussian nugget fraction at 1 %. `Kriging` computes the condition
+  number of the system (covariance as correlation) and refuses above 1e10 with a clear message; the largest
+  |weight| on the map is reported (`krigingDiagnostics`) and warned above 3. The review's case (`k3.py`,
+  range 4 km): estimate 0.180-0.213 and max |weight| 2.7, against -13.2 / 5.9 and 214 before.
+* **F2 - fixed** (51343ae). Moran's I of trend residuals now uses the regression-residual null:
+  E[I] = (n/S0) tr(MW)/(n-p) and Var[I] by Cliff & Ord, p-value from Monte Carlo draws of the exact null
+  (iid normal errors -> residuals of the same design -> I). Checked by simulation in the tests: E[I] = -0.214
+  on the review's configuration (was -0.125); the analytic variance matches the simulated one within 10 %;
+  size 4-5 % at nominal 5 % for plane and quadratic trends (was 0 %); power with 20 wells and a 3 km range
+  > 0.35 and at least 1.8 times the former test's. `MoranResult` gains `variance` and `null`.
+* **F3 - fixed** (7821f9f, 09d894d, 413226f). The fallback is an assumption, so it now goes into `warnings`
+  ("ASSUMED model ... its kriging standard deviation is not calibrated"); `stdCalibrated` / `stdNote` say how far
+  the std can be trusted, and the Map view labels the std colour bar and the hover read-out "not calibrated".
+  The MSSE is interpreted in `warnings` and in the cross-validation card ("MSSE 4.9: the kriging standard
+  deviation is about 2.2 times too small"), with `summary.stdRatio = sqrt(MSSE)`. A cross-validation r below 0.3
+  is warned. The fallback sill uses ddof = number of trend terms (ddof 1 for ordinary kriging). An auto-fit
+  from fewer than 20 wells is flagged as poorly constrained. `calibrateStd` (an explicit option, a Map-panel
+  toggle) multiplies the nugget and sill by the MSSE, so the std scales by sqrt(MSSE) and the estimate is
+  unchanged. Deferred: a pure-nugget fallback when Moran's I is not significant. With 7-9 wells that test has
+  power 0.1-0.3, so "not significant" cannot justify a flat map; the assumed model is labelled instead.
+* **F4 - fixed** (7821f9f, 09d894d). The fit weights are now the pair counts N_j (gstat method 1). I compared
+  N/h^2, Cressie's N/gamma^2 and N on six sample variograms. With N/h^2, lag 1 got 72-95 % of the weight; with
+  Cressie it still got 25-68 %, because gamma is smallest there, and that criterion is biased upwards. N alone
+  gave the highest unweighted R^2 in 5 of 6 cases (Drogon Valysar 0.98, was 0.80). `FitQuality.r2Unweighted`
+  is reported next to the weighted R^2 in the Spatial view. A rising tail (last third of the lags more than
+  10 % above the middle third) sets `sillReached: false` and warns "no sill reached within ... m". A model more
+  than 15 % off over the last third of the lags is warned. The modelling-parameters strip marks such ranges
+  "no sill". On Valysar the fit now runs into the range limit, and both warnings fire.
+* **F5 - fixed** (ff80cac). `nscore` is applied to the analysed population: the resampled nodes (vertical,
+  and the pilot that picks the automatic lag) or the pseudo-blocks (horizontal, variogram map, anisotropy),
+  each counted once, as in the variogram and its `variance`. Analysed variance after nscore: Drogon Valysar
+  vertical 0.999 (was 2.30), horizontal 0.987 (was 1.85), Volve Hugin vertical 1.00 (was 0.81). A well holding
+  more than 50 % of the analysed nodes or blocks is warned.
+* **F6 - fixed** (51343ae, 413226f). `lateral_trend` returns `pValueIndicative` (fewer than 30 wells, or the
+  residual Moran's I is significant) and `pValueNote` (the independence assumption, and to compare with/without
+  trend by cross-validation instead). The Spatial and Map views show "(indicative)" and the note, and the reading
+  says "Indicative lateral trend". The reviewer's false-positive rates (7 / 22 / 40 %) are in the docstring and
+  in `types.spatial.ts`, not in the UI.
+* **F7 - fixed** (fe42a90). The default cell size is now the nominal spacing of the sparse area: the 90th
+  percentile of the distance to the nearest location of another well. It does not depend on the noisy curve.
+  On 200 synthetic clustered layouts it removes about 2/3 of the bias (error 0.087 vs naive 0.26; the extreme
+  rule gets 0.042). On 9 unclustered wells it moves the mean by 0.06 data standard deviations, where the extreme
+  rule moves it by 0.16 (pure noise). The extreme rule stays available (`cellChoice: 'extreme'`). Below 20
+  locations a warning gives the naive mean, the declustered mean and `meanSpread` over the cell sizes.
+* **F8 - fixed** (7821f9f, 413226f). Models returned by `variogram` carry `units` (raw / standardized / nscore /
+  log). `interpolate_map` warns when a supplied model is not in raw units, or when its sill is outside 0.5-2
+  times the unbiased variance of the mapped values or trend residuals. Support (log samples or blocks vs zone
+  averages) is documented on `VariogramModelSpec`.
+* **F9 - fixed** (7821f9f, 413226f). The physical limits are: thicknesses and std >= 0; ntg and fraction curves
+  (porosity, Sw, Vsh, NTG) in [0, 1]; perm, resistivity and GR >= 0. Cells outside them are counted in
+  `bounds` and warned (Volve Hugin thickness, OK: 68 cells down to -3.4 m; UK1: 607 cells down to -37 m).
+  `clip` (Map-panel toggle) truncates them.
+* **F10 - fixed** (ff80cac). Normal-score ties are broken at random with a fixed seed (GSLIB practice). A test
+  checks that the tied scores are uncorrelated with data order and that the result is deterministic.
+* **F11 - fixed (docs), partly deferred.** The bandwidth / deviation effect is documented on
+  `VerticalVariogramResult`. Deferred: per-lag counts of contributing wells; that needs a per-well pair count per
+  lag on every call (the `perWell` option already gives it on request).
+* **F12 - fixed** (09d894d, 7821f9f). Empty lags are counted separately from thin ones. The automatic vertical
+  maximum lag is shrunk to the last lag class that has pairs. Capping at the longest run span, as proposed,
+  would not help: on Volve Hugin the runs are longer than 41 m, but pairs stop at 28 m because of the bandwidth
+  on deviated runs. Volve Hugin now uses lags up to 28 m with no empty class.
+* **F13 - fixed** (7821f9f). The `fit_anisotropic` docstring now states the 3-tuple it returns.
+* **F14 - partly fixed** (4675e7d). Samples clipped into the top or bottom layer are counted and warned. The
+  count shows the approximation is poor on the samples: 43 % of Drogon Valysar samples (horizontal 55_33-A-4)
+  and 55 % of Volve Hugin samples (F-1 C, F-11 B) fall outside the top/base interpolated from the steep wells.
+  Deferred: a better local frame (using each high-angle run's own entry and exit picks) and the distance to the
+  nearest steep reference. A run's entry and exit picks cannot be used as zone top and base until zonation says
+  through which boundary a run enters and leaves: F-11 B re-enters Hugin several times. This should follow the
+  well-data fix that posts picks at the crossing position.
+  **Follow-up (well-data fix agent, commits 52bd412 and 4770ee0):** runs with a valid top-to-base crossing are now the reference; every other run uses the interpolated zone frame shifted through its own top or base crossing, and samples that still fall outside are left out and counted instead of being pushed into the end layers. Samples without a layer: Drogon Valysar 43 % -> 0 %, Volve Hugin 55 % -> 11.6 %.

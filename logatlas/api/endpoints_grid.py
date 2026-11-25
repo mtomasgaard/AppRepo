@@ -242,18 +242,30 @@ def grid_outline(api, zone: str | None = None, kRange: list | None = None):
 
 
 # --------------------------------------------------------------- logs vs grid
+def _methods(methods) -> dict | None:
+    if methods is None:
+        return None
+    if not isinstance(methods, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in methods.items()):
+        raise ApiError('methods must look like {"KLOGH": "geometric"}.')
+    return methods
+
+
 @endpoint(cache=True)
 @_grid_errors
 def grid_vertical_profile(api, property: str, zone: str | None = None, kRange: list | None = None,
-                          blocked: bool = True):
+                          blocked: bool = True, filter: dict | None = None, methods: dict | None = None):
     """Per-layer statistics of a property (mean/p10/p50/p90 or code proportions),
-    with the blocked-well counterpart when the property is linked to a log curve."""
+    with the blocked-well counterpart when the property is linked to a log curve.
+
+    The blocked side uses the samples passing ``filter`` (wells, cutoffs such as INCL / TVDUNC,
+    exclusions, weighting-independent) and the per-curve averaging ``methods``."""
     from ..grid.wells import vertical_profile
 
     model = _grid(api)
     k0, k1 = model.k_range(zone, kRange)
     prop = model.prop(property)
-    v = vertical_profile(model, prop, k0, k1, api.project, blocked=blocked)
+    v = vertical_profile(model, prop, k0, k1, api.project, blocked=blocked, flt=Filter.from_dict(filter),
+                         methods=_methods(methods))
     out = {
         "property": prop.name,
         "kind": v["kind"],
@@ -273,7 +285,8 @@ def grid_vertical_profile(api, property: str, zone: str | None = None, kRange: l
         out["blocked"] = {
             "curve": b["curve"],
             "n": nd(b["n"], "i4"),
-            **({"fraction": nd(b["fraction"], "f4")} if prop.discrete else {"mean": nd(b["mean"], "f4")}),
+            **({"fraction": nd(b["fraction"], "f4")} if prop.discrete
+               else {"mean": nd(b["mean"], "f4"), "method": b["method"]}),
         }
     else:
         out["blocked"] = None
@@ -282,11 +295,14 @@ def grid_vertical_profile(api, property: str, zone: str | None = None, kRange: l
 
 @endpoint(cache=True)
 @_grid_errors
-def grid_blocked_wells(api, curves: list | None = None, filter: dict | None = None):
+def grid_blocked_wells(api, curves: list | None = None, filter: dict | None = None, methods: dict | None = None):
     """Blocked wells: log curves upscaled into the penetrated cells, with the grid
     property values of those cells and the well-zone vs grid-zone agreement.
 
-    ``curves`` defaults to the log curves linked to grid properties.
+    ``curves`` defaults to the log curves linked to grid properties. ``methods`` maps a
+    continuous curve to its averaging ("arithmetic" | "geometric" | "harmonic"); the default
+    is geometric for log-scale curves, arithmetic otherwise. ``methods`` in the result
+    reports what was used per curve.
     """
     from ..grid.wells import BLOCKING_METHOD, block_wells
 
@@ -297,7 +313,7 @@ def grid_blocked_wells(api, curves: list | None = None, filter: dict | None = No
     unknown = [c for c in curves if c not in project.curves]
     if unknown:
         raise ApiError(f"Unknown curve(s): {', '.join(unknown)}.")
-    b = block_wells(model, project, list(curves), Filter.from_dict(filter))
+    b = block_wells(model, project, list(curves), Filter.from_dict(filter), _methods(methods))
     c = b.cells
     ii, jj, kk = (c[a].to_numpy(dtype=np.int64) for a in ("I", "J", "K"))
     return {
@@ -305,6 +321,7 @@ def grid_blocked_wells(api, curves: list | None = None, filter: dict | None = No
         "curves": list(dict.fromkeys(curves)),
         "properties": list(model.props),
         "method": BLOCKING_METHOD,
+        "methods": b.methods,
         "location": b.location,
         "zoneAgreement": b.zone_agreement,
         "nCells": int(len(c)),
@@ -328,7 +345,8 @@ def grid_blocked_wells(api, curves: list | None = None, filter: dict | None = No
 
 @endpoint(cache=True)
 @_grid_errors
-def grid_compare(api, property: str, curve: str | None = None, filter: dict | None = None, bins: int = 40):
+def grid_compare(api, property: str, curve: str | None = None, filter: dict | None = None, bins: int = 40,
+                 methods: dict | None = None):
     """Logs vs blocked logs vs grid property: histograms/CDFs on shared edges (or code
     proportions), summary statistics, per-zone means and blocked-vs-grid pairs.
 
@@ -343,7 +361,7 @@ def grid_compare(api, property: str, curve: str | None = None, filter: dict | No
     if not curve:
         raise ApiError(f"Property {property} is not linked to a log curve; choose the curve to compare with.")
     bins = int(min(max(bins, 5), 200))
-    r = compare(model, api.project, curve, prop, Filter.from_dict(filter), bins=bins)
+    r = compare(model, api.project, curve, prop, Filter.from_dict(filter), bins=bins, methods=_methods(methods))
     if r["kind"] == "continuous":
         pairs = r["pairs"]
         r["pairs"] = {**pairs, "x": nd(pairs["x"], "f4"), "y": nd(pairs["y"], "f4"), "well": nd(pairs["well"], "i2")}
