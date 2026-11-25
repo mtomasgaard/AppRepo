@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from ..analysis import stats as st
 from ..analysis import trends
-from ..analysis.zones import CURVE_STATS, GEOMETRY_COLUMNS, stat_column, well_zone_table
+from ..analysis.zones import CURVE_STATS, GEOMETRY_COLUMNS, stat_column, unzoned_stretches, well_zone_table
 from ..encoding import nd
-from ..model import Cutoff, Filter, Project
+from ..model import MAX_THICKNESS_INCLINATION, Cutoff, Filter, Project
 from .core import ApiError, endpoint
 
 GEOMETRY_KEYS = {
@@ -21,15 +21,25 @@ GEOMETRY_KEYS = {
     "top_md": "topMd", "base_md": "baseMd", "top_tvdss": "topTvdss", "base_tvdss": "baseTvdss",
     "md_thickness": "mdThickness", "tvd_thickness": "tvdThickness", "n_runs": "nRuns",
     "open_top": "openTop", "open_base": "openBase", "complete": "complete",
+    "top_x": "topX", "top_y": "topY", "base_x": "baseX", "base_y": "baseY",
+    "entry_md": "entryMd", "exit_md": "exitMd", "thickness_status": "thicknessStatus",
+    "offset": "offset", "apparent_incl": "apparentIncl", "thickness_x": "thicknessX", "thickness_y": "thicknessY",
     "net_md_thickness": "netMdThickness", "net_tvd_thickness": "netTvdThickness", "ntg": "ntg",
+    "net_coverage": "netCoverage",
 }
 GEOMETRY_LABELS = {
     "well": ("Well", ""), "zone": ("Zone", ""), "zoneCode": ("Zone code", ""), "x": ("X", "m"), "y": ("Y", "m"),
     "topMd": ("Top MD", "m"), "baseMd": ("Base MD", "m"), "topTvdss": ("Top TVDSS", "m"),
-    "baseTvdss": ("Base TVDSS", "m"), "mdThickness": ("MD thickness", "m"),
+    "baseTvdss": ("Base TVDSS", "m"), "mdThickness": ("Along-hole length", "m"),
     "tvdThickness": ("TVD thickness", "m"), "nRuns": ("Entries", ""), "openTop": ("Open top", ""),
-    "openBase": ("Open base", ""), "complete": ("Complete", ""), "netMdThickness": ("Net MD thickness", "m"),
+    "openBase": ("Open base", ""), "complete": ("Thickness valid", ""),
+    "topX": ("Top X", "m"), "topY": ("Top Y", "m"), "baseX": ("Base X", "m"), "baseY": ("Base Y", "m"),
+    "entryMd": ("Entry MD", "m"), "exitMd": ("Exit MD", "m"), "thicknessStatus": ("Thickness status", ""),
+    "offset": ("Entry-exit offset", "m"), "apparentIncl": ("Apparent inclination", "deg"),
+    "thicknessX": ("Thickness X", "m"), "thicknessY": ("Thickness Y", "m"),
+    "netMdThickness": ("Net along-hole length", "m"),
     "netTvdThickness": ("Net TVD thickness", "m"), "ntg": ("Net-to-gross", "fraction"),
+    "netCoverage": ("Net evaluated fraction", "fraction"),
 }
 STAT_KEYS = {"mean": "mean", "std": "std", "min": "min", "max": "max", "n": "n", "coverage": "coverage",
              "mean_net": "meanNet"}
@@ -96,7 +106,11 @@ def _curve_ref(project: Project, c: str) -> dict:
 # ------------------------------------------------------------------ zone table
 @endpoint(cache=True)
 def zone_table(api, curves: list[str] | None = None, filter: dict | None = None, net: list[dict] | None = None):
-    """One row per (well, zone): zone geometry plus thickness-weighted curve statistics."""
+    """One row per (well, zone): zone geometry plus thickness-weighted curve statistics.
+
+    A thickness is given only where the well crosses the zone once, top to base (or back), at an
+    apparent inclination of at most ``maxInclination``; ``thicknessStatus`` says why not otherwise.
+    ``unzoned`` lists logged stretches below a well's first zone that belong to no zone."""
     project = api.require_project()
     flt = _filter(filter)
     _check_filter(project, flt)
@@ -115,7 +129,7 @@ def zone_table(api, curves: list[str] | None = None, filter: dict | None = None,
     table = well_zone_table(project, curves, flt, cuts or None)
 
     has_net = bool(cuts)
-    geo = GEOMETRY_COLUMNS + (["net_md_thickness", "net_tvd_thickness", "ntg"] if has_net else [])
+    geo = GEOMETRY_COLUMNS + (["net_md_thickness", "net_tvd_thickness", "ntg", "net_coverage"] if has_net else [])
     stats = list(CURVE_STATS) + (["mean_net"] if has_net else [])
     records = []
     for row in table.to_dict(orient="records"):
@@ -140,7 +154,8 @@ def zone_table(api, curves: list[str] | None = None, filter: dict | None = None,
                             "unit": "" if key == "n" else ("fraction" if key == "coverage" else unit),
                             "group": "curve", "curve": c, "stat": key})
     return {"rows": records, "columns": columns, "curves": [_curve_ref(project, c) for c in curves],
-            "net": [{"curve": c.curve, "min": c.min, "max": c.max} for c in cuts], "n": len(records)}
+            "net": [{"curve": c.curve, "min": c.min, "max": c.max} for c in cuts], "n": len(records),
+            "maxInclination": MAX_THICKNESS_INCLINATION, "unzoned": unzoned_stretches(project, flt.wells)}
 
 
 # ------------------------------------------------------------------ statistics

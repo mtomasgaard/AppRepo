@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from logatlas.families import AliasTable, assign_canonical, curve_meta, normalise_units
+from logatlas.families import AliasTable, assign_canonical, curve_meta, normalise_units, normalise_units_checked
 from logatlas.io import (
     classify_file, import_files, load_project, read_las, read_log_table, read_polylines,
     read_rms_well, read_tops, read_trajectory_table, write_rms_well,
@@ -197,5 +197,36 @@ def test_density_in_kg_m3_converted_on_load(tmp_path):
     np.testing.assert_allclose(p.wells["E-1"].data["RHOB"].to_numpy(), [2.3, 2.4])
     assert "kg/m3" in p.curves["RHOB"].description and "D-1" in p.curves["RHOB"].description
     assert not any("RHOB" in w or "kg/m3" in w for w in p.meta["warnings"])
-    v, note = normalise_units("RHOB", "kg/m3", np.array([2.0]))  # explicit unit converts whatever the values
-    assert v[0] == pytest.approx(0.002) and note
+    v, note = normalise_units("RHOB", "kg/m3", np.array([2300.0]))  # explicit unit converts
+    assert v[0] == pytest.approx(2.3) and note
+    v, note, warn = normalise_units_checked("RHOB", "kg/m3", np.array([2.0]))  # ... unless the values say g/cm3
+    assert v[0] == pytest.approx(2.0) and note is None and "kg/m3" in warn
+
+
+@pytest.mark.parametrize("unit", ["%", "pu", "p.u.", "PU", "percent", "PERC", "pct"])
+def test_percent_unit_spellings(unit):
+    v, note, warn = normalise_units_checked("NPHI", unit, np.array([5.0, 20.0, 35.0, 45.0]))
+    np.testing.assert_allclose(v, [0.05, 0.2, 0.35, 0.45])
+    assert note and warn is None
+
+
+@pytest.mark.parametrize("unit", ["v/v", "dec", "frac", "V/V"])
+def test_fraction_unit_on_percent_values_converts_and_warns(unit):
+    v, note, warn = normalise_units_checked("PHIT", unit, np.array([5.0, 20.0, 35.0, 45.0]))
+    np.testing.assert_allclose(v, [0.05, 0.2, 0.35, 0.45])
+    assert note and warn and unit in warn
+    v, note, warn = normalise_units_checked("PHIT", unit, np.array([0.05, 0.2]))  # consistent: untouched
+    np.testing.assert_allclose(v, [0.05, 0.2]) and note is None and warn is None
+    v, note, warn = normalise_units_checked("PHIT", "%", np.array([0.05, 0.2]))  # percent unit on fractions
+    np.testing.assert_allclose(v, [0.05, 0.2])
+    assert note is None and "percent" in warn
+
+
+@pytest.mark.parametrize("unit", ["K/M3", "KG/M3", "kg/m^3", "kg/m³", "kg/m**3", "kg/m3"])
+def test_density_kgm3_spellings(unit):
+    v, note, warn = normalise_units_checked("RHOB", unit, np.array([2350.0, 2450.0]))
+    np.testing.assert_allclose(v, [2.35, 2.45])
+    assert note and warn is None
+    v, note, warn = normalise_units_checked("RHOB", "g/cc", np.array([2350.0, 2450.0]))  # contradicting unit
+    np.testing.assert_allclose(v, [2.35, 2.45])
+    assert warn and "g/cc" in warn

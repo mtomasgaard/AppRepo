@@ -190,34 +190,83 @@ def is_discrete_name(name: str) -> bool:
     return d is not None and d.kind == "discrete"
 
 
+_MISSING_UNITS = {"", "unk", "unknown", "none", "-", "na", "n/a", "null"}
+_PERCENT_UNITS = {"pu", "percent", "perc", "pct", "pc", "porosityunits"}
+_KGM3_UNITS = {"kg/m3", "k/m3", "kgm3", "kgm-3", "kg/m-3", "kgperm3"}
+
+
+def _unit_key(unit: str | None) -> str:
+    """Comparable form of a unit string: lower case, no spaces or dots, '3' for ³ / ^3 / **3."""
+    u = (unit or "").strip().lower()
+    for a, b in (("³", "3"), ("**3", "3"), ("^3", "3"), ("**-3", "-3"), ("^-3", "-3")):
+        u = u.replace(a, b)
+    return u.replace(" ", "").replace(".", "")
+
+
 def normalise_units(name: str, unit: str, values: np.ndarray) -> tuple[np.ndarray, str | None]:
     """Convert ``values`` to the canonical unit of ``name`` where unambiguous.
 
     Returns (values, note) - ``note`` describes a conversion that was applied.
-    Handles percent -> fraction for porosity/saturation/shale/neutron curves
-    (by unit, or by value range when the unit is missing), us/m -> us/ft for
-    sonic, kg/m3 -> g/cm3 for bulk density (by unit, or when the unit is missing and
-    the median exceeds 100) and mm -> in for calipers.
+    See :func:`normalise_units_checked`, which also returns a warning when the
+    values contradict the stated unit.
+    """
+    v, note, _ = normalise_units_checked(name, unit, values)
+    return v, note
+
+
+def normalise_units_checked(name: str, unit: str, values: np.ndarray) -> tuple[np.ndarray, str | None, str | None]:
+    """Convert ``values`` to the canonical unit of ``name``; returns (values, note, warning).
+
+    * Fraction curves (porosity, saturation, shale volume, neutron): percent
+      -> fraction for the units ``%``, ``pu``, ``p.u.``, ``percent``, ``perc``,
+      ``pct`` (any case), and by value range (99th percentile between 1.5 and
+      100) when the unit is missing. When another unit (``v/v``, ``frac``,
+      ``dec``, anything else) is given but the values are clearly percent,
+      they are converted *and* a warning is returned; a percent unit on values
+      that are all <= 1 is left alone, with a warning.
+    * Bulk density: kg/m3 -> g/cm3 for ``kg/m3``, ``K/M3`` (Schlumberger LAS),
+      ``kg/m³``, ``kg/m^3`` ..., and by value (median > 100) when the unit is
+      missing; values clearly in kg/m3 under another unit are converted with a
+      warning, a kg/m3 unit on values that are clearly g/cm3 (median < 10) is
+      ignored with a warning.
+    * Sonic us/m -> us/ft; caliper mm -> in.
     """
     d = BY_NAME.get(name)
-    if d is None:
-        return values, None
-    u = (unit or "").strip().lower().replace(" ", "")
     v = np.asarray(values, dtype=float)
+    if d is None:
+        return v, None, None
+    raw = (unit or "").strip()
+    u = _unit_key(unit)
+    missing = u in _MISSING_UNITS
+    finite = v[np.isfinite(v)]
     if d.family in _FRACTION_FAMILIES:
-        finite = v[np.isfinite(v)]
         p99 = float(np.percentile(finite, 99)) if finite.size else 0.0
-        if "%" in u or "pu" == u or (u in ("", "unk", "unknown", "none") and p99 > 1.5 and p99 <= 100):
-            return v / 100.0, f"{name}: converted percent to fraction"
-    if d.family == "sonic" and u in ("us/m", "usec/m", "µs/m"):
-        return v * 0.3048, f"{name}: converted us/m to us/ft"
+        vmax = float(finite.max()) if finite.size else 0.0
+        percent_unit = "%" in u or u in _PERCENT_UNITS
+        looks_percent = 1.5 < p99 <= 100
+        if percent_unit and finite.size and vmax <= 1.0:
+            return v, None, (f"{name}: unit {raw!r} says percent but every value is <= 1 - "
+                             "kept as a fraction; check the unit")
+        if percent_unit or (missing and looks_percent):
+            return v / 100.0, f"{name}: converted percent to fraction" + (
+                "" if percent_unit else " (unit missing; values in the percent range)"), None
+        if looks_percent:
+            return v / 100.0, f"{name}: converted percent to fraction (values in the percent range)", (
+                f"{name}: unit {raw!r} but values up to {p99:.3g} - read as percent and converted to a "
+                "fraction; check the unit")
+    if d.family == "sonic" and u in ("us/m", "usec/m", "µs/m", "μs/m"):
+        return v * 0.3048, f"{name}: converted us/m to us/ft", None
     if name == "RHOB":
-        finite = v[np.isfinite(v)]
         med = float(np.median(finite)) if finite.size else 0.0
-        explicit = u in ("kg/m3", "kg/m^3", "kg/m**3", "kgm3")
-        ambiguous = u in ("", "unk", "unknown", "none", "-")
-        if explicit or (ambiguous and med > 100):
-            return v / 1000.0, "converted kg/m3 to g/cm3" + ("" if explicit else " (unit missing; values in the kg/m3 range)")
+        explicit = u in _KGM3_UNITS
+        if explicit and finite.size and med < 10:
+            return v, None, (f"{name}: unit {raw!r} says kg/m3 but the median is {med:.3g} - kept as g/cm3; "
+                             "check the unit")
+        if explicit or (missing and med > 100):
+            return v / 1000.0, "converted kg/m3 to g/cm3" + ("" if explicit else " (unit missing; values in the kg/m3 range)"), None
+        if med > 100:
+            return v / 1000.0, "converted kg/m3 to g/cm3 (values in the kg/m3 range)", (
+                f"{name}: unit {raw!r} but median {med:.4g} - read as kg/m3 and converted to g/cm3; check the unit")
     if d.family == "caliper" and u == "mm":
-        return v / 25.4, f"{name}: converted mm to in"
-    return v, None
+        return v / 25.4, f"{name}: converted mm to in", None
+    return v, None, None

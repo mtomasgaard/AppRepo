@@ -4,7 +4,9 @@
  * How horizontal / high-angle sections are handled: every well carries two derived
  * "geometry curves" that behave like logs (plot them, colour by them, cut off on them):
  *   INCL    inclination from vertical, degrees (0 = vertical, 90 = horizontal)
- *   TVDUNC  indicative 1-sigma vertical position uncertainty, metres
+ *   TVDUNC  indicative 1-sigma vertical position uncertainty, metres, relative to a perfect
+ *           reference (survey ellipses are usually quoted at 2 or 2.79 sigma); larger for wells
+ *           whose path is only approximated from picks. Compare it with zone / layer thickness.
  * A geometry filter is therefore an ordinary cutoff in the global Filter, e.g.
  *   { curve: 'INCL', max: 60 }   or   { curve: 'TVDUNC', max: 3 }.
  * On top of that the user can exclude stretches of a well by hand (below) and choose how
@@ -27,10 +29,21 @@ export interface Exclusion {
 export interface DataEdits {
   exclusions: Exclusion[];
   positionUncertainty: {
-    /** 1-sigma inclination error, degrees (default 0.15) */
+    /**
+     * 1-sigma inclination error, degrees (default 0.22): an indicative basic-MWD figure including
+     * BHA sag - the root-sum-square of the ISCWSA MWD (OWSG A001Mc) sag 0.2, misalignment 0.1 and
+     * accelerometer-bias ~0.02 deg terms that act on inclination at high angle
+     */
     inclinationDeg: number;
-    /** 1-sigma along-hole depth error as a fraction of depth (default 0.0005) */
+    /** 1-sigma along-hole depth error as a fraction of depth (default 0.00056, the MWD depth scale factor) */
     depthFraction: number;
+    /**
+     * extra 1-sigma error of a well path that is only approximated (straight between pick
+     * coordinates, or assumed vertical), as a fraction of the along-hole distance to the nearest
+     * known point (default 0.1, calibrated on Volve F-12 survey vs picks). Not saved in the edits
+     * file yet: reset to the default when the project is reopened.
+     */
+    approxFraction: number;
   };
   /** sidecar file holding the edits (`<project>/logatlas.edits.json`), null when nothing was saved */
   savedTo: string | null;
@@ -45,6 +58,8 @@ export interface SetExclusionsParams {
 export interface SetPositionUncertaintyParams {
   inclinationDeg?: number;
   depthFraction?: number;
+  /** 0..1 */
+  approxFraction?: number;
 }
 
 /** `filter_intervals` params. */

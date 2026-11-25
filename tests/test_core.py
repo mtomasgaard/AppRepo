@@ -98,7 +98,10 @@ def test_zone_intervals_reentry_counts_runs():
     t = well_zone_table(p)
     a = t[t.zone == "A"].iloc[0]
     assert a["n_runs"] == 2 and a["md_thickness"] == pytest.approx(15.0 + 15.0)
-    assert a["tvd_thickness"] == pytest.approx(0.0)  # horizontal well: no vertical thickness
+    # horizontal well: A is entered and left through its top / its base - no thickness measured
+    assert np.isnan(a["tvd_thickness"]) and not a["complete"]
+    assert a["thickness_status"] == "high_angle"  # run 1 crosses A top to base at 90 deg; run 2 is partial
+    assert iv[iv.zone == "A"]["thickness_status"].tolist() == ["high_angle", "partial"]
 
 
 # ------------------------------------------------------------------------- zone table
@@ -290,13 +293,13 @@ def test_path_geometry_inclination_and_uncertainty():
     assert incl[md == 2150][0] == pytest.approx(45.0, abs=0.5)  # halfway through the build
     assert np.all(np.diff(unc) >= -1e-12)  # never shrinks along the hole
     # vertical section: only the depth term (0.05% of TVD)
-    assert unc[md == 1000][0] == pytest.approx(0.0005 * 1000, rel=1e-6)
-    # end of the lateral: 0.15 deg x ~1191 m horizontal displacement, plus the depth term in quadrature
+    assert unc[md == 1000][0] == pytest.approx(0.00056 * 1000, rel=1e-6)
+    # end of the lateral: 0.22 deg (default) x ~1191 m horizontal displacement, plus the depth term in quadrature
     hd = 300.0 / (math.pi / 2) + 1000.0
     tvd = 2000 + 300.0 / (math.pi / 2)
-    expected = math.hypot(math.radians(0.15) * hd, 0.0005 * tvd)
+    expected = math.hypot(math.radians(0.22) * hd, 0.00056 * tvd)
     assert unc[-1] == pytest.approx(expected, rel=1e-3)
-    assert 3.0 < unc[-1] < 3.5
+    assert 4.5 < unc[-1] < 5.0
     assert path_geometry([], [], [], [])[0].size == 0
 
 

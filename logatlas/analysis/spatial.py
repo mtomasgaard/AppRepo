@@ -45,6 +45,18 @@ class PreparedSamples:
     warnings: list[str] = field(default_factory=list)
 
 
+def _anchor(iv) -> dict:
+    """The first boundary a run crosses (zone top preferred) and where: a pick that ties the
+    local stratigraphic frame of a high-angle run (see :func:`stratigraphic_position`)."""
+    if iv is not None:
+        for side in ("top", "base"):
+            for s, x, y, z in ((iv.entry_side, iv.entry_x, iv.entry_y, iv.entry_tvdss),
+                               (iv.exit_side, iv.exit_x, iv.exit_y, iv.exit_tvdss)):
+                if s == side:
+                    return {"anchor_side": side, "anchor_x": float(x), "anchor_y": float(y), "anchor_tvdss": float(z)}
+    return {"anchor_side": None, "anchor_x": np.nan, "anchor_y": np.nan, "anchor_tvdss": np.nan}
+
+
 def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = "none", zoned_only: bool = False) -> PreparedSamples:
     """Filtered, valid samples of ``curve`` tagged with their contiguous zone run.
 
@@ -89,23 +101,30 @@ def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = 
                 i0, i1 = int(starts[r]), int(ends[r])
                 iv = by_start.get((wn, i0))
                 if iv is not None:
+                    # `complete` = a valid low-angle top<->base crossing (Project.zone_intervals); its
+                    # top_/base_tvdss are then the zone top and base, also for a well climbing through
+                    up = iv.crossing == "base_to_top"
                     row = {
-                        "well": wn, "zone_code": int(iv.zone_code), "top_tvdss": iv.top_tvdss,
-                        "base_tvdss": iv.base_tvdss, "md_thickness": iv.md_thickness,
-                        "tvd_thickness": iv.tvd_thickness, "complete": not (iv.open_top or iv.open_base),
+                        "well": wn, "zone_code": int(iv.zone_code),
+                        "top_tvdss": iv.base_tvdss if up else iv.top_tvdss,
+                        "base_tvdss": iv.top_tvdss if up else iv.base_tvdss, "md_thickness": iv.md_thickness,
+                        "tvd_thickness": iv.tvd_thickness, "complete": iv.thickness_status == "ok",
+                        **_anchor(iv),
                     }
                 else:
                     row = {
                         "well": wn, "zone_code": int(zone[i0]), "top_tvdss": float(tvd[i0]),
                         "base_tvdss": float(tvd[i1 - 1]), "md_thickness": float(md[i1 - 1] - md[i0]),
                         "tvd_thickness": float(abs(tvd[i1 - 1] - tvd[i0])), "complete": False,
+                        **_anchor(None),
                     }
                 mapping[r] = next_id
                 run_rows.append(row)
                 next_id += 1
             run_ids[sel] = mapping[local]
     runs = pd.DataFrame(
-        run_rows, columns=["well", "zone_code", "top_tvdss", "base_tvdss", "md_thickness", "tvd_thickness", "complete"]
+        run_rows, columns=["well", "zone_code", "top_tvdss", "base_tvdss", "md_thickness", "tvd_thickness", "complete",
+                           "anchor_side", "anchor_x", "anchor_y", "anchor_tvdss"]
     )
     v = s[curve].to_numpy(dtype=float)
     if transform == "log":
@@ -261,14 +280,18 @@ def _idw_surface(px, py, pv, qx, qy, power: float = 2.0) -> np.ndarray:
 
 def stratigraphic_position(prep: PreparedSamples) -> tuple[np.ndarray, int]:
     """Proportional position (0 = zone top, 1 = zone base) of each sample, and the
-    number of samples that fell more than 2 % outside [0, 1] and were clipped into
-    the top or bottom layer.
+    number of samples that got no defensible position.
 
-    Steep (inclination < 60 deg), fully penetrated runs use their own top and
-    base. High-angle or partial runs take the zone top/base TVDSS interpolated
-    (inverse distance) from the steep complete runs of the same zone at the
-    sample's X,Y - a local stratigraphic frame for horizontal wells. With no
-    such reference the run's own TVDSS range is used.
+    Runs that cross the zone once from top to base (or back) at a low apparent
+    inclination (``runs.complete``, see ``Project.zone_intervals``) use their
+    own top and base crossings. Other runs (laterals, high-angle crossings,
+    runs cut by the data) take the zone top/base TVDSS interpolated (inverse
+    distance) from those reference runs of the same zone at the sample's X,Y,
+    shifted so the frame passes through the boundary crossing the run itself
+    makes (``anchor_*``: its entry or exit pick) - a local stratigraphic frame
+    for horizontal wells. Samples that still fall more than 2 % outside [0, 1],
+    and samples of runs with neither a reference nor an anchor, get NaN: they
+    are not forced into the top or bottom layer.
     """
     f = prep.frame
     runs = prep.runs
@@ -276,31 +299,39 @@ def stratigraphic_position(prep: PreparedSamples) -> tuple[np.ndarray, int]:
     tvd = f["TVDSS"].to_numpy(float)
     top = runs["top_tvdss"].to_numpy(float)[run].copy()
     base = runs["base_tvdss"].to_numpy(float)[run].copy()
-    with np.errstate(invalid="ignore", divide="ignore"):
-        steep_run = runs["complete"].to_numpy(bool) & (
-            runs["tvd_thickness"].to_numpy(float) >= 0.5 * runs["md_thickness"].to_numpy(float)
-        ) & (runs["tvd_thickness"].to_numpy(float) > 0.1)
+    steep_run = runs["complete"].to_numpy(bool) & (np.abs(runs["base_tvdss"] - runs["top_tvdss"]).to_numpy(float) > 0.1)
     steep = steep_run[run] if len(run) else np.zeros(0, bool)
-    # reference points: the steep complete runs, located at the mean X,Y of their samples
+    # reference points: the valid crossings, located at the mean X,Y of their samples
     ref = f[steep].groupby("RUN").agg(x=("X", "mean"), y=("Y", "mean"))
     ref = ref.join(runs[["zone_code", "top_tvdss", "base_tvdss"]], how="left")
     zc_sample = runs["zone_code"].to_numpy()[run] if len(run) else np.zeros(0, int)
     for zc in np.unique(zc_sample[~steep]) if (~steep).any() else []:
         sel = np.flatnonzero(~steep & (zc_sample == zc))
         r = ref[ref["zone_code"] == zc]
-        if len(r):
-            qx, qy = f["X"].to_numpy(float)[sel], f["Y"].to_numpy(float)[sel]
-            top[sel] = _idw_surface(r["x"].to_numpy(), r["y"].to_numpy(), r["top_tvdss"].to_numpy(), qx, qy)
-            base[sel] = _idw_surface(r["x"].to_numpy(), r["y"].to_numpy(), r["base_tvdss"].to_numpy(), qx, qy)
-        else:
-            rs = run[sel]
-            lo = pd.Series(tvd[sel]).groupby(rs).transform("min").to_numpy()
-            hi = pd.Series(tvd[sel]).groupby(rs).transform("max").to_numpy()
-            top[sel], base[sel] = lo, hi
+        if not len(r):
+            top[sel] = base[sel] = np.nan
+            continue
+        rx, ry = r["x"].to_numpy(), r["y"].to_numpy()
+        qx, qy = f["X"].to_numpy(float)[sel], f["Y"].to_numpy(float)[sel]
+        top[sel] = _idw_surface(rx, ry, r["top_tvdss"].to_numpy(), qx, qy)
+        base[sel] = _idw_surface(rx, ry, r["base_tvdss"].to_numpy(), qx, qy)
+        # tie each run's frame to its own boundary crossing (constant shift, isochore kept)
+        for rid in np.unique(run[sel]):
+            a = runs.iloc[rid]
+            if a["anchor_side"] not in ("top", "base"):
+                continue
+            ax, ay = np.array([a["anchor_x"]]), np.array([a["anchor_y"]])
+            surface = r["top_tvdss" if a["anchor_side"] == "top" else "base_tvdss"].to_numpy()
+            shift = float(a["anchor_tvdss"]) - float(_idw_surface(rx, ry, surface, ax, ay)[0])
+            if np.isfinite(shift):
+                m = sel[run[sel] == rid]
+                top[m] += shift
+                base[m] += shift
     with np.errstate(invalid="ignore", divide="ignore"):
-        p = np.nan_to_num((tvd - top) / (base - top), nan=0.5)
-    n_clipped = int(np.sum((p < -0.02) | (p > 1.02)))
-    return np.clip(p, 0.0, 1.0 - 1e-9), n_clipped
+        p = (tvd - top) / (base - top)
+    bad = ~np.isfinite(p) | (p < -0.02) | (p > 1.02)
+    p = np.where(bad, np.nan, np.clip(p, 0.0, 1.0 - 1e-9))
+    return p, int(bad.sum())
 
 
 def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: float = 50.0) -> pd.DataFrame:
@@ -314,8 +345,8 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
 
     Columns: ``well, zone_code, layer, group (= zone_code * n_layers + layer),
     x, y, value, thickness (sum of DMD), n``. ``attrs["nClipped"]`` counts the
-    samples of high-angle / partial runs that fell outside the interpolated zone
-    top and base and were put in the top or bottom layer.
+    zoned samples left out because they have no defensible stratigraphic position
+    (see :func:`stratigraphic_position`), ``attrs["nZoned"]`` the zoned samples.
     """
     f = prep.frame
     cols = ["well", "zone_code", "layer", "group", "x", "y", "value", "thickness", "n"]
@@ -323,8 +354,17 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
     if f.empty:
         return pd.DataFrame(columns=cols)
     sub = PreparedSamples(f.reset_index(drop=True), prep.runs, prep.n_raw)
-    f = sub.frame
     position, n_clipped = stratigraphic_position(sub)
+    n_zoned = len(sub.frame)
+    if n_layers == 1:  # one layer per zone: the position inside the zone does not matter
+        position, n_clipped = np.where(np.isfinite(position), position, 0.5), 0
+    keep = np.isfinite(position)
+    f = sub.frame[keep].reset_index(drop=True)
+    position = position[keep]
+    if f.empty:
+        out = pd.DataFrame(columns=cols)
+        out.attrs.update({"nClipped": n_clipped, "nZoned": n_zoned})
+        return out
     layer = np.minimum((position * n_layers).astype(np.int64), n_layers - 1)
     run = f["RUN"].to_numpy()
     md = f["MD"].to_numpy(float)
@@ -361,7 +401,7 @@ def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: fl
         },
         columns=cols,
     )
-    out.attrs["nClipped"] = n_clipped
+    out.attrs.update({"nClipped": n_clipped, "nZoned": n_zoned})
     return out
 
 
@@ -754,11 +794,14 @@ def _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
     blocks = pseudo_blocks(prep, int(n_layers), float(horizontal_step))
     clipped = int(blocks.attrs.get("nClipped", 0))
     if clipped:
+        zoned = int(blocks.attrs.get("nZoned", clipped))
         prep.warnings.append(
-            f"{clipped} of {int(blocks['n'].sum())} samples ({clipped / max(int(blocks['n'].sum()), 1):.0%}) of high-angle "
-            "or partial runs lie outside the zone top/base interpolated from the steep wells and were put in the top "
-            "or bottom layer: their layer assignment is approximate"
+            f"{clipped} of {zoned} samples ({clipped / max(zoned, 1):.0%}) of high-angle or partial runs have no "
+            "defensible stratigraphic position (outside the zone frame tied to the run's own boundary crossing, or "
+            "no low-angle reference well in the zone) and were left out of the layered blocks"
         )
+    if blocks.empty:
+        raise ValueError(f"no {curve} sample in the selection has a defensible stratigraphic position for layering")
     blocks["value"] = analysed_normal_score(blocks["value"].to_numpy(float), transform)
     dom = dominance_warning(blocks["well"].to_numpy(), "blocks")
     if dom:

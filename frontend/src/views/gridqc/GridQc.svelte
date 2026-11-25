@@ -149,8 +149,8 @@
       !!prop &&
       !zoneBlocked &&
       (zoned
-        ? selZones.map((z) => ({ method: 'grid_vertical_profile', params: { property: prop!.name, zone: z } }))
-        : [{ method: 'grid_vertical_profile', params: { property: prop!.name } }]),
+        ? selZones.map((z) => ({ method: 'grid_vertical_profile', params: { property: prop!.name, zone: z, filter: withoutZones(base) } }))
+        : [{ method: 'grid_vertical_profile', params: { property: prop!.name, filter: withoutZones(base) } }]),
     { debounceMs: 250 },
   );
   const trends = createMultiQuery<VerticalTrendResult | null>(
@@ -703,7 +703,7 @@
                     {:else if trendFor(i)}
                       {@const tr = trendFor(i)!}
                       <p class="note center">
-                        wells: {fmt.plural(tr.wells.length, 'well')}, {fmt.int(tr.nSamples)} samples{tr.nWellsExcluded ? ` · ${fmt.plural(tr.nWellsExcluded, 'well')} without both zone boundaries left out` : ''}
+                        wells: {fmt.plural(tr.wells.length, 'well')}, {fmt.int(tr.nSamples)} samples{tr.nWellsExcluded ? ` · ${fmt.plural(tr.nWellsExcluded, 'well')} without a low-angle top-to-base crossing left out` : ''}
                       </p>
                     {:else if !zoned}
                       <p class="note center">Un-zoned grid: no wells trend (needs a zone)</p>

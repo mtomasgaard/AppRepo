@@ -8,7 +8,7 @@
   import { createQuery } from '$lib/api/query.svelte';
   import { zoneColor } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
-  import type { Cutoff } from '$lib/api/types';
+  import type { Cutoff, FilterSummary } from '$lib/api/types';
   import MultiSelect from './MultiSelect.svelte';
   import Select from './Select.svelte';
   import NumberField from './NumberField.svelte';
@@ -75,10 +75,31 @@
   });
 
   // Live sample count when the backend offers it (`filter_summary`), else from the summary.
-  const counts = createQuery<{ nSamples: number; nWells?: number }>(() =>
+  const counts = createQuery<Partial<FilterSummary> & { nSamples: number }>(() =>
     project.has('filter_summary') ? { method: 'filter_summary', params: { filter: filter.value } } : null,
   );
   const nWells = $derived(counts.data?.nWells ?? filter.activeWells.length);
+
+  /**
+   * With along-hole (or per-sample) weighting a lateral can carry most of every pooled statistic.
+   * Say so when high-angle hole or a single well holds more than `dominanceWarning` of the weight,
+   * and offer the switch to vertical-thickness weighting.
+   */
+  const dominance = $derived.by(() => {
+    const c = counts.data;
+    if (!c || filter.weighting === 'tvd' || c.dominanceWarning == null) return null;
+    const lim = c.dominanceWarning;
+    const high = c.highAngleShare ?? 0;
+    const top = (c.nWells ?? 0) > 1 ? c.topWell : null;
+    if (high <= lim && !(top && top.share > lim)) return null;
+    const parts: string[] = [];
+    if (high > lim) parts.push(`${fmt.pct(high)} of the weight is high-angle hole (> ${c.highAngleDeg ?? 60}°)`);
+    if (top && top.share > lim) parts.push(`${fmt.pct(top.share)} comes from ${top.well}`);
+    return {
+      short: top && top.share > lim ? `${fmt.pct(top.share)} from ${top.well}` : `${fmt.pct(high)} high-angle`,
+      text: `${parts.join('; ')} - with ${filter.weighting === 'md' ? 'along-hole' : 'per-sample'} weighting it dominates every pooled statistic, trend and histogram. Click to weight samples by vertical thickness instead (horizontal hole then counts little), or add an INCL cutoff in Data quality.`,
+    };
+  });
 
   function onWindowPointer(e: PointerEvent) {
     if (cutOpen && cutRoot && !cutRoot.contains(e.target as Node)) cutOpen = false;
@@ -138,6 +159,14 @@
 
   {#if !isDefault}
     <Button size="sm" variant="ghost" icon="refresh" onclick={() => filter.reset()} title="Back to the project defaults">Reset</Button>
+  {/if}
+
+  {#if dominance}
+    <button type="button" class="dominance" title={dominance.text} onclick={() => (filter.weighting = 'tvd')}>
+      <Icon name="warning" size={14} />
+      <span>{dominance.short}</span>
+      <span class="act">Weight by vertical thickness</span>
+    </button>
   {/if}
 
   <div class="summary num" aria-live="polite" class:stale={counts.stale}>
@@ -245,6 +274,31 @@
     justify-content: space-between;
     padding-top: 6px;
     border-top: 1px solid var(--border);
+  }
+  .dominance {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--control-h);
+    padding: 0 8px;
+    border: 1px solid var(--status-warning);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .dominance :global(svg) {
+    color: var(--status-warning);
+    flex: none;
+  }
+  .dominance .act {
+    color: var(--accent-ink);
+    text-decoration: underline;
+  }
+  .dominance:hover {
+    background: var(--surface-hover);
   }
   .summary {
     margin-left: auto;

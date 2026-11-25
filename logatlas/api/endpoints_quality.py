@@ -69,11 +69,15 @@ def set_exclusions(api, exclusions: list):
 
 
 @endpoint(mutates=True)
-def set_position_uncertainty(api, inclinationDeg: float | None = None, depthFraction: float | None = None):
+def set_position_uncertainty(api, inclinationDeg: float | None = None, depthFraction: float | None = None,
+                             approxFraction: float | None = None):
     """Change the survey-error assumptions behind the ``TVDUNC`` curve and recompute it.
 
-    ``inclinationDeg``: 1-sigma inclination error in degrees (default 0.15).
-    ``depthFraction``: 1-sigma along-hole depth error as a fraction of depth (default 0.0005).
+    ``inclinationDeg``: 1-sigma inclination error in degrees (default 0.22, an indicative basic-MWD
+    figure including BHA sag; see ``model.DEFAULT_INCLINATION_SIGMA_DEG``).
+    ``depthFraction``: 1-sigma along-hole depth error as a fraction of depth (default 0.00056).
+    ``approxFraction``: extra 1-sigma error of a path that is only approximated from picks (or assumed
+    vertical), as a fraction of the along-hole distance to the nearest known point (default 0.1).
     """
     project = api.require_project()
     settings = project.position_uncertainty_settings()
@@ -85,6 +89,10 @@ def set_position_uncertainty(api, inclinationDeg: float | None = None, depthFrac
         if not 0 <= float(depthFraction) <= 0.05:
             raise ApiError("Depth error must be a fraction between 0 and 0.05 (5%).")
         settings["depthFraction"] = float(depthFraction)
+    if approxFraction is not None:
+        if not 0 <= float(approxFraction) <= 1:
+            raise ApiError("The approximate-path error must be a fraction between 0 and 1.")
+        settings["approxFraction"] = float(approxFraction)
     project.meta["positionUncertainty"] = settings
     project.update_geometry_curves()
     path = save_edits(project)
