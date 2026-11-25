@@ -18,7 +18,7 @@
   import { st, continuousCurves, discreteCurves, primaryLog, isLogCurve } from './shared.svelte';
   import DistributionCard from './DistributionCard.svelte';
   import SummaryCard from './SummaryCard.svelte';
-  import BoxPlotCard from './BoxPlotCard.svelte';
+  import RaincloudCard from './RaincloudCard.svelte';
   import CrossplotCard from './CrossplotCard.svelte';
   import CorrelationCard from './CorrelationCard.svelte';
   import ZoneTableCard from './ZoneTableCard.svelte';
@@ -105,7 +105,11 @@
         />
       </div>
     {/if}
-    <Toggle label="Thickness-weighted" bind:checked={st.weighted} />
+    {#if filter.weighting === 'equal'}
+      <span class="lbl" title="Set in the filter bar's data-quality panel">Unweighted (filter setting)</span>
+    {:else}
+      <Toggle label="Weighted by {filter.weighting === 'tvd' ? 'TVD' : 'MD'} thickness" bind:checked={st.weighted} />
+    {/if}
     <div class="spacer"></div>
     {#if head}
       <p class="head-n">
@@ -117,11 +121,11 @@
   </div>
 
   <div class="view-grid">
-    <div class="span-6">
-      <DistributionCard query={hist} curve={st.curve} groupBy={st.groupBy} {log} />
+    <div class="span-7">
+      <RaincloudCard curve={st.curve} {discrete} {log} />
     </div>
-    <div class="span-6">
-      <BoxPlotCard curve={st.curve} {discrete} {log} />
+    <div class="span-5">
+      <DistributionCard query={hist} curve={st.curve} groupBy={st.groupBy} {log} />
     </div>
     <div class="span-12">
       <SummaryCard {stats} {hist} curve={st.curve} {discrete} {log} groupBy={st.groupBy} />

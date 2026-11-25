@@ -49,18 +49,15 @@
   const rows = $derived.by<Row[]>(() => {
     if (sd) {
       const c = sd.curves[0]?.name ?? curve;
-      const g = sd.groups.filter((gr) => gr.stats[c]?.n > 0).map((gr) => ({ key: gr.key, label: gr.label, well: gr.well, color: groupColor(gr, sd.groupBy, c), all: false, s: gr.stats[c] }));
+      const g = sd.groups.map((gr) => ({ key: gr.key, label: gr.label, well: gr.well, color: groupColor(gr, sd.groupBy, c), all: false, s: gr.stats[c] }));
       return [...g, { key: 'all', label: sd.groupBy === 'none' ? 'All samples' : 'All groups', color: theme.ink2, all: true, s: sd.overall.stats[c] }];
     }
     if (hd) {
-      const g = hd.groups.filter((gr) => gr.nTotal > 0).map((gr) => ({ key: gr.key, label: gr.label, well: gr.well, color: groupColor(gr, hd.groupBy, hd.curve), all: false, fr: gr.fraction, nTotal: gr.nTotal, weight: sum(gr.weights) }));
+      const g = hd.groups.map((gr) => ({ key: gr.key, label: gr.label, well: gr.well, color: groupColor(gr, hd.groupBy, hd.curve), all: false, fr: gr.fraction, nTotal: gr.nTotal, weight: sum(gr.weights) }));
       return [...g, { key: 'all', label: hd.groupBy === 'none' ? 'All samples' : 'All groups', color: theme.ink2, all: true, fr: hd.overall.fraction, nTotal: hd.overall.nTotal, weight: sum(hd.overall.weights) }];
     }
     return [];
   });
-  const nEmpty = $derived(
-    sd ? sd.groups.filter((g) => !(g.stats[sd.curves[0]?.name ?? curve]?.n > 0)).length : hd ? hd.groups.filter((g) => g.nTotal === 0).length : 0,
-  );
   function sum(a: number[]) {
     return a.reduce((x, y) => x + y, 0);
   }
@@ -286,7 +283,6 @@
       {:else if scale}
         <span>Glyph on one shared {log ? 'log ' : ''}scale {scale.format(scale.domain[0])} – {scale.format(scale.domain[1])} {unit}: whisker P10–P90, box P25–P75, gap = median, dot = mean.</span>
       {/if}
-      {#if nEmpty}<span>{fmt.plural(nEmpty, (sd ?? hd)?.groupBy === 'well' ? 'well' : 'group')} without {curve} values not listed.</span>{/if}
       {#if (sd ?? hd) && (sd ?? hd)!.groupBy !== 'none' && (sd ?? hd)!.nUngrouped}
         <span>{fmt.plural((sd ?? hd)!.nUngrouped, 'sample')} belong to no group and are counted only in “All groups”.</span>
       {/if}

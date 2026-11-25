@@ -35,7 +35,7 @@
   type Facet = HistogramBlock & { key: string; label: string; well?: string; zone?: string; code?: number; color: string };
   const facets = $derived.by<Facet[]>(() => {
     if (!hc) return [];
-    const list = hc.groupBy === 'none' ? [hc.overall] : hc.groups.filter((g) => g.stats.n > 0);
+    const list = hc.groupBy === 'none' ? [hc.overall] : hc.groups;
     return list.map((g) => ({ ...g, color: hc.groupBy === 'none' ? curveColor(hc.curve) : groupColor(g, hc.groupBy, hc.curve) }));
   });
   const canOverlay = $derived(!!hc && hc.groupBy !== 'none' && hc.groupBy !== 'well' && facets.length >= 2 && facets.length <= 4);
@@ -192,7 +192,7 @@
   const DGAP = 12;
   const dRows = $derived.by(() => {
     if (!hd) return [];
-    const list = hd.groupBy === 'none' ? [hd.overall] : [hd.overall, ...hd.groups.filter((g) => g.nTotal > 0)];
+    const list = hd.groupBy === 'none' ? [hd.overall] : [hd.overall, ...hd.groups];
     return list;
   });
   const usedCodes = $derived(hd ? hd.codes.filter((_, j) => dRows.some((r) => r.fraction[j] > 0)) : []);
@@ -258,11 +258,8 @@
     ];
   });
 
-  /** groups the backend returned without any value of the curve (e.g. wells without logs) */
-  const nEmptyGroups = $derived(hc ? hc.groups.filter((g) => g.stats.n === 0).length : hd ? hd.groups.filter((g) => g.nTotal === 0).length : 0);
   const notes = $derived.by(() => {
     const out: string[] = [];
-    if (nEmptyGroups) out.push(`${fmt.plural(nEmptyGroups, h?.groupBy === 'well' ? 'well' : 'group')} without ${h?.curve} values not shown`);
     if (hc) {
       const o = hc.overall;
       const outside = o.fractionBelow + o.fractionAbove;

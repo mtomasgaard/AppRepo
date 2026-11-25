@@ -28,7 +28,11 @@ class StatsUi {
   distMode = $state<'hist' | 'cdf'>('hist');
   distLayout = $state<'multiples' | 'overlay'>('multiples');
 
-  boxBy = $state('zone');
+  /** raincloud card: full raincloud or the compact box plot */
+  rcMode = $state<'raincloud' | 'box'>('raincloud');
+  rcRain = $state(true);
+  rcPoints = $state(500);
+  rcScaling = $state<'height' | 'area'>('height');
 
   xCurve = $state('');
   yCurve = $state('');
@@ -57,7 +61,6 @@ class StatsUi {
     const main = mainCurves();
     this.curve = byFam('porosity') ?? cont[0]?.name ?? s.curves[0]?.name ?? '';
     this.groupBy = s.zones.length ? 'zone' : 'none';
-    this.boxBy = s.zones.length ? 'zone' : 'well';
     this.axis = 'auto';
     this.xCurve = byFam('porosity') ?? cont[0]?.name ?? '';
     this.yCurve = byFam('perm') ?? cont.find((c) => c.name !== this.xCurve)?.name ?? this.xCurve;
@@ -148,16 +151,25 @@ export function scopeText(): string {
   parts.push(zones ? fmt.plural(filter.activeZones.length, 'zone') : 'all depths');
   const logged = filter.activeWells.filter((w) => (project.well(w)?.nSamples ?? 0) > 0).length;
   parts.push(fmt.plural(logged, 'logged well'));
-  for (const c of filter.value.cutoffs ?? []) {
+  for (const c of filter.cutoffs) {
+    if (!c.curve || (c.min == null && c.max == null)) continue;
     if (c.min != null && c.max != null) parts.push(`${fmt.num(c.min)} ≤ ${c.curve} ≤ ${fmt.num(c.max)}`);
     else if (c.min != null) parts.push(`${c.curve} ≥ ${fmt.num(c.min)}`);
     else if (c.max != null) parts.push(`${c.curve} ≤ ${fmt.num(c.max)}`);
   }
+  // data-quality rules (filter bar's quality panel); weighting is reported by weightText()
+  if (filter.wellTypes) parts.push(`well types: ${filter.wellTypes.join(', ')}`);
+  if (filter.maxInclination != null) parts.push(`inclination ≤ ${fmt.num(filter.maxInclination)}°`);
+  if (filter.maxTvdUncertainty != null) parts.push(`TVD uncertainty ≤ ${fmt.num(filter.maxTvdUncertainty)} m`);
+  const nExcl = filter.qualityRuleCount - (filter.wellTypes ? 1 : 0) - (filter.maxInclination != null ? 1 : 0) - (filter.maxTvdUncertainty != null ? 1 : 0) - (filter.weighting !== 'md' ? 1 : 0);
+  if (nExcl > 0) parts.push(fmt.plural(nExcl, 'excluded interval'));
   return parts.join(' · ');
 }
 
+/** How the statistics are weighted: the view's on/off switch combined with the filter's weighting. */
 export function weightText(weighted: boolean): string {
-  return weighted ? 'thickness-weighted' : 'per sample';
+  if (!weighted || filter.weighting === 'equal') return 'per sample (unweighted)';
+  return filter.weighting === 'tvd' ? 'TVD-thickness-weighted' : 'MD-thickness-weighted';
 }
 
 /** Value with the curve's unit, adaptive precision. */
