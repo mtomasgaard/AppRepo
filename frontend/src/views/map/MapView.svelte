@@ -7,6 +7,10 @@
   Data: trajectories, zone_table (per-well zone values -> markers), interpolate_map /
   lateral_trend (surface under the wells), well_spacing, grid_summary / grid_layer /
   grid_outline when a 3D grid is loaded.
+
+  Linked views: the shared marking (lib/state/marking.svelte.ts) is drawn along the paths and
+  around the markers; Shift-clicking wells and lassoing an area here mark from the map (a lasso
+  is a polygon over X, Y: the samples inside the area, so it can take part of a lateral).
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -22,13 +26,15 @@
   import { project } from '$lib/state/project.svelte';
   import { filter } from '$lib/state/filter.svelte';
   import { ui } from '$lib/state/ui.svelte';
+  import { marking, MAP_KEY, WELLS_KEY, type BrushMode } from '$lib/state/marking.svelte';
+  import { maskByRuns, mergeRuns } from '$lib/link/runs';
   import { chartTheme, categorical, diverging, sequential, zoneColor, colouredZones } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import { resize } from '$lib/charts/resize';
   import Colorbar from '$lib/ui/Colorbar.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
   import Icon from '$lib/ui/Icon.svelte';
-  import MapCanvas, { type Contour, type GridCells, type Hit, type Lateral, type Marker, type TipContent, type TrajectoryPath } from './MapCanvas.svelte';
+  import MapCanvas, { type Contour, type GridCells, type Hit, type Lateral, type MarkArea, type Marker, type TipContent, type TrajectoryPath } from './MapCanvas.svelte';
   import ControlPanel from './ControlPanel.svelte';
   import InterpolationCards from './InterpolationCards.svelte';
   import TrendCard from './TrendCard.svelte';
@@ -457,9 +463,34 @@
         x[i] = w.x[i] - origin[0];
         y[i] = w.y[i] - origin[1];
       }
-      return { name: w.name, x, y, zone: w.zone, md: w.md, pass: passByWell?.get(w.name) ?? null };
+      // runs closer than a couple of metres cannot be told apart on a map: merge them
+      const mark = marking.active ? mergeRuns(marking.runsOf(w.name), 2) : null;
+      return { name: w.name, x, y, zone: w.zone, md: w.md, pass: passByWell?.get(w.name) ?? null, mark: mark?.length ? mark : null };
     }),
   );
+
+  // ------------------------------------------------------------ linked views: the marking
+  /** marked share of each well's samples in the filter (ring gauges) */
+  const markShare = $derived(
+    marking.active && marking.intervals ? new Map(marking.intervals.wells.map((w) => [w.name, w.nPass ? w.nMarked / w.nPass : 0])) : null,
+  );
+  /** lassos drawn on the map that are part of the marking */
+  const markAreas = $derived.by<MarkArea[]>(() => {
+    const g = marking.group(MAP_KEY);
+    if (!g) return [];
+    const area = (c: (typeof g.include)[number], kind: 'in' | 'out'): MarkArea[] =>
+      c.kind === 'polygon' ? [{ kind, points: c.points.map(([x, y]) => [x - origin[0], y - origin[1]] as [number, number]) }] : [];
+    return [...g.include.flatMap((c) => area(c, 'in')), ...g.exclude.flatMap((c) => area(c, 'out'))];
+  });
+  function onLasso(points: [number, number][], mode: BrushMode) {
+    // whole metres are plenty for a hand-drawn outline
+    const pts = points.map(([x, y]) => [Math.round(x + origin[0]), Math.round(y + origin[1])] as [number, number]);
+    marking.brush(MAP_KEY, { kind: 'polygon', x: 'X', y: 'Y', points: pts }, mode);
+  }
+  function clearMapMarks() {
+    marking.clearGroup(MAP_KEY);
+    marking.clearGroup(WELLS_KEY);
+  }
   /** pass runs per well when a data-quality / cutoff rule is active; null = everything is used */
   const passByWell = $derived(
     qualityActive && intervals.data ? new Map(intervals.data.wells.map((w) => [w.name, w.pass])) : null,
@@ -486,7 +517,7 @@
         steps.sort((a, b) => a - b);
         // a gap of several sample steps (excluded / missing samples) breaks the painted path
         const maxGap = Math.max(1, 4 * (steps[Math.floor(steps.length / 2)] ?? 1));
-        return { name: w.name, x, y, md: w.md, color, maxGap };
+        return { name: w.name, x, y, md: w.md, color, maxGap, mark: marking.active ? maskByRuns(w.md, marking.runsOf(w.name)) : null };
       });
   });
   const activeWells = $derived(new Set(filter.activeWells));
@@ -595,6 +626,14 @@
       }
       const type = quality.wellType(hit.well);
       if (type !== 'unknown') rows.push({ label: 'well type', value: WELL_TYPES.find((t) => t.type === type)?.label ?? type });
+      const mw = marking.well(hit.well);
+      if (marking.active && mw) {
+        rows.unshift({
+          label: 'marked',
+          value: mw.nMarked ? `${fmt.int(mw.nMarked)} of ${fmt.int(mw.nPass)} samples · ${fmt.metres(mw.mdMarked)}` : 'none of its samples',
+          color: mw.nMarked ? chartTheme().mark : undefined,
+        });
+      }
       if (v) {
         rows.push({ label: `along hole in ${settings.zone}`, value: fmt.metres(v.row.mdThickness) });
         const ex = excludedInZone(hit.well, v.row.mdThickness);
@@ -762,6 +801,12 @@
       {tooltip}
       onpick={highlight}
       stale={busy && !!(raster || gridCells)}
+      marking={marking.active}
+      {markShare}
+      {markAreas}
+      onmarkwell={(w) => marking.toggleWell(w)}
+      onlasso={onLasso}
+      onclearmark={clearMapMarks}
     >
       <div class="topbar">
         <div class="headline">
@@ -802,6 +847,12 @@
           {#if showAlongHole && laterals.length}<span class="key"><span class="sw line grad"></span>{settings.curve} along hole</span>{/if}
           {#if markersNeutral}<span class="key note">markers not on the grid's scale</span>{/if}
         </div>
+        {#if marking.active}
+          <div class="keys">
+            <span class="key"><span class="sw line mk"></span>marked</span>
+            <span class="key"><span class="sw ring"></span>marked share of the well</span>
+          </div>
+        {/if}
         {#if settings.showTrajectories && filterZonesColoured.length && !narrow}
           <div class="keys">
             {#each filterZonesColoured as z (z)}
@@ -1001,6 +1052,23 @@
     width: 10px;
     height: 10px;
     border-radius: 2px;
+  }
+  .sw.line.mk {
+    width: 16px;
+    height: 4px;
+    background: var(--ink-2);
+    outline: 2px solid var(--mark);
+    outline-offset: 1px;
+    border-radius: 3px;
+    margin: 0 3px;
+  }
+  .sw.ring {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2.5px solid color-mix(in srgb, var(--mark) 28%, transparent);
+    border-top-color: var(--mark);
+    border-right-color: var(--mark);
   }
   .crs {
     color: var(--ink-2);

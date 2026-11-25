@@ -39,10 +39,25 @@ export function mergeRuns(runs: ArrayLike<number> | null | undefined, gap: numbe
   if (!runs || runs.length < 2) return new Float64Array(0);
   const out: number[] = [runs[0], runs[1]];
   for (let i = 2; i < runs.length; i += 2) {
-    if (runs[i] - out[out.length - 1] < gap) out[out.length - 1] = runs[i + 1];
+    if (runs[i] - out[out.length - 1] < gap || runs[i] <= out[out.length - 1]) out[out.length - 1] = Math.max(out[out.length - 1], runs[i + 1]);
     else out.push(runs[i], runs[i + 1]);
   }
   return Float64Array.from(out);
+}
+
+/**
+ * Runs widened (about their middle) to at least `minLength` metres, then merged where they
+ * now touch - so a single marked sample still has a length a 3D tube or a thick line can show.
+ */
+export function padRuns(runs: ArrayLike<number> | null | undefined, minLength: number): Float64Array {
+  if (!runs || runs.length < 2) return new Float64Array(0);
+  const padded = new Float64Array(runs.length);
+  for (let i = 0; i < runs.length; i += 2) {
+    const short = minLength - (runs[i + 1] - runs[i]);
+    padded[i] = short > 0 ? runs[i] - short / 2 : runs[i];
+    padded[i + 1] = short > 0 ? runs[i + 1] + short / 2 : runs[i + 1];
+  }
+  return mergeRuns(padded, 0);
 }
 
 /**
