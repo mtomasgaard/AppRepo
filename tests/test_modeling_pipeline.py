@@ -281,10 +281,10 @@ def test_sgs_through_the_api_and_result_keys(case):
     fr = api.invoke("modeling_run", params=params("FAC"), name="FAC_KEYS")
     assert set(fr) == {"kind", "property", "extraProperties", "realization", "interval", "algorithm", "seed", "simbox",
                        "blocked", "conditioning", "fields", "notes", "ms", "facies"}
-    assert set(fr["facies"]) == {"codes", "rule", "resultFraction", "targetFraction", "blockedFraction",
+    assert set(fr["facies"]) == {"codes", "rule", "background", "resultFraction", "targetFraction", "blockedFraction",
                                  "declusteredFraction", "k", "resultProportions", "targetProportions"}
     fd = api.invoke("modeling_data", params=params("FAC"))
-    assert set(fd["facies"]) == {"codes", "rule", "blockedFraction", "declusteredFraction", "k", "proportions", "nBlockedPerLayer"}
+    assert set(fd["facies"]) == {"codes", "rule", "background", "blockedFraction", "declusteredFraction", "k", "proportions", "nBlockedPerLayer"}
     df = api.invoke("modeling_defaults", curve="PHI", zone="Upper", perFacies={"property": "TRUE_FAC"})
     assert set(df) == {"params", "sources", "notes", "diagnostics", "suggestions", "simbox", "interval", "kind"}
     assert df["params"]["perFacies"] == {"property": "TRUE_FAC"} and df["params"]["transform"]["verticalTrend"]["mode"] == "none"

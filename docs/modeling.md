@@ -446,7 +446,13 @@ C₁(h) = ρ² C₂(h) + (1 - ρ²) C_R(h),        cross-covariance C₁₂(h) =
   `(γ₁ - ρ² γ₂) / (1 - ρ²)` a valid variogram. A short range entered against a
   smooth, long-range secondary at a high ρ, or a smooth entered model against a
   rough secondary, is not. The negative part of the spectrum is then set to 0 -
-  the closest admissible covariance in the least-squares sense - and the
+  the closest admissible covariance in the least-squares sense. When that adds
+  more than half of the variance, the projection no longer resembles the request
+  and can be so smooth that conditioning becomes unstable (Drogon, permeability
+  per facies on a porosity that is 0 throughout the coal: the secondary is white
+  noise there, and the projected residual blew the coal scores up to a standard
+  deviation of 4); the entered variogram is then used for the residual instead
+  (`residualCovariance: enteredForResidual`, a note says so). Either way the
   variogram actually obtained, `ρ² γ̂₂ + (1 - ρ²) γ_R`, is reported along the box
   axes (`secondary.variogram.axes[*].expected`) next to the entered one; when the
   two differ by more than 0.1 the result says `admissible: false` and a note asks

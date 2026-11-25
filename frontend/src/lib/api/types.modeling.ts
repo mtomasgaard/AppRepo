@@ -480,6 +480,12 @@ export interface SecondaryVariogram {
   admissible: boolean | null;
   /** relative variance of the negative residual spectrum that was set to 0 (0 for 'residual') */
   spectrumClipped: number;
+  /**
+   * the residual covariance used: 'projected' (C_R, negative spectrum clipped), 'enteredForResidual'
+   * (C_R was far from admissible - more than half its variance clipped - so the entered model was
+   * used for R; a note says so), 'residual' (variogramOf 'residual')
+   */
+  residualCovariance: 'projected' | 'enteredForResidual' | 'residual';
   /** largest |expected - entered| over the axes */
   maxDeviation: number;
   axes: Record<'i' | 'j' | 'k', {

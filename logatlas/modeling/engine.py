@@ -45,6 +45,13 @@ EXACT_VARIANCE_BUDGET = 1.5e11  # n_data^2 x cells of the zone beyond which krig
 # standard deviation sqrt(1 / (2 n)) = 5 % per cell with 200 simulated kriging errors.
 MONTE_CARLO_SIMS = 200
 MAX_REALIZATIONS = 500
+# Co-simulation, 'property' meaning: when the residual covariance (C1 - rho^2 C2) / (1 - rho^2)
+# is so far from admissible that clipping its negative spectrum adds more than this share of
+# its variance, the projection no longer resembles the request and can be very smooth: with a
+# secondary that is white noise in a facies (Drogon coal: porosity 0 everywhere, ranked at
+# random) conditioning to the wells blew the scores up to a standard deviation of 4. The
+# entered variogram is then used for the residual (a valid, stable choice) and the result says so.
+MAX_PROJECTION = 0.5
 ADMISSIBLE_DEVIATION = 0.1  # co-simulation: largest |gamma obtained - gamma entered| still called "reached"
 MAX_REALIZATION_BYTES = 1.5e9  # the stack of realisations kept in memory for the percentiles
 FIELD_CACHE_CELLS = 40_000_000
@@ -219,9 +226,15 @@ class Session:
     def group_field(self, box: SimBox, g: "Group") -> GaussianField:
         """The Gaussian field a group is simulated with: the entered variogram, or for a
         co-simulation in the default 'property' meaning the residual whose covariance makes the
-        property follow the entered variogram (:class:`~.gaussian.ResidualField`)."""
+        property follow the entered variogram (:class:`~.gaussian.ResidualField`). When that
+        residual had to be projected heavily (more than MAX_PROJECTION of its variance added by
+        clipping) the entered variogram is used for the residual instead (see cosim_mode)."""
         if g.y2 is None or g.variogram_of == "residual":
             return self.field(box, g.vario)
+        rf = self.residual_field(box, g)
+        return self.field(box, g.vario) if rf.spectrum_clipped > MAX_PROJECTION else rf
+
+    def residual_field(self, box: SimBox, g: "Group") -> ResidualField:
         key = (box.offset, box.shape, g.vario, round(g.rho, 12), zlib.crc32(g.y2.tobytes()), zlib.crc32(g.mask.tobytes()))
         f = self._fields.get(key, lambda: ResidualField(box, g.vario, g.y2, g.mask, g.rho))
         f.key = key
@@ -744,7 +757,9 @@ def secondary_variogram(session: Session, box: SimBox, g: Group) -> dict | None:
             "h": lags * steps[ax], "entered": g.vario.gamma(lags[:, None] * lm[:, ax][None, :]),
             "secondary": g2, "expected": expected(ax, lags) if len(lags) else np.zeros(0),
         }
-    clipped = float(fld.spectrum_clipped) if isinstance(fld, ResidualField) else 0.0
+    clipped = float(session.residual_field(box, g).spectrum_clipped) if g.variogram_of == "property" else 0.0
+    used = ("residual" if g.variogram_of == "residual" else
+            "projected" if isinstance(fld, ResidualField) else "enteredForResidual")
     dev = max((float(np.nanmax(np.abs(a["expected"] - a["entered"]))) for a in axes.values() if len(a["h"])), default=0.0)
     return {
         "variogramOf": g.variogram_of,
@@ -753,6 +768,7 @@ def secondary_variogram(session: Session, box: SimBox, g: Group) -> dict | None:
         # always leaves a few per cent of negative spectrum, even when C_1 = C_2)
         "admissible": bool(dev <= ADMISSIBLE_DEVIATION) if g.variogram_of == "property" else None,
         "spectrumClipped": clipped,
+        "residualCovariance": used,
         "maxDeviation": dev,
         "axes": axes,
     }
@@ -768,8 +784,10 @@ def _cosim_note(g: Group, info: dict) -> str | None:
     if not info["admissible"]:
         return (f"secondary {g.secondary_info['property']}: the entered variogram cannot be reached with correlation "
                 f"{g.rho:.2f}: the property's variogram must stay above rho^2 x the secondary's, and the residual "
-                f"(gamma_entered - rho^2 gamma_secondary) / (1 - rho^2) must be a valid variogram. The closest admissible residual was "
-                f"used; the variogram obtained departs from the "
+                f"(gamma_entered - rho^2 gamma_secondary) / (1 - rho^2) must be a valid variogram. "
+                + ("The closest admissible residual was used" if info["residualCovariance"] == "projected" else
+                   "It is far from admissible, so the entered variogram was used for the residual instead")
+                + f"; the variogram obtained departs from the "
                 f"entered one by up to {info['maxDeviation']:.2f} (expected curve in the QC). Lengthen the range or lower "
                 "the correlation.")
     return None
