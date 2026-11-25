@@ -384,8 +384,8 @@ variogram and conditioned (as in 7.2) to the residual data
 
 * `Var(Y₁) = 1` and `corr(Y₁, Y₂) = ρ` by construction: there is **no variance
   inflation** and no correction factor to tune. Measured on Drogon and Volve:
-  standard deviation of the simulated scores 1.000 and 1.004, correlation 0.788
-  for ρ = 0.8 and 0.700 for ρ = 0.7.
+  standard deviation of the simulated scores 1.00 and 1.00, correlation 0.78
+  for ρ = 0.8 and 0.70 for ρ = 0.7.
 * Well cells are honoured exactly.
 * The spatial covariance of the result is `ρ² C₂ + (1 - ρ²) C_R`: it inherits ρ²
   of the secondary's structure. The variogram entered is the residual's.
@@ -579,13 +579,13 @@ session adds about 0.4 s to locate all samples in the grid):
 
 | | Drogon Valysar 92x146x20 = 268 640 cells, 193 well cells | Volve Hugin 88x58x63 box, 215 114 active, 381 well cells |
 |---|---|---|
-| preview after a variogram change | 0.05 - 0.07 s | 0.06 - 0.09 s |
+| preview after a variogram change | 0.05 - 0.09 s | 0.06 - 0.09 s |
 | preview of another slice, nothing changed | 0.02 s | 0.02 s |
-| full zone with QC | 0.14 s | 0.09 s |
+| full zone with QC | 0.14 - 0.16 s | 0.09 s |
 | facies, four codes | 0.05 s | - |
-| per-facies porosity, four facies | 0.23 s | - |
-| 50 realisations with summaries | 3.9 s | 3.2 s |
-| kriging with exact variance | 2.0 s | 3.6 s |
+| per-facies porosity, four facies | 0.23 - 0.29 s | - |
+| 50 realisations with summaries | 3.9 - 4.2 s | 3.2 s |
+| kriging with exact variance | 2.0 - 2.3 s | 3.6 s |
 
 Caches: sample location (grid and well paths only), blocked cells (filter and
 scale-up), fitted transforms, covariance spectrum (per variogram), Cholesky
@@ -647,7 +647,7 @@ LogAtlas quick-look logs: model mean 0.177, std 0.085 against blocked 0.172,
 interpretation on a different support (correlation with the blocked logs at the
 well cells is only 0.26), so only the order of magnitude is comparable.
 Permeability co-simulated with the modelled porosity at ρ = 0.7 has simulated
-score correlation 0.700 and standard deviation 1.004.
+score correlation 0.70 and standard deviation 1.00.
 
 ## 14. Mapping to Petrel- and RMS-style workflows
 
