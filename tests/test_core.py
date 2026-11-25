@@ -98,7 +98,10 @@ def test_zone_intervals_reentry_counts_runs():
     t = well_zone_table(p)
     a = t[t.zone == "A"].iloc[0]
     assert a["n_runs"] == 2 and a["md_thickness"] == pytest.approx(15.0 + 15.0)
-    assert a["tvd_thickness"] == pytest.approx(0.0)  # horizontal well: no vertical thickness
+    # horizontal well: A is entered and left through its top / its base - no thickness measured
+    assert np.isnan(a["tvd_thickness"]) and not a["complete"]
+    assert a["thickness_status"] == "high_angle"  # run 1 crosses A top to base at 90 deg; run 2 is partial
+    assert iv[iv.zone == "A"]["thickness_status"].tolist() == ["high_angle", "partial"]
 
 
 # ------------------------------------------------------------------------- zone table

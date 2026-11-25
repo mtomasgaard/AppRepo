@@ -549,15 +549,22 @@ class Project:
 
         Zoned samples get the index of their zone in ``self.zones``; unzoned
         samples get ``well.unzoned_rank`` (k - 0.5 = above zone k, k + 0.5 =
-        below it) where the zonation knows it, else NaN.
+        below it) where the zonation knows it, else NaN. A well without that
+        information (zones set directly, e.g. in code) is assumed to be
+        unzoned above its first zoned sample (above that zone) and below its
+        last one (below that zone), like a pick-based zonation.
         """
         zone = well.data["ZONE"].to_numpy()
         order = {z.code: float(i) for i, z in enumerate(self.zones)}
         rank = pd.Series(zone).map(order).to_numpy(dtype=float, copy=True)
         extra = well.unzoned_rank
+        unz = np.isnan(rank)
         if extra is not None and len(extra) == zone.size:
-            unz = np.isnan(rank)
             rank[unz] = np.asarray(extra, dtype=float)[unz]
+        elif unz.any() and not unz.all():
+            zoned = np.flatnonzero(~unz)
+            rank[: zoned[0]] = rank[zoned[0]] - 0.5
+            rank[zoned[-1] + 1:] = rank[zoned[-1]] + 0.5
         return rank
 
     # ---------------------------------------------------------- zone intervals
