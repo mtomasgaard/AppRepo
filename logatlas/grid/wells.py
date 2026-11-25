@@ -10,17 +10,20 @@ from __future__ import annotations
 
 import warnings
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
 
+from ..analysis.stats import weighted_quantiles  # the one percentile definition (Hazen) used everywhere
 from ..model import NO_ZONE, Filter, Project
 from .model import GridError, GridModel, GridProp, require_xtgeo
 
 # Upscaling method reported with every blocked-well result.
 BLOCKING_METHOD = {
-    "continuous": "arithmetic mean weighted by along-hole sample length (DMD) of the samples in the cell",
+    "continuous": "mean of the samples in the cell weighted by along-hole sample length (DMD): arithmetic by "
+                  "default, geometric for log-scale curves (permeability, resistivity), selectable per curve "
+                  "(arithmetic | geometric | harmonic; geometric and harmonic use positive values only)",
     "discrete": "code with the largest along-hole length (DMD) in the cell; ties -> smallest code",
     "bias": "none (no facies or zone bias; every valid sample in the cell counts)",
     "cellAssignment": "a sample belongs to the cell containing its (X, Y, TVDSS) point",
@@ -56,18 +59,53 @@ class Blocked:
     location: dict
     zone_agreement: dict
     sample_cells: pd.DataFrame  # per located sample: WELL, I, J, K, ZONE(log), DMD, curves (active cells only)
+    methods: dict = field(default_factory=dict)  # averaging method per continuous curve
+
+
+AVERAGING_METHODS = ("arithmetic", "geometric", "harmonic")
+
+
+def default_averaging(project: Project, curve: str) -> str:
+    """Blocking average for ``curve``: geometric for log-scale curves (permeability, resistivity), else arithmetic.
+
+    Petrel's "Scale up well logs" offers the same choice; geometric is the usual
+    one for horizontal permeability, whose values span decades.
+    """
+    from ..analysis.stats import is_log_curve
+
+    meta = project.curves.get(curve)
+    return "geometric" if meta is not None and meta.kind != "discrete" and is_log_curve(meta) else "arithmetic"
+
+
+def averaging_methods(project: Project, curves: list[str], methods: dict[str, str] | None = None) -> dict[str, str]:
+    """Averaging method of every continuous curve: ``methods`` overrides over :func:`default_averaging`."""
+    out = {}
+    for c in curves:
+        meta = project.curves.get(c)
+        if meta is None or meta.kind == "discrete":
+            continue
+        m = (methods or {}).get(c) or default_averaging(project, c)
+        if m not in AVERAGING_METHODS:
+            raise GridError(f"Unknown averaging method {m!r} for {c}; use one of {', '.join(AVERAGING_METHODS)}.")
+        out[c] = m
+    return out
 
 
 def block_wells(
-    model: GridModel, project: Project, curves: list[str], flt: Filter | None = None
+    model: GridModel, project: Project, curves: list[str], flt: Filter | None = None,
+    methods: dict[str, str] | None = None,
 ) -> Blocked:
     """Upscale log ``curves`` into the grid cells the wells penetrate.
 
     Samples passing ``flt`` are located in the grid; samples in active cells are
-    grouped per (well, cell) and averaged (see :data:`BLOCKING_METHOD`). A well
-    that leaves and re-enters a cell contributes one blocked value for that cell.
+    grouped per (well, cell) and averaged (see :data:`BLOCKING_METHOD`), with
+    the per-curve averaging of :func:`averaging_methods` (``methods`` maps a
+    curve to "arithmetic" | "geometric" | "harmonic"; ``Blocked.methods``
+    reports what was used). A well that leaves and re-enters a cell
+    contributes one blocked value for that cell.
     """
     curves = [c for c in dict.fromkeys(curves) if c in project.curves]
+    used = averaging_methods(project, curves, methods)
     s = project.samples(curves, flt or Filter())
     n_total = len(s)
     ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
@@ -87,8 +125,8 @@ def block_wells(
     sc["GRID_ZONE"] = _grid_zone_codes(model, sc["K"].to_numpy())
     agreement = _zone_agreement(model, project, sc)
 
-    cells = _aggregate(project, sc, curves, model.dims)
-    return Blocked(cells, location, agreement, sc)
+    cells = _aggregate(project, sc, curves, model.dims, used)
+    return Blocked(cells, location, agreement, sc, used)
 
 
 def _grid_zone_codes(model: GridModel, k: np.ndarray) -> np.ndarray:
@@ -118,7 +156,8 @@ def _zone_agreement(model: GridModel, project: Project, sc: pd.DataFrame) -> dic
     return {"n": n, "nAgree": agree, "fraction": agree / n if n else None, "byZone": by_zone}
 
 
-def _aggregate(project: Project, sc: pd.DataFrame, curves: list[str], dims) -> pd.DataFrame:
+def _aggregate(project: Project, sc: pd.DataFrame, curves: list[str], dims,
+               methods: dict[str, str] | None = None) -> pd.DataFrame:
     cols = ["WELL", "I", "J", "K", "MD", "MD_TOP", "MD_BASE", "X", "Y", "TVDSS", "N",
             "LOG_ZONE", "GRID_ZONE", *curves]
     if sc.empty:
@@ -157,19 +196,29 @@ def _aggregate(project: Project, sc: pd.DataFrame, curves: list[str], dims) -> p
         if meta is not None and meta.kind == "discrete":
             out[c] = _group_mode(v, w, g, ng)
         else:
-            out[c] = _wmean(v, w, g, ng)
+            out[c] = _wmean(v, w, g, ng, (methods or {}).get(c, "arithmetic"))
     df = pd.DataFrame(out)
     df["WELL"] = pd.Categorical(df["WELL"], categories=list(project.wells))
     df["LOG_ZONE"] = np.where(np.isfinite(df["LOG_ZONE"]), df["LOG_ZONE"], NO_ZONE).astype(int)
     return df[cols]
 
 
-def _wmean(v: np.ndarray, w: np.ndarray, g: np.ndarray, ng: int) -> np.ndarray:
+def _wmean(v: np.ndarray, w: np.ndarray, g: np.ndarray, ng: int, method: str = "arithmetic") -> np.ndarray:
+    """Weighted mean of ``v`` per group: arithmetic, geometric or harmonic (the last two over v > 0)."""
     ok = np.isfinite(v) & (w > 0)
-    num = np.bincount(g[ok], v[ok] * w[ok], ng)
-    den = np.bincount(g[ok], w[ok], ng)
+    if method != "arithmetic":
+        ok &= v > 0
     with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(den > 0, num / den, np.nan)
+        safe = np.where(ok, v, 1.0)
+        t = {"arithmetic": v, "geometric": np.log(safe), "harmonic": 1.0 / safe}[method]
+        num = np.bincount(g[ok], t[ok] * w[ok], ng)
+        den = np.bincount(g[ok], w[ok], ng)
+        m = np.where(den > 0, num / den, np.nan)
+        if method == "geometric":
+            return np.exp(m)
+        if method == "harmonic":
+            return 1.0 / m
+        return m
 
 
 def _group_extreme(v: np.ndarray, g: np.ndarray, ng: int, ufunc, init: float) -> np.ndarray:
@@ -195,7 +244,10 @@ def _group_mode(v: np.ndarray, w: np.ndarray, g: np.ndarray, ng: int, ignore: in
 
 # ------------------------------------------------------------------ statistics
 def wstats(v: np.ndarray, w: np.ndarray | None = None) -> dict:
-    """n, mean, std, min, p10, p50, p90, max of finite values, optionally weighted."""
+    """n, mean, std, min, p10, p50, p90, max of finite values, optionally weighted.
+
+    Percentiles are those of ``analysis.stats.weighted_quantiles`` (Hazen, type 5), so the
+    logs-vs-grid comparison and the statistics panel agree."""
     v = np.asarray(v, dtype=float)
     w = np.ones_like(v) if w is None else np.asarray(w, dtype=float)
     ok = np.isfinite(v) & np.isfinite(w) & (w > 0)
@@ -205,22 +257,9 @@ def wstats(v: np.ndarray, w: np.ndarray | None = None) -> dict:
         return {"n": 0, **{k: None for k in keys}}
     mean = float(np.average(v, weights=w))
     std = float(np.sqrt(np.average((v - mean) ** 2, weights=w)))
-    p10, p50, p90 = weighted_quantiles(v, w, [0.1, 0.5, 0.9])
+    p10, p50, p90 = (float(q) for q in weighted_quantiles(v, w, [0.1, 0.5, 0.9]))
     return {"n": int(v.size), "mean": mean, "std": std, "min": float(v.min()),
             "p10": p10, "p50": p50, "p90": p90, "max": float(v.max())}
-
-
-def weighted_quantiles(v: np.ndarray, w: np.ndarray, qs: list[float]) -> list[float]:
-    """Quantiles of the weighted distribution (linear interpolation on mid-point CDF).
-
-    With equal weights this matches ``numpy.percentile``'s default ('linear')."""
-    order = np.argsort(v)
-    v, w = v[order], w[order]
-    cw = np.cumsum(w)
-    if v.size == 1:
-        return [float(v[0])] * len(qs)
-    pos = (cw - w / 2 - w[0] / 2) / (cw[-1] - w[0] / 2 - w[-1] / 2)  # 0 at first, 1 at last
-    return [float(np.interp(q, pos, v)) for q in qs]
 
 
 def histogram(v: np.ndarray, w: np.ndarray | None, edges: np.ndarray) -> dict:
@@ -315,6 +354,7 @@ def compare(
     flt: Filter,
     bins: int = 40,
     max_points: int = 20000,
+    methods: dict[str, str] | None = None,
 ) -> dict:
     """Logs vs blocked logs vs grid property for one (curve, property) pair.
 
@@ -341,7 +381,7 @@ def compare(
         )
     zones = flt.zones
     raw = project.samples([curve], flt, dropna="any")
-    blk = block_wells(model, project, [curve], replace(flt, zones=None))
+    blk = block_wells(model, project, [curve], replace(flt, zones=None), methods)
     cells = blk.cells
     zone_codes = project.zone_codes(zones)
     if zone_codes is not None:
@@ -366,6 +406,7 @@ def compare(
         "notes": notes,
         "location": blk.location,
         "weights": {"logs": flt.weighting if flt is not None else "md", "blocked": "cell", "grid": "cell"},
+        "blockingMethod": blk.methods.get(curve, "mode"),
     }
     if discrete:
         codes = sorted(
@@ -464,13 +505,18 @@ def vertical_profile(
     k1: int,
     project: Project | None = None,
     blocked: bool = True,
+    flt: Filter | None = None,
+    methods: dict[str, str] | None = None,
 ) -> dict:
     """Per-layer statistics of a property over active cells in ``[k0, k1)``.
 
-    Continuous: n, mean, p10, p50, p90 per layer (cell-count based). Discrete:
-    proportion of each code per layer. With ``blocked`` and a linked curve, the
-    same per-layer numbers from blocked-well cells are added (the well side of
-    the vertical trend / vertical proportion curve).
+    Continuous: n, mean, p10, p50, p90 per layer (cell-count based; Hazen
+    percentiles as everywhere else). Discrete: proportion of each code per
+    layer. With ``blocked`` and a linked curve, the same per-layer numbers from
+    blocked-well cells are added (the well side of the vertical trend /
+    vertical proportion curve), blocked from the samples passing ``flt`` -
+    the same wells, cutoffs (e.g. ``INCL``), exclusions and zones as elsewhere -
+    with the averaging of ``methods`` (see :func:`block_wells`).
     """
     v = prop.values[:, :, k0:k1]
     act = model.active[:, :, k0:k1]
@@ -491,7 +537,8 @@ def vertical_profile(
     }
     cells = None
     if blocked and project is not None and prop.curve and prop.curve in project.curves and project.wells:
-        cells = block_wells(model, project, [prop.curve]).cells
+        blk = block_wells(model, project, [prop.curve], flt, methods)
+        cells = blk.cells
         cells = cells[(cells["K"] >= k0) & (cells["K"] < k1)]
         bk = cells["K"].to_numpy(int) - k0
         bv = cells[prop.curve].to_numpy(float)
@@ -516,13 +563,14 @@ def vertical_profile(
     else:
         with np.errstate(invalid="ignore"), _quiet_nan():
             out["mean"] = np.nanmean(flat, axis=0).astype(np.float32)
-            p = np.nanpercentile(flat, [10, 50, 90], axis=0).astype(np.float32)
+            p = np.nanpercentile(flat, [10, 50, 90], axis=0, method="hazen").astype(np.float32)
         out["p10"], out["p50"], out["p90"] = p
         if cells is not None:
             bn = np.bincount(bk, minlength=nl)
             with np.errstate(invalid="ignore", divide="ignore"):
                 bmean = np.bincount(bk, bv, minlength=nl) / bn
-            out["blocked"] = {"curve": prop.curve, "n": bn.astype(np.int32), "mean": bmean.astype(np.float32)}
+            out["blocked"] = {"curve": prop.curve, "n": bn.astype(np.int32), "mean": bmean.astype(np.float32),
+                              "method": blk.methods.get(prop.curve, "arithmetic")}
     return out
 
 
