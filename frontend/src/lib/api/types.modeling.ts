@@ -225,9 +225,12 @@ export interface ModelingParams {
     rule?: 'ordered' | 'hierarchical';
     /** facies codes in truncation order (hierarchical: last = background). Default: rarest first / code order */
     order?: number[];
-    /** hierarchical rule: variogram per facies code (default: `variogram`) */
+    /** hierarchical rule: variogram per facies code (default: `variogram`). A gaussian facies variogram needs nugget >= 0.05. */
     variograms?: Record<string, VariogramParams>;
-    /** Gibbs sweeps of the well-cell Gaussian values (default 20) */
+    /**
+     * Gibbs sweeps of the well-cell Gaussian values (default 20, allowed 10-500). Two chains are
+     * run and the sweeps doubled while they disagree (R-hat > 3), up to 500: see FieldInfo.gibbs.
+     */
     sweeps?: number;
   };
   /** facies only: vertical proportion curves */
@@ -591,6 +594,12 @@ export interface FieldInfo {
   nData: number;
   /** numerical nugget added to the data covariance matrix (null when no kriging system was needed) */
   jitter: number | null;
+  /**
+   * facies fields only: convergence of the Gibbs sampler of the well-cell Gaussian values
+   * (null without well cells). `converged` false = the bodies near the wells are not trustworthy;
+   * a note says so. Absent for continuous fields.
+   */
+  gibbs?: { sweeps: number; sweepsRun: number; rhatMax: number; rhatMedian: number; converged: boolean } | null;
 }
 
 export interface PopulationStats {

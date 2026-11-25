@@ -406,6 +406,8 @@ def _prepare_facies(session: Session, p: Params, box: SimBox, scaled: Scaled, we
     prop = fc.proportion_curves(bk, index, weights, len(order), box.shape[2], spec, order)
     n_f = fc.n_fields(len(order), spec.rule)
     variograms = [p.variogram] if spec.rule == "ordered" else [p.facies_variograms.get(c, p.variogram) for c in order[:n_f]]
+    for c, v in zip(order, variograms):
+        fc.check_facies_variogram(v, "The facies variogram" if spec.rule == "ordered" else f"The variogram of facies {c}")
     meta = session.project.curves.get(p.curve)
     names = {int(c): (meta.codes.get(int(c)) if meta else None) or str(c) for c in order}
     idx = np.column_stack([cells["bi"].to_numpy(), cells["bj"].to_numpy(), bk])
@@ -546,16 +548,18 @@ def _facies_fields(session: Session, prep: Prepared, p: Params, realization: int
         seed = _stream(p, realization, 1000 + level)
         key = (fld.key, level, seed, f.idx[use].tobytes(), lo[use].tobytes(), hi[use].tobytes(), p.facies.sweeps)
 
-        def draw(kr=kr, lo=lo[use], hi=hi[use], seed=seed) -> np.ndarray:
+        def draw(kr=kr, lo=lo[use], hi=hi[use], seed=seed) -> tuple[np.ndarray, dict | None]:
             """Gaussian values of the well cells: N(0, C_dd) truncated to their facies intervals."""
             if not kr.n:
-                return np.zeros(0)
+                return np.zeros(0), None
             rng = np.random.default_rng([s % 2**32 for s in seed] + [3])
-            return fc.sample_truncated(kr.L, lo, hi, rng, p.facies.sweeps)
+            diag: dict = {}
+            return fc.sample_truncated(kr.L, lo, hi, rng, p.facies.sweeps, diag), diag
 
-        yd = session._truncated.get(key, draw)
+        yd, gibbs = session._truncated.get(key, draw)
         fields.append(kr.condition(session.unconditional(fld, seed), yd))
-        infos.append({"facies": f.codes[level] if p.facies.rule == "hierarchical" else None, **fld.info(), "nData": int(kr.n), "jitter": kr.jitter})
+        infos.append({"facies": f.codes[level] if p.facies.rule == "hierarchical" else None, **fld.info(), "nData": int(kr.n),
+                      "jitter": kr.jitter, "gibbs": gibbs})
     return fields, infos
 
 
@@ -570,7 +574,13 @@ def _simulate_facies(session: Session, prep: Prepared, p: Params, realization: i
     index[rel[:, 0], rel[:, 1], rel[:, 2]] = f.index[inside]
     values = np.where(box.active[sl], np.asarray(f.codes, dtype=np.float32)[index], np.nan).astype(np.float32)
     cond = {"n": int(inside.sum()), "nMismatchBeforeOverwrite": n_miss, "maxAbsError": None, "rmsError": None}
-    info = {"fields": infos, "varianceMethod": None, "simulateMs": round((time.perf_counter() - t0) * 1000, 1)}
+    stuck = [i for i in infos if i.get("gibbs") and not i["gibbs"]["converged"]]
+    if stuck:
+        info_note = (f"Gibbs sampler of the well-cell Gaussian values not converged after {stuck[0]['gibbs']['sweepsRun']} sweeps "
+                     f"(R-hat {max(i['gibbs']['rhatMax'] for i in stuck):.1f} > {fc.RHAT_LIMIT}): the facies at the wells are "
+                     "honoured, but the bodies near them may be shaped wrongly. Raise truncation.sweeps or add a nugget.")
+    info = {"fields": infos, "varianceMethod": None, "simulateMs": round((time.perf_counter() - t0) * 1000, 1),
+            "notes": [info_note] if stuck else []}
     return Sim(values, None, fields, None, cond, info)
 
 
@@ -734,7 +744,7 @@ def _qc(session: Session, prep: Prepared, p: Params, sim: Sim, elapsed: float) -
     out = {
         "kind": p.kind, "interval": p.interval, "algorithm": p.algorithm, "seed": p.seed,
         "simbox": box.info(), "blocked": _blocked_summary(prep, p), "conditioning": sim.conditioning,
-        "fields": sim.info["fields"], "notes": list(prep.notes), "ms": round(elapsed * 1000, 1),
+        "fields": sim.info["fields"], "notes": list(prep.notes) + list(sim.info.get("notes", [])), "ms": round(elapsed * 1000, 1),
     }
     if p.kind == "facies":
         f = prep.facies
@@ -1010,7 +1020,7 @@ def preview(session: Session, p: Params, axis: str = "k", index: int | None = No
         "fields": sim.info["fields"],
         "varianceMethod": sim.info.get("varianceMethod"),
         "variance": sim.info.get("variance"),
-        "notes": list(prep.notes),
+        "notes": list(prep.notes) + list(sim.info.get("notes", [])),
         "codes": [{"code": c, "name": prep.facies.names[c]} for c in prep.facies.codes] if p.kind == "facies" else [],
         "fractions": None,
         "distribution": None,

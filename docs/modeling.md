@@ -564,11 +564,35 @@ the Cholesky factor of the data covariance) because updating `y` one value at a
 time barely moves when cells along a well are strongly correlated (see Emery et
 al. 2014), and started from a sequential draw that already satisfies every
 constraint. The field is then simulated conditionally on those values as in
-7.2. The sampler was checked against plain rejection sampling (means and
-standard deviations within 0.04). `sweeps` (default 20) is a compromise: the
-facies at the wells are honoured whatever its value; more sweeps bring the
-Gaussian values behind them closer to their exact joint law. Its cost grows as sweeps x n²
-for n well cells (about 0.5 s for 1 200 cells and 20 sweeps, per field).
+7.2.
+
+The sampler cannot be run in a state that gives wrong values:
+
+* **At least 10 sweeps** (`truncation.sweeps`, default 20, 10 - 500). The
+  sequential start alone is biased by up to 0.5 in the scores (the old
+  `sweeps = 0`).
+* **Convergence diagnostic.** Two chains are run from different sequential
+  starts; the Gelman-Rubin `R̂` of every well-cell value is computed from their
+  second halves, and while its maximum exceeds 3 the number of sweeps is doubled
+  (up to 500). The first chain's state is used. Each field reports `gibbs:
+  {sweeps, sweepsRun, rhatMax, rhatMedian, converged}`, and a note says when the
+  sampler did not converge (the facies at the wells are honoured all the same;
+  the Gaussian values behind them, and so the shape of the bodies near the wells,
+  are then not trustworthy).
+* **Gaussian variogram.** A gaussian facies variogram needs a nugget of at least
+  0.05; otherwise the request is refused with that explanation. The correlation
+  of neighbouring well cells is then so close to 1 that the sampler sticks: on
+  eight cells 0.5 m apart with a 6 m vertical range it was off by more than 1
+  standard deviation after 500 sweeps without a nugget (and `R̂` in the
+  hundreds), 0.3 - 0.5 off with a nugget of 0.01, within 0.06 with 0.05.
+
+Checked against exact rejection sampling (1 000 - 3 000 accepted draws, 1 500
+Gibbs draws, default settings): spherical and exponential vertical ranges of 6 -
+17 m on 8 - 16 consecutive well cells, with and without nugget, means within
+0.015 - 0.067 and standard deviations within 0.015 - 0.038; the diagnostic
+declared every one of these converged (most after 20 sweeps, at most 160).
+Cost: two chains x sweeps x n² for n well cells (about 1 s for 1 200 cells and
+20 sweeps, per field; Drogon's 193 cells take a few hundredths of a second).
 
 *Why not sequential indicator simulation.* SIS visits cells one at a time, which
 pure numpy cannot do interactively on 10⁵-10⁶ cells, and it has its own defects
@@ -706,6 +730,7 @@ works but can stall under load.
 | Co-simulation: correlation, no variance inflation, independent streams | `test_collocated_cosimulation...` | std 1.00 ± 0.04 |
 | Co-simulation reproduces the ENTERED variogram (`variogramOf: property`); inadmissible combinations projected and the obtained curve reported | `test_cosimulation_residual_makes_the_property...`, `test_cosimulation_with_an_inadmissible...` | within 0.06 of the entered model (the old meaning was off by > 0.08); result within 0.05 of the reported curve |
 | Per-facies, facies rules, proportion curves, truncated-normal sampler | `test_modeling_facies.py` | fractions within 0.06 of the curves |
+| Gibbs sampler = exact rejection sampling; minimum sweeps; R-hat diagnostic flags a stuck chain; gaussian facies variogram without nugget refused | `test_gibbs_sampler_against_exact_rejection_sampling...` | means within 0.06, std within 0.05; sequential start alone off by > 0.3 |
 | Coupled facies -> porosity -> permeability -> N/G realisations | `test_facies_porosity_permeability_ntg_chain...` | - |
 | Realisation summaries, sets, zone-by-zone properties, export round trip | `test_realisations...`, `test_zone_by_zone...`, `test_export_round_trip` | - |
 | Interactive timing on a Drogon-sized zone | `test_interactive_timing...`, `test_drogon_timings...` | preview < 1 s, run < 3 s asserted (measured 0.05 / 0.15 s) |
@@ -812,8 +837,10 @@ product descriptions, the cited conference abstract and standard practice.
     is the property's and is reproduced when the combination with the secondary is
     admissible; otherwise the closest admissible one is used and reported
     (`admissible`, expected curve). `variogramOf: residual` keeps the older meaning.
-11. Facies: vertical proportion curves only; Gibbs sampling with a fixed number
-    of sweeps; a facies' variogram is that of its Gaussian field.
+11. Facies: vertical proportion curves only; Gibbs sampling with at least 10
+    sweeps, extended until two chains agree (`R̂` <= 3) or 500 sweeps, with the
+    diagnostic reported; no gaussian facies variogram with a nugget below 0.05; a
+    facies' variogram is that of its Gaussian field.
 12. Per facies: fewer than three blocked cells -> pooled distribution,
     unconditional.
 13. Declustering: cell declustering per layer with a fixed cell size.

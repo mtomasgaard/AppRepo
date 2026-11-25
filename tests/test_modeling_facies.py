@@ -119,12 +119,55 @@ def test_truncated_multivariate_normal_sampler():
     np.testing.assert_allclose(draws.mean(axis=0), ref.mean(axis=0), atol=0.04)
     np.testing.assert_allclose(draws.std(axis=0), ref.std(axis=0), atol=0.04)
     assert np.corrcoef(draws[:, 0], draws[:, 2])[0, 1] == pytest.approx(np.corrcoef(ref[:, 0], ref[:, 2])[0, 1], abs=0.08)
-    # without the Gibbs sweeps the sequential start already honours the bounds
-    start = fc.sample_truncated(chol, lo, hi, np.random.default_rng(0), sweeps=0)
+    # fewer sweeps than the minimum are not run: the sequential start alone is biased (F5)
+    diag: dict = {}
+    start = fc.sample_truncated(chol, lo, hi, np.random.default_rng(0), sweeps=0, diagnostics=diag)
     assert np.all(start >= lo) and np.all(start <= hi)
+    assert diag["sweeps"] == fc.MIN_SWEEPS and diag["sweepsRun"] >= fc.MIN_SWEEPS and diag["converged"]
     # far-tail intervals do not break the inverse-CDF draw
     far = fc.sample_truncated(np.eye(2), np.array([9.0, -np.inf]), np.array([np.inf, -12.0]), np.random.default_rng(1))
     assert far[0] >= 9.0 and far[1] <= -12.0 and np.isfinite(far).all()
+
+
+def _well_string(vtype, nugget, pattern, vrange=6.0, dz=0.5):
+    n = len(pattern)
+    bx = SimBox((6, 6, n + 10), 50.0, 50.0, dz, (1.0, 0.0), (0.0, 1.0))
+    v = Variogram.from_dict({"type": vtype, "nugget": nugget, "majorRange": 500, "minorRange": 500, "verticalRange": vrange})
+    kr = g.Kriger(g.GaussianField(bx, v), np.column_stack([np.full(n, 3), np.full(n, 3), np.arange(5, 5 + n)]))
+    pat = np.asarray(pattern)
+    return v, kr.L, np.where(pat == 1, 0.0, -np.inf), np.where(pat == 1, np.inf, 0.0)
+
+
+def test_gibbs_sampler_against_exact_rejection_sampling_and_its_convergence_diagnostic():
+    """F5 of the review. Ten consecutive well cells 0.5 m apart, spherical 6 m vertical range:
+    the Gibbs draws match exact rejection sampling. A gaussian model without nugget makes the
+    sampler stick (off by > 1 std after 500 sweeps): the diagnostic says so and the engine
+    refuses such a facies variogram."""
+    v, chol, lo, hi = _well_string("spherical", 0.0, [0, 0, 0, 1, 1, 1, 1, 0, 0, 0])
+    rng = np.random.default_rng(0)
+    ref = []
+    while len(ref) < 1500:
+        y = (chol @ rng.standard_normal((len(lo), 100_000))).T
+        ref.extend(y[np.all((y >= lo) & (y <= hi), axis=1)])
+    ref = np.array(ref[:1500])
+    diags = [{} for _ in range(600)]
+    draws = np.array([fc.sample_truncated(chol, lo, hi, np.random.default_rng(s), 20, diags[s]) for s in range(600)])
+    np.testing.assert_allclose(draws.mean(axis=0), ref.mean(axis=0), atol=0.06)
+    np.testing.assert_allclose(draws.std(axis=0), ref.std(axis=0), atol=0.05)
+    assert np.mean([d["converged"] for d in diags]) > 0.95
+    # the sequential start alone (what sweeps = 0 used to return) is far off
+    starts = np.array([fc._Chain(chol, lo, hi, np.random.default_rng(s)).y for s in range(600)])
+    assert np.abs(starts.mean(axis=0) - ref.mean(axis=0)).max() > 0.3
+    # gaussian without nugget: refused for facies, and the sampler's diagnostic flags it
+    vg, chol_g, lo_g, hi_g = _well_string("gaussian", 0.0, [0, 0, 1, 1, 0, 1, 1, 1])
+    with pytest.raises(ModelingError, match="nugget of at least"):
+        fc.check_facies_variogram(vg)
+    fc.check_facies_variogram(Variogram.from_dict({**vg.to_dict(), "nugget": fc.GAUSSIAN_MIN_NUGGET}))
+    d: dict = {}
+    fc.sample_truncated(chol_g, lo_g, hi_g, np.random.default_rng(3), 20, d)
+    assert not d["converged"] and d["sweepsRun"] == fc.MAX_SWEEPS and d["rhatMax"] > fc.RHAT_LIMIT
+    with pytest.raises(ModelingError, match="sweeps"):
+        fc.FaciesSpec.from_dict({"sweeps": 3}, None)
 
 
 # ------------------------------------------------------------- through the API
