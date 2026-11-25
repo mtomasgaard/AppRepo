@@ -32,7 +32,6 @@ from typing import Iterable
 
 import numpy as np
 import pandas as pd
-from scipy.stats import rankdata
 
 from ..model import CurveMeta, Project
 
@@ -84,7 +83,7 @@ def weighted_quantiles(values: np.ndarray, weights: np.ndarray | None, q: Iterab
     if v.size == 0:
         return np.full(q.shape, np.nan)
     w = np.ones_like(v) if weights is None else np.asarray(weights, dtype=float)
-    order = np.argsort(v, kind="stable")
+    order = np.argsort(v)
     v, w = v[order], w[order]
     total = w.sum()
     if not total > 0:
@@ -158,11 +157,22 @@ def weighted_pearson(x: np.ndarray, y: np.ndarray, w: np.ndarray | None = None) 
     return float(np.clip(sxy / math.sqrt(sxx * syy), -1.0, 1.0))
 
 
+def average_ranks(x: np.ndarray) -> np.ndarray:
+    """1-based ranks, ties sharing their average rank (as ``scipy.stats.rankdata``)."""
+    order = np.argsort(x)
+    xs = x[order]
+    starts = np.flatnonzero(np.r_[True, xs[1:] != xs[:-1]])
+    ends = np.r_[starts[1:], xs.size]
+    ranks = np.empty(x.size)
+    ranks[order] = np.repeat((starts + ends + 1) / 2, ends - starts)
+    return ranks
+
+
 def spearman(x: np.ndarray, y: np.ndarray) -> float:
     """Spearman rank correlation (unweighted; ties get average ranks)."""
     if x.size < 3:
         return math.nan
-    return weighted_pearson(rankdata(x), rankdata(y))
+    return weighted_pearson(average_ranks(x), average_ranks(y))
 
 
 # ------------------------------------------------------------------- groups
@@ -359,7 +369,8 @@ def _hist_block(t: np.ndarray, w: np.ndarray, edges_t: np.ndarray, raw: np.ndarr
     total = float(w.sum())
     below = float(w[t < edges_t[0]].sum())
     above = float(w[t > edges_t[-1]].sum())
-    cx, cf = ecdf_points(raw, raw_w)
+    fin = np.isfinite(raw)
+    cx, cf = ecdf_points(raw[fin], None if raw_w is None else raw_w[fin])
     return {
         "counts": counts.astype(int).tolist(),
         "weights": wsum.tolist(),
@@ -661,7 +672,7 @@ def correlation_matrix(
     """Pairwise-complete correlation matrix; ``log`` curves are log10-transformed first
     (non-positive values treated as missing). Spearman is unweighted (rank based)."""
     if method not in ("pearson", "spearman"):
-        raise ValueError("method must be 'pearson' or 'spearman'.")
+        raise ValueError("coefficient must be 'pearson' or 'spearman'.")
     log = set(log)
     cols = {}
     for c in curves:
@@ -687,7 +698,7 @@ def correlation_matrix(
             else:
                 val = weighted_pearson(vi[ok], vj[ok], None if w_all is None else w_all[ok])
             r[i, j] = r[j, i] = val
-    return {"curves": list(curves), "method": method, "log": [c for c in curves if c in log],
+    return {"curves": list(curves), "coefficient": method, "log": [c for c in curves if c in log],
             "weighted": weighted and method == "pearson", "matrix": r.tolist(), "n": n.tolist()}
 
 

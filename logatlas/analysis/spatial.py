@@ -1,0 +1,1022 @@
+"""Project-level spatial data preparation and diagnostics.
+
+* :func:`vertical_nodes` - logs resampled to a regular vertical step per well
+  zone run (input to the vertical variogram).
+* :func:`pseudo_blocks` - per well, per stratigraphic layer, per horizontal
+  chunk averages (input to horizontal variograms / variogram maps).
+* :func:`morans_i`, :func:`cell_declustering`, :func:`nearest_neighbour_distances`.
+
+No API imports; functions take a :class:`~logatlas.model.Project` and a
+:class:`~logatlas.model.Filter` or plain arrays.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+from scipy.spatial import cKDTree
+
+from ..model import Filter, Project
+from .kriging import (
+    GridSpec, Kriging, cv_summary, fit_trend, hull_area, idw, loo_generic, make_grid, map_mask,
+    merge_coincident, n_terms, nearest,
+)
+from .variogram import (
+    MODEL_TYPES, VariogramModel, bin_pairs, direction_mask, evaluate_model, few_pairs_warning, fit_best,
+    fit_directional, fit_ellipse, lag_edges, model_curve, normal_score, point_pairs, series_variogram,
+    variogram_map_bins,
+)
+from .zones import well_zone_table, zone_values
+
+TRANSFORMS = ("none", "nscore", "log")
+
+
+# ---------------------------------------------------------------- samples
+@dataclass
+class PreparedSamples:
+    """Filtered samples of one curve with run bookkeeping and the transform applied."""
+
+    frame: pd.DataFrame  # WELL, MD, X, Y, TVDSS, ZONE, DMD, VALUE, RUN (global run id)
+    runs: pd.DataFrame  # one row per run id: well, zone_code, top_tvdss, base_tvdss, md_thickness, tvd_thickness, complete
+    n_raw: int
+    warnings: list[str] = field(default_factory=list)
+
+
+def prepare_samples(project: Project, curve: str, flt: Filter, transform: str = "none", zoned_only: bool = False) -> PreparedSamples:
+    """Filtered, valid samples of ``curve`` tagged with their contiguous zone run.
+
+    ``transform`` is applied to the pooled filtered samples: ``"nscore"`` is a
+    DMD-weighted normal-score transform, ``"log"`` is log10 (non-positive
+    values dropped). Runs are contiguous stretches of one ZONE code in the
+    *unfiltered* well data; ``-1`` (unzoned) stretches count as runs unless
+    ``zoned_only``.
+    """
+    if transform not in TRANSFORMS:
+        raise ValueError(f"unknown transform {transform!r}; use one of {TRANSFORMS}")
+    s = project.samples([curve], flt, dropna="any")
+    if zoned_only:
+        s = s[s["ZONE"] >= 0]
+    warnings: list[str] = []
+    n_raw = len(s)
+    run_rows = []
+    run_ids = np.full(len(s), -1, dtype=np.int64)
+    if n_raw:
+        intervals = project.zone_intervals(wells=list(s["WELL"].astype(str).unique()))
+        by_start = {(r.well, int(r.i0)): r for r in intervals.itertuples(index=False)}
+        well_col = s["WELL"].astype(str).to_numpy()
+        md_s = s["MD"].to_numpy(dtype=float)
+        next_id = 0
+        for wn in pd.unique(well_col):
+            sel = np.flatnonzero(well_col == wn)
+            data = project.wells[wn].data
+            zone = data["ZONE"].to_numpy()
+            md = data["MD"].to_numpy(dtype=float)
+            tvd = data["TVDSS"].to_numpy(dtype=float)
+            starts = np.flatnonzero(np.r_[True, zone[1:] != zone[:-1]])
+            ends = np.r_[starts[1:], zone.size]
+            local = np.searchsorted(starts, np.searchsorted(md, md_s[sel]), side="right") - 1
+            used = np.unique(local)
+            mapping = {}
+            for r in used:
+                i0, i1 = int(starts[r]), int(ends[r])
+                iv = by_start.get((wn, i0))
+                if iv is not None:
+                    row = {
+                        "well": wn, "zone_code": int(iv.zone_code), "top_tvdss": iv.top_tvdss,
+                        "base_tvdss": iv.base_tvdss, "md_thickness": iv.md_thickness,
+                        "tvd_thickness": iv.tvd_thickness, "complete": not (iv.open_top or iv.open_base),
+                    }
+                else:
+                    row = {
+                        "well": wn, "zone_code": int(zone[i0]), "top_tvdss": float(tvd[i0]),
+                        "base_tvdss": float(tvd[i1 - 1]), "md_thickness": float(md[i1 - 1] - md[i0]),
+                        "tvd_thickness": float(abs(tvd[i1 - 1] - tvd[i0])), "complete": False,
+                    }
+                mapping[int(r)] = next_id
+                run_rows.append(row)
+                next_id += 1
+            run_ids[sel] = np.array([mapping[int(r)] for r in local], dtype=np.int64)
+    runs = pd.DataFrame(
+        run_rows, columns=["well", "zone_code", "top_tvdss", "base_tvdss", "md_thickness", "tvd_thickness", "complete"]
+    )
+    v = s[curve].to_numpy(dtype=float)
+    if transform == "log":
+        bad = ~(v > 0)
+        if bad.any():
+            warnings.append(f"log transform: dropped {int(bad.sum())} non-positive values")
+        with np.errstate(invalid="ignore", divide="ignore"):
+            v = np.where(bad, np.nan, np.log10(np.where(bad, 1.0, v)))
+    elif transform == "nscore":
+        v = normal_score(v, s["DMD"].to_numpy(dtype=float))
+    frame = pd.DataFrame(
+        {
+            "WELL": s["WELL"].astype(str).to_numpy(), "MD": s["MD"].to_numpy(float), "X": s["X"].to_numpy(float),
+            "Y": s["Y"].to_numpy(float), "TVDSS": s["TVDSS"].to_numpy(float), "ZONE": s["ZONE"].to_numpy(int),
+            "DMD": s["DMD"].to_numpy(float), "VALUE": v, "RUN": run_ids,
+        }
+    )
+    frame = frame[np.isfinite(frame["VALUE"].to_numpy()) & np.isfinite(frame["X"].to_numpy())
+                  & np.isfinite(frame["Y"].to_numpy()) & np.isfinite(frame["TVDSS"].to_numpy())]
+    return PreparedSamples(frame.reset_index(drop=True), runs, n_raw, warnings)
+
+
+# ---------------------------------------------------------- vertical nodes
+def vertical_coordinate(prep: PreparedSamples, coordinate: str = "tvdss") -> np.ndarray:
+    """Vertical position used as the lag axis of a vertical variogram.
+
+    ``"tvdss"``: TVDSS itself. ``"stratigraphic"``: proportional position in
+    the zone run x mean thickness of that zone (complete runs), which removes
+    thickness variation between wells. Runs that are not fully penetrated or
+    thinner than 0.5 m keep plain TVDSS offsets below their top.
+    """
+    f = prep.frame
+    tvd = f["TVDSS"].to_numpy(float)
+    if coordinate == "tvdss":
+        return tvd
+    if coordinate != "stratigraphic":
+        raise ValueError("coordinate must be 'tvdss' or 'stratigraphic'")
+    runs = prep.runs
+    complete = runs[runs["complete"] & (runs["zone_code"] >= 0) & (runs["tvd_thickness"] > 0.5)]
+    mean_thk = complete.groupby("zone_code")["tvd_thickness"].mean().to_dict()
+    run = f["RUN"].to_numpy()
+    top = runs["top_tvdss"].to_numpy(float)[run]
+    base = runs["base_tvdss"].to_numpy(float)[run]
+    zc = runs["zone_code"].to_numpy()[run]
+    ok = runs["complete"].to_numpy(bool)[run] & (np.abs(base - top) > 0.5)
+    scale = np.array([mean_thk.get(int(z), np.nan) for z in zc]) if len(zc) else np.zeros(0)
+    ok &= np.isfinite(scale)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        strat = (tvd - top) / (base - top) * scale
+    return np.where(ok, strat, tvd - top)
+
+
+@dataclass
+class VerticalNodes:
+    values: np.ndarray  # block-averaged value per node (NaN = empty / rejected)
+    x: np.ndarray  # mean X of the node's samples, relative to x_ref
+    y: np.ndarray
+    starts: np.ndarray  # first node of each run
+    well_index: np.ndarray  # per node, index into wells
+    wells: list[str]
+    step: float
+    n_rejected_spread: int  # nodes dropped because their samples spread laterally (high-angle hole)
+
+
+def vertical_nodes(prep: PreparedSamples, coord: np.ndarray, step: float, max_spread: float | None) -> VerticalNodes:
+    """Resample each run to nodes ``step`` apart along ``coord`` by thickness-weighted
+    (DMD) block averaging. Nodes whose samples spread laterally by more than
+    ``max_spread`` (RMS radius x 2) are rejected: there the hole runs at high
+    angle and the node is not a vertical sample."""
+    f = prep.frame
+    run = f["RUN"].to_numpy()
+    if not len(run):
+        empty = np.zeros(0)
+        return VerticalNodes(empty, empty, empty, np.zeros(0, int), np.zeros(0, int), [], step, 0)
+    nrun = int(run.max()) + 1
+    cmin = np.full(nrun, np.inf)
+    cmax = np.full(nrun, -np.inf)
+    np.minimum.at(cmin, run, coord)
+    np.maximum.at(cmax, run, coord)
+    used = np.isfinite(cmin)
+    nb = np.zeros(nrun, dtype=np.int64)
+    nb[used] = np.floor((cmax[used] - cmin[used]) / step).astype(np.int64) + 1
+    offsets = np.r_[0, np.cumsum(nb)[:-1]]
+    b = np.floor((coord - cmin[run]) / step).astype(np.int64)
+    node = offsets[run] + b
+    total = int(nb.sum())
+    w = f["DMD"].to_numpy(float)
+    w = np.where(w > 0, w, 1e-6)
+    x_ref, y_ref = float(f["X"].mean()), float(f["Y"].mean())
+    xs = f["X"].to_numpy(float) - x_ref
+    ys = f["Y"].to_numpy(float) - y_ref
+    v = f["VALUE"].to_numpy(float)
+    W = np.bincount(node, w, total)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        val = np.bincount(node, w * v, total) / W
+        mx = np.bincount(node, w * xs, total) / W
+        my = np.bincount(node, w * ys, total) / W
+        var = np.bincount(node, w * xs * xs, total) / W - mx**2 + np.bincount(node, w * ys * ys, total) / W - my**2
+    val[W <= 0] = np.nan
+    rejected = 0
+    if max_spread is not None and math.isfinite(max_spread):
+        spread = 2 * np.sqrt(np.clip(np.nan_to_num(var), 0, None))
+        bad = (W > 0) & (spread > max_spread)
+        rejected = int(bad.sum())
+        val[bad] = np.nan
+    run_well = prep.runs["well"].to_numpy()
+    wells = list(dict.fromkeys(run_well.tolist()))
+    widx = {wn: i for i, wn in enumerate(wells)}
+    node_well = np.repeat(np.array([widx[w] for w in run_well], dtype=np.int64), nb)
+    starts = offsets[nb > 0]
+    return VerticalNodes(val, mx, my, starts, node_well, wells, step, rejected)
+
+
+# ---------------------------------------------------------- pseudo-blocks
+def _idw_surface(px, py, pv, qx, qy, power: float = 2.0) -> np.ndarray:
+    d = np.hypot(qx[:, None] - px[None, :], qy[:, None] - py[None, :])
+    w = 1.0 / np.maximum(d, 1.0) ** power
+    return (w @ pv) / w.sum(axis=1)
+
+
+def stratigraphic_position(prep: PreparedSamples) -> np.ndarray:
+    """Proportional position (0 = zone top, 1 = zone base) of each sample.
+
+    Steep (inclination < 60 deg), fully penetrated runs use their own top and
+    base. High-angle or partial runs take the zone top/base TVDSS interpolated
+    (inverse distance) from the steep complete runs of the same zone at the
+    sample's X,Y - a local stratigraphic frame for horizontal wells. With no
+    such reference the run's own TVDSS range is used.
+    """
+    f = prep.frame
+    runs = prep.runs
+    run = f["RUN"].to_numpy()
+    tvd = f["TVDSS"].to_numpy(float)
+    top = runs["top_tvdss"].to_numpy(float)[run].copy()
+    base = runs["base_tvdss"].to_numpy(float)[run].copy()
+    with np.errstate(invalid="ignore", divide="ignore"):
+        steep_run = runs["complete"].to_numpy(bool) & (
+            runs["tvd_thickness"].to_numpy(float) >= 0.5 * runs["md_thickness"].to_numpy(float)
+        ) & (runs["tvd_thickness"].to_numpy(float) > 0.1)
+    steep = steep_run[run] if len(run) else np.zeros(0, bool)
+    # reference points: the steep complete runs, located at the mean X,Y of their samples
+    ref = f[steep].groupby("RUN").agg(x=("X", "mean"), y=("Y", "mean"))
+    ref = ref.join(runs[["zone_code", "top_tvdss", "base_tvdss"]], how="left")
+    zc_sample = runs["zone_code"].to_numpy()[run] if len(run) else np.zeros(0, int)
+    for zc in np.unique(zc_sample[~steep]) if (~steep).any() else []:
+        sel = np.flatnonzero(~steep & (zc_sample == zc))
+        r = ref[ref["zone_code"] == zc]
+        if len(r):
+            qx, qy = f["X"].to_numpy(float)[sel], f["Y"].to_numpy(float)[sel]
+            top[sel] = _idw_surface(r["x"].to_numpy(), r["y"].to_numpy(), r["top_tvdss"].to_numpy(), qx, qy)
+            base[sel] = _idw_surface(r["x"].to_numpy(), r["y"].to_numpy(), r["base_tvdss"].to_numpy(), qx, qy)
+        else:
+            rs = run[sel]
+            lo = pd.Series(tvd[sel]).groupby(rs).transform("min").to_numpy()
+            hi = pd.Series(tvd[sel]).groupby(rs).transform("max").to_numpy()
+            top[sel], base[sel] = lo, hi
+    with np.errstate(invalid="ignore", divide="ignore"):
+        p = (tvd - top) / (base - top)
+    return np.clip(np.nan_to_num(p, nan=0.5), 0.0, 1.0 - 1e-9)
+
+
+def pseudo_blocks(prep: PreparedSamples, n_layers: int = 10, horizontal_step: float = 50.0) -> pd.DataFrame:
+    """Pseudo-blocked data for horizontal variograms.
+
+    Each zone run is split into ``n_layers`` proportional layers; within a run
+    and layer the samples (in MD order) are cut every ``horizontal_step``
+    metres of lateral travel, so a vertical well yields one block per layer and
+    a horizontal well a string of laterally distinct blocks. Block value =
+    DMD-weighted mean, position = mean X,Y of its samples.
+
+    Columns: ``well, zone_code, layer, group (= zone_code * n_layers + layer),
+    x, y, value, thickness (sum of DMD), n``.
+    """
+    f = prep.frame
+    cols = ["well", "zone_code", "layer", "group", "x", "y", "value", "thickness", "n"]
+    f = f[f["ZONE"] >= 0]
+    if f.empty:
+        return pd.DataFrame(columns=cols)
+    sub = PreparedSamples(f.reset_index(drop=True), prep.runs, prep.n_raw)
+    f = sub.frame
+    layer = np.minimum((stratigraphic_position(sub) * n_layers).astype(np.int64), n_layers - 1)
+    run = f["RUN"].to_numpy()
+    md = f["MD"].to_numpy(float)
+    order = np.lexsort((md, layer, run))
+    run_o, layer_o = run[order], layer[order]
+    x_o, y_o = f["X"].to_numpy(float)[order], f["Y"].to_numpy(float)[order]
+    new_group = np.r_[True, (run_o[1:] != run_o[:-1]) | (layer_o[1:] != layer_o[:-1])]
+    step_len = np.r_[0.0, np.hypot(np.diff(x_o), np.diff(y_o))]
+    step_len[new_group] = 0.0
+    cum = np.cumsum(step_len)
+    group_start = np.maximum.accumulate(np.where(new_group, np.arange(len(cum)), 0))
+    lateral = cum - cum[group_start]
+    chunk = np.floor(lateral / max(horizontal_step, 1e-9)).astype(np.int64)
+    key = pd.DataFrame({"run": run_o, "layer": layer_o, "chunk": chunk})
+    block, _ = pd.factorize(pd.MultiIndex.from_frame(key))
+    w = np.maximum(f["DMD"].to_numpy(float)[order], 1e-6)
+    v = f["VALUE"].to_numpy(float)[order]
+    nb = int(block.max()) + 1
+    W = np.bincount(block, w, nb)
+    first = np.unique(block, return_index=True)[1]
+    zc = prep.runs["zone_code"].to_numpy()[run_o[first]]
+    lay = layer_o[first]
+    return pd.DataFrame(
+        {
+            "well": prep.runs["well"].to_numpy()[run_o[first]],
+            "zone_code": zc.astype(int),
+            "layer": lay.astype(int),
+            "group": (zc * n_layers + lay).astype(np.int64),
+            "x": np.bincount(block, w * x_o, nb) / W,
+            "y": np.bincount(block, w * y_o, nb) / W,
+            "value": np.bincount(block, w * v, nb) / W,
+            "thickness": W,
+            "n": np.bincount(block, minlength=nb),
+        },
+        columns=cols,
+    )
+
+
+# ------------------------------------------------------------- Moran's I
+def morans_i(x, y, v, weights: str = "idw", k: int = 6, n_perm: int = 999, seed: int = 0) -> dict | None:
+    """Global Moran's I with a permutation test (one-sided: positive autocorrelation).
+
+    ``weights``: ``"idw"`` (1/d, distances floored at 1 % of the median
+    separation so coincident wells do not dominate) or ``"knn"`` (binary k
+    nearest neighbours, symmetrised). I ~ E[I] = -1/(n-1) means no spatial
+    structure; p = (1 + #{I_perm >= I}) / (1 + n_perm).
+    """
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    v = np.asarray(v, float)
+    n = v.size
+    if n < 4 or np.std(v) == 0:
+        return None
+    d = np.hypot(x[:, None] - x[None, :], y[:, None] - y[None, :])
+    if weights == "knn":
+        kk = min(int(k), n - 1)
+        nn = np.argsort(d + np.diag(np.full(n, np.inf)), axis=1)[:, :kk]
+        wm = np.zeros((n, n))
+        wm[np.repeat(np.arange(n), kk), nn.ravel()] = 1.0
+        wm = (wm + wm.T) / 2
+    elif weights == "idw":
+        off = d[np.triu_indices(n, 1)]
+        floor = max(0.01 * float(np.median(off)), 1e-6)
+        wm = 1.0 / np.maximum(d, floor)
+        np.fill_diagonal(wm, 0.0)
+    else:
+        raise ValueError("weights must be 'idw' or 'knn'")
+    s0 = wm.sum()
+    z = v - v.mean()
+    denom = float(z @ z)
+    i_obs = float(n / s0 * (z @ wm @ z) / denom)
+    rng = np.random.default_rng(seed)
+    zp = rng.permuted(np.tile(z, (n_perm, 1)), axis=1)
+    i_perm = n / s0 * np.einsum("ij,jk,ik->i", zp, wm, zp) / denom
+    return {
+        "i": i_obs,
+        "expected": -1.0 / (n - 1),
+        "pValue": float((1 + np.sum(i_perm >= i_obs)) / (1 + n_perm)),
+        "nPermutations": int(n_perm),
+        "weights": weights,
+        "k": int(k) if weights == "knn" else None,
+        "n": int(n),
+    }
+
+
+# ---------------------------------------------------------- declustering
+def cell_declustering(x, y, v, base_weight, cell_sizes, n_offsets: int = 5):
+    """Cell declustering (Journel 1983; GSLIB declus) on square cells.
+
+    Every occupied cell receives equal total weight, shared between its
+    points in proportion to ``base_weight``; results are averaged over
+    ``n_offsets`` diagonal shifts of the cell origin. Returns
+    ``(means, weights)`` where ``means[k]`` is the declustered mean for
+    ``cell_sizes[k]`` and ``weights[k]`` the point weights (sum 1).
+    """
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    v = np.asarray(v, float)
+    bw = np.asarray(base_weight, float)
+    xmin, ymin = x.min(), y.min()
+    means, weights = [], []
+    for size in cell_sizes:
+        wsum = np.zeros(x.size)
+        for o in range(n_offsets):
+            shift = size * o / n_offsets
+            ix = np.floor((x - xmin + shift) / size).astype(np.int64)
+            iy = np.floor((y - ymin + shift) / size).astype(np.int64)
+            _, inv = np.unique(np.column_stack([ix, iy]), axis=0, return_inverse=True)
+            inv = inv.ravel()
+            cell_w = np.bincount(inv, bw)
+            ncell = cell_w.size
+            wsum += bw / cell_w[inv] / ncell
+        w = wsum / n_offsets
+        w /= w.sum()
+        weights.append(w)
+        means.append(float(w @ v))
+    return np.array(means), weights
+
+
+def weighted_moments(v, w) -> tuple[float, float]:
+    w = np.asarray(w, float) / np.sum(w)
+    m = float(w @ v)
+    return m, float(np.sqrt(max(float(w @ (np.asarray(v) - m) ** 2), 0.0)))
+
+
+# ------------------------------------------------------------- spacing
+def nearest_neighbour_distances(x, y) -> np.ndarray:
+    """Distance from each point to its nearest other point (NaN for a single point)."""
+    pts = np.column_stack([np.asarray(x, float), np.asarray(y, float)])
+    if len(pts) < 2:
+        return np.full(len(pts), np.nan)
+    d, _ = cKDTree(pts).query(pts, k=2)
+    return d[:, 1]
+
+
+def percentiles(values) -> dict:
+    v = np.asarray(values, float)
+    v = v[np.isfinite(v)]
+    if not v.size:
+        return {"n": 0, "min": None, "p10": None, "median": None, "mean": None, "p90": None, "max": None}
+    p = np.percentile(v, [10, 50, 90])
+    return {"n": int(v.size), "min": float(v.min()), "p10": float(p[0]), "median": float(p[1]),
+            "mean": float(v.mean()), "p90": float(p[2]), "max": float(v.max())}
+
+
+# =====================================================================
+# Workflows: project + options -> result dicts (numpy arrays inside; the
+# endpoint layer wraps large arrays for transport). ValueError = user error.
+# =====================================================================
+
+
+def _lag_setup(max_lag: float, lag: float | None, n_lags: int | None, default_n: int) -> tuple[float, int]:
+    """Resolve (lag, nLags): both given -> as is; one given -> the other from ``max_lag``."""
+    if lag is not None and lag <= 0:
+        raise ValueError("lag must be positive")
+    if n_lags is not None and n_lags < 1:
+        raise ValueError("nLags must be at least 1")
+    if lag and n_lags:
+        return float(lag), int(n_lags)
+    if lag:
+        return float(lag), int(min(max(math.ceil(max_lag / lag), 1), 200))
+    n = int(n_lags or default_n)
+    if not max_lag > 0:
+        raise ValueError("cannot choose a lag: the data have no spatial extent; give 'lag' explicitly")
+    return max_lag / n, n
+
+
+def _finish(
+    h, gamma, n_pairs, edges, variance: float, standardize: bool, model: dict | None, fit: str,
+    model_type: str, min_pairs: int, warnings: list[str],
+) -> dict:
+    """Common tail of every variogram: scaling, fitting / evaluating the model, warnings."""
+    gamma = np.asarray(gamma, float)
+    if standardize:
+        if variance > 0:
+            gamma = gamma / variance
+        else:
+            warnings.append("data variance is zero; cannot standardise")
+    sill_ref = 1.0 if (standardize and variance > 0) else variance
+    out_model, quality, curve, candidates, source = None, None, None, [], None
+    h_top = float(edges[-1])
+    if model is not None:
+        out_model = VariogramModel.from_dict(model)
+        quality = evaluate_model(out_model, h, gamma, n_pairs, min_pairs=1)
+        source = "given"
+    elif fit == "auto":
+        if model_type not in (*MODEL_TYPES, "best"):
+            raise ValueError(f"modelType must be one of {(*MODEL_TYPES, 'best')}")
+        best, fits = fit_best(h, gamma, n_pairs, model_type, min_pairs=min_pairs, sill_hint=sill_ref)
+        candidates = [{**f.model.to_dict(), **f.quality()} for f in fits]
+        if best is None:
+            warnings.append(f"not enough lags with >= {min_pairs} pairs to fit a model (need 3)")
+        else:
+            out_model, quality, source = best.model, best.quality(), "fitted"
+            if best.at_range_bound:
+                warnings.append("fitted range ran into its upper limit: no clear sill within the lags (trend or too short lags?)")
+    elif fit != "none":
+        raise ValueError("fit must be 'auto' or 'none'")
+    if out_model is not None:
+        curve = model_curve(out_model, h_top)
+    w = few_pairs_warning(n_pairs)
+    if w:
+        warnings.append(w)
+    return {
+        "lags": {"h": np.asarray(h, float), "gamma": gamma, "nPairs": np.asarray(n_pairs, np.int64)},
+        "edges": np.asarray(edges, float),
+        "variance": variance,
+        "theoreticalSill": sill_ref,
+        "model": None if out_model is None else {
+            "type": out_model.type, "nugget": out_model.nugget, "sill": out_model.sill, "range": out_model.range,
+        },
+        "modelSource": source,
+        "fitQuality": quality,
+        "candidates": candidates,
+        "modelCurve": curve,
+        "warnings": warnings,
+    }
+
+
+def _zone_filter(flt: Filter, zone: str | None) -> Filter:
+    if zone is None:
+        return flt
+    return Filter(**{**flt.__dict__, "zones": [zone]})
+
+
+def vertical_variogram(
+    project: Project, curve: str, flt: Filter, zone: str | None = None, coordinate: str = "tvdss",
+    transform: str = "none", standardize: bool = False, lag: float | None = None, n_lags: int | None = None,
+    step: float | None = None, bandwidth: float | None = None, model: dict | None = None, fit: str = "auto",
+    model_type: str = "best", per_well: bool = False, min_pairs: int = 30,
+) -> dict:
+    """Experimental + model variogram along wells (pairs within one zone run)."""
+    prep = prepare_samples(project, curve, _zone_filter(flt, zone), transform, zoned_only=coordinate == "stratigraphic")
+    warnings = list(prep.warnings)
+    if prep.frame.empty:
+        raise ValueError(f"no valid {curve} samples in the selection")
+    coord = vertical_coordinate(prep, coordinate)
+    spans = pd.Series(coord).groupby(prep.frame["RUN"].to_numpy()).agg(lambda c: c.max() - c.min()).to_numpy()
+    native = float(np.median(prep.frame["DMD"].to_numpy()))
+    max_lag = 0.5 * float(np.percentile(spans, 90)) if spans.size else 0.0
+    lag, n_lags = _lag_setup(max(max_lag, 4 * native), lag, n_lags, 20)
+    step = float(step) if step else max(native, lag / 4)
+    if step > lag:
+        warnings.append(f"resampling step {step:.3g} m exceeds the lag {lag:.3g} m; some lags will be empty")
+    bandwidth = float(bandwidth) if bandwidth is not None else max(5.0, 2 * lag)
+    edges = lag_edges(lag, n_lags)
+    nodes = vertical_nodes(prep, coord, step, bandwidth)
+    if nodes.n_rejected_spread:
+        warnings.append(f"{nodes.n_rejected_spread} resampled nodes dropped: high-angle hole (lateral spread > bandwidth)")
+    nw = len(nodes.wells)
+    h, gamma, n, wh, wg, wn = series_variogram(
+        nodes.values, nodes.x, nodes.y, nodes.starts, step, edges, bandwidth, group=nodes.well_index, n_groups=max(nw, 1)
+    )
+    contributing = [nodes.wells[i] for i in range(nw) if wn[i].sum() > 0]
+    vals = nodes.values[np.isfinite(nodes.values)]
+    variance = float(np.var(vals)) if vals.size > 1 else 0.0
+    if not contributing:
+        warnings.append("no vertical pairs: check the bandwidth (high-angle wells) and the lag")
+    out = _finish(h, gamma, n, edges, variance, standardize, model, fit, model_type, min_pairs, warnings)
+    scale = variance if (standardize and variance > 0) else 1.0
+    out.update(
+        {
+            "direction": "vertical", "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),
+            "coordinate": coordinate, "lag": lag, "nLags": n_lags, "step": step, "bandwidth": bandwidth,
+            "n": int(vals.size), "nSamples": int(len(prep.frame)), "nWells": len(contributing), "wells": contributing,
+            "perWell": [
+                {"well": nodes.wells[i], "h": wh[i], "gamma": wg[i] / scale, "nPairs": wn[i]}
+                for i in range(nw) if wn[i].sum() > 0
+            ] if per_well else None,
+        }
+    )
+    return out
+
+
+def _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
+    if n_layers < 1:
+        raise ValueError("nLayers must be at least 1")
+    prep = prepare_samples(project, curve, _zone_filter(flt, zone), transform, zoned_only=True)
+    if prep.frame.empty:
+        raise ValueError(f"no valid zoned {curve} samples in the selection")
+    blocks = pseudo_blocks(prep, int(n_layers), float(horizontal_step))
+    return prep, blocks
+
+
+def _horizontal_pairs(blocks: pd.DataFrame):
+    return point_pairs(blocks["x"].to_numpy(), blocks["y"].to_numpy(), blocks["value"].to_numpy(), blocks["group"].to_numpy())
+
+
+def horizontal_variogram(
+    project: Project, curve: str, flt: Filter, zone: str | None = None, transform: str = "none",
+    standardize: bool = False, lag: float | None = None, n_lags: int | None = None, n_layers: int = 10,
+    horizontal_step: float = 50.0, azimuth: float | None = None, azimuth_tolerance: float = 22.5,
+    bandwidth: float | None = None, model: dict | None = None, fit: str = "auto", model_type: str = "best",
+    min_pairs: int = 10,
+) -> dict:
+    """Lateral variogram of pseudo-blocked data, pairs within one zone layer only."""
+    prep, blocks = _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step)
+    warnings = list(prep.warnings)
+    pairs = _horizontal_pairs(blocks)
+    max_sep = float(pairs["d"].max()) if pairs["d"].size else 0.0
+    lag, n_lags = _lag_setup(0.5 * max_sep, lag, n_lags, 12)
+    edges = lag_edges(lag, n_lags)
+    keep = direction_mask(pairs["dx"], pairs["dy"], azimuth, azimuth_tolerance, bandwidth) & (pairs["d"] < edges[-1])
+    h, gamma, n = bin_pairs(pairs["d"][keep], pairs["sq"][keep], edges)
+    used = np.unique(np.concatenate([pairs["i"][keep], pairs["j"][keep]]))
+    wells_used = sorted(set(blocks["well"].to_numpy()[used].tolist()), key=list(project.wells).index)
+    if len(wells_used) < 10:
+        warnings.append(f"only {len(wells_used)} wells contribute pairs: the horizontal variogram is noisy")
+    vals = blocks["value"].to_numpy()
+    variance = float(np.var(vals)) if vals.size > 1 else 0.0
+    out = _finish(h, gamma, n, edges, variance, standardize, model, fit, model_type, min_pairs, warnings)
+    out.update(
+        {
+            "direction": "horizontal", "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),
+            "lag": lag, "nLags": n_lags, "nLayers": int(n_layers), "horizontalStep": float(horizontal_step),
+            "azimuth": azimuth, "azimuthTolerance": float(azimuth_tolerance) if azimuth is not None else None,
+            "bandwidth": bandwidth, "maxSeparation": max_sep,
+            "n": int(len(blocks)), "nSamples": int(len(prep.frame)), "nWells": len(wells_used), "wells": wells_used,
+            "perWell": None,
+        }
+    )
+    return out
+
+
+def variogram_surface(
+    project: Project, curve: str, flt: Filter, zone: str | None = None, n_layers: int = 10,
+    horizontal_step: float = 50.0, lag: float | None = None, n_lags: int | None = None, transform: str = "none",
+    standardize: bool = False,
+) -> dict:
+    """2D variogram map of the pseudo-blocked data (for spotting anisotropy)."""
+    prep, blocks = _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step)
+    pairs = _horizontal_pairs(blocks)
+    max_sep = float(pairs["d"].max()) if pairs["d"].size else 0.0
+    lag, n_lags = _lag_setup(0.5 * max_sep, lag, n_lags, 10)
+    gamma, n = variogram_map_bins(pairs["dx"], pairs["dy"], pairs["sq"], lag, n_lags)
+    vals = blocks["value"].to_numpy()
+    variance = float(np.var(vals)) if vals.size > 1 else 0.0
+    if standardize and variance > 0:
+        gamma = gamma / variance
+    warnings = list(prep.warnings)
+    few = int(np.sum((n > 0) & (n < 10)))
+    if few:
+        warnings.append(f"{few} of {int(np.sum(n > 0))} non-empty map cells have fewer than 10 pairs")
+    return {
+        "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),
+        "lag": lag, "nLags": n_lags, "nLayers": int(n_layers), "horizontalStep": float(horizontal_step),
+        "gamma": gamma, "nPairs": n,
+        "grid": {"x0": -n_lags * lag, "y0": -n_lags * lag, "dx": lag, "dy": lag, "nx": 2 * n_lags + 1, "ny": 2 * n_lags + 1},
+        "variance": variance, "theoreticalSill": 1.0 if (standardize and variance > 0) else variance,
+        "n": int(len(blocks)), "nPairsTotal": int(pairs["d"].size), "warnings": warnings,
+    }
+
+
+def anisotropy(
+    project: Project, curve: str, flt: Filter, zone: str | None = None, azimuths=None,
+    azimuth_tolerance: float = 22.5, bandwidth: float | None = None, lag: float | None = None,
+    n_lags: int | None = None, n_layers: int = 10, horizontal_step: float = 50.0, transform: str = "none",
+    standardize: bool = False, model_type: str = "spherical", min_pairs: int = 10,
+) -> dict:
+    """Directional variograms with a common nugget/sill and one range per direction,
+    plus the anisotropy ellipse through those ranges."""
+    if model_type not in MODEL_TYPES:
+        raise ValueError(f"modelType must be one of {MODEL_TYPES}")
+    azimuths = [float(a) % 180.0 for a in (azimuths if azimuths is not None else np.arange(0, 180, 22.5))]
+    if len(azimuths) < 3:
+        raise ValueError("give at least 3 azimuths")
+    prep, blocks = _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step)
+    pairs = _horizontal_pairs(blocks)
+    max_sep = float(pairs["d"].max()) if pairs["d"].size else 0.0
+    lag, n_lags = _lag_setup(0.5 * max_sep, lag, n_lags, 10)
+    edges = lag_edges(lag, n_lags)
+    vals = blocks["value"].to_numpy()
+    variance = float(np.var(vals)) if vals.size > 1 else 0.0
+    scale = variance if (standardize and variance > 0) else 1.0
+    within = pairs["d"] < edges[-1]
+    curves = []
+    for az in azimuths:
+        keep = within & direction_mask(pairs["dx"], pairs["dy"], az, azimuth_tolerance, bandwidth)
+        h, g, n = bin_pairs(pairs["d"][keep], pairs["sq"][keep], edges)
+        curves.append((h, g / scale, n))
+    reasons: list[str] = []
+    fitted = fit_directional(curves, model_type, min_pairs=min_pairs, sill_hint=variance / scale if scale else None)
+    directions = []
+    ellipse = None
+    nugget = sill = None
+    if fitted is None:
+        reasons.append(f"too few lags with >= {min_pairs} pairs to fit directional models")
+        ranges = np.full(len(azimuths), np.nan)
+        at_bound = np.zeros(len(azimuths), bool)
+    else:
+        nugget, sill, ranges, at_bound, _ = fitted
+    for k, az in enumerate(azimuths):
+        h, g, n = curves[k]
+        r = float(ranges[k]) if np.isfinite(ranges[k]) else None
+        m = VariogramModel(model_type, nugget, sill, r) if (r is not None and sill) else None
+        well_supported = int(np.sum(n >= 30))
+        directions.append(
+            {
+                "azimuth": az, "lags": {"h": h, "gamma": g, "nPairs": n}, "range": r,
+                "rangeAtBound": bool(at_bound[k]), "nPairs": int(n.sum()), "nLagsWith30Pairs": well_supported,
+                "modelCurve": model_curve(m, float(edges[-1])) if m else None,
+            }
+        )
+    good = [k for k, d in enumerate(directions) if d["range"] is not None and not d["rangeAtBound"] and d["nLagsWith30Pairs"] >= 3]
+    if fitted is not None:
+        weights = np.array([d["nPairs"] for d in directions], float)
+        res = fit_ellipse(np.array(azimuths)[good], ranges[good], weights[good]) if len(good) >= 3 else None
+        if res is None:
+            reasons.append(
+                "directional ranges are not consistent with an ellipse" if len(good) >= 3
+                else f"only {len(good)} directions have a resolved range and >= 3 lags with 30+ pairs (need 3)"
+            )
+        else:
+            az_major, r_major, r_minor = res
+            ellipse = {"majorAzimuth": az_major, "majorRange": r_major, "minorRange": r_minor, "ratio": r_minor / r_major}
+    bounded = [directions[k]["azimuth"] for k in range(len(directions)) if directions[k]["rangeAtBound"]]
+    if bounded:
+        reasons.append("range not resolved (hit fitting limit) at azimuth(s) " + ", ".join(f"{a:g}" for a in bounded))
+    wells = blocks["well"].nunique()
+    if wells < 15:
+        reasons.append(f"only {wells} wells: directional pair counts are thin")
+    return {
+        "curve": curve, "zone": zone, "transform": transform, "standardize": bool(standardize),
+        "modelType": model_type, "nugget": nugget, "sill": sill, "lag": lag, "nLags": n_lags,
+        "azimuthTolerance": float(azimuth_tolerance), "bandwidth": bandwidth, "nLayers": int(n_layers),
+        "directions": directions, "ellipse": ellipse, "reliable": not reasons and ellipse is not None,
+        "reasons": reasons, "variance": variance, "n": int(len(blocks)), "nWells": int(wells),
+    }
+
+
+# --------------------------------------------------------- per-well values
+def well_values(project, zone, variable, curve, flt, net, require_complete=True) -> pd.DataFrame:
+    vals = zone_values(project, zone, variable, curve, flt, net, require_complete=require_complete)
+    if vals.empty:
+        raise ValueError(f"no well has a valid {variable}{' of ' + curve if curve else ''} in zone {zone!r}")
+    return vals
+
+
+def _fit_model_to_points(x, y, z, model_type: str = "spherical") -> tuple[VariogramModel, str, str]:
+    """Variogram model for kriging from per-well values, with a robust fallback."""
+    n = len(z)
+    var = float(np.var(z)) if n > 1 else 0.0
+    sill = var if var > 0 else 1.0
+    pairs = point_pairs(x, y, z)
+    max_sep = float(pairs["d"].max()) if pairs["d"].size else 0.0
+    fallback_range = 0.5 * max_sep if max_sep > 0 else 1000.0
+    fallback = VariogramModel("spherical", 0.0, sill, fallback_range)
+    note = f"spherical, nugget 0, sill = data variance, range = half the maximum well separation ({fallback_range:.0f} m)"
+    if n < 8 or var <= 0:
+        return fallback, "fallback", f"{n} points are too few to fit a variogram; using {note}"
+    n_lags = int(min(10, max(4, n // 3)))
+    edges = lag_edges(0.5 * max_sep / n_lags, n_lags)
+    h, g, cnt = bin_pairs(pairs["d"], pairs["sq"], edges)
+    best, _ = fit_best(h, g, cnt, model_type, min_pairs=3, sill_hint=var)
+    if best is None or best.at_range_bound or not (best.r2 > 0):
+        return fallback, "fallback", f"the per-well variogram could not be fitted reliably; using {note}"
+    return best.model, "fitted", f"{best.model.type} fitted to the experimental variogram of the {n} per-well values"
+
+
+def interpolate(
+    project: Project, zone: str, variable: str, flt: Filter, curve: str | None = None, net=None,
+    method: str = "kriging", model: dict | None = None, grid: dict | None = None, power: float = 2.0,
+    neighbours: int | None = None, trend_order: int = 0, cross_validate: bool = True,
+    max_distance: float | None = None, hull_margin: float | None = None, merge_distance: float | None = None,
+    require_complete: bool = True,
+) -> dict:
+    """One value per well -> regular map grid, with leave-one-out cross-validation."""
+    if method not in ("kriging", "idw", "nearest", "trend"):
+        raise ValueError("method must be 'kriging', 'idw', 'nearest' or 'trend'")
+    if trend_order not in (0, 1, 2):
+        raise ValueError("trendOrder must be 0, 1 or 2")
+    vals = well_values(project, zone, variable, curve, flt, net, require_complete)
+    x, y, z = (vals[c].to_numpy(float) for c in ("x", "y", "value"))
+    names = vals["well"].astype(str).tolist()
+    warnings: list[str] = []
+    extent = max(float(np.ptp(x)), float(np.ptp(y)), 0.0)
+    tol = float(merge_distance) if merge_distance is not None else max(1.0, 1e-4 * extent)
+    mx, my, mz, groups = merge_coincident(x, y, z, tol)
+    merged = [
+        {"wells": [names[i] for i in g], "x": float(mx[k]), "y": float(my[k]), "value": float(mz[k]),
+         "values": [float(z[i]) for i in g]}
+        for k, g in enumerate(groups) if len(g) > 1
+    ]
+    if merged:
+        warnings.append(f"{sum(len(m['wells']) for m in merged)} wells at {len(merged)} shared locations (within {tol:g} m) were averaged")
+    labels = [" + ".join(names[i] for i in g) for g in groups]
+    g = grid or {}
+    spec: GridSpec = make_grid(
+        x, y, nx=g.get("nx"), ny=g.get("ny"), cell_size=g.get("cellSize"), padding=g.get("padding"),
+    )
+    gx, gy = spec.nodes()
+    n = len(mz)
+    std = None
+    cv_pred = cv_std = None
+    used_model = None
+    model_source = model_note = None
+    if method == "kriging":
+        p = n_terms(trend_order)
+        if n < p:
+            raise ValueError(f"kriging with trendOrder {trend_order} needs at least {p} wells (have {n})")
+        if model is not None:
+            used_model = VariogramModel.from_dict(model)
+            model_source, model_note = "given", "variogram model supplied by the caller"
+        else:
+            resid = mz - fit_trend(mx, my, mz, trend_order).fitted if (trend_order and n > p) else mz
+            used_model, model_source, model_note = _fit_model_to_points(mx, my, resid)
+            if trend_order:
+                model_note += " (fitted to the residuals of the polynomial trend)"
+        kr = Kriging(mx, my, mz, used_model, trend_order)
+        est, std = kr.predict(gx, gy)
+        if cross_validate and n > p:
+            cv_pred, cv_std = kr.leave_one_out()
+    elif method == "idw":
+        est = idw(mx, my, mz, gx, gy, power, neighbours)
+        if cross_validate:
+            cv_pred = loo_generic(mx, my, mz, lambda a, b, c, d, e: idw(a, b, c, d, e, power, neighbours))
+    elif method == "nearest":
+        est = nearest(mx, my, mz, gx, gy)
+        if cross_validate:
+            cv_pred = loo_generic(mx, my, mz, nearest)
+    else:
+        order = trend_order or 1
+        tf = fit_trend(mx, my, mz, order)
+        est = tf.predict(gx, gy)
+        if cross_validate and n > n_terms(order):
+            cv_pred = loo_generic(mx, my, mz, lambda a, b, c, d, e: fit_trend(a, b, c, order).predict(d, e))
+        trend_order = order
+    est = est.reshape(spec.ny, spec.nx)
+    if std is not None:
+        std = std.reshape(spec.ny, spec.nx)
+    mask = map_mask(spec, mx, my, max_distance, hull_margin)
+    est = np.where(mask, np.nan, est)
+    if std is not None:
+        std = np.where(mask, np.nan, std)
+    cross = None
+    if cv_pred is not None:
+        err = cv_pred - mz
+        cross = {
+            "points": [
+                {
+                    "well": labels[k], "x": float(mx[k]), "y": float(my[k]), "observed": float(mz[k]),
+                    "predicted": float(cv_pred[k]), "error": float(err[k]),
+                    "std": float(cv_std[k]) if cv_std is not None else None,
+                    "standardizedError": float(err[k] / cv_std[k]) if (cv_std is not None and cv_std[k] > 0) else None,
+                }
+                for k in range(n)
+            ],
+            "summary": cv_summary(mz, cv_pred, cv_std),
+        }
+    elif cross_validate:
+        warnings.append("too few wells for cross-validation")
+    shown = est[np.isfinite(est)]
+    return {
+        "variable": variable, "zone": zone, "curve": curve, "method": method, "grid": spec.to_dict(),
+        "estimate": est, "std": std,
+        "points": [
+            {"well": w, "x": float(a), "y": float(b), "value": float(c), "n": int(k)}
+            for w, a, b, c, k in zip(names, x, y, z, vals["n"].to_numpy())
+        ],
+        "n": int(len(z)), "nLocations": n, "merged": merged, "mergeDistance": tol,
+        "model": None if used_model is None else used_model.to_dict(), "modelSource": model_source, "modelNote": model_note,
+        "trendOrder": trend_order, "power": power if method == "idw" else None,
+        "neighbours": neighbours if method == "idw" else None,
+        "crossValidation": cross,
+        "mask": {"maxDistance": max_distance, "hullMargin": hull_margin, "nMasked": int(mask.sum())},
+        "range": {"min": float(shown.min()) if shown.size else None, "max": float(shown.max()) if shown.size else None,
+                  "mean": float(shown.mean()) if shown.size else None},
+        "warnings": warnings,
+    }
+
+
+TERM_NAMES = {1: ["1", "u", "v"], 2: ["1", "u", "v", "u^2", "uv", "v^2"]}
+
+
+def lateral_trend(
+    project: Project, zone: str, variable: str, flt: Filter, curve: str | None = None, net=None, order: int = 1,
+    grid: dict | None = None, weights: str = "idw", k: int = 6, n_permutations: int = 999, require_complete: bool = True,
+) -> dict:
+    """Polynomial trend surface of per-well values plus Moran's I diagnostics."""
+    if order not in (1, 2):
+        raise ValueError("order must be 1 or 2")
+    vals = well_values(project, zone, variable, curve, flt, net, require_complete)
+    x, y, z = (vals[c].to_numpy(float) for c in ("x", "y", "value"))
+    p = n_terms(order)
+    if len(z) <= p:
+        raise ValueError(f"a trend of order {order} needs more than {p} wells (have {len(z)})")
+    tf = fit_trend(x, y, z, order)
+    g = grid or {}
+    spec = make_grid(x, y, nx=g.get("nx"), ny=g.get("ny"), cell_size=g.get("cellSize"), padding=g.get("padding", 0.0))
+    gx, gy = spec.nodes()
+    surface = tf.predict(gx, gy).reshape(spec.ny, spec.nx)
+    gradient = None
+    grad = tf.gradient()
+    if grad is not None:
+        gxv, gyv = grad
+        gradient = {
+            "azimuth": math.degrees(math.atan2(gxv, gyv)) % 360.0,
+            "perKm": math.hypot(gxv, gyv) * 1000.0,
+            "dzdx": gxv, "dzdy": gyv,
+        }
+    warnings = []
+    if len(z) < 3 * p:
+        warnings.append(f"only {len(z)} wells for {p} trend coefficients: treat the trend with caution")
+    return {
+        "variable": variable, "zone": zone, "curve": curve, "order": order, "n": int(len(z)),
+        "coefficients": [{"term": t, "value": float(c)} for t, c in zip(TERM_NAMES[order], tf.coef)],
+        "centre": {"x": tf.scaler.cx, "y": tf.scaler.cy}, "scale": tf.scaler.s,
+        "r2": tf.r2, "r2Adjusted": tf.r2_adj, "fStatistic": tf.f_stat, "pValue": tf.p_value,
+        "residualStd": float(np.std(tf.residuals, ddof=min(p, len(z) - 1))) if len(z) > p else None,
+        "gradient": gradient,
+        "grid": spec.to_dict(), "surface": surface,
+        "wells": [
+            {"well": str(w), "x": float(a), "y": float(b), "value": float(c), "fitted": float(f), "residual": float(r)}
+            for w, a, b, c, f, r in zip(vals["well"], x, y, z, tf.fitted, tf.residuals)
+        ],
+        "moranValues": morans_i(x, y, z, weights, k, n_permutations),
+        "moranResiduals": morans_i(x, y, tf.residuals, weights, k, n_permutations),
+        "warnings": warnings,
+    }
+
+
+def declustering(
+    project: Project, curve: str, flt: Filter, zone: str | None = None, cell_sizes=None, level: str | None = None,
+    n_offsets: int = 5, bins: int = 30,
+) -> dict:
+    """Naive vs cell-declustered mean over a range of cell sizes."""
+    level = level or ("well" if zone else "sample")
+    if level not in ("well", "sample"):
+        raise ValueError("level must be 'well' or 'sample'")
+    warnings: list[str] = []
+    if level == "well":
+        if zone is None:
+            raise ValueError("level 'well' needs a zone (one mean per well per zone)")
+        vals = well_values(project, zone, "mean", curve, flt, None, True)
+        px, py, pv = (vals[c].to_numpy(float) for c in ("x", "y", "value"))
+        pw = np.ones(len(pv))
+        point_well = vals["well"].astype(str).to_numpy()
+        hist_v, hist_point = pv, np.arange(len(pv))
+        n_samples = int(vals["n"].sum())
+    else:
+        s = project.samples([curve], _zone_filter(flt, zone), dropna="any")
+        s = s[np.isfinite(s["X"]) & np.isfinite(s["Y"])]
+        if s.empty:
+            raise ValueError(f"no valid {curve} samples in the selection")
+        sv = s[curve].to_numpy(float)
+        sw = np.maximum(s["DMD"].to_numpy(float), 1e-6)
+        xs, ys = s["X"].to_numpy(float), s["Y"].to_numpy(float)
+        ext = max(float(np.ptp(xs)), float(np.ptp(ys)), 1.0)
+        q = ext / 2000.0  # pre-aggregate samples on a fine lateral lattice: exact enough, fast
+        key = pd.DataFrame({"w": s["WELL"].astype(str).to_numpy(), "i": np.floor(xs / q), "j": np.floor(ys / q)})
+        pid, uniq = pd.factorize(pd.MultiIndex.from_frame(key))
+        npnt = len(uniq)
+        pw = np.bincount(pid, sw, npnt)
+        px = np.bincount(pid, sw * xs, npnt) / pw
+        py = np.bincount(pid, sw * ys, npnt) / pw
+        pv = np.bincount(pid, sw * sv, npnt) / pw
+        point_well = np.array([u[0] for u in uniq])
+        hist_v, hist_point = sv, pid
+        n_samples = int(len(s))
+    ext = max(float(np.ptp(px)), float(np.ptp(py)))
+    if cell_sizes is None:
+        if ext <= 0:
+            raise ValueError("all data are at one location; nothing to decluster")
+        cell_sizes = np.linspace(ext / 40, ext, 25)
+    cell_sizes = np.asarray([c for c in cell_sizes if c > 0], float)
+    if not cell_sizes.size:
+        raise ValueError("cellSizes must contain positive values")
+    naive_w = pw / pw.sum()
+    naive_mean, naive_std = weighted_moments(pv, naive_w)
+    if level == "sample":  # std from the samples themselves
+        naive_mean, naive_std = weighted_moments(hist_v, np.maximum(s["DMD"].to_numpy(float), 1e-6))
+    means, weights = cell_declustering(px, py, pv, pw, cell_sizes, n_offsets)
+    choose_min = float(np.mean(means)) < naive_mean
+    k = int(np.argmin(means) if choose_min else np.argmax(means))
+    w = weights[k]
+    point_sample_w = w / pw  # per unit of base weight
+    sample_w = (point_sample_w[hist_point] * (np.maximum(s["DMD"].to_numpy(float), 1e-6) if level == "sample" else 1.0))
+    dec_mean, dec_std = weighted_moments(hist_v, sample_w)
+    wells = pd.DataFrame({"well": point_well, "naive": naive_w, "decl": w}).groupby("well", sort=False).sum()
+    lo, hi = float(np.min(hist_v)), float(np.max(hist_v))
+    edges = np.linspace(lo, hi if hi > lo else lo + 1.0, int(bins) + 1)
+    hn, _ = np.histogram(hist_v, edges, weights=(np.maximum(s["DMD"].to_numpy(float), 1e-6) if level == "sample" else None))
+    hd, _ = np.histogram(hist_v, edges, weights=sample_w)
+    if len(px) < 5:
+        warnings.append(f"only {len(px)} data locations: declustering is not meaningful")
+    return {
+        "curve": curve, "zone": zone, "level": level, "n": int(len(hist_v)), "nSamples": n_samples,
+        "nLocations": int(len(px)), "nWells": int(wells.shape[0]),
+        "cellSizes": cell_sizes, "declusteredMeans": means, "nOffsets": int(n_offsets),
+        "choice": "min" if choose_min else "max", "chosenCellSize": float(cell_sizes[k]),
+        "naive": {"mean": naive_mean, "std": naive_std},
+        "declustered": {"mean": dec_mean, "std": dec_std},
+        "wells": [
+            {"well": str(wn), "naiveFraction": float(r.naive), "declusteredFraction": float(r.decl),
+             "weightFactor": float(r.decl / r.naive) if r.naive > 0 else None}
+            for wn, r in wells.iterrows()
+        ],
+        "histogram": {"edges": edges, "naive": hn / hn.sum(), "declustered": hd / hd.sum()},
+        "warnings": warnings,
+    }
+
+
+def well_spacing(project: Project, flt: Filter, zone: str | None = None, bins: int = 20) -> dict:
+    """Nearest-neighbour and pairwise well distances at zone level."""
+    table = well_zone_table(project, [], _zone_filter(flt, zone))
+    if not table.empty:
+        t = table.assign(w=np.maximum(table["md_thickness"].to_numpy(float), 1e-6))
+        loc = t.groupby("well", sort=False).apply(
+            lambda g: pd.Series({"x": np.average(g["x"], weights=g["w"]), "y": np.average(g["y"], weights=g["w"])}),
+            include_groups=False,
+        )
+        basis = "zone midpoint" if zone else "thickness-weighted midpoint of the selected zones"
+    else:
+        s = project.samples([], flt)
+        if s.empty:
+            raise ValueError("no wells in the selection")
+        loc = s.groupby("WELL", observed=True)[["X", "Y"]].mean().rename(columns={"X": "x", "Y": "y"})
+        basis = "mean position of the selected samples"
+    loc = loc[np.isfinite(loc["x"]) & np.isfinite(loc["y"])]
+    x, y = loc["x"].to_numpy(float), loc["y"].to_numpy(float)
+    nn = nearest_neighbour_distances(x, y)
+    n = len(x)
+    d = np.hypot(x[:, None] - x[None, :], y[:, None] - y[None, :])[np.triu_indices(n, 1)] if n > 1 else np.zeros(0)
+    if d.size:
+        edges = np.linspace(0.0, float(d.max()) if d.max() > 0 else 1.0, int(bins) + 1)
+        counts, _ = np.histogram(d, edges)
+    else:
+        edges, counts = np.zeros(0), np.zeros(0, int)
+    area_km2 = hull_area(x, y) / 1e6
+    return {
+        "zone": zone, "basis": basis, "n": int(n),
+        "wells": [
+            {"well": str(w), "x": float(a), "y": float(b), "nearestDistance": float(c) if np.isfinite(c) else None}
+            for w, a, b, c in zip(loc.index, x, y, nn)
+        ],
+        "nearest": percentiles(nn),
+        "pairwise": {"edges": edges, "counts": counts, "nPairs": int(d.size), "max": float(d.max()) if d.size else None},
+        "hullAreaKm2": area_km2, "wellsPerKm2": (n / area_km2) if area_km2 > 0 else None,
+    }

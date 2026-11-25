@@ -136,15 +136,16 @@ def normal_score(values: np.ndarray, weights: np.ndarray | None = None) -> np.nd
 def point_pairs(x, y, v, groups=None, max_dist: float = math.inf) -> dict[str, np.ndarray]:
     """All pairs of points sharing a group label (e.g. the same zone layer).
 
-    Returns arrays ``dx, dy, d, sq`` with ``sq = (v_i - v_j)^2 / 2`` for pairs
-    with ``d <= max_dist``. Vectorised per group (O(m^2) memory per group).
+    Returns arrays ``i, j`` (point indices), ``dx, dy, d`` and
+    ``sq = (v_i - v_j)^2 / 2`` for pairs with ``d <= max_dist``. Vectorised per
+    group (O(m^2) memory per group).
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     v = np.asarray(v, dtype=float)
     ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(v)
     g = np.zeros(len(x), dtype=np.int64) if groups is None else np.asarray(groups)
-    parts: dict[str, list] = {"dx": [], "dy": [], "d": [], "sq": []}
+    parts: dict[str, list] = {"i": [], "j": [], "dx": [], "dy": [], "d": [], "sq": []}
     for label in np.unique(g[ok]):
         idx = np.flatnonzero(ok & (g == label))
         if idx.size < 2:
@@ -155,11 +156,16 @@ def point_pairs(x, y, v, groups=None, max_dist: float = math.inf) -> dict[str, n
         dy = y[b] - y[a]
         d = np.hypot(dx, dy)
         keep = d <= max_dist
+        parts["i"].append(a[keep])
+        parts["j"].append(b[keep])
         parts["dx"].append(dx[keep])
         parts["dy"].append(dy[keep])
         parts["d"].append(d[keep])
         parts["sq"].append(0.5 * (v[b] - v[a])[keep] ** 2)
-    return {k: (np.concatenate(p) if p else np.zeros(0)) for k, p in parts.items()}
+    out = {k: (np.concatenate(p) if p else np.zeros(0)) for k, p in parts.items()}
+    out["i"] = out["i"].astype(np.int64)
+    out["j"] = out["j"].astype(np.int64)
+    return out
 
 
 def direction_mask(dx, dy, azimuth: float | None, tolerance: float = 22.5, bandwidth: float | None = None):
@@ -229,7 +235,6 @@ def variogram_map_bins(dx, dy, sq, lag: float, n_lags: int):
     s = np.bincount(cell, weights=sq2[ok], minlength=size * size).reshape(size, size)
     with np.errstate(invalid="ignore", divide="ignore"):
         gamma = np.where(n > 0, s / n, np.nan)
-    # coincident pairs were added twice at the centre; counts there are still symmetric
     return gamma, n
 
 

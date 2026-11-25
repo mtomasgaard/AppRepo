@@ -95,7 +95,7 @@ def read_table(path: str | Path) -> pd.DataFrame:
         num = pd.to_numeric(col.replace({"": None, "nan": None, "NaN": None}), errors="coerce")
         n_text = int((col.ne("") & col.str.lower().ne("nan") & df[c].notna()).sum())
         if n_text and num.notna().sum() >= 0.9 * n_text:
-            vals = num.to_numpy(dtype=float)
+            vals = num.to_numpy(dtype=float, copy=True)
             vals[np.isin(vals, NULL_VALUES)] = np.nan
             df[c] = vals
         else:

@@ -213,9 +213,12 @@ def crossplot(api, x: str, y: str, color: str | None = None, filter: dict | None
 
 # ----------------------------------------------------------- correlation matrix
 @endpoint(cache=True)
-def correlation_matrix(api, curves: list[str], filter: dict | None = None, method: str = "pearson",
+def correlation_matrix(api, curves: list[str], filter: dict | None = None, coefficient: str = "pearson",
                        log: list[str] | None = None, weighted: bool = True):
-    """Pairwise-complete correlation matrix of continuous curves, curve order as given."""
+    """Pairwise-complete correlation matrix of continuous curves, curve order as given.
+
+    ``coefficient`` is "pearson" or "spearman" (the param cannot be called ``method``:
+    ``Api.invoke`` takes the method name as its own ``method`` argument)."""
     project = api.require_project()
     curves = _check_curves(project, curves)
     if len(curves) < 2:
@@ -227,7 +230,7 @@ def correlation_matrix(api, curves: list[str], filter: dict | None = None, metho
     flt = _filter(filter)
     _check_filter(project, flt)
     s = project.samples(curves, flt)
-    res = _run(st.correlation_matrix, s, curves, method, log, bool(weighted))
+    res = _run(st.correlation_matrix, s, curves, coefficient, log, bool(weighted))
     res["nSamples"] = len(s)
     return res
 

@@ -242,7 +242,9 @@ def depth_trend(
     * ``exponential``: phi = phi0 * exp(-c * TVDSS) - Athy-type compaction,
       fitted as a weighted straight line through ln(value) vs TVDSS (positive
       values only). ``phi0`` is the extrapolated value at sea level (TVDSS 0),
-      not at the sea bed; ``r2`` is reported in value space.
+      not at the sea bed - over a short depth window it can be far outside the
+      data, so ``phiRef`` (the fitted value at ``zRef``, the weighted mean
+      depth of the data) is reported too; ``r2`` is reported in value space.
 
     ``fit`` = ``auto`` (linear, plus exponential for porosity curves) |
     ``linear`` | ``exponential`` | ``both`` | ``none``.
@@ -330,10 +332,13 @@ def depth_trend(
             vm = np.dot(ww, v[pos]) / ww.sum()
             ss_res, ss_tot = np.dot(ww, (v[pos] - pred) ** 2), np.dot(ww, (v[pos] - vm) ** 2)
             r2 = float(1 - ss_res / ss_tot) if ss_tot > 0 else math.nan
+            z_ref = float(np.dot(ww, z[pos]) / ww.sum())
             fits["exponential"] = {"phi0": phi0, "c": c, "r2": r2, "n": int(pos.sum()),
+                                   "zRef": z_ref, "phiRef": phi0 * math.exp(-c * z_ref),
                                    "equation": f"{curve} = {phi0:.4g}*exp(-{c:.4g}*TVDSS)"}
         else:
-            fits["exponential"] = {"phi0": math.nan, "c": math.nan, "r2": math.nan, "n": int(pos.sum()), "equation": ""}
+            fits["exponential"] = {"phi0": math.nan, "c": math.nan, "r2": math.nan, "n": int(pos.sum()),
+                                   "zRef": math.nan, "phiRef": math.nan, "equation": ""}
     out["fits"] = fits
 
     keep = stratified_subsample(zone_group_strata(s, len(project.zones)), max(int(max_points), 1), seed)

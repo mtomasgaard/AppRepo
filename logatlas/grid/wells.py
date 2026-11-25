@@ -350,7 +350,8 @@ def compare(
     grid_vals = prop.values[gmask]
     grid_vals = grid_vals[np.isfinite(grid_vals)]
     blocked_log = cells[curve].to_numpy(dtype=float)
-    blocked_grid = prop.values[cells["I"].to_numpy(int), cells["J"].to_numpy(int), cells["K"].to_numpy(int)].astype(float)
+    ci, cj, ck = (cells[a].to_numpy(int) for a in ("I", "J", "K"))
+    blocked_grid = prop.values[ci, cj, ck].astype(float)
 
     pops = {
         "logs": (raw[curve].to_numpy(dtype=float), raw["DMD"].to_numpy(dtype=float)),
@@ -401,10 +402,9 @@ def compare(
 
 def _confusion(a: np.ndarray, b: np.ndarray, codes: list[int]) -> list[list[int]]:
     """counts[row = blocked-log code][col = grid code]"""
-    idx = {c: n for n, c in enumerate(codes)}
+    lut = np.asarray(codes)
     m = np.zeros((len(codes), len(codes)), dtype=int)
-    for x, y in zip(a.astype(int), b.astype(int)):
-        m[idx[x], idx[y]] += 1
+    np.add.at(m, (np.searchsorted(lut, a), np.searchsorted(lut, b)), 1)
     return m.tolist()
 
 

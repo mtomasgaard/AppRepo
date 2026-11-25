@@ -31,23 +31,29 @@ import pandas as pd
 
 from ..model import NO_ZONE
 
-_TOP_RE = re.compile(r"[\s_\-]*top$", re.IGNORECASE)
-_BASE_RE = re.compile(r"[\s_\-]*base$", re.IGNORECASE)
+_TOP_RE = re.compile(r"[\s_\-]+top$", re.IGNORECASE)
+_BASE_RE = re.compile(r"[\s_\-]+base$", re.IGNORECASE)
+# CamelCase / prefixed forms used by RMS-style exports: "TopVolantis", "Top_Hugin", "BaseVolantis"
+_TOP_PREFIX_RE = re.compile(r"^(?:Top|TOP|top)(?:[\s_\-]+|(?=[A-Z]))")
+_BASE_PREFIX_RE = re.compile(r"^(?:Base|BASE|base)(?:[\s_\-]+|(?=[A-Z]))")
 
 
 def strip_top(name: str) -> str:
-    """'Hugin Fm. Top' -> 'Hugin Fm.'; other names unchanged."""
+    """'Hugin Fm. Top' -> 'Hugin Fm.', 'TopVolantis' -> 'Volantis'; other names unchanged."""
     s = " ".join(str(name).split())
     t = _TOP_RE.sub("", s)
+    if t == s:
+        t = _TOP_PREFIX_RE.sub("", s)
     return t if t else s
 
 
 def base_of(name: str) -> str | None:
-    """'Hugin Fm. Base' -> 'Hugin Fm.'; None if ``name`` is not a base pick."""
+    """'Hugin Fm. Base' / 'BaseVolantis' -> the zone it ends; None if not a base pick."""
     s = " ".join(str(name).split())
-    if _BASE_RE.search(s):
-        t = _BASE_RE.sub("", s)
-        return t or None
+    for rx in (_BASE_RE, _BASE_PREFIX_RE):
+        if rx.search(s):
+            t = rx.sub("", s)
+            return t or None
     return None
 
 

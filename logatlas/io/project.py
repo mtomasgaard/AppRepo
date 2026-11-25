@@ -1,0 +1,720 @@
+"""Assemble a :class:`~logatlas.model.Project` from a project folder or loose files.
+
+Project folder layout (everything optional except some well data)::
+
+    <project>/project.json      manifest (see load_project)
+    <project>/wells/*           .las / .csv / .txt / .rmswell / .w / .rmsw
+    <project>/wellheads.csv     well, x, y, kb
+    <project>/trajectories/*    per-well position tables or deviation surveys
+    <project>/tops.csv          well picks
+    <project>/polylines/*       outlines etc. (.pol or x,y[,id] text)
+    <project>/grid/*            grid files (only described here, loaded by logatlas.grid)
+
+Without a ``wells/`` folder every file in the project folder is classified by
+content, as for an ad-hoc import.
+
+The build is deliberately forgiving: a file that cannot be read becomes a line
+in ``project.meta["warnings"]`` and the rest of the project still loads.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import math
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+import numpy as np
+import pandas as pd
+
+from ..families import AliasTable, assign_canonical, curve_meta, normalise_units
+from ..model import NO_ZONE, RESERVED_COLUMNS, CurveMeta, Project, Top, Well, Zone
+from .csvlogs import read_log_table
+from .las import read_las
+from .polylines import read_polylines
+from .raw import RawCurve, RawWell, clean_well_name
+from .rmswell import read_rms_well
+from .surveys import TrajectoryRecord, classify_trajectory_columns, read_trajectory_table
+from .tables import find_column, numeric_columns, read_table
+from .tops import read_tops, read_wellheads
+from .trajectory import Trajectory, from_control_points, minimum_curvature, vertical
+from .zonation import base_of, stratigraphic_order, zone_names_from_logs, zones_from_log, zones_from_picks
+
+log = logging.getLogger(__name__)
+
+LAS_EXT = {".las"}
+RMS_EXT = {".rmswell", ".w", ".rmsw"}
+TABLE_EXT = {".csv", ".txt", ".tsv", ".dat", ".prn", ".asc"}
+POLY_EXT = {".pol", ".poly", ".xyz"}
+GRID_EXT = {".roff", ".roffasc", ".egrid", ".grdecl", ".grid", ".init", ".unrst"}
+PICKS_ONLY_STEP = 1.0  # m: station spacing for wells that have picks but no logs
+
+
+@dataclass
+class Sources:
+    """Everything a project is built from; kept on the project so it can be extended/rebuilt."""
+
+    root: str | None = None
+    manifest: dict = field(default_factory=dict)
+    logs: list[str] = field(default_factory=list)
+    tops: list[str] = field(default_factory=list)
+    trajectories: list[str] = field(default_factory=list)
+    wellheads: list[str] = field(default_factory=list)
+    polylines: list[dict] = field(default_factory=list)  # {"file", "name"?, "closed"?}
+    warnings: list[str] = field(default_factory=list)
+
+    def merged(self, other: "Sources") -> "Sources":
+        out = copy.deepcopy(self)
+        for attr in ("logs", "tops", "trajectories", "wellheads"):
+            cur = getattr(out, attr)
+            cur += [p for p in getattr(other, attr) if p not in cur]
+        files = {p["file"] for p in out.polylines}
+        out.polylines += [p for p in other.polylines if p["file"] not in files]
+        out.warnings += other.warnings
+        return out
+
+
+# ---------------------------------------------------------------- well names
+def well_key(name: str) -> str:
+    """Matching key for well names across files: case/spacing/punctuation-insensitive,
+    country prefix ("NO ") dropped. '15/9-F-11 A' == 'NO 15/9-F-11A' == '15_9-F-11_A'."""
+    s = str(name).strip().upper()
+    s = re.sub(r"^(NO|NOR|UK|DK|NL)[\s_]+(?=\d)", "", s)
+    return re.sub(r"[^A-Z0-9]", "", s)
+
+
+# ------------------------------------------------------------ classification
+def classify_file(path: str | Path) -> tuple[str, pd.DataFrame | None]:
+    """What a file contains: 'project' (a folder), 'logs', 'tops', 'trajectory',
+    'wellheads', 'polyline', 'grid' or 'unknown'. Returns the parsed table for text tables."""
+    p = Path(path)
+    if p.is_dir():
+        return "project", None
+    ext = p.suffix.lower()
+    if ext in LAS_EXT or ext in RMS_EXT:
+        return "logs", None
+    if ext in GRID_EXT:
+        return "grid", None
+    if ext in POLY_EXT:
+        return "polyline", None
+    if p.name.lower() == "project.json":
+        return "project", None
+    if ext not in TABLE_EXT and ext != "":
+        return "unknown", None
+    try:
+        df = read_table(p)
+    except Exception:  # noqa: BLE001 - unreadable as a table
+        return "unknown", None
+    if df.empty:
+        return "unknown", None
+    cols = list(df.columns)
+    md = find_column(cols, "md")
+    well = find_column(cols, "well")
+    traj = classify_trajectory_columns(cols)
+    if traj == "survey":
+        return "trajectory", df
+    nums = numeric_columns(df)
+    if md is not None and well is not None:
+        pick = find_column(cols, "pick", {md, well})
+        text_cols = [c for c in cols if c not in (md, well) and not pd.api.types.is_numeric_dtype(df[c])]
+        if (pick is not None and not pd.api.types.is_numeric_dtype(df[pick])) or (text_cols and len(nums) <= 8):
+            per_well = df.groupby(well).size().median() if len(df) else 0
+            if per_well <= 400:
+                return "tops", df
+    if traj == "positions":
+        used = {md, well, find_column(cols, "x"), find_column(cols, "y"), find_column(cols, "tvdss"), find_column(cols, "tvd")}
+        extra = [c for c in nums if c not in used and c.upper() not in ("INC", "AZI", "DLS", "INDEX")]
+        if not extra:
+            return "trajectory", df
+    if md is None and well is not None and find_column(cols, "x") and find_column(cols, "y"):
+        return "wellheads", df
+    if md is not None:
+        return "logs", df
+    if find_column(cols, "x") and find_column(cols, "y"):
+        return "polyline", df
+    return "unknown", df
+
+
+def _add_classified(src: Sources, path: Path, kind: str) -> None:
+    if kind == "logs":
+        src.logs.append(str(path))
+    elif kind == "tops":
+        src.tops.append(str(path))
+    elif kind == "trajectory":
+        src.trajectories.append(str(path))
+    elif kind == "wellheads":
+        src.wellheads.append(str(path))
+    elif kind == "polyline":
+        src.polylines.append({"file": str(path)})
+    elif kind == "grid":
+        src.warnings.append(f"{path.name}: grid files are loaded through the project manifest's \"grid\" section, not by import")
+    elif kind != "project":
+        src.warnings.append(f"{path.name}: not recognised as well data; skipped")
+
+
+def sources_from_files(paths: Iterable[str | Path]) -> Sources:
+    """Classify loose files by content (ad-hoc import)."""
+    src = Sources()
+    for raw in paths:
+        p = Path(raw).expanduser()
+        if not p.exists():
+            src.warnings.append(f"{p}: file not found")
+            continue
+        kind, _ = classify_file(p)
+        if kind == "project":
+            src = src.merged(discover(p if p.is_dir() else p.parent))
+            if src.root is None:
+                src.root = str(p if p.is_dir() else p.parent)
+            continue
+        _add_classified(src, p, kind)
+    return src
+
+
+def _files(d: Path) -> list[Path]:
+    return sorted(f for f in d.iterdir() if f.is_file() and not f.name.startswith(".")) if d.is_dir() else []
+
+
+def _manifest_files(root: Path, value: Any) -> list[str]:
+    vals = value if isinstance(value, list) else [value]
+    out = []
+    for v in vals:
+        if isinstance(v, str):
+            hits = sorted(root.glob(v)) if any(ch in v for ch in "*?[") else [root / v]
+            out += [str(h) for h in hits]
+    return out
+
+
+def discover(path: str | Path) -> Sources:
+    """Find the files of a project folder (see module docstring)."""
+    root = Path(path).expanduser().resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Project folder not found: {root}")
+    src = Sources(root=str(root))
+    mf = root / "project.json"
+    if mf.is_file():
+        try:
+            src.manifest = json.loads(mf.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            src.warnings.append(f"project.json could not be read ({exc}); using auto-discovery")
+    m = src.manifest
+    if "wells" in m:
+        src.logs = _manifest_files(root, m["wells"])
+    elif (root / "wells").is_dir():
+        src.logs = [str(f) for f in _files(root / "wells") if f.suffix.lower() in LAS_EXT | RMS_EXT | TABLE_EXT]
+    else:  # flat folder: classify everything
+        for f in _files(root):
+            if f.name == "project.json" or f.suffix.lower() in (".md", ".json", ".txt") and f.stem.upper() in ("README", "NOTICE", "LICENSE"):
+                continue
+            if f.suffix.lower() in (".md", ".pdf", ".png", ".jpg"):
+                continue
+            kind, _ = classify_file(f)
+            _add_classified(src, f, kind)
+    if "tops" in m:
+        src.tops = _manifest_files(root, m["tops"])
+    elif not src.tops:
+        src.tops = [str(f) for f in _files(root) if f.stem.lower() in ("tops", "picks", "wellpicks", "well_picks", "markers")]
+    if "wellheads" in m:
+        src.wellheads = _manifest_files(root, m["wellheads"])
+    elif not src.wellheads:
+        src.wellheads = [str(f) for f in _files(root) if f.stem.lower() in ("wellheads", "wellhead", "wells_header", "headers")]
+    if "trajectories" in m:
+        src.trajectories = _manifest_files(root, m["trajectories"])
+    elif (root / "trajectories").is_dir():
+        src.trajectories = [str(f) for f in _files(root / "trajectories")]
+    if isinstance(m.get("polylines"), list):
+        for item in m["polylines"]:
+            spec = {"file": item} if isinstance(item, str) else dict(item)
+            if "file" in spec:
+                spec["file"] = str(root / spec["file"])
+                src.polylines.append(spec)
+    elif (root / "polylines").is_dir():
+        src.polylines = [{"file": str(f)} for f in _files(root / "polylines")]
+    return src
+
+
+# --------------------------------------------------------------- reading
+def _read_logs(path: str) -> list[RawWell]:
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext in LAS_EXT:
+        return [read_las(p)]
+    if ext in RMS_EXT:
+        return [read_rms_well(p)]
+    return read_log_table(p)
+
+
+def _merge_raw(primary: RawWell, other: RawWell, warnings: list[str]) -> None:
+    """Add ``other``'s curves to ``primary`` (same well, another file), nearest-sample
+    matched within half a sample step; curves already present in ``primary`` are kept."""
+    if other.md.size == 0:
+        return
+    step = max(np.median(np.diff(primary.md)) if primary.md.size > 1 else 0.0,
+               np.median(np.diff(other.md)) if other.md.size > 1 else 0.0)
+    tol = step / 2 * 1.01 if step > 0 else 1e-6
+    j = np.clip(np.searchsorted(other.md, primary.md), 1, max(other.md.size - 1, 1))
+    j0 = np.clip(j - 1, 0, other.md.size - 1)
+    j1 = np.clip(j, 0, other.md.size - 1)
+    nearest = np.where(np.abs(other.md[j0] - primary.md) <= np.abs(other.md[j1] - primary.md), j0, j1)
+    ok = np.abs(other.md[nearest] - primary.md) <= tol
+    added = []
+    for name, c in other.curves.items():
+        if name in primary.curves:
+            continue
+        v = np.full(primary.md.size, np.nan)
+        v[ok] = np.asarray(c.values, dtype=float)[nearest[ok]]
+        primary.curves[name] = RawCurve(v, c.unit, c.description, c.codes)
+        added.append(name)
+    lost = int(np.sum((other.md < primary.md[0] - tol) | (other.md > primary.md[-1] + tol))) if primary.md.size else other.md.size
+    msg = f"{primary.name}: merged curves {added} from {Path(other.source).name} onto the depth sampling of {Path(primary.source).name}"
+    if lost:
+        msg += f" ({lost} samples outside that depth range dropped)"
+    warnings.append(msg)
+    if primary.kb is None:
+        primary.kb = other.kb
+    if primary.x is None and other.x is not None:
+        primary.x, primary.y = other.x, other.y
+
+
+def _resolve_grid(root: Path | None, manifest: dict, warnings: list[str]) -> dict | None:
+    """Manifest grid section with absolute paths; auto-discovered from grid/ when absent."""
+    g = manifest.get("grid")
+    if g is None and root is not None and (root / "grid").is_dir():
+        files = [f for f in _files(root / "grid") if f.suffix.lower() in (".roff", ".egrid", ".grdecl")]
+        geom = [f for f in files if "--" not in f.stem]
+        if geom:
+            from ..families import canonical_name
+
+            props = []
+            for f in files:
+                if "--" in f.stem and f.stem.split("--")[0] == geom[0].stem:
+                    pname = f.stem.split("--", 1)[1].upper()
+                    props.append({"name": pname, "file": f"grid/{f.name}", "curve": canonical_name(pname)})
+            g = {"geometry": f"grid/{geom[0].name}", "properties": props}
+    if not g:
+        return None
+    if root is None:
+        return None
+    g = copy.deepcopy(g)
+    if g.get("geometry"):
+        gp = (root / g["geometry"]).resolve()
+        g["geometry"] = str(gp)
+        if not gp.exists():
+            warnings.append(f"grid geometry file not found: {gp.name}")
+    for p in g.get("properties", []) or []:
+        if p.get("file"):
+            fp = (root / p["file"]).resolve()
+            p["file"] = str(fp)
+            if not fp.exists():
+                warnings.append(f"grid property file not found: {fp.name}")
+    return g
+
+
+# ------------------------------------------------------------------ build
+def load_project(path: str | Path) -> Project:
+    """Load a project folder, driven by an optional ``project.json`` manifest.
+
+    Manifest keys (all optional): ``name, description, attribution, crs``;
+    ``aliases`` ({canonical: [mnemonics]}); ``curves`` ({name: {description,
+    unit, family, scale, displayMin, displayMax}}) to override curve metadata;
+    ``zonation`` ({"source": "tops"|"curve", "curve": "Zone", "exclude": [..]});
+    ``focusZones``; ``zoneColors`` ({zone: "#hex"}); ``polylines`` (list of
+    file names or {file, name, closed}); ``wells`` / ``tops`` / ``wellheads`` /
+    ``trajectories`` (file names or globs, overriding auto-discovery); ``grid``
+    (geometry + properties + optional zone layer ranges, stored resolved at
+    ``project.meta["grid"]``).
+    """
+    return build_project(discover(path))
+
+
+def import_files(paths: Iterable[str | Path], base: Project | None = None) -> Project:
+    """Build a project from arbitrary files (classified by content), optionally
+    extending ``base`` (its sources are re-read together with the new files)."""
+    new = sources_from_files(paths)
+    if base is not None and isinstance(base.meta.get("sources"), Sources):
+        src = base.meta["sources"].merged(new)
+    else:
+        src = new
+    if not (src.logs or src.tops or src.trajectories):
+        raise ValueError("None of the selected files contain well logs, picks or trajectories. " + " ".join(src.warnings))
+    project = build_project(src)
+    if base is not None:
+        project.grid = base.grid
+    return project
+
+
+def build_project(src: Sources) -> Project:
+    root = Path(src.root) if src.root else None
+    m = src.manifest
+    warnings: list[str] = list(src.warnings)
+    aliases = AliasTable(m.get("aliases"))
+
+    # ---- logs
+    raw_by_key: dict[str, RawWell] = {}
+    for f in src.logs:
+        try:
+            wells = _read_logs(f)
+        except Exception as exc:  # noqa: BLE001 - one bad file must not stop the project
+            warnings.append(f"{Path(f).name}: could not be read ({exc})")
+            continue
+        for rw in wells:
+            warnings += rw.notes
+            if rw.md.size == 0:
+                warnings.append(f"{Path(f).name}: well {rw.name} has no samples; skipped")
+                continue
+            k = well_key(rw.name)
+            if k in raw_by_key:
+                _merge_raw(raw_by_key[k], rw, warnings)
+            else:
+                raw_by_key[k] = rw
+
+    # ---- picks
+    tops_frames = []
+    for f in src.tops:
+        try:
+            tops_frames.append(read_tops(f))
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"{Path(f).name}: picks could not be read ({exc})")
+    picks = pd.concat(tops_frames, ignore_index=True) if tops_frames else pd.DataFrame(columns=["well", "name", "md", "tvdss", "x", "y", "tvd"])
+    picks["key"] = picks["well"].map(well_key)
+
+    # ---- wellheads
+    heads: dict[str, dict] = {}
+    for f in src.wellheads:
+        try:
+            for r in read_wellheads(f).itertuples():
+                heads[well_key(r.well)] = {"name": r.well, "x": r.x, "y": r.y, "kb": r.kb}
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"{Path(f).name}: wellheads could not be read ({exc})")
+
+    # ---- trajectory files
+    traj_recs: dict[str, TrajectoryRecord] = {}
+    for f in src.trajectories:
+        try:
+            for rec in read_trajectory_table(f):
+                traj_recs[well_key(rec.well)] = rec
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"{Path(f).name}: trajectory could not be read ({exc})")
+
+    # ---- well list (display name: logs, then picks, then trajectory files)
+    names: dict[str, str] = {}
+    for k, rw in raw_by_key.items():
+        names.setdefault(k, rw.name)
+    for k, w in zip(picks["key"], picks["well"]):
+        names.setdefault(k, w)
+    for k, rec in traj_recs.items():
+        names.setdefault(k, rec.well)
+    for k in set(heads) - set(names):
+        warnings.append(f"wellheads: {heads[k]['name']} has no logs, picks or trajectory; skipped")
+
+    wells: list[Well] = []
+    trajectories: dict[str, Trajectory] = {}
+    discrete_codes: dict[str, dict[str, int]] = {}  # curve -> label -> code (project-wide)
+    for k, wname in names.items():
+        try:
+            well, traj = _build_well(
+                wname, raw_by_key.get(k), picks[picks["key"] == k], heads.get(k), traj_recs.get(k),
+                aliases, discrete_codes, warnings,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.exception("well %s failed", wname)
+            warnings.append(f"{wname}: could not be assembled ({type(exc).__name__}: {exc}); skipped")
+            continue
+        wells.append(well)
+        trajectories[well.name] = traj
+
+    # ---- curve metadata
+    curves: dict[str, CurveMeta] = {}
+    for w in wells:
+        for c in w.data.columns:
+            if c in RESERVED_COLUMNS or c in curves:
+                continue
+            meta = curve_meta(c, aliases)
+            if c in discrete_codes:
+                meta.kind = "discrete"
+                meta.codes = {code: label for label, code in sorted(discrete_codes[c].items(), key=lambda t: t[1])}
+            elif meta.kind == "discrete" and not meta.codes:
+                vals = np.unique(np.concatenate([ww.data[c].dropna().to_numpy() for ww in wells if c in ww.data]))
+                meta.codes = {int(v): str(int(v)) for v in vals if float(v).is_integer()}
+            unit = w.meta.pop(f"_unit:{c}", "")
+            if meta.family == "other" and unit:
+                meta.unit = unit
+            curves[c] = meta
+    for w in wells:
+        for key in [k for k in w.meta if k.startswith("_unit:")]:
+            del w.meta[key]
+    for cname, o in (m.get("curves") or {}).items():
+        meta = curves.get(cname)
+        if meta is None:
+            continue
+        for src_key, attr in (("description", "description"), ("unit", "unit"), ("family", "family"),
+                              ("scale", "scale"), ("displayMin", "display_min"), ("displayMax", "display_max")):
+            if src_key in o:
+                setattr(meta, attr, o[src_key])
+
+    project = Project(
+        name=m.get("name") or (root.name if root else "Imported data"),
+        path=str(root) if root else None,
+        wells=wells,
+        curves=curves.values(),
+        meta={
+            "description": m.get("description", ""),
+            "attribution": m.get("attribution", ""),
+            "crs": m.get("crs"),
+            "warnings": warnings,
+            "sources": src,
+            "trajectories": trajectories,
+            "polylines": _load_polylines(src, warnings),
+            "grid": _resolve_grid(root, m, warnings),
+        },
+    )
+    spec = m.get("zonation") or {}
+    if not spec:
+        if not picks.empty:
+            spec = {"source": "tops"}
+        elif "ZONELOG" in curves:
+            spec = {"source": "curve", "curve": "ZONELOG"}
+    if spec:
+        try:
+            apply_zonation(project, spec.get("source", "tops"), spec.get("curve"), spec.get("exclude") or [])
+        except ValueError as exc:
+            warnings.append(f"zonation: {exc}")
+            project.meta["zonation"] = None
+    else:
+        project.meta["zonation"] = None
+    zone_names = {z.name for z in project.zones}
+    missing = [z for z in (m.get("focusZones") or []) if z not in zone_names]
+    if missing:
+        warnings.append(f"focusZones not found in the zonation: {missing}")
+    project.meta.setdefault("focusZones", [])
+    return project
+
+
+def _load_polylines(src: Sources, warnings: list[str]) -> list[dict]:
+    out = []
+    for spec in src.polylines:
+        try:
+            out += read_polylines(spec["file"], spec.get("name"), spec.get("closed"))
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"{Path(spec['file']).name}: polyline could not be read ({exc})")
+    return out
+
+
+def _unify_codes(curve: str, codes: dict[int, str], values: np.ndarray, registry: dict[str, dict[str, int]]) -> np.ndarray:
+    """Recode a discrete curve so the same label has the same code in every well."""
+    table = registry.setdefault(curve, {})
+    out = values.copy()
+    taken = set(table.values())
+    for code, label in sorted(codes.items()):
+        if label in table:
+            target = table[label]
+        elif code not in taken:
+            target = code
+        else:
+            target = max(taken) + 1
+        table.setdefault(label, target)
+        taken.add(target)
+        if target != code:
+            out[values == code] = target
+    return out
+
+
+def _build_well(
+    name: str,
+    raw: RawWell | None,
+    picks: pd.DataFrame,
+    head: dict | None,
+    rec: TrajectoryRecord | None,
+    aliases: AliasTable,
+    discrete_codes: dict[str, dict[str, int]],
+    warnings: list[str],
+) -> tuple[Well, Trajectory]:
+    meta: dict[str, Any] = {}
+    sources = []
+    if raw is not None:
+        sources.append(Path(raw.source).name)
+    # ---- wellhead and KB
+    x0 = y0 = kb = None
+    kb_src = ""
+    if head is not None:
+        x0, y0 = _finite(head["x"]), _finite(head["y"])
+        kb = _finite(head["kb"])
+        kb_src = "wellheads" if kb is not None else ""
+    if raw is not None:
+        if x0 is None and raw.x is not None:
+            x0, y0 = raw.x, raw.y
+        if kb is None and raw.kb is not None:
+            kb, kb_src = raw.kb, "log header"
+        if x0 is None and raw.pos_x is not None:
+            ok = np.isfinite(raw.pos_x) & np.isfinite(raw.pos_y)
+            if ok.any():
+                i = np.flatnonzero(ok)[0]
+                x0, y0 = float(raw.pos_x[i]), float(raw.pos_y[i])
+    if x0 is None and rec is not None and rec.kind == "positions" and np.isfinite(rec.a).any():
+        i = np.flatnonzero(np.isfinite(rec.a) & np.isfinite(rec.b))[0]
+        x0, y0 = float(rec.a[i]), float(rec.b[i])
+    pk = picks.sort_values("md", kind="stable")
+    if kb is None:
+        both = pk.dropna(subset=["tvd", "tvdss"])
+        if not both.empty:
+            kb, kb_src = float(np.median(both["tvd"] - both["tvdss"])), "picks (TVD - TVDSS)"
+    if x0 is None:
+        withxy = pk.dropna(subset=["x", "y"])
+        if not withxy.empty:
+            x0, y0 = float(withxy["x"].iloc[0]), float(withxy["y"].iloc[0])
+            meta["wellhead"] = "from shallowest pick"
+    if kb is None:
+        kb = 0.0
+        kb_src = "unknown (0 assumed)"
+    meta["kbSource"] = kb_src
+    if x0 is None:
+        warnings.append(f"{name}: no wellhead location found (no wellheads.csv entry, header or coordinates)")
+        x0 = y0 = math.nan
+
+    # ---- trajectory
+    traj = None
+    if rec is not None:
+        sources.append(Path(rec.source).name)
+        if rec.kind == "survey":
+            if math.isnan(x0):
+                warnings.append(f"{name}: survey ignored - wellhead location unknown")
+            else:
+                traj = minimum_curvature(rec.md, rec.a, rec.b, x0, y0, kb)
+        else:
+            z = rec.c if rec.c is not None else rec.tvd - kb
+            ok = np.isfinite(rec.md) & np.isfinite(rec.a) & np.isfinite(rec.b) & np.isfinite(z)
+            traj = Trajectory(rec.md[ok], rec.a[ok], rec.b[ok], z[ok], "position table")
+    log_traj = None
+    if raw is not None and raw.pos_x is not None and raw.pos_tvdss is not None:
+        z = raw.pos_tvdss - kb if raw.pos_is_tvd else raw.pos_tvdss
+        ok = np.isfinite(raw.md) & np.isfinite(raw.pos_x) & np.isfinite(raw.pos_y) & np.isfinite(z)
+        if ok.sum() >= 1:
+            log_traj = Trajectory(raw.md[ok], raw.pos_x[ok], raw.pos_y[ok], z[ok], "log file")
+    if traj is None:
+        traj = log_traj
+    if traj is None:
+        cp = pk.dropna(subset=["x", "y", "tvdss"])
+        if not cp.empty and not math.isnan(x0):
+            traj = from_control_points(cp["md"].to_numpy(), cp["x"].to_numpy(), cp["y"].to_numpy(), cp["tvdss"].to_numpy(), x0, y0, kb)
+            if traj.md.size < 2:
+                traj = None
+    if traj is None:
+        traj = vertical(x0, y0, kb)
+        if raw is not None or not pk.empty:
+            warnings.append(f"{name}: no trajectory information; assumed vertical below the wellhead")
+    meta["trajectory"] = (log_traj or traj).method
+
+    # ---- samples
+    if raw is not None:
+        md = raw.md
+        if log_traj is not None:
+            px, py, pz = (np.array(v, dtype=float) for v in (raw.pos_x, raw.pos_y, raw.pos_tvdss - kb if raw.pos_is_tvd else raw.pos_tvdss))
+            gaps = ~(np.isfinite(px) & np.isfinite(py) & np.isfinite(pz))
+            if gaps.any():
+                fx, fy, fz = log_traj.interpolate(md[gaps])
+                px[gaps], py[gaps], pz[gaps] = fx, fy, fz
+        else:
+            px, py, pz = traj.interpolate(md)
+    elif not pk.empty:
+        lo, hi = float(pk["md"].min()), float(pk["md"].max())
+        md = np.unique(np.r_[np.arange(lo, hi, PICKS_ONLY_STEP), pk["md"].to_numpy(dtype=float)])
+        px, py, pz = traj.interpolate(md)
+        meta["logs"] = "none (picks only)"
+    else:
+        md = np.zeros(0)
+        px = py = pz = np.zeros(0)
+    data = pd.DataFrame({"MD": md, "X": px, "Y": py, "TVDSS": pz, "ZONE": np.full(md.size, NO_ZONE, dtype=np.int32)})
+    if raw is not None:
+        mapping = assign_canonical([c for c in raw.curves], aliases)
+        cols = {}
+        for src_name, canon in mapping.items():
+            c = raw.curves[src_name]
+            vals, note = normalise_units(canon, c.unit, np.asarray(c.values, dtype=float))
+            if note:
+                warnings.append(f"{name}: {note}")
+            if c.codes:
+                vals = _unify_codes(canon, c.codes, vals, discrete_codes)
+            cols[canon] = vals
+            meta[f"_unit:{canon}"] = c.unit
+        renamed = {s: t for s, t in mapping.items() if s.upper() != t}
+        if renamed:
+            meta["curveSources"] = ", ".join(f"{t}<-{s}" for s, t in renamed.items())
+        if cols:
+            data = pd.concat([data, pd.DataFrame(cols)], axis=1)
+
+    # ---- tops: fill tvdss/x/y along the trajectory where missing
+    tops = []
+    for r in pk.itertuples():
+        t = Top(name=r.name, md=float(r.md), tvdss=_nan(r.tvdss), x=_nan(r.x), y=_nan(r.y))
+        if any(math.isnan(v) for v in (t.tvdss, t.x, t.y)):
+            tx, ty, tz = traj.interpolate(np.array([t.md]))
+            t.x = t.x if not math.isnan(t.x) else float(tx[0])
+            t.y = t.y if not math.isnan(t.y) else float(ty[0])
+            t.tvdss = t.tvdss if not math.isnan(t.tvdss) else float(tz[0])
+        tops.append(t)
+    meta["source"] = ", ".join(dict.fromkeys(sources)) if sources else "picks"
+    return Well(name=name, x=float(x0), y=float(y0), kb=float(kb), data=data, tops=tops, meta=meta), traj
+
+
+def _finite(v) -> float | None:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _nan(v) -> float:
+    f = _finite(v)
+    return math.nan if f is None else f
+
+
+# --------------------------------------------------------------- zonation
+def apply_zonation(project: Project, source: str = "tops", curve: str | None = None, exclude: Iterable[str] = ()) -> None:
+    """(Re)derive ``project.zones`` and every well's ZONE column.
+
+    ``source='tops'``: from the wells' picks (``exclude`` lists pick names to
+    ignore, e.g. "Seabed"). ``source='curve'``: from a discrete zone log
+    (``curve``, alias-resolved, default ZONELOG); labels in ``exclude`` become -1.
+    """
+    exclude = [str(e) for e in exclude]
+    if source == "tops":
+        rows = [(w.name, t.name, t.md) for w in project.wells.values() for t in w.tops]
+        if not rows:
+            raise ValueError("no well picks in the project")
+        picks = pd.DataFrame(rows, columns=["well", "name", "md"])
+        picks = picks[~picks["name"].isin(exclude)]
+        order = stratigraphic_order(picks)
+        for w in project.wells.values():
+            p = picks[picks["well"] == w.name]
+            w.data["ZONE"] = zones_from_picks(w.data["MD"].to_numpy(), p, order).astype(np.int32)
+    elif source == "curve":
+        src = project.meta.get("sources")
+        aliases = AliasTable(src.manifest.get("aliases") if isinstance(src, Sources) else None)
+        cname = aliases.canonical_name(curve) if curve else "ZONELOG"
+        meta = project.curves.get(cname)
+        if meta is None:
+            raise ValueError(f"zone curve {curve or cname!r} not found in any well")
+        codes = meta.codes or {}
+        if not codes:
+            vals = np.unique(np.concatenate([w.data[cname].dropna().to_numpy() for w in project.wells.values() if cname in w.data]))
+            codes = {int(v): str(int(v)) for v in vals}
+        order = zone_names_from_logs([codes], exclude)
+        for w in project.wells.values():
+            if cname in w.data:
+                w.data["ZONE"] = zones_from_log(w.data[cname].to_numpy(), codes, order).astype(np.int32)
+            else:
+                w.data["ZONE"] = NO_ZONE
+        curve = cname
+    else:
+        raise ValueError(f"unknown zonation source {source!r} (use 'tops' or 'curve')")
+    sources = project.meta.get("sources")
+    manifest = sources.manifest if isinstance(sources, Sources) else {}
+    colors = {**(manifest.get("zoneColors") or {}), **{z.name: z.color for z in project.zones if z.color}}
+    project.zones = [Zone(i, n, colors.get(n)) for i, n in enumerate(order)]
+    project.meta["zonation"] = {"source": source, "curve": curve, "exclude": exclude}
+    # the manifest's focus zones that exist in this zonation
+    project.meta["focusZones"] = [z for z in (manifest.get("focusZones") or []) if z in order]

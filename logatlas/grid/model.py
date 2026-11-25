@@ -326,7 +326,11 @@ def read_geometry(path: str):
     try:
         return xtgeo.grid_from_file(path, fformat=fformat)
     except Exception as exc:  # noqa: BLE001 - parser errors become a readable message
-        raise GridError(f"Could not read grid {os.path.basename(path)!r}: {exc}") from exc
+        hint = ""
+        if fformat == "egrid" and isinstance(exc, AttributeError) and "unit" in str(exc):
+            # xtgeo (4.x) cannot read EGRID files that lack the GRIDUNIT keyword
+            hint = " The EGRID file has no GRIDUNIT keyword, which xtgeo needs; export the grid as ROFF or GRDECL."
+        raise GridError(f"Could not read grid {os.path.basename(path)!r}: {exc}.{hint}") from exc
 
 
 def read_property(xgrid: Any, spec: dict, geometry_file: str | None) -> GridProp:

@@ -274,3 +274,36 @@ textarea {
 .la-plot text {
   fill: var(--ink-2);
 }
+.la-plot {
+  --plot-background: var(--surface);
+}
+/* hairline solid gridlines, one step off the surface */
+.la-plot g[aria-label$='grid'] line,
+.la-plot g[aria-label$='grid'] path {
+  stroke: var(--grid);
+  stroke-opacity: 1;
+}
+/* axis ticks / rules */
+.la-plot g[aria-label$='axis tick'] path,
+.la-plot g[aria-label$='axis tick'] line {
+  stroke: var(--axis);
+}
+.la-plot g[aria-label$='axis label'] text {
+  fill: var(--ink-2);
+}
+/* Plot tip: surface card, hairline border, ink text */
+.la-plot g[aria-label='tip'] path {
+  stroke: var(--border-strong);
+  fill: var(--surface);
+}
+.la-plot g[aria-label='tip'] text {
+  fill: var(--ink);
+  font-size: 12px;
+}
+.la-plot g[aria-label='tip'] tspan:not([font-weight]) {
+  fill: var(--ink-2);
+}
+.la-plot g[aria-label='crosshair'] line,
+.la-plot g[aria-label='rule'] line.crosshair {
+  stroke: var(--axis);
+}

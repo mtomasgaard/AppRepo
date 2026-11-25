@@ -171,8 +171,8 @@ def shell_mesh(
     n_faces = sum(f[0].size for f in faces)
     if 2 * n_faces > max_triangles:
         raise GridError(
-            f"The grid shell would have {2 * n_faces:,} triangles (limit {max_triangles:,}). Restrict it to a zone or K range, "
-            "an I/J slice, or a property range."
+            f"The grid shell would have {2 * n_faces:,} triangles (limit {max_triangles:,}). "
+            "Restrict it to a zone or K range, an I/J slice, or a property range."
         )
     verts, vals, cells, kinds = [], [], [], []
     for (ci, cj, ck), (_, _, ring), kind in zip(faces, FACES, range(6)):

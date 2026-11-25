@@ -12,16 +12,17 @@ from .raw import clean_well_name
 from .tables import find_column, read_table
 from .zonation import strip_top
 
-TOPS_COLUMNS = ["well", "name", "md", "tvdss", "x", "y"]
+TOPS_COLUMNS = ["well", "name", "md", "tvdss", "x", "y", "tvd"]
 
 
 def read_tops(path: str | Path, df: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Read a picks table into columns ``well, name, md, tvdss, x, y``.
+    """Read a picks table into columns ``well, name, md, tvdss, x, y, tvd``.
 
     Column detection is flexible (WELL/Well name/UWI; PICK/TOP/SURFACE/HORIZON/
     MARKER/FORMATION; MD/DEPTH; TVDSS or Z; X/EASTING; Y/NORTHING). A TVDSS
     column given as negative elevations (decreasing with MD) is flipped to
-    positive-down. Pick names get a trailing " Top" stripped. Rows without a
+    positive-down. An optional TVD (below the depth reference) column is kept:
+    with TVDSS it gives the well's KB. Pick names get a trailing " Top" stripped. Rows without a
     well, name or MD are dropped.
     """
     path = Path(path)
@@ -34,7 +35,7 @@ def read_tops(path: str | Path, df: pd.DataFrame | None = None) -> pd.DataFrame:
     if name_col is not None and pd.api.types.is_float_dtype(df[name_col]):
         name_col = None
     if name_col is None:  # first remaining text column
-        name_col = next((c for c in df.columns if c not in used and df[c].dtype == object), None)
+        name_col = next((c for c in df.columns if c not in used and not pd.api.types.is_numeric_dtype(df[c])), None)
     if well_col is None or md_col is None or name_col is None:
         raise ValueError(
             f"{path.name}: a tops table needs well, pick-name and MD columns (found {list(df.columns)})"
@@ -43,6 +44,7 @@ def read_tops(path: str | Path, df: pd.DataFrame | None = None) -> pd.DataFrame:
     tvdss_col = find_column(df.columns, "tvdss", used)
     x_col = find_column(df.columns, "x", used)
     y_col = find_column(df.columns, "y", used)
+    tvd_col = find_column(df.columns, "tvd", used | {tvdss_col})
     out = pd.DataFrame(
         {
             "well": df[well_col].map(lambda v: clean_well_name(v) if v is not None else None),
@@ -51,6 +53,7 @@ def read_tops(path: str | Path, df: pd.DataFrame | None = None) -> pd.DataFrame:
             "tvdss": pd.to_numeric(df[tvdss_col], errors="coerce") if tvdss_col else np.nan,
             "x": pd.to_numeric(df[x_col], errors="coerce") if x_col else np.nan,
             "y": pd.to_numeric(df[y_col], errors="coerce") if y_col else np.nan,
+            "tvd": pd.to_numeric(df[tvd_col], errors="coerce") if tvd_col else np.nan,
         }
     )
     out = out.dropna(subset=["well", "name", "md"]).reset_index(drop=True)
