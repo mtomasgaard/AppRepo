@@ -625,14 +625,14 @@
     {/if}
     <span class="meta">
       {#if preview && !layerMode}
-        slice n = {fmt.int(preview.stats.n)}{#if preview.stats.mean !== null} · mean {fmt.unit(preview.stats.mean, curveInfo?.unit)} · std {fmt.num(preview.stats.std)}{/if}
+        slice n = {fmt.int(preview.stats.n)}{#if preview.stats.mean !== null}{" · "}mean {fmt.unit(preview.stats.mean, curveInfo?.unit)} · std {fmt.num(preview.stats.std)}{/if}
         · {fmt.int(preview.wellCells.a.length)} conditioning cells in the slice, {fmt.int(preview.conditioning.n)} in the zone
       {/if}
       {#if fractions}
         · {fractions.map((f) => `${f.code.name} ${fmt.pct(f.result)}${f.target !== null ? ` (target ${fmt.pct(f.target)})` : ''}`).join(', ')}
       {/if}
-      {#if exaggeration}· vertical exaggeration ×{fmt.int(exaggeration)}{/if}
-      {#if mapMode && zoom !== 1}· <button class="link" onclick={resetView}>fit</button>{/if}
+      {#if exaggeration}{" · "}vertical exaggeration ×{fmt.int(exaggeration)}{/if}
+      {#if mapMode && zoom !== 1}{" · "}<button class="link" onclick={resetView}>fit</button>{/if}
     </span>
   </div>
   {#if diff.length}

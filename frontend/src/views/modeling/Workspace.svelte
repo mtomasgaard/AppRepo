@@ -149,6 +149,11 @@
         if (!s.outName) s.outName = defaultOutName(st.id, s.curve);
         if (st.id === 'facies' && !s.curve && s.existing) s.source = 'existing';
       }
+      // no facies log but a net flag: N/G from the flag is the natural route
+      const ntg = modeling.steps.ntg;
+      if (!ntg.initialised && !d.curves.some((c) => c.family === 'facies') && d.curves.some((c) => c.family === 'netflag'))
+        ntg.ntgRoute = 'flag';
+      for (const st of STEPS) modeling.steps[st.id].initialised = true;
     });
   });
 

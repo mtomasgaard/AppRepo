@@ -36,6 +36,8 @@ export const STEPS: { id: StepId; n: number; label: string; noun: string }[] = [
 export type SourcedField = 'majorRange' | 'minorRange' | 'verticalRange' | 'nugget';
 
 export class StepState {
+  /** first-time defaults (source, route) applied */
+  initialised = false;
   /** model the property here, or take an existing grid property */
   source = $state<'model' | 'existing'>('model');
   existing = $state<string | null>(null);

@@ -96,6 +96,7 @@ export function defaultsRequest(id: StepId, desc: ModelingDescription | undefine
     if (!s.curve) return null;
     req.curve = s.curve;
     if (id === 'ntg') req.kind = 'continuous';
+    if (id === 'facies') req.kind = 'facies';
   }
   const fac = faciesFor(id, desc);
   if (fac) {
