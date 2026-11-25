@@ -38,6 +38,8 @@ of the work and what is left. Delete it when the list at the bottom is empty.
 13. (21:05 UTC, 2026-11-25) "Pause after this agent is done, then continue after the next limit reset
     in about 4 hours." - the linked-views agent is the one running; after it is merged, nothing new
     starts until about 01:15 UTC on 2026-11-26 (a scheduled message resumes the session then).
+14. "And run a ui/ux reviewer as well at a logical place, to evaluate how the analysis would work -
+    clicking, and viewing different parts of the app together etc etc."
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 
@@ -75,6 +77,11 @@ All four review-fix branches are merged (every report in `docs/review/` ends wit
   `workflow_update`, recipes persisted in a sidecar so the model can be rebuilt after reopening, and a
   model summary strip shared by the Modelling and Simulation model views showing headline numbers
   (pore volume, HCPV, STOIIP) with the change since the previous run.
+* Then request 14: ONE Opus UI/UX reviewer drives the integrated app through complete analysis
+  workflows on both samples (through the e2e harness: real clicks, filters, zone chips, marking and
+  the plot dock, moving between views, the modelling chain and its live update) and reports friction,
+  dead ends, inconsistencies between views and missing links to `docs/review/ux.md` (saving as it
+  goes); then one agent fixes its findings.
 * Then: a screenshot of every page sent to the user for review (request 10), README update.
 
 ## Still to do
