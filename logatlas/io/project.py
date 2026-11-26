@@ -506,7 +506,7 @@ def build_project(src: Sources) -> Project:
     for k, wname in names.items():
         try:
             well, traj = _build_well(
-                wname, raw_by_key.get(k), picks[picks["key"] == k], heads.get(k), traj_recs.get(k),
+                wname, raw_by_key.pop(k, None), picks[picks["key"] == k], heads.get(k), traj_recs.get(k),
                 aliases, discrete_codes, warnings,
             )
         except Exception as exc:  # noqa: BLE001
