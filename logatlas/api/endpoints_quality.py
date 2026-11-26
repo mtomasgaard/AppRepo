@@ -64,6 +64,11 @@ def set_exclusions(api, exclusions: list):
     project.exclusions = parsed
     path = save_edits(project)
     api.state["editsPath"] = str(path) if path else None
+    # A data-quality edit is where in-place changes to well data are expected to be picked up
+    # too (exclusions themselves are read per request): rebuild the sample store and the
+    # results derived from it. Unchanged positions and depths keep their sample thickness and
+    # grid-cell location (see SampleStore).
+    project.touch()
     api.invalidate()
     return _edits_dict(api, path)
 

@@ -191,3 +191,30 @@ def test_selection_cache_follows_exclusions_and_filters(drogon):
         pd.testing.assert_frame_equal(drogon.samples(["PHIT"], f2), reference_samples(drogon, ["PHIT"], f2))
     finally:
         drogon.exclusions = saved
+
+
+def test_rebuild_keeps_what_did_not_change():
+    """A data edit (set_exclusions) rebuilds the store; unchanged depths and positions keep their
+    sample thickness and grid-cell locations, an in-place change is seen."""
+    if not (DROGON / "project.json").is_file():
+        pytest.skip("data/drogon not present")
+    from logatlas.grid.wells import locate_rows
+
+    api = Api()
+    api.call("open_sample", json.dumps({"id": "drogon"}))
+    p = api.project
+    s0 = p.sample_store()
+    grid = None
+    if json.loads(api.call("grid_load", "{}"))["ok"]:
+        grid = p.grid
+        cells0 = locate_rows(grid, p, np.arange(s0.n))
+    w = next(iter(p.wells.values()))
+    w.data.loc[w.data.index[:5], "PHIT"] = 0.777  # an in-place edit, then a data-quality edit
+    assert json.loads(api.call("set_exclusions", json.dumps({"exclusions": []})))["ok"]
+    s1 = p.sample_store()
+    assert s1 is not s0 and s1.column("DMD") is s0.column("DMD") and s1.same_positions(s0)
+    assert (p.samples(["PHIT"], Filter(wells=[w.name]))["PHIT"].iloc[:5] == 0.777).all()
+    if grid is not None:
+        assert grid.__dict__["_row_cells"][1] is not None
+        np.testing.assert_array_equal(locate_rows(grid, p, np.arange(s1.n)), cells0)
+        assert grid.__dict__["_row_cells"][0] is s1

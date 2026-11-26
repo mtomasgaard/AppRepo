@@ -84,21 +84,17 @@ class ScaleUpSpec:
 
 
 # ------------------------------------------------------------------- location
-def locate_all(model, project) -> pd.DataFrame:
-    """Cell of every log sample of every well: ``WELL, MD, I, J, K`` (0-based; -1 outside).
+def locate_all(model, project):
+    """The cell of every log sample, for :func:`located_samples`.
 
-    Location depends only on the well paths and the grid, so it is computed
-    once and joined to whatever samples a filter lets through.
+    Location depends only on the well paths and the grid: it is memoised per sample row of
+    the project's sample store (:func:`logatlas.grid.wells.locate_rows`), so this returns
+    that store; samples are located when a filter first lets them through.
     """
-    from ..grid.wells import locate_rows
-
-    s, rows = project.sample_store().table_rows([], Filter(apply_exclusions=False))
-    ijk = locate_rows(model, project, rows)
-    out = pd.DataFrame({"WELL": s["WELL"].astype(str).to_numpy(), "MD": s["MD"].to_numpy(), "I": ijk[:, 0], "J": ijk[:, 1], "K": ijk[:, 2]})
-    return out.drop_duplicates(["WELL", "MD"])
+    return project.sample_store()
 
 
-def located_samples(model, project, curves: list[str], flt: Filter, location: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+def located_samples(model, project, curves: list[str], flt: Filter, location=None) -> tuple[pd.DataFrame, dict]:
     """Samples passing ``flt`` (its zone criterion aside) that fall in active cells.
 
     The filter's zone selection is dropped on purpose: the interval being
@@ -106,10 +102,11 @@ def located_samples(model, project, curves: list[str], flt: Filter, location: pd
     ``zoneMatch`` rule of the scale-up instead. Returns the samples with
     ``I, J, K`` columns and the location statistics.
     """
-    s = project.samples(curves, replace(flt, zones=None))
-    s["WELL"] = s["WELL"].astype(str)
-    s = s.merge(location, on=["WELL", "MD"], how="left")
-    s["WELL"] = pd.Categorical(s["WELL"], categories=list(project.wells))
+    from ..grid.wells import locate_rows
+
+    s, rows = project.sample_store().table_rows(curves, replace(flt, zones=None))
+    cells = locate_rows(model, project, rows)
+    s["I"], s["J"], s["K"] = cells[:, 0], cells[:, 1], cells[:, 2]
     ijk = s[["I", "J", "K"]].to_numpy(dtype=float)
     inside = np.isfinite(ijk).all(axis=1) & (ijk >= 0).all(axis=1)
     idx = np.where(inside[:, None], ijk, 0).astype(np.int64)

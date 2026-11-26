@@ -511,7 +511,7 @@ class Project:
             store = self.__dict__.get("_store")
             key = SampleStore.key_of(self)
             if store is None or store.key != key:
-                store = SampleStore(self, key)
+                store = SampleStore(self, key, previous=store)
                 self._store = store
             return store
 
@@ -775,7 +775,7 @@ class SampleStore:
     change of ``Well.data`` must call ``touch()``.
     """
 
-    def __init__(self, project: "Project", key: tuple):
+    def __init__(self, project: "Project", key: tuple, previous: "SampleStore | None" = None):
         self.key = key
         self.project = project
         self.names = [n for n, w in project.wells.items() if not w.data.empty]
@@ -789,12 +789,21 @@ class SampleStore:
         self.slot = {n: i for i, n in enumerate(self.names)}  # well name -> position in offsets
         self._frames = frames
         self._cols: dict[str, np.ndarray] = {}
+        same_rows = previous is not None and previous.n == self.n and np.array_equal(previous.well, self.well)
         for c in RESERVED_COLUMNS:
-            self._cols[c] = np.concatenate([f[c].to_numpy() for f in frames]) if frames else np.zeros(0)
-        self._cols["DMD"] = (np.concatenate([sample_thickness(f["MD"].to_numpy()) for f in frames])
-                             if frames else np.zeros(0))
+            arr = np.concatenate([f[c].to_numpy() for f in frames]) if frames else np.zeros(0)
+            old = previous._cols.get(c) if same_rows else None
+            # an unchanged column keeps its array object: what is keyed on it (the sample
+            # thickness, grid-cell locations) stays valid across a rebuild
+            self._cols[c] = old if old is not None and old.dtype == arr.dtype and np.array_equal(old, arr) else arr
+        if same_rows and self._cols["MD"] is previous._cols["MD"]:
+            self._cols["DMD"] = previous._cols["DMD"]
+        else:
+            self._cols["DMD"] = (np.concatenate([sample_thickness(f["MD"].to_numpy()) for f in frames])
+                                 if frames else np.zeros(0))
         for a in self._cols.values():
-            a.flags.writeable = False
+            if a.flags.writeable:
+                a.flags.writeable = False
         self._lru: OrderedDict[str, np.ndarray] = OrderedDict()
         self._lock = threading.Lock()
         self.derived: dict[tuple, Any] = {}  # see Project.derived
@@ -805,6 +814,11 @@ class SampleStore:
     def key_of(project: "Project") -> tuple:
         return (getattr(project, "_data_version", 0),
                 tuple((n, id(w.data), w.data.shape) for n, w in project.wells.items()))
+
+    def same_positions(self, other: "SampleStore") -> bool:
+        """Whether ``other`` has the very same sample rows and positions (shared arrays)."""
+        return other is self or (other.n == self.n and all(other._cols[c] is self._cols[c] for c in ("X", "Y", "TVDSS"))
+                                 and np.array_equal(other.well, self.well))
 
     def has(self, name: str) -> bool:
         return name in self._cols or any(name in f.columns for f in self._frames)

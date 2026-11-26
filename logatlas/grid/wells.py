@@ -71,6 +71,9 @@ def locate_rows(model: GridModel, project: Project, rows: np.ndarray) -> np.ndar
     store = project.sample_store()
     with _LOCATE_LOCK:
         memo = model.__dict__.get("_row_cells")
+        if memo is not None and memo[0] is not store and store.same_positions(memo[0]):
+            memo = (store, memo[1])  # rebuilt store, same sample positions: locations still hold
+            model.__dict__["_row_cells"] = memo
         if memo is None or memo[0] is not store:
             memo = (store, np.full((store.n, 3), -2, dtype=np.int32))
             model.__dict__["_row_cells"] = memo
@@ -79,11 +82,33 @@ def locate_rows(model: GridModel, project: Project, rows: np.ndarray) -> np.ndar
         todo = rows[cells[rows, 0] == -2]
         if todo.size:
             todo = np.unique(todo)
-            cells[todo] = locate(model, store.column("X")[todo], store.column("Y")[todo], store.column("TVDSS")[todo])
+            x, y, z = store.column("X")[todo], store.column("Y")[todo], store.column("TVDSS")[todo]
+            # a point outside the box around every cell corner is in no cell: only the rest go to
+            # xtgeo (most samples of a field are logged above or below the modelled interval)
+            near = _inside_bounds(model, x, y, z)
+            cells[todo[~near]] = -1
+            if near.any():
+                cells[todo[near]] = locate(model, x[near], y[near], z[near])
         return cells[rows].astype(np.int64)
 
 
 _LOCATE_LOCK = threading.Lock()
+
+
+def _inside_bounds(model: GridModel, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """Points inside the axis-aligned box of all cell corners (active or not), with a margin."""
+    b = model.__dict__.get("_corner_box")
+    if b is None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            b = (float(np.nanmin(model.X)) + model.origin[0], float(np.nanmax(model.X)) + model.origin[0],
+                 float(np.nanmin(model.Y)) + model.origin[1], float(np.nanmax(model.Y)) + model.origin[1],
+                 float(np.nanmin(model.Z)), float(np.nanmax(model.Z)))
+        model.__dict__["_corner_box"] = b
+    pad = 1.0  # metres: float32 corners against float64 points
+    with np.errstate(invalid="ignore"):
+        return ((x >= b[0] - pad) & (x <= b[1] + pad) & (y >= b[2] - pad) & (y <= b[3] + pad)
+                & (z >= b[4] - pad) & (z <= b[5] + pad))
 
 
 # -------------------------------------------------------------- blocked wells

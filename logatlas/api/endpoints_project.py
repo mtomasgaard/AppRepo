@@ -54,6 +54,11 @@ def _zone_curves(project: Project) -> list[str]:
 
 
 def _well_info(project: Project, well: Well) -> dict:
+    """Summary of one well; computed once per project state (well data, zonation)."""
+    return project.derived(("well_info", well.name, id(well)), lambda: _well_info_now(project, well))
+
+
+def _well_info_now(project: Project, well: Well) -> dict:
     df = well.data
     hidden = set(_zone_curves(project))
     curves = [c for c in well.curve_names if c not in hidden]
@@ -82,7 +87,19 @@ def _well_info(project: Project, well: Well) -> dict:
 
 
 def _curve_info(project: Project, name: str) -> dict:
+    """Summary of one curve over all wells; the value statistics are computed once per project state."""
     meta = project.curves[name]
+    stats = project.derived(("curve_values", name), lambda: _curve_values(project, name))
+    return {
+        "name": name, "family": meta.family, "unit": meta.unit, "kind": meta.kind,
+        "scale": meta.scale, "displayMin": meta.display_min, "displayMax": meta.display_max,
+        "description": meta.description,
+        "codes": [{"code": int(k), "name": v} for k, v in sorted(meta.codes.items())],
+        **stats,
+    }
+
+
+def _curve_values(project: Project, name: str) -> dict:
     vals = []
     n_wells = 0
     for w in project.wells.values():
@@ -94,10 +111,6 @@ def _curve_info(project: Project, name: str) -> dict:
                 vals.append(v)
     allv = np.concatenate(vals) if vals else np.zeros(0)
     return {
-        "name": name, "family": meta.family, "unit": meta.unit, "kind": meta.kind,
-        "scale": meta.scale, "displayMin": meta.display_min, "displayMax": meta.display_max,
-        "description": meta.description,
-        "codes": [{"code": int(k), "name": v} for k, v in sorted(meta.codes.items())],
         "nWells": n_wells, "nSamples": int(allv.size),
         "min": _num(allv.min()) if allv.size else None,
         "max": _num(allv.max()) if allv.size else None,
@@ -106,6 +119,11 @@ def _curve_info(project: Project, name: str) -> dict:
 
 
 def _primary_zone(project: Project) -> str | None:
+    """See :func:`_primary_zone_now`; computed once per project state."""
+    return project.derived(("primary_zone", tuple(project.meta.get("focusZones") or [])), lambda: _primary_zone_now(project))
+
+
+def _primary_zone_now(project: Project) -> str | None:
     """The zone a view should open on: the focus zone (else any zone) holding the most
     valid porosity samples - the reservoir, rather than whatever happens to be shallowest.
     Falls back to the most logged samples of any curve, then to the first candidate."""

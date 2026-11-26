@@ -3,6 +3,8 @@ versions, kept verbatim, so tests can show the new code gives the same results."
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pandas as pd
 
@@ -260,6 +262,50 @@ def reference_trajectories(api, maxPointsPerWell=None):
     return {"wells": out}
 
 
+def reference_locate_all(model, project) -> pd.DataFrame:
+    """(Old) Cell of every log sample of every well: ``WELL, MD, I, J, K`` (0-based; -1 outside).
+
+    Location depends only on the well paths and the grid, so it is computed
+    once and joined to whatever samples a filter lets through.
+    """
+    from logatlas.grid.wells import locate
+
+    s = project.samples([], Filter(apply_exclusions=False))
+    ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
+    out = pd.DataFrame({"WELL": s["WELL"].astype(str).to_numpy(), "MD": s["MD"].to_numpy(), "I": ijk[:, 0], "J": ijk[:, 1], "K": ijk[:, 2]})
+    return out.drop_duplicates(["WELL", "MD"])
+
+
+def reference_located_samples(model, project, curves: list[str], flt: Filter, location: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Samples passing ``flt`` (its zone criterion aside) that fall in active cells.
+
+    The filter's zone selection is dropped on purpose: the interval being
+    modelled is chosen by grid layers, and the zone log is used by the
+    ``zoneMatch`` rule of the scale-up instead. Returns the samples with
+    ``I, J, K`` columns and the location statistics.
+    """
+    s = project.samples(curves, dataclasses.replace(flt, zones=None))
+    s["WELL"] = s["WELL"].astype(str)
+    s = s.merge(location, on=["WELL", "MD"], how="left")
+    s["WELL"] = pd.Categorical(s["WELL"], categories=list(project.wells))
+    ijk = s[["I", "J", "K"]].to_numpy(dtype=float)
+    inside = np.isfinite(ijk).all(axis=1) & (ijk >= 0).all(axis=1)
+    idx = np.where(inside[:, None], ijk, 0).astype(np.int64)
+    active = inside & model.active[idx[:, 0], idx[:, 1], idx[:, 2]]
+    no_xyz = ~np.isfinite(s[["X", "Y", "TVDSS"]].to_numpy(dtype=float)).all(axis=1)
+    stats = {
+        "nSamples": int(len(s)),
+        "nActive": int(active.sum()),
+        "nInactive": int((inside & ~active).sum()),
+        "nOutside": int((~inside & ~no_xyz).sum()),
+        "nNoCoordinates": int(no_xyz.sum()),
+    }
+    s = s.loc[active].reset_index(drop=True)
+    for c in ("I", "J", "K"):
+        s[c] = s[c].astype(np.int64)
+    return s, stats
+
+
 def REPLACED():
     """(module or class, attribute, old implementation) for everything replaced for speed."""
     from logatlas import model
@@ -267,8 +313,11 @@ def REPLACED():
     import logatlas.api.endpoints_stats as es
 
     from logatlas.grid import wells as grid_wells
+    from logatlas.modeling import engine as modeling_engine
 
     return [
+        (modeling_engine, "locate_all", reference_locate_all),
+        (modeling_engine, "located_samples", reference_located_samples),
         (grid_wells, "locate_rows", reference_locate_rows),
         (model.Project, "samples", reference_samples),
         (model.Project, "zone_intervals", model.Project._zone_intervals),
