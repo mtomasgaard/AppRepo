@@ -208,13 +208,13 @@ def _same_project(a, b) -> None:
     assert [p["name"] for p in a.meta["polylines"]] == [p["name"] for p in b.meta["polylines"]]
 
 
-@pytest.mark.parametrize("memory_map", [True, False])
-def test_save_and_open_round_trip(tmp_path, memory_map):
+@pytest.mark.parametrize("memory_map, compression", [(True, None), (False, None), (True, "lz4")])
+def test_save_and_open_round_trip(tmp_path, memory_map, compression):
     src = SAMPLES[0]
     if not (src / "project.json").is_file():
         pytest.skip("data/drogon not present")
     p = load_project(src)
-    out = logatlas.save(p, tmp_path / "drogon")
+    out = logatlas.save(p, tmp_path / "drogon", compression=compression)
     assert out.name == "drogon.logatlas" and columnar.is_columnar(out)
     q = logatlas.load(out, memory_map=memory_map)
     _same_project(p, q)
@@ -336,11 +336,11 @@ def test_volve_names_still_link():
 
 # ------------------------------------------------------------------------ show
 def test_show_saves_and_starts_the_app(tmp_path, monkeypatch):
-    import logatlas.app as app
+    import logatlas.desktop as app
 
     p = quiet_frames(_demo_logs())
     seen = {}
-    monkeypatch.setattr(app, "run", lambda project=None, opened=None, **k: seen.update(project=project, opened=opened) or 0)
+    monkeypatch.setattr("logatlas.app.run", lambda project=None, opened=None, **k: seen.update(project=project, opened=opened) or 0)
     assert logatlas.show(p, path=tmp_path / "shown", block=True) is None
     assert seen["opened"] is p and p.path == str(tmp_path / "shown.logatlas") and columnar.is_columnar(p.path)
 

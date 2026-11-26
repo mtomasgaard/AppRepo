@@ -38,17 +38,18 @@ def to_frames(project: "Project") -> dict:
     return export(project)
 
 
-def save(project: "Project", path: "str | Path") -> "Path":
+def save(project: "Project", path: "str | Path", compression: str | None = None) -> "Path":
     """Write ``project`` as a columnar project folder (``.logatlas`` is added to the name when
     missing) and return its path. Open it again with :func:`load`, ``python -m logatlas <path>``
     or *Open folder...* in the app. An existing folder there is replaced, keeping the edits
     saved in it (``logatlas.*.json``); the derived INCL / TVDUNC curves are computed first if
-    the project does not have them yet."""
+    the project does not have them yet. ``compression="lz4"``: about 3 times smaller files, for a
+    folder on a network share (read into memory on open instead of memory-mapped)."""
     from .io.columnar import save as write
 
     if any(not w.data.empty and "INCL" not in w.data.columns for w in project.wells.values()):
         project.update_geometry_curves()
-    return write(project, path)
+    return write(project, path, compression=compression)
 
 
 def load(path: "str | Path", memory_map: bool | None = None) -> "Project":
@@ -78,6 +79,6 @@ def show(project: "Project | str | Path", path: "str | Path | None" = None, bloc
     Jupyter session stays usable. Default: False in an interactive session, else True. No
     network port is opened either way.
     """
-    from .app import show as launch
+    from .desktop import show as launch
 
     return launch(project, path=path, block=block)

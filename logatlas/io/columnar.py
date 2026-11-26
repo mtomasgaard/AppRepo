@@ -88,12 +88,15 @@ def read_manifest(path: str | Path) -> dict:
 
 
 # ------------------------------------------------------------------- write
-def save(project: Project, path: str | Path, extra: dict | None = None) -> Path:
+def save(project: Project, path: str | Path, extra: dict | None = None, compression: str | None = None) -> Path:
     """Write ``project`` as a columnar folder at ``path`` (``.logatlas`` added when missing).
 
     The folder is written beside the target and then moved into place; an existing columnar
     folder there is replaced, keeping its edit files (``logatlas.*.json``). Anything else at
     ``path`` is never overwritten. ``extra`` goes into the manifest (provenance, cache key).
+    ``compression="lz4"`` writes the tables about 3 times smaller (for a folder on a network
+    share, where the bytes moved cost more than decompressing them); they are then read into
+    memory on open instead of mapped.
     """
     import pyarrow as pa
 
@@ -188,7 +191,7 @@ def save(project: Project, path: str | Path, extra: dict | None = None) -> Path:
     try:
         for fname, table in (("samples.arrow", samples), ("picks.arrow", pa.Table.from_pandas(pk, preserve_index=False)),
                              ("trajectories.arrow", tr)):
-            _write_arrow(tmp / fname, table)
+            _write_arrow(tmp / fname, table, compression)
         (tmp / MANIFEST).write_text(json.dumps(manifest, indent=1, allow_nan=False) + "\n", encoding="utf-8")
         _replace_folder(tmp, dst)
     except BaseException:
@@ -197,14 +200,14 @@ def save(project: Project, path: str | Path, extra: dict | None = None) -> Path:
     return dst
 
 
-def _write_arrow(path: Path, table) -> None:
+def _write_arrow(path: Path, table, compression: str | None = None) -> None:
     """One record batch, uncompressed (memory-mappable), flushed to disk in steps: gigabytes of
     dirty page cache count against a container's / job object's memory limit."""
     import pyarrow as pa
 
     with open(path, "wb") as fh:
         sink = pa.PythonFile(_SyncedWriter(fh), mode="w")
-        with pa.ipc.new_file(sink, table.schema) as writer:
+        with pa.ipc.new_file(sink, table.schema, options=pa.ipc.IpcWriteOptions(compression=compression)) as writer:
             writer.write_table(table, max_chunksize=max(table.num_rows, 1))
         sink.flush()
 

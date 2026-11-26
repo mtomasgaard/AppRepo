@@ -6,42 +6,11 @@ import argparse
 import sys
 
 
-def convert(argv: list[str]) -> int:
-    """``logatlas convert <source> <destination>``: any project folder to a columnar folder."""
-    parser = argparse.ArgumentParser(
-        prog="logatlas convert",
-        description="Convert a project folder (LAS / CSV / RMS files, or a columnar folder) to a columnar "
-                    "project folder (<name>.logatlas) that opens in seconds.",
-    )
-    parser.add_argument("source", help="project folder to read")
-    parser.add_argument("destination", help="columnar folder to write (.logatlas is added when missing)")
-    args = parser.parse_args(argv)
-
-    import time
-
-    from . import save
-    from .io.project import load_project
-
-    t0 = time.perf_counter()
-    try:
-        project = load_project(args.source)
-        if not project.wells:
-            print(f"No wells found in {args.source}: " + " ".join(project.meta.get("warnings", [])[:5]), file=sys.stderr)
-            return 1
-        out = save(project, args.destination)
-    except (OSError, ValueError) as exc:
-        print(f"logatlas convert: {exc}", file=sys.stderr)
-        return 1
-    rows = sum(len(w.data) for w in project.wells.values())
-    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
-    print(f"{out}: {len(project.wells)} wells, {rows:,} samples, {len(project.meta.get('warnings') or [])} load "
-          f"warnings, {size / 1e6:,.0f} MB, {time.perf_counter() - t0:.1f} s")
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["convert"]:
+        from .desktop import convert
+
         return convert(argv[1:])
     parser = argparse.ArgumentParser(
         prog="logatlas",
