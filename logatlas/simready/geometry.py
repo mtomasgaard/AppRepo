@@ -70,6 +70,14 @@ def bulk_volumes(grid: GridModel) -> np.ndarray:
     """Bulk volume (m3) of every cell, shape ``grid.dims``; computed once per grid."""
     vol = _BULK.get(grid)
     if vol is None:
+        from .. import kernels
+
+        kern = kernels.get("volumes")
+        if kern is not None:  # the same arithmetic, compiled and cell-parallel (logatlas/kernels/volumes.py)
+            vol = np.empty(grid.dims, dtype=np.float64)
+            kern(grid.X.reshape(-1, 8), grid.Y.reshape(-1, 8), grid.Z.reshape(-1, 8), vol.reshape(-1))
+            _BULK[grid] = vol
+            return vol
         vol = np.empty(grid.dims, dtype=np.float64)
         step = 8  # layers per pass: keeps the float64 corner copies small on big grids
         for k in range(0, grid.dims[2], step):

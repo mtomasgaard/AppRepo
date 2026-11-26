@@ -271,3 +271,48 @@ def test_cell_locations_kept_on_disk(tmp_path, monkeypatch, request):
     for f in (tmp_path / "cache" / "cells").glob("*.npy"):
         f.write_bytes(b"garbage")  # a damaged entry: a miss, never an error
     assert gw._cell_cache_load(model, store) is None
+
+
+# ------------------------------------------------------------------ bulk volumes, IDW weights
+@needs_numba
+@pytest.mark.parametrize("which", ["drogon", "volve", "S"])
+def test_bulk_volumes_bit_identical(monkeypatch, which, request):
+    from logatlas.samples import data_dir
+    from logatlas.simready import geometry
+
+    if which == "S":
+        source = {"path": str(request.getfixturevalue("tier_s"))}
+    elif (data_dir() / which / "grid").is_dir():
+        source = {"id": which}
+    else:
+        pytest.skip(f"no grid for {which}")
+    monkeypatch.setenv("LOGATLAS_PRELOCATE", "0")
+    kernels.require("volumes")
+    _, model = _grid_api(source)
+    new = geometry.bulk_volumes(model).copy()
+    geometry._BULK.pop(model, None)
+    monkeypatch.setenv("LOGATLAS_NUMBA", "0")
+    old = geometry.bulk_volumes(model)
+    assert new.tobytes() == old.tobytes()
+
+
+@needs_numba
+@pytest.mark.parametrize("n,m", [(1, 1), (5, 7), (40, 8), (300, 129), (77, 1000), (10, 4100)])
+def test_idw_weights_bit_identical(monkeypatch, n, m):
+    from logatlas.analysis import spatial
+
+    rs = kernels.require("idw")["row_sum"]
+    r = np.random.default_rng(n * 1000 + m)
+    px, py = r.random(m) * 5000, r.random(m) * 5000
+    qx, qy = r.random(n) * 5000, r.random(n) * 5000
+    qx[0], qy[0] = px[0], py[0]  # a query on a reference well (distance below 1 m)
+    vals = [r.normal(size=m) * 50 + 2000, r.normal(size=m) * 50 + 2100]
+    new = spatial._idw_surfaces(px, py, vals, qx, qy)
+    monkeypatch.setenv("LOGATLAS_NUMBA", "0")
+    old = spatial._idw_surfaces(px, py, vals, qx, qy)
+    for a, b in zip(new, old):
+        assert a.tobytes() == b.tobytes()
+    # the row sums against numpy's reduction for many lengths
+    for k in list(range(0, 300)) + [511, 1024, 1025, 4097, 9000]:
+        a = r.random(k) * 10 ** r.uniform(-3, 3, k)
+        assert rs(a) == a.sum(), k
