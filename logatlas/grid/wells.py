@@ -113,12 +113,15 @@ def block_wells(
     inside = ijk[:, 0] >= 0
     active = np.zeros(n_total, dtype=bool)
     active[inside] = model.active[ijk[inside, 0], ijk[inside, 1], ijk[inside, 2]]
+    # counted in the filter bar's units (UX-17 / B-05): samples with a value of a blocked curve,
+    # not every row of the well paths (rows without any log value were counted before)
+    has = s[curves].notna().any(axis=1).to_numpy() if curves else np.ones(n_total, dtype=bool)
     location = {
-        "nSamples": int(n_total),
-        "nActive": int(active.sum()),
-        "nInactive": int((inside & ~active).sum()),
-        "nOutside": int((~inside & ~no_xyz).sum()),
-        "nNoCoordinates": int(no_xyz.sum()),
+        "nSamples": int(has.sum()),
+        "nActive": int((active & has).sum()),
+        "nInactive": int((inside & ~active & has).sum()),
+        "nOutside": int((~inside & ~no_xyz & has).sum()),
+        "nNoCoordinates": int((no_xyz & has).sum()),
     }
     sc = s.loc[active].reset_index(drop=True)
     sc["I"], sc["J"], sc["K"] = (ijk[active, a] for a in range(3))

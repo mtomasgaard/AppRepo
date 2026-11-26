@@ -17,7 +17,6 @@
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
   import { sr, STEPS, applyKey, CHAIN_KEY } from './store.svelte';
   import { createSimQueries } from './queries.svelte';
-  import SummaryStrip from './SummaryStrip.svelte';
   import Stepper from './Stepper.svelte';
   import GridGate from './GridGate.svelte';
   import StepContacts from './StepContacts.svelte';
@@ -166,8 +165,9 @@
 </script>
 
 <div class="sim">
+  <!-- one header row (UX-22): the model strip; the set-up per step (FWL, function and RMSE, grid Sw,
+       volumes) is in the stepper beside the content, so the second summary strip is gone -->
   <ModelStrip onopen={openNode} />
-  <SummaryStrip {q} />
   <div class="body">
     <Stepper {q} />
     <main bind:this={scroller}>

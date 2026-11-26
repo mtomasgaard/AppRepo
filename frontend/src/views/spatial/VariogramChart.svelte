@@ -84,6 +84,17 @@
   // marker AREA proportional to pairs: sqrt scale on radius, floor at 3.5 px so thin lags stay visible
   const r = $derived(scaleSqrt().domain([0, maxPairs]).range([3.5, 9]).clamp(true));
 
+  /** the sill label sits above the line at the right end unless a point is there: then below it,
+   *  else at the left end (UX-36) */
+  const sillLabelPos = $derived.by(() => {
+    const ys = y(sillRef);
+    const w = sillLabel.length * 6.2 + 8;
+    const hit = (x0: number, x1: number, y0: number, y1: number) =>
+      pts.some((p) => x(p.h) + r(p.n) >= x0 && x(p.h) - r(p.n) <= x1 && y(p.g) + r(p.n) >= y0 && y(p.g) - r(p.n) <= y1);
+    if (!hit(iw - w, iw, ys - 18, ys)) return { x: iw - 4, y: ys - 5, anchor: 'end' as const };
+    if (!hit(iw - w, iw, ys, ys + 18)) return { x: iw - 4, y: ys + 13, anchor: 'end' as const };
+    return { x: 4, y: ys - 5, anchor: 'start' as const };
+  });
   const xFmt = $derived(tickFormat(x.domain()[1]));
   const yTicks = $derived(y.ticks(5));
   const yFmt = $derived(y.tickFormat(5));
@@ -167,7 +178,7 @@
         <!-- sill reference -->
         {#if sillRef > 0 && sillRef <= y.domain()[1]}
           <line class="sill" x1="0" x2={iw} y1={y(sillRef)} y2={y(sillRef)} />
-          <text class="direct" x={iw - 4} y={y(sillRef) - 5} text-anchor="end">{sillLabel}</text>
+          <text class="direct" x={sillLabelPos.x} y={sillLabelPos.y} text-anchor={sillLabelPos.anchor}>{sillLabel}</text>
         {/if}
 
         <!-- per-well background series -->

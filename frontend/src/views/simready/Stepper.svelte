@@ -21,11 +21,17 @@
     const staleDerived = chain.byStage('derived').filter((n) => n.state !== 'current').map((n) => n.id);
     const volNode = chain.byStage('volumes')[0];
     return {
-      1: { text: contactsText() + (sr.contactsDirty ? ' · unsaved' : ''), tone: sr.contactsDirty ? 'warn' : 'ok' },
-      2: {
-        text: q.qc ? `${FUNCTION_SHORT[sr.fn]} ${rockTypingText()} · RMSE ${su(q.qc.overall.rmse)}` : 'fitting…',
-        tone: modelSaved ? 'ok' : 'warn',
-      },
+      // without a free-water level nothing downstream can be computed: not done (UX-25 / B-03)
+      1: sr.fluid.fwl == null
+        ? { text: 'needs an FWL', tone: 'todo' }
+        : { text: contactsText() + (sr.contactsDirty ? ' · unsaved' : ''), tone: sr.contactsDirty ? 'warn' : 'ok' },
+      2: sr.fluid.fwl == null
+        ? { text: 'needs an FWL', tone: 'todo' }
+        : q.qc
+          ? { text: `${FUNCTION_SHORT[sr.fn]} ${rockTypingText()} · RMSE ${su(q.qc.overall.rmse)}`, tone: modelSaved ? 'ok' : 'warn' }
+          : q.qcQuery.error
+            ? { text: 'fit failed', tone: 'warn' }
+            : { text: q.qcQuery.loading ? 'fitting…' : 'not fitted', tone: 'todo' },
       3: !grid
         ? { text: 'needs the grid', tone: 'off' }
         : swState === 'none'

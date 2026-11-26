@@ -354,7 +354,7 @@ export interface GridBlockingMethod {
   cellAssignment: string;
 }
 
-/** Where the filtered log samples landed. nActive + nInactive + nOutside + nNoCoordinates = nSamples */
+/** Where the filtered log samples with a value of a blocked curve landed (the filter bar's units). nActive + nInactive + nOutside + nNoCoordinates = nSamples */
 export interface GridLocationStats {
   nSamples: number;
   /** in an active cell -> used for blocking */

@@ -378,6 +378,8 @@
 
   /** open form: a new interval from a depth selection, or an existing exclusion */
   let form = $state<{ initial: Exclusion; index: number | null } | null>(null);
+  /** MD interval in the open form: drawn hatched while the form is open (UX-15) */
+  let pending = $state<[number, number] | null>(null);
   let excludeMode = $state(false);
   /** "Mark interval" is armed: a drag marks that depth interval instead of panning */
   let markMode = $state(false);
@@ -611,7 +613,7 @@
       cutoffs: filter.value.cutoffs ?? [],
       cursor,
       hoverZone,
-      exMarks,
+      exMarks: pending && form ? [...exMarks, { index: -1, spans: spansOf(pending[0], pending[1]), trackIds: null, label: form.index === null ? 'New exclusion' : 'Editing', hover: true }] : exMarks,
       selection,
       selectionKind,
       marked,
@@ -905,7 +907,7 @@
           <span>{info.name}</span>
           <span>·</span>
           {#if hasLogs}
-            <span>n = {fmt.int(shown?.nTotal ?? info.nSamples)} samples in view range</span>
+            <span title="depth rows of the well's sampling inside the view, with or without a log value; the well has {fmt.int(info.nSamples)} samples with a log value (the count in the well list and the Overview)">{fmt.int(shown?.nTotal ?? info.nSamples)} depth rows in view</span>
             {#if shown?.decimated}<span class="warn" title="Each depth bucket keeps its min and max, so spikes and thin beds survive. Zoom in for every sample.">· decimated for display</span>{/if}
           {:else}
             <span>picks only – no log curves</span>
@@ -1038,7 +1040,8 @@
               initial={form.initial}
               index={form.index}
               curves={info?.curves ?? []}
-              onclose={() => (form = null)}
+              onclose={() => ((form = null), (pending = null))}
+              onpreview={(a, b) => (pending = a != null && b != null && b > a ? [a, b] : null)}
             />
           </div>
         {/if}

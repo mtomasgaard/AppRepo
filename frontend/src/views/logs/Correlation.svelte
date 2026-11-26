@@ -33,7 +33,7 @@
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
   import Select from '$lib/ui/Select.svelte';
   import { datumLabel, hangWells, orderWells, zoneExtents, type Hang } from './correlation';
-  import { capture, depthStep, drawCurveTrack, ellipsize, logValue, markRows, nearestRow, veilRows, yOf } from './draw';
+  import { capture, depthStep, drawCurveTrack, ellipsize, haloText, logValue, markRows, nearestRow, veilRows, yOf } from './draw';
   import { marking } from '$lib/state/marking.svelte';
   import { maskByRuns } from '$lib/link/runs';
   import { logs, type WellOrder } from './store.svelte';
@@ -451,11 +451,10 @@
           ctx.save();
           ctx.translate(P.x + ZONE_W / 2, (va + vb) / 2);
           ctx.rotate(-Math.PI / 2);
-          ctx.fillStyle = labelInk(col);
           ctx.font = `500 10px ${t.fontFamily}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(ellipsize(ctx, iv.zone, vb - va - 8), 0, 0);
+          haloText(ctx, ellipsize(ctx, iv.zone, vb - va - 8), 0, 0, col);
           ctx.restore();
         }
       }

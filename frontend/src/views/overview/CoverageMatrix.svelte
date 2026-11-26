@@ -82,7 +82,7 @@
 
 <Card
   title="Curve coverage"
-  subtitle="{fmt.plural(wells.length, 'well')} × {fmt.plural(curves.length, 'curve')}{unlogged ? ` · ${fmt.plural(unlogged, 'well')} without logs not shown` : ''}{hasCounts ? ' · shade = share of the well’s samples with a valid value' : ''}"
+  subtitle="{fmt.plural(wells.length, 'well')} × {fmt.plural(curves.length, 'curve')}{unlogged ? ` · ${fmt.plural(unlogged, 'well')} without logs not shown` : ''}{hasCounts ? ' · shade = share of samples with a value' : ''} · INCL / TVDUNC: computed from the path for every sample"
 >
   {#snippet actions()}
     {#if hasCounts}

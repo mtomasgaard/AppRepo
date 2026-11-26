@@ -5,7 +5,7 @@
  */
 import type { CurveInfo, TopInfo, ZoneInterval } from '$lib/api/types';
 import { crisp, strokeGappedLine } from '$lib/charts/canvas';
-import { codeColor, curveColor, labelInk, withAlpha, type ChartTheme } from '$lib/charts/colors';
+import { codeColor, curveColor, labelHalo, labelInk, withAlpha, type ChartTheme } from '$lib/charts/colors';
 import { fmt } from '$lib/charts/fmt';
 import type { DepthMap } from './axis';
 import { GEOMETRY_ID, gridFractions, valueToFrac, type Track, type TrackCurve } from './tracks';
@@ -236,11 +236,10 @@ export function drawSingle(p: SingleDrawInput) {
       const vy0 = Math.max(y0, 0);
       const vy1 = Math.min(y0 + h, height);
       if (vy1 - vy0 >= 15) {
-        ctx.fillStyle = labelInk(fill);
         ctx.font = `500 11px ${t.fontFamily}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(ellipsize(ctx, iv.zone, p.zoneW - 10), p.zoneX + p.zoneW / 2, (vy0 + vy1) / 2);
+        haloText(ctx, ellipsize(ctx, iv.zone, p.zoneW - 10), p.zoneX + p.zoneW / 2, (vy0 + vy1) / 2, fill);
       }
     }
   }
@@ -505,11 +504,14 @@ function drawPicks(p: SingleDrawInput, y: (d: number) => number, x0: number, x1:
     const ly = Math.min(Math.max(yy - 8, 8), p.height - 8);
     if (ly - lastLabelY < 15) continue;
     lastLabelY = ly;
-    const w = ctx.measureText(pk.name).width + 10;
+    // right-aligned inside the last track, never wider than it (UX-20): long joint names shorten
+    const lastW = p.tracks.length ? p.tracks[p.tracks.length - 1].w : x1 - x0;
+    const label = ellipsize(ctx, pk.name, Math.max(60, Math.min(260, lastW - 14)));
+    const w = ctx.measureText(label).width + 10;
     ctx.fillStyle = withAlpha(t.surface, 0.9);
     ctx.fillRect(x1 - w - 2, ly - 7, w, 14);
     ctx.fillStyle = t.ink;
-    ctx.fillText(pk.name, x1 - 7, ly);
+    ctx.fillText(label, x1 - 7, ly);
   }
 }
 
@@ -665,8 +667,25 @@ export function logValue(v: number, unit?: string | null): string {
   return unit ? `${s} ${unit}` : s;
 }
 
+/** A label on a coloured band: ink chosen for the fill, with a quiet halo where white ink sits
+ *  on a light fill (the pink and aqua bands, UX-35). */
+export function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, fill: string) {
+  const halo = labelHalo(fill);
+  if (halo) {
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = halo;
+    ctx.strokeText(text, x, y);
+  }
+  ctx.fillStyle = labelInk(fill);
+  ctx.fillText(text, x, y);
+}
+
 export function ellipsize(ctx: CanvasRenderingContext2D, s: string, max: number): string {
   if (ctx.measureText(s).width <= max) return s;
+  // a zone / formation name drops its rank word before it is cut (UX-35): "Hugin Fm." -> "Hugin"
+  const bare = s.replace(/\s+(Fm\.?|Formation|Gp\.?|Group|Mbr\.?|Member)$/i, '');
+  if (bare !== s) return ellipsize(ctx, bare, max);
   let lo = 0;
   let hi = s.length;
   while (lo < hi) {

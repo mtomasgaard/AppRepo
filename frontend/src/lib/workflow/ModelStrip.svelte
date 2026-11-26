@@ -504,10 +504,11 @@
     margin-top: 6px;
     color: var(--ink-3);
   }
+  /* the headline numbers stay on the chips' row when there is room (one header row, UX-22) */
   .nums {
-    order: 3;
-    flex-basis: 100%;
-    margin-left: calc(44px + var(--space-3) - 6px);
+    order: 1;
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     align-items: center;
     flex-wrap: wrap;

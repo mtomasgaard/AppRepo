@@ -515,17 +515,25 @@
     const mx = med(centres.map((c) => c[0])), my = med(centres.map((c) => c[1]));
     const dist = centres.map((c) => Math.hypot(c[0] - mx, c[1] - my));
     const limit = Math.max(2 * med(dist), 500);
-    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-    clipped.forEach((g, k) => {
-      if (dist[k] > limit && !project.well(g.name)?.nSamples) return;
-      for (const p of g.pieces)
-        for (let i = 0; i < p.x.length; i++) {
-          xmin = Math.min(xmin, p.x[i]);
-          xmax = Math.max(xmax, p.x[i]);
-          ymin = Math.min(ymin, p.y[i]);
-          ymax = Math.max(ymax, p.y[i]);
-        }
-    });
+    // frame the zone part of the paths (UX-21): the context drawn above and below may run
+    // off-frame; all drawn points when no path enters the selected zones
+    const frameOf = (inZone: boolean) => {
+      let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+      clipped.forEach((g, k) => {
+        if (dist[k] > limit && !project.well(g.name)?.nSamples) return;
+        for (const p of g.pieces)
+          for (let i = 0; i < p.x.length; i++) {
+            if (inZone && !activeCodes.has(p.zone[i])) continue;
+            xmin = Math.min(xmin, p.x[i]);
+            xmax = Math.max(xmax, p.x[i]);
+            ymin = Math.min(ymin, p.y[i]);
+            ymax = Math.max(ymax, p.y[i]);
+          }
+      });
+      return { xmin, xmax, ymin, ymax };
+    };
+    let { xmin, xmax, ymin, ymax } = frameOf(pathScope !== 'full');
+    if (!Number.isFinite(xmin)) ({ xmin, xmax, ymin, ymax } = frameOf(false));
     if (!Number.isFinite(xmin)) return e;
     const pad = Math.max(0.04 * Math.max(xmax - xmin, ymax - ymin), 50);
     return { ...e, xmin: xmin - pad, xmax: xmax + pad, ymin: ymin - pad, ymax: ymax + pad };
@@ -648,11 +656,20 @@
       }),
     );
     anchors = clipped.map((g) => {
-      const p = g.pieces[0];
+      // the label sits where the path enters the selected zones (UX-21), else at its drawn top
+      let p = g.pieces[0];
+      let i0 = 0;
+      found: for (const pc of g.pieces)
+        for (let i = 0; i < pc.zone.length; i++)
+          if (activeCodes.has(pc.zone[i])) {
+            p = pc;
+            i0 = i;
+            break found;
+          }
       const type = quality.wellType(g.name);
       return {
         name: g.name,
-        pos: new THREE.Vector3(sx(f, p.x[0]), sy(f, p.y[0]), sz(f, p.tvdss[0])),
+        pos: new THREE.Vector3(sx(f, p.x[i0]), sy(f, p.y[i0]), sz(f, p.tvdss[i0])),
         rank: g.name === hi ? 0 : logged.has(g.name) ? 1 : 2,
         badge: type === 'horizontal' ? 'H' : type === 'highAngle' ? 'HA' : undefined,
       };
