@@ -158,6 +158,9 @@ def save(project: Project, path: str | Path, extra: dict | None = None) -> Path:
     token = project.__dict__.get("_geometry_token")
     geometry = (dict(token[0]) if token is not None and token[1] == getattr(project, "_data_version", 0)
                 and "INCL" in cols.cols and "TVDUNC" in cols.cols else None)
+    from ..api.endpoints_project import summary_results
+
+    derived = [[_clean(list(k)), _clean(v)] for k, v in summary_results(project)]
     src = project.meta.get("sources")
     meta = {k: v for k, v in project.meta.items()
             if k not in ("sources", "trajectories", "polylines", "warnings", "positionUncertainty") and _jsonable(v)}
@@ -174,6 +177,7 @@ def save(project: Project, path: str | Path, extra: dict | None = None) -> Path:
         "polylines": [{"name": p["name"], "closed": bool(p["closed"]), "x": _clean(list(map(float, p["x"]))),
                        "y": _clean(list(map(float, p["y"])))} for p in project.meta.get("polylines") or []],
         "geometry": geometry,
+        "derived": derived if _jsonable(derived) else [],
         "sources": {"root": getattr(src, "root", None), "manifest": _clean(getattr(src, "manifest", {}) or {})},
         **(extra or {}),
     }
@@ -407,7 +411,15 @@ def _assemble(folder: Path, m: dict, samples, picks: pd.DataFrame, trajs, Source
     if m.get("geometry") and "INCL" in cols and "TVDUNC" in cols:
         project._geometry_token = (tuple(sorted((k2, float(v)) for k2, v in m["geometry"].items())),
                                    getattr(project, "_data_version", 0))
+    if m.get("derived"):  # the summary's results, valid for exactly this state (see Project.sample_store)
+        from ..model import SampleStore
+
+        project._derived_seed = (SampleStore.key_of(project), {_tuple(k): v for k, v in m["derived"]})
     return project
+
+
+def _tuple(v):
+    return tuple(_tuple(x) for x in v) if isinstance(v, list) else v
 
 
 # ------------------------------------------------------------------ helpers

@@ -23,8 +23,10 @@ response size; per scenario the wall time and the peak resident memory of the en
 (Linux: VmHWM, reset before each scenario; elsewhere the process peak).
 
 Also measured: interpreter start-up to the first answer, opening the project (first open,
-re-open in the same process, open in a fresh process) and, over stdio, a brush drag: a burst
-of marking updates 40 ms apart, as the plot dock sends them, timed until the last answer.
+re-open in the same process, open in a fresh process), opening from DataFrames in-process
+(the project's tables through ``logatlas.from_frames``) and opening the columnar folder
+saved from it in a fresh process, and, over stdio, a brush drag: a burst of marking updates
+40 ms apart, as the plot dock sends them, timed until the last answer.
 
 Output: ``--out`` JSON (all numbers) and ``--md`` Markdown table (also printed).
 State-changing scenarios (a modelling run) come last, as they invalidate caches.
@@ -623,6 +625,67 @@ def fresh_reopen(args) -> dict:
         t.close()
 
 
+FRAMES_PROBE = r"""
+import json, sys, time, warnings
+sys.path.insert(0, sys.argv[1])
+import logatlas
+from logatlas.api import Api
+from logatlas.io.project import load_project
+
+def rss():
+    for line in open("/proc/self/status"):
+        if line.startswith("VmRSS"):
+            return int(line.split()[1]) * 1024
+    return None
+
+source = load_project(sys.argv[2]) if sys.argv[2] != "-" else None
+frames = logatlas.to_frames(source)
+del source
+import gc; gc.collect()
+before = rss()
+t0 = time.perf_counter()
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    project = logatlas.from_frames(**frames)
+t1 = time.perf_counter()
+api = Api()
+api.set_project(project)
+r = json.loads(api.call("project_summary", "{}"))
+t2 = time.perf_counter()
+del frames
+gc.collect()
+out = {"from_frames_ms": round((t1 - t0) * 1000, 1), "first_answer_ms": round((t2 - t0) * 1000, 1),
+       "rss_with_frames": before, "rss_after": rss(), "ok": r["ok"]}
+if len(sys.argv) > 3:
+    t3 = time.perf_counter()
+    logatlas.save(project, sys.argv[3])
+    out["save_ms"] = round((time.perf_counter() - t3) * 1000, 1)
+print(json.dumps(out))
+"""
+
+
+def frames_open(args, folder: str | None) -> dict:
+    """Open from DataFrames, in-process: the project's tables (``logatlas.to_frames``) through
+    ``from_frames`` and ``Api.set_project`` to the first answer; then, with ``folder``, saved
+    there as a columnar folder (run in a child process so this one stays small)."""
+    cmd = [args.python, "-c", FRAMES_PROBE, str(REPO), str(Path(args.project).resolve())] + ([folder] if folder else [])
+    r = subprocess.run(cmd, cwd=str(REPO), capture_output=True, text=True)
+    if r.returncode:
+        return {"error": r.stderr[-2000:]}
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def columnar_open(args, folder: str) -> dict:
+    """Open the columnar folder in a brand-new engine process (stdio), as ``fresh_reopen``."""
+    t = Stdio(args.python)
+    try:
+        t.wave([("ping", {})], keep=False)
+        r = t.wave([("open_project", {"path": folder})], keep=False)[0]
+        return {"open_ms": round(r.rtt_ms, 1), "rss": rss(t.pid), "ok": r.ok}
+    finally:
+        t.close()
+
+
 def import_time(python: str) -> float:
     t0 = time.perf_counter()
     subprocess.run([python, "-c", "import logatlas.api.core as c; c._discover()"], cwd=str(REPO), check=True)
@@ -652,6 +715,16 @@ def markdown(report: dict) -> str:
         f"{(r.get('rss_after_open') or 0) / 1e9:.2f}" for r in by.values()) + " |")
     if report.get("fresh"):
         lines.append(f"| open in a fresh process (ms) | {_fmt_ms(report['fresh']['open_ms'])} (stdio) | |")
+    fr = report.get("frames") or {}
+    if fr.get("from_frames_ms") is not None:
+        lines.append(f"| open from frames, in-process: from_frames / to the first answer (ms) | "
+                     f"{_fmt_ms(fr['from_frames_ms'])} / {_fmt_ms(fr['first_answer_ms'])} | |")
+        lines.append(f"| resident memory: frames alone / frames + project (GB) | "
+                     f"{(fr.get('rss_with_frames') or 0) / 1e9:.2f} / {(fr.get('rss_after') or 0) / 1e9:.2f} | |")
+    co = report.get("columnar") or {}
+    if co.get("open_ms") is not None:
+        lines.append(f"| open the columnar folder, fresh process (ms) | {_fmt_ms(co['open_ms'])} (stdio) | |")
+        lines.append(f"| resident memory after that open (GB) | {(co.get('rss') or 0) / 1e9:.2f} | |")
     if report.get("import_ms"):
         lines.append(f"| import engine + endpoints (ms, incl. interpreter) | {_fmt_ms(report['import_ms'])} | |")
     lines.append("")
@@ -712,6 +785,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="write all numbers as JSON")
     ap.add_argument("--md", help="write the Markdown table")
     ap.add_argument("--label", default="", help="free text stored with the results (e.g. 'baseline')")
+    ap.add_argument("--no-frames", dest="frames", action="store_false",
+                    help="skip 'open from frames (in-process)' and 'open the columnar folder (fresh process)'")
     ap.add_argument("--keep-cache", action="store_true",
                     help="use the user's project cache (default: a fresh, empty one, so 'open' is a first open)")
     args = ap.parse_args(argv)
@@ -748,6 +823,17 @@ def main(argv=None) -> int:
         report["runs"].append(bench_transport(k, args, scenarios))
     if args.reopen:
         report["fresh"] = fresh_reopen(args)
+    if args.frames and args.project:
+        import shutil
+        import tempfile
+
+        tmp = tempfile.mkdtemp(prefix="logatlas-bench-columnar-")
+        folder = str(Path(tmp) / "project.logatlas")
+        print("== frames / columnar", file=sys.stderr, flush=True)
+        report["frames"] = frames_open(args, folder)
+        if Path(folder).is_dir():
+            report["columnar"] = columnar_open(args, folder)
+        shutil.rmtree(tmp, ignore_errors=True)
     if not args.keep_cache:
         import shutil
 

@@ -19,7 +19,7 @@ from .. import __version__
 from ..encoding import nd
 from ..io import apply_zonation, import_files, load_project
 from ..io.trajectory import simplification_levels
-from ..model import NO_ZONE, RESERVED_COLUMNS, Filter, Project, Well
+from ..model import GEOMETRY_CURVES, NO_ZONE, RESERVED_COLUMNS, Filter, Project, Well
 from ..samples import get_sample, list_samples
 from .core import ApiError, endpoint
 
@@ -53,16 +53,74 @@ def _zone_curves(project: Project) -> list[str]:
     return [c for c, m in project.curves.items() if m.family == "zone"]
 
 
-def _well_info(project: Project, well: Well) -> dict:
-    """Summary of one well; computed once per project state (well data, zonation)."""
-    return project.derived(("well_info", well.name, id(well)), lambda: _well_info_now(project, well))
+def _float_curves(project: Project, curves) -> bool:
+    """Whether every well holds these curves as float64 (as loaders make them), so the sample
+    store's columns (NaN where a well lacks one) give the same counts as the wells' frames."""
+    held = project.__dict__.get("_columns")
+    rest = [c for c in curves if held is None or c not in held.cols]
+    return not rest or all(dt == np.float64 for w in project.wells.values()
+                           for c, dt in w.data.dtypes.items() if c in set(rest))
 
 
-def _well_info_now(project: Project, well: Well) -> dict:
+def _wells_info(project: Project) -> list[dict]:
+    """Summary of every well (see :func:`_well_info_now`); computed once per project state (well
+    data, zonation), over the sample store's columns in one pass instead of well by well."""
+    return project.derived(("wells_info",), lambda: _wells_info_now(project))
+
+
+def _wells_info_now(project: Project) -> list[dict]:
+    store = project.sample_store()
+    hidden = set(_zone_curves(project))
+    candidates: dict[str, None] = {}
+    for w in project.wells.values():
+        candidates.update(dict.fromkeys(c for c in w.data.columns if c not in RESERVED_COLUMNS and c not in GEOMETRY_CURVES))
+    if not _float_curves(project, candidates) or not store.n:  # a curve that is not float64 (built in code): well by well
+        return [_well_info_now(project, w) for w in project.wells.values()]
+    starts = store.offsets[:-1]
+    counts: dict[str, np.ndarray] = {}
+    logged = np.zeros(store.n, dtype=bool)
+    for c in candidates:
+        ok = ~np.isnan(store.column(c))
+        counts[c] = np.add.reduceat(ok, starts)
+        if c not in hidden:
+            logged |= ok
+    n_logged = np.add.reduceat(logged, starts)
+    md, tvd = store.column("MD"), store.column("TVDSS")
+    md_min, md_max = np.fmin.reduceat(md, starts), np.fmax.reduceat(md, starts)
+    with np.errstate(invalid="ignore"):
+        tv_min, tv_max = np.fmin.reduceat(tvd, starts), np.fmax.reduceat(tvd, starts)
+    zone = store.column("ZONE").astype(np.int64) + 1  # >= 0 (-1 = no zone)
+    base = int(zone.max()) + 1 if zone.size else 1
+    present: dict[int, set[int]] = {}
+    for v in np.unique(store.well.astype(np.int64) * base + zone).tolist():
+        present.setdefault(v // base, set()).add(v % base - 1)
+    category = {n: i for i, n in enumerate(store.categories)}
+    out = []
+    for w in project.wells.values():
+        k = store.slot.get(w.name)
+        if k is None:
+            out.append(_well_info_now(project, w))
+            continue
+        curves = [c for c in w.data.columns if c in counts and c not in hidden and counts[c][k] > 0]
+        info = _well_info_now(project, w, summary={
+            "mdMin": _num(md_min[k]), "mdMax": _num(md_max[k]), "tvdssMin": _num(tv_min[k]), "tvdssMax": _num(tv_max[k]),
+            "nSamples": int(n_logged[k]) if curves else 0, "curves": curves,
+            "curveSamples": {c: int(counts[c][k]) for c in curves},
+            "zones": [z.name for z in project.zones if z.code in present.get(category[w.name], set())],
+        })
+        out.append(info)
+    return out
+
+
+def _well_info_now(project: Project, well: Well, summary: dict | None = None) -> dict:
+    """Summary of one well; ``summary``: its sample counts and depth ranges, already computed."""
     df = well.data
     hidden = set(_zone_curves(project))
-    curves = [c for c in well.curve_names if c not in hidden]
-    if df.empty:
+    curves = summary["curves"] if summary else [c for c in well.curve_names if c not in hidden]
+    if summary:
+        md_min, md_max, tv_min, tv_max = (summary[k] for k in ("mdMin", "mdMax", "tvdssMin", "tvdssMax"))
+        n, zones = summary["nSamples"], summary["zones"]
+    elif df.empty:
         md_min = md_max = tv_min = tv_max = None
         n = 0
         zones: list[str] = []
@@ -78,7 +136,7 @@ def _well_info_now(project: Project, well: Well) -> dict:
         "name": well.name, "x": _num(well.x), "y": _num(well.y), "kb": _num(well.kb),
         "mdMin": md_min, "mdMax": md_max, "tvdssMin": tv_min, "tvdssMax": tv_max,
         "nSamples": n, "curves": curves,
-        "curveSamples": {c: int(df[c].notna().sum()) for c in curves},
+        "curveSamples": summary["curveSamples"] if summary else {c: int(df[c].notna().sum()) for c in curves},
         "zones": zones,
         "tops": _tops_info(well),
         "maxInclination": traj.max_inclination() if traj is not None else None,
@@ -100,16 +158,23 @@ def _curve_info(project: Project, name: str) -> dict:
 
 
 def _curve_values(project: Project, name: str) -> dict:
-    vals = []
-    n_wells = 0
-    for w in project.wells.values():
-        if name in w.data.columns:
-            v = w.data[name].to_numpy(dtype=float)
-            v = v[np.isfinite(v)]
-            if v.size:
-                n_wells += 1
-                vals.append(v)
-    allv = np.concatenate(vals) if vals else np.zeros(0)
+    store = project.sample_store()
+    if store.n and _float_curves(project, [name]):
+        col = store.column(name)  # the wells in project order, NaN where a well lacks the curve
+        ok = np.isfinite(col)
+        n_wells = int(np.count_nonzero(np.add.reduceat(ok, store.offsets[:-1])))
+        allv = col[ok]
+    else:
+        vals = []
+        n_wells = 0
+        for w in project.wells.values():
+            if name in w.data.columns:
+                v = w.data[name].to_numpy(dtype=float)
+                v = v[np.isfinite(v)]
+                if v.size:
+                    n_wells += 1
+                    vals.append(v)
+        allv = np.concatenate(vals) if vals else np.zeros(0)
     return {
         "nWells": n_wells, "nSamples": int(allv.size),
         "min": _num(allv.min()) if allv.size else None,
@@ -139,18 +204,41 @@ def _primary_zone_now(project: Project) -> str | None:
         if not curves:
             continue
         counts = {name: 0 for name in candidates}
-        for w in project.wells.values():
-            have = [c for c in curves if c in w.data.columns]
-            if w.data.empty or not have:
-                continue
-            valid = w.data[have].notna().any(axis=1).to_numpy()
-            zone = w.data["ZONE"].to_numpy()
+        store = project.sample_store()
+        if _float_curves(project, curves):
+            valid = np.zeros(store.n, dtype=bool)
+            for c in curves:
+                if store.has(c):
+                    valid |= ~np.isnan(store.column(c))
+            zone = store.column("ZONE")[valid]
             for code, name in codes.items():
-                counts[name] += int((valid & (zone == code)).sum())
+                counts[name] += int(np.count_nonzero(zone == code))
+        else:
+            for w in project.wells.values():
+                have = [c for c in curves if c in w.data.columns]
+                if w.data.empty or not have:
+                    continue
+                valid = w.data[have].notna().any(axis=1).to_numpy()
+                zone = w.data["ZONE"].to_numpy()
+                for code, name in codes.items():
+                    counts[name] += int((valid & (zone == code)).sum())
         best = max(candidates, key=lambda n: counts[n])
         if counts[best] > 0:
             return best
     return candidates[0]
+
+
+SUMMARY_KEYS = ("wells_info", "curve_values", "primary_zone")
+
+
+def summary_results(project: Project) -> list[tuple[tuple, Any]]:
+    """The per-project results behind the project summary - (key, value) pairs of
+    ``Project.derived`` - computed now. A columnar project folder stores them, so opening it
+    answers the summary without reading the samples (``logatlas.io.columnar``)."""
+    project_summary_dict(project)
+    store = project.sample_store()
+    with store._lock:
+        return [(k, v) for k, v in store.derived.items() if k and k[0] in SUMMARY_KEYS]
 
 
 def project_summary_dict(project: Project) -> dict:
@@ -171,7 +259,7 @@ def project_summary_dict(project: Project) -> dict:
         "description": project.meta.get("description") or "",
         "attribution": project.meta.get("attribution") or "",
         "crs": project.meta.get("crs"),
-        "wells": [_well_info(project, w) for w in project.wells.values()],
+        "wells": _wells_info(project),
         "curves": [_curve_info(project, c) for c in project.curves if c not in _zone_curves(project)],
         "zoneCurves": _zone_curves(project),
         "zones": [{"code": z.code, "name": z.name, "color": z.color, "nWells": zone_wells.get(z.code, 0)} for z in project.zones],

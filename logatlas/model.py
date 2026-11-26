@@ -29,6 +29,7 @@ import math
 import os
 import pickle
 import threading
+import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Iterable
@@ -548,6 +549,11 @@ class Project:
             key = SampleStore.key_of(self)
             if store is None or store.key != key:
                 store = SampleStore(self, key, previous=store)
+                seed = self.__dict__.pop("_derived_seed", None)
+                if seed is not None and seed[0] == key:
+                    # results stored with this very state (a columnar folder): not recomputed
+                    store.derived.update(seed[1])
+                    self._derived_seed = seed
                 self._store = store
             return store
 
@@ -779,10 +785,13 @@ class Project:
             if w.data.empty:
                 xs.append(w.x)
                 ys.append(w.y)
-                continue
-            xs += [np.nanmin(w.data["X"]), np.nanmax(w.data["X"])]
-            ys += [np.nanmin(w.data["Y"]), np.nanmax(w.data["Y"])]
-            zs += [np.nanmin(w.data["TVDSS"]), np.nanmax(w.data["TVDSS"])]
+        store = self.sample_store()  # all wells' samples at once: the same extremes
+        if store.n:
+            with np.errstate(invalid="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)  # a column of NaN only
+                for c, out in (("X", xs), ("Y", ys), ("TVDSS", zs)):
+                    v = store.column(c)
+                    out += [np.nanmin(v), np.nanmax(v)]
         if not xs:
             return {k: math.nan for k in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")}
         return {
