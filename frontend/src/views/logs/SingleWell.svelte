@@ -942,9 +942,8 @@
                   <span class="ax2">{logs.axis === 'md' ? 'TVDSS' : 'MD'}</span>
                   <span class="unit">m</span>
                 </div>
-                <div class="fixed zonehead" style:width="{ZONE_W}px">
+                <div class="fixed zonehead" style:width="{ZONE_W}px" title="Click a zone band to zoom to it">
                   <span class="ax">Zone</span>
-                  <span class="unit">click a band to zoom</span>
                 </div>
                 {#each placed.tracks as pt, i (pt.track.id)}
                   {@const isGeom = showGeometry && i === 0}
@@ -998,8 +997,6 @@
                   {#if readout}
                     <span class="rv"><b>{fmt.fixed(readout.md, 1)}</b> <i>MD</i></span>
                     <span class="rv"><b>{fmt.fixed(readout.tvdss, 1)}</b> <i>TVDSS</i></span>
-                  {:else}
-                    <span class="hint">Hover the tracks</span>
                   {/if}
                 </div>
                 <div class="cell" style:width="{ZONE_W}px">
@@ -1046,12 +1043,10 @@
           </div>
         {/if}
       </div>
-      {#if quality.available && ov}
+      {#if quality.available && ov && wellExclusions.length}
+        <!-- only when the well has exclusions: how to make one is in the "Exclude interval" button's tooltip -->
         <div class="exstrip">
           <span class="ltitle">Excluded</span>
-          {#if !wellExclusions.length}
-            <span class="muted">nothing in this well – use “Exclude interval” or shift-drag over the tracks</span>
-          {/if}
           {#each wellExclusions as { ex, index } (index)}
             <span class="expill" class:hl={hoverEx === index}>
               <button type="button" class="exedit" title="Edit this exclusion" onclick={() => openEdit(index)} onmouseenter={() => (hoverEx = index)} onmouseleave={() => (hoverEx = null)}>
@@ -1228,9 +1223,6 @@
     color: var(--ink-2);
     font-size: var(--fs-xs);
   }
-  .zonehead .unit {
-    line-height: 13px;
-  }
   .canvaswrap {
     position: relative;
     transition: opacity 0.15s;
@@ -1393,9 +1385,6 @@
     height: 8px;
     border-radius: 2px;
     flex: none;
-  }
-  .hint {
-    color: var(--ink-2);
   }
   .legends {
     display: flex;

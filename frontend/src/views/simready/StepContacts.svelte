@@ -235,9 +235,14 @@
     <Card title="Where these numbers come from" class="span-4">
       <div class="origin"><span class="badge">{ORIGIN[setup.origin]}</span>{#if setup.savedTo}<span class="path" title={setup.savedTo}>{setup.savedTo}</span>{/if}</div>
       {#if setup.notes.length}
-        <ul class="notes">
-          {#each setup.notes as n, i (i)}<li>{n}</li>{/each}
-        </ul>
+        <!-- the first source line shows; the rest of the sourcing is one click away -->
+        <p class="lead-note">{setup.notes[0].split(': ')[0]}</p>
+        <details class="fold">
+          <summary>Sources ({setup.notes.length})</summary>
+          <ul class="notes">
+            {#each setup.notes as n, i (i)}<li>{n}</li>{/each}
+          </ul>
+        </details>
       {:else}
         <p class="muted">No source is recorded for these contacts. Use the FWL scan below to check them against the logs.</p>
       {/if}
@@ -330,6 +335,16 @@
 </div>
 
 <style>
+  .lead-note {
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
+    margin: 6px 0;
+  }
+  .fold summary {
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
+  }
   .row {
     display: flex;
     gap: var(--space-3);

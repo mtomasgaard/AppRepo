@@ -7,6 +7,7 @@
   readable out of context.
 -->
 <script lang="ts">
+  import Info from '$lib/ui/Info.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import type { RaincloudResult } from '$lib/api/types.stats';
@@ -233,8 +234,7 @@
         <Raincloud bind:this={chart} data={d} {mode} rain={st.rcRain} scaling={st.rcScaling} />
       </div>
       <div class="foot">
-        <span>{keyText}{hint ? ` · ${hint}` : ''}</span>
-        {#each notes as n (n)}<span class="note">{n}</span>{/each}
+        <span>How to read <Info text="{keyText}{hint ? ` · ${hint}` : ''}" />{notes.length ? ` · ${notes.join(' · ')}` : ''}</span>
       </div>
     {/if}
   {/if}

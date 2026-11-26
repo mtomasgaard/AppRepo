@@ -171,7 +171,7 @@ try {
   const py = (f) => xb.y + 10 + f * (xb.height - 10 - 36);
   await drag([[px(0.66), py(0.04)], [px(0.97), py(0.03)], [px(0.99), py(0.3)], [px(0.8), py(0.36)], [px(0.64), py(0.28)], [px(0.66), py(0.04)]]);
   st = await state();
-  check(st.marking.active && st.marking.label.startsWith('area on'), `a lasso on the crossplot marks an area ("${st.marking.label}")`);
+  check(st.marking.active && /^PHIT [0-9.]+–[0-9.]+ × KLOGH /.test(st.marking.label), `a lasso on the crossplot marks an area ("${st.marking.label}")`);
   check(st.marking.totals?.nMarked > 0 && st.marking.totals.nWells >= 1, `the cluster comes from ${st.marking.totals?.nWells} wells (${st.marking.totals?.nMarked} samples)`);
   const cluster = st.marking.totals?.nMarked;
   clean('map with a crossplot lasso');

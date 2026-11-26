@@ -5,6 +5,7 @@
   the FWL in step 1 changes them.
 -->
 <script lang="ts">
+  import Info from '$lib/ui/Info.svelte';
   import { fmt } from '$lib/charts/fmt';
   import { categorical, zoneColor as zoneColour } from '$lib/charts/colors';
   import { project } from '$lib/state/project.svelte';
@@ -39,6 +40,19 @@
   const ntgValue = $derived(sr.volNtg == null ? '' : String(sr.volNtg));
   const sets = $derived(sr.modeling?.sets ?? []);
   const swState = $derived(gridSwState(q));
+  const ruleText = $derived(
+    [
+      sr.contactRule === 'partial'
+        ? 'Above-contact rule: GRV, NRV and PV use the geometric fraction of each cell above the contact (the OWC where given, else the FWL).'
+        : 'Above-contact rule: a cell counts in full when its centre is above the contact (OWC, else FWL), else not at all.',
+      v?.swKind === 'cellAverage'
+        ? `Sw (${v.properties.sw}) is a whole-cell average that already contains the water leg, so HCPV = bulk × N/G × φ × (1 − Sw): the contact fraction is not applied twice.`
+        : v?.swKind === 'aboveContact'
+          ? `Sw (${v.properties.sw}) is read as the saturation of the part above the contact: HCPV = PV above contact × (1 − Sw).`
+          : '',
+      swState === 'current' && v?.properties.sw === sr.applied?.name ? 'The Sw property follows the contacts and function of steps 1–2.' : '',
+    ].filter(Boolean).join(' '),
+  );
 
   const gas = $derived(!!v && v.totals.giipFree > 0 && v.totals.stoiip <= 0);
   const main: VolumeQuantity = $derived(gas ? 'giipFree' : 'stoiip');
@@ -82,16 +96,10 @@
         <Select label="Realisations" value={sr.realSet ?? ''} options={[{ value: '', label: 'none' }, ...sets.map((s) => ({ value: s.name, label: `${s.name} (${s.realizations.length})` }))]} onchange={(x) => (sr.realSet = x || null)} width="260px" />
       {/if}
     </div>
+    <!-- the counting rule on hover (text diet); a stale Sw stays visible -->
     <p class="rule">
-      {sr.contactRule === 'partial'
-        ? 'Above-contact rule: GRV, NRV and PV use the geometric fraction of each cell above the contact (the OWC where given, else the FWL).'
-        : 'Above-contact rule: a cell counts in full when its centre is above the contact (OWC, else FWL), else not at all.'}
-      {#if v?.swKind === 'cellAverage'}
-        Sw ({v.properties.sw}) is a whole-cell average that already contains the water leg, so HCPV = bulk × N/G × φ × (1 − Sw) — the contact fraction is not applied twice.
-      {:else if v?.swKind === 'aboveContact'}
-        Sw ({v.properties.sw}) is read as the saturation of the part above the contact: HCPV = PV above contact × (1 − Sw).
-      {/if}
-      {#if swState === 'current' && v?.properties.sw === sr.applied?.name}The Sw property follows the contacts and function of steps 1–2.{:else if v?.properties.sw === '(saturation-height model)'}Sw computed live from the contacts and function of steps 1–2 (the {sr.applied?.name} property is {swState === 'outdated' ? 'outdated — re-apply in step 3' : 'being updated'}).{:else if swState === 'outdated'}The Sw property is outdated — re-apply in step 3 (or switch on “keep in step”).{/if}
+      How the volumes count <Info text={ruleText} />
+      {#if v?.properties.sw === '(saturation-height model)'}· Sw computed live from steps 1–2 ({sr.applied?.name} {swState === 'outdated' ? 'outdated — re-apply in step 3' : 'being updated'}){:else if swState === 'outdated'}· <b>the Sw property is outdated</b> — re-apply in step 3{/if}
     </p>
   </Card>
 

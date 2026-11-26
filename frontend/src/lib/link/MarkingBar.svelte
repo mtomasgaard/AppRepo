@@ -109,7 +109,7 @@
       <span class="count done">{marking.lastAction.text}</span>
       <Button size="sm" variant="ghost" icon="refresh" onclick={() => marking.undo()} disabled={marking.busy}>Undo</Button>
     {:else}
-      <span class="idle" title="Drag in a plot{dockable ? ', or Shift-click wells / Shift-drag a lasso in this view,' : ''} to mark samples: they are highlighted in every view, and nothing is removed from the analyses until you say so">Nothing marked{#if !narrow}<span class="more"> · drag in a plot{dockable ? ', or Shift-click wells here,' : ''} to mark samples in every view</span>{/if}</span>
+      <span class="idle" title="Drag in a plot{dockable ? ', or Shift-click wells / Shift-drag a lasso in this view,' : ''} to mark samples: they are highlighted in every view, and nothing is removed from the analyses until you say so">Nothing marked</span>
     {/if}
   </div>
 

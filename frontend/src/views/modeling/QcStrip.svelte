@@ -8,6 +8,7 @@
     Realisations   spread of a realisation set: means, stdOfMeans, summary maps at this layer
 -->
 <script lang="ts">
+  import Info from '$lib/ui/Info.svelte';
   import type { GridLayer } from '$lib/api/types.grid';
   import type {
     DistributionQc,
@@ -267,10 +268,7 @@
         {#if data?.facies}
           <div class="cols two">
             <FractionBars codes={fCodes} colors={fColors} series={fracSeries} />
-            <p class="hint">
-              Wells: blocked cells with declustering weights. Target: the vertical proportion curves {distSource === 'zone' && runMatches ? 'over the zone' : 'of this layer'}
-              (after any target fractions). Model: {distSource === 'zone' && runMatches ? 'the zone written by the last run' : 'the previewed slice'} - one realisation, so it fluctuates around the target.
-            </p>
+            <p class="hint">How to read <Info text="Wells: blocked cells with declustering weights. Target: the vertical proportion curves {distSource === 'zone' && runMatches ? 'over the zone' : 'of this layer'} (after any target fractions). Model: {distSource === 'zone' && runMatches ? 'the zone written by the last run' : 'the previewed slice'} - one realisation, so it fluctuates around the target." /></p>
           </div>
         {:else}
           <EmptyState compact title="No facies data yet" />

@@ -4,6 +4,7 @@
   Every edit changes `modeling.steps[step].params`, which re-sends the preview.
 -->
 <script lang="ts">
+  import Info from '$lib/ui/Info.svelte';
   import type { ModelingData, ModelingDescription, ScaleUpMethod, TransformParams } from '$lib/api/types.modeling';
   import { filter } from '$lib/state/filter.svelte';
   import { quality } from '$lib/state/quality.svelte';
@@ -279,11 +280,9 @@
       ]}
       onchange={(v) => (p.truncation = { ...(p.truncation ?? {}), rule: v })}
     />
-    <p class="hint">
-      {(p.truncation?.rule ?? 'hierarchical') === 'hierarchical'
-        ? 'One Gaussian field per facies but the last: bodies in a background, any facies may touch any other.'
-        : 'One Gaussian field cut into consecutive bands: a succession where only neighbours in the order touch.'}
-    </p>
+    <Info text={(p.truncation?.rule ?? 'hierarchical') === 'hierarchical'
+      ? 'One Gaussian field per facies but the last: bodies in a background, any facies may touch any other.'
+      : 'One Gaussian field cut into consecutive bands: a succession where only neighbours in the order touch.'} />
     {#if fcodes.length}
       <table class="mini order">
         <caption>{(p.truncation?.rule ?? 'hierarchical') === 'hierarchical' ? 'Order (last = background)' : 'Order of the succession'} · target fraction</caption>
