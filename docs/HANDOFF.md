@@ -77,13 +77,16 @@ One agent at a time (request 12). Order of the remaining work:
   strip in `frontend/src/lib/workflow/`, `docs/model-chain.md`, `tests/test_workflow.py`,
   `tests/e2e/chain.mjs`, which is part of `npm run e2e`). The what-if is a button (4 - 5 s on
   Drogon), not live while a slider is dragged.
-* Running: request 14 - ONE Opus UI/UX reviewer on a `worktree-agent-*` branch drives the integrated
-  app through complete analysis workflows on both samples (through the e2e harness: real clicks,
-  filters, zone chips, marking and the plot dock, moving between views, the model chain and its live
-  update) and writes its findings to `docs/review/ux.md`, committing as it goes (merge that branch if
-  it has commits not on this one; resume the agent with a message if it was cut off). It reviews
-  only. Then ONE agent fixes the findings from that report.
-* Then: a screenshot of every page sent to the user for review (request 10), README update.
+* Merged: request 14, the UI/UX review - `docs/review/ux.md` (1 blocker, 12 major, 19 minor,
+  6 polish, 9 bugs; a fix plan in its section 6). The blocker, UX-01: the Simulation model defaults
+  to the IMPORTED porosity / facies and N/G = 1, so editing the porosity model hardly moves the
+  volumes although the chain looks live.
+* Running: ONE Opus agent on a `worktree-agent-*` branch fixes the findings group by group in the
+  order of that plan (UX-01 first, with a regression check), committing after every group, and ends
+  with a "## Resolution" section in `docs/review/ux.md` (merge that branch if it has commits not on
+  this one; resume the agent with a message if it was cut off). It also adds the missing
+  side-by-side the review asked for (UX-12: a Log panel in the plot dock).
+* Then: a screenshot of every page sent to the user for review (request 10), README screenshots.
 
 ## Still to do
 
@@ -101,10 +104,10 @@ One agent at a time (request 12). Order of the remaining work:
    `grid_section` for an existing property (I / J sections in the Modelling view).
 4. README: add the modelling / saturation / export workflow, the linked views, and fresh
    screenshots (`docs/img`); delete `docs/modeling-STATUS.md` once nothing in it is unique.
-5. Cloud environment: the session moved to a personal environment `apprepo` (allows the Substack
-   hosts used for request 8). A setup script (uv venv, `pip install -e ".[desktop,grid,dev]"
-   "pywebview[qt]"`, apt libs `libegl1 libxkbcommon-x11-0 libxcb-cursor0`, `npm ci` in `frontend/`)
-   was not yet saved to it.
+5. Cloud environment `apprepo` (personal): a setup script is saved (apt Qt libraries, venv +
+   `pip install -e ".[desktop,grid,dev]" "pywebview[qt]"`, `npm ci` in `frontend/`, the sample
+   grids via `scripts/fetch_sample_grids.py`; about 3 minutes; tested in a scratch clone, not yet
+   proven in a fresh session).
 6. Decide whether to commit the sample grids (`data/*/grid`, ~37 MB, git-ignored; rebuilt by
    `scripts/fetch_sample_grids.py`). The Volve grid comes via a CC BY-NC-SA repository - see
    `data/volve/NOTICE.md`.
