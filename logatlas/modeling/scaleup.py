@@ -90,10 +90,10 @@ def locate_all(model, project) -> pd.DataFrame:
     Location depends only on the well paths and the grid, so it is computed
     once and joined to whatever samples a filter lets through.
     """
-    from ..grid.wells import locate
+    from ..grid.wells import locate_rows
 
-    s = project.samples([], Filter(apply_exclusions=False))
-    ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
+    s, rows = project.sample_store().table_rows([], Filter(apply_exclusions=False))
+    ijk = locate_rows(model, project, rows)
     out = pd.DataFrame({"WELL": s["WELL"].astype(str).to_numpy(), "MD": s["MD"].to_numpy(), "I": ijk[:, 0], "J": ijk[:, 1], "K": ijk[:, 2]})
     return out.drop_duplicates(["WELL", "MD"])
 

@@ -8,6 +8,7 @@ inside an inactive cell are counted and reported, never silently dropped.
 
 from __future__ import annotations
 
+import threading
 import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -40,15 +41,49 @@ def locate(model: GridModel, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.
     ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
     if not ok.any():
         return out
-    with XTGEO_LOCK:  # xtgeo's core is not thread-safe (see grid.model.XTGEO_LOCK)
-        pts = xtgeo.Points(pd.DataFrame({"X_UTME": x[ok], "Y_UTMN": y[ok], "Z_TVDSS": z[ok]}))
-        res = model.xgrid.get_ijk_from_points(
-            pts, activeonly=False, zerobased=True, dataframe=True, includepoints=False, method="spatial"
-        )
-    ijk = np.array(res[["IX", "JY", "KZ"]].to_numpy(), dtype=np.int64)
-    ijk[(ijk < 0).any(axis=1)] = -1
-    out[ok] = ijk
+    sel = np.flatnonzero(ok)
+    # In chunks: xtgeo builds several full-size work tables per call, which for all samples of a
+    # large field (tens of millions) exhausted memory. Each point is located independently.
+    for a in range(0, sel.size, LOCATE_CHUNK):
+        part = sel[a : a + LOCATE_CHUNK]
+        with XTGEO_LOCK:  # xtgeo's core is not thread-safe (see grid.model.XTGEO_LOCK)
+            pts = xtgeo.Points(pd.DataFrame({"X_UTME": x[part], "Y_UTMN": y[part], "Z_TVDSS": z[part]}))
+            res = model.xgrid.get_ijk_from_points(
+                pts, activeonly=False, zerobased=True, dataframe=True, includepoints=False, method="spatial"
+            )
+        ijk = np.array(res[["IX", "JY", "KZ"]].to_numpy(), dtype=np.int64)
+        ijk[(ijk < 0).any(axis=1)] = -1
+        out[part] = ijk
     return out
+
+
+LOCATE_CHUNK = 500_000
+
+
+def locate_rows(model: GridModel, project: Project, rows: np.ndarray) -> np.ndarray:
+    """:func:`locate` for rows of the project's sample store (global row indices), memoised.
+
+    A sample's cell depends only on its position and the grid, so each row is located
+    once per (grid, well data) and remembered on the grid model; requests then pay only
+    for rows they are the first to need. Same answers as calling :func:`locate` on the
+    rows' coordinates.
+    """
+    store = project.sample_store()
+    with _LOCATE_LOCK:
+        memo = model.__dict__.get("_row_cells")
+        if memo is None or memo[0] is not store:
+            memo = (store, np.full((store.n, 3), -2, dtype=np.int32))
+            model.__dict__["_row_cells"] = memo
+        cells = memo[1]
+        rows = np.asarray(rows, dtype=np.int64)
+        todo = rows[cells[rows, 0] == -2]
+        if todo.size:
+            todo = np.unique(todo)
+            cells[todo] = locate(model, store.column("X")[todo], store.column("Y")[todo], store.column("TVDSS")[todo])
+        return cells[rows].astype(np.int64)
+
+
+_LOCATE_LOCK = threading.Lock()
 
 
 # -------------------------------------------------------------- blocked wells
@@ -107,9 +142,9 @@ def block_wells(
     """
     curves = [c for c in dict.fromkeys(curves) if c in project.curves]
     used = averaging_methods(project, curves, methods)
-    s = project.samples(curves, flt or Filter())
+    s, rows = project.sample_store().table_rows(curves, flt or Filter())
     n_total = len(s)
-    ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
+    ijk = locate_rows(model, project, rows)
     no_xyz = ~np.isfinite(s[["X", "Y", "TVDSS"]].to_numpy(dtype=float)).all(axis=1)
     inside = ijk[:, 0] >= 0
     active = np.zeros(n_total, dtype=bool)

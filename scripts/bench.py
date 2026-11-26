@@ -706,6 +706,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="write all numbers as JSON")
     ap.add_argument("--md", help="write the Markdown table")
     ap.add_argument("--label", default="", help="free text stored with the results (e.g. 'baseline')")
+    ap.add_argument("--keep-cache", action="store_true",
+                    help="use the user's project cache (default: a fresh, empty one, so 'open' is a first open)")
     args = ap.parse_args(argv)
     scenarios = SCENARIOS
     if args.only:
@@ -714,6 +716,10 @@ def main(argv=None) -> int:
     if args.skip:
         pre = [s.strip() for s in args.skip.split(",") if s.strip()]
         scenarios = [s for s in scenarios if not any(s.name.startswith(p) for p in pre)]
+    if not args.keep_cache:
+        import tempfile
+
+        os.environ["LOGATLAS_CACHE_DIR"] = tempfile.mkdtemp(prefix="logatlas-bench-cache-")
     kinds = ["inproc", "stdio"] if args.transport == "both" else [args.transport]
     try:
         rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(REPO), capture_output=True, text=True).stdout.strip()
@@ -727,10 +733,19 @@ def main(argv=None) -> int:
         "runs": [],
     }
     for k in kinds:
+        if not args.keep_cache:  # each transport starts with an empty cache: its "open" is a first open
+            import shutil
+
+            shutil.rmtree(os.environ["LOGATLAS_CACHE_DIR"], ignore_errors=True)
+            os.makedirs(os.environ["LOGATLAS_CACHE_DIR"], exist_ok=True)
         print(f"== {k}", file=sys.stderr, flush=True)
         report["runs"].append(bench_transport(k, args, scenarios))
     if args.reopen:
         report["fresh"] = fresh_reopen(args)
+    if not args.keep_cache:
+        import shutil
+
+        shutil.rmtree(os.environ["LOGATLAS_CACHE_DIR"], ignore_errors=True)
     md = markdown(report)
     print(md)
     if args.out:

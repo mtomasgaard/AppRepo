@@ -25,6 +25,7 @@ import logging
 import math
 import os
 import threading
+import warnings
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -59,6 +60,68 @@ def require_xtgeo():
     except ImportError as exc:
         raise GridError(XTGEO_MISSING) from exc
     return xtgeo
+
+
+def _cell_corners(xgrid: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[float, float]]:
+    """X, Y (float32 offsets from the returned origin) and Z (float32) of the 8 corners of every cell.
+
+    Computed from the grid's pillars and corner depths (xtgeo's COORD / ZCORN arrays) one
+    corner at a time: a corner lies on its pillar at the corner's depth,
+    ``x = x1 + (z - z1) * (x2 - x1) / (z2 - z1)`` (``x1`` when the pillar has no height) -
+    the same arithmetic, bit for bit, as xtgeo's ``get_xyz_corners``, which builds 24
+    float64 properties plus 24 work arrays at once (about 4 GB for a 10-million-cell
+    grid, more than the grid itself) before the float32 copies are made. Falls back to
+    ``get_xyz_corners`` when the arrays are not in the expected layout.
+    """
+    ncol, nrow, nlay = int(xgrid.ncol), int(xgrid.nrow), int(xgrid.nlay)
+    try:
+        xgrid._set_xtgformat2()
+        coords, zcorn = xgrid._coordsv, xgrid._zcornsv
+        assert coords.shape == (ncol + 1, nrow + 1, 6) and zcorn.shape == (ncol + 1, nrow + 1, nlay + 1, 4)
+    except (AttributeError, AssertionError):
+        return _cell_corners_xtgeo(xgrid)
+    # corner c (0..3 top, 4..7 base) at pillar node (i + di, j + dj), using the node's ZCORN entry 3 - (c % 4)
+    offsets = ((0, 0), (1, 0), (0, 1), (1, 1))
+
+    def corner(c: int):
+        di, dj = offsets[c % 4]
+        k0 = 0 if c < 4 else 1
+        z = zcorn[di : di + ncol, dj : dj + nrow, k0 : k0 + nlay, 3 - c % 4].astype(np.float64)
+        p = coords[di : di + ncol, dj : dj + nrow, None, :]
+        x1, y1, z1, x2, y2, z2 = (p[..., i] for i in range(6))
+        flat = z2 == z1
+        with np.errstate(invalid="ignore", divide="ignore"):
+            x = np.where(flat, x1, x1 + (z - z1) * (x2 - x1) / (z2 - z1))
+            y = np.where(flat, y1, y1 + (z - z1) * (y2 - y1) / (z2 - z1))
+        return x, y, z
+
+    xmin = ymin = np.inf
+    for c in range(8):
+        x, y, _ = corner(c)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN corners
+            xmin, ymin = np.fmin(xmin, np.nanmin(x)), np.fmin(ymin, np.nanmin(y))
+    xmin, ymin = (v if np.isfinite(v) else np.nan for v in (xmin, ymin))  # all undefined: NaN, as nanmin gives
+    origin = (float(np.floor(xmin)), float(np.floor(ymin)))
+    X = np.empty((ncol, nrow, nlay, 8), dtype=np.float32)
+    Y = np.empty_like(X)
+    Z = np.empty_like(X)
+    for c in range(8):
+        x, y, z = corner(c)
+        X[..., c] = x - origin[0]
+        Y[..., c] = y - origin[1]
+        Z[..., c] = z
+    return X, Y, Z, origin
+
+
+def _cell_corners_xtgeo(xgrid: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[float, float]]:
+    corners = xgrid.get_xyz_corners()  # 24 GridProperty: x,y,z for corners 0..7 (float64)
+    xs = np.stack([np.ma.getdata(corners[3 * c].values) for c in range(8)], axis=-1)
+    ys = np.stack([np.ma.getdata(corners[3 * c + 1].values) for c in range(8)], axis=-1)
+    zs = np.stack([np.ma.getdata(corners[3 * c + 2].values) for c in range(8)], axis=-1)
+    del corners
+    origin = (float(np.floor(np.nanmin(xs))), float(np.floor(np.nanmin(ys))))
+    return (xs - origin[0]).astype(np.float32), (ys - origin[1]).astype(np.float32), zs.astype(np.float32), origin
 
 
 @dataclass
@@ -108,16 +171,8 @@ class GridModel:
         self.props: dict[str, GridProp] = {p.name: p for p in props or []}
 
         self.active: np.ndarray = np.ma.getdata(xgrid.get_actnum().values) > 0
-        corners = xgrid.get_xyz_corners()  # 24 GridProperty: x,y,z for corners 0..7 (float64)
-        xs = np.stack([np.ma.getdata(corners[3 * c].values) for c in range(8)], axis=-1)
-        ys = np.stack([np.ma.getdata(corners[3 * c + 1].values) for c in range(8)], axis=-1)
-        zs = np.stack([np.ma.getdata(corners[3 * c + 2].values) for c in range(8)], axis=-1)
-        del corners
-        self.origin: tuple[float, float] = (float(np.floor(np.nanmin(xs))), float(np.floor(np.nanmin(ys))))
-        self.X = (xs - self.origin[0]).astype(np.float32)
-        self.Y = (ys - self.origin[1]).astype(np.float32)
-        self.Z = zs.astype(np.float32)
-        del xs, ys, zs
+        self.origin: tuple[float, float]
+        self.X, self.Y, self.Z, self.origin = _cell_corners(xgrid)
         dz = np.ma.getdata(xgrid.get_dz(asmasked=False).values).astype(np.float32)
         self.dz = np.where(np.isfinite(dz) & (dz > 0), dz, np.float32(0))
 

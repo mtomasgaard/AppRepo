@@ -25,6 +25,10 @@ Conventions (everything downstream relies on these):
 from __future__ import annotations
 
 import math
+import os
+import pickle
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -386,6 +390,13 @@ class Project:
         self.grid: Any = None  # logatlas.grid.GridModel when a grid is loaded
         self.exclusions: list[Exclusion] = []  # manual exclude-intervals (user data-quality edits)
 
+    def __getstate__(self) -> dict:
+        """Pickled (project cache) without the derived, rebuildable sample store and its lock."""
+        state = dict(self.__dict__)
+        state.pop("_store", None)
+        state.pop("_store_lock", None)
+        return state
+
     # --------------------------------------------------------------- geometry
     def position_uncertainty_settings(self) -> dict[str, float]:
         """Parameters of the TVDUNC model: ``meta["positionUncertainty"]`` over the defaults."""
@@ -421,6 +432,7 @@ class Project:
             )
             df["INCL"] = incl
             df["TVDUNC"] = unc
+        self.touch()
         self.curves["INCL"] = CurveMeta(
             "INCL", family="geometry", unit="deg", display_min=0.0, display_max=90.0,
             description="Hole inclination from vertical (derived from the well path): 0 = vertical, 90 = horizontal",
@@ -468,6 +480,41 @@ class Project:
         return {z.code: z.name for z in self.zones}
 
     # ---------------------------------------------------------------- samples
+    def touch(self) -> None:
+        """Declare that well data changed (a column of some ``Well.data`` was replaced).
+
+        Derived per-project caches (the columnar sample store behind :meth:`samples`)
+        are rebuilt on next use. Replacing a well's whole DataFrame, adding or removing
+        wells is detected without it; assigning a column in place is not.
+        """
+        self._data_version = getattr(self, "_data_version", 0) + 1
+
+    def derived(self, key: tuple, compute) -> Any:
+        """``compute()``, cached until the well data change (same validity as the sample store).
+
+        For results that depend only on the wells' data and zonation (zone runs, zone
+        geometry), never on a filter: they are computed once per project state. Callers
+        must not modify the returned object.
+        """
+        store = self.sample_store()
+        with store._lock:
+            if key in store.derived:
+                return store.derived[key]
+        value = compute()
+        with store._lock:
+            return store.derived.setdefault(key, value)
+
+    def sample_store(self) -> "SampleStore":
+        """The columnar view of all wells' samples (built on first use, see :class:`SampleStore`)."""
+        lock = self.__dict__.setdefault("_store_lock", threading.Lock())
+        with lock:
+            store = self.__dict__.get("_store")
+            key = SampleStore.key_of(self)
+            if store is None or store.key != key:
+                store = SampleStore(self, key)
+                self._store = store
+            return store
+
     def samples(
         self,
         curves: Iterable[str] | None = None,
@@ -487,84 +534,14 @@ class Project:
         curve-specific ones blank those curves.
 
         ``dropna`` is ``'any'`` / ``'all'`` over the requested curves, or None.
+
+        Evaluated on the columnar :class:`SampleStore` (one array per column over all
+        wells, built once): the filter is a vectorised mask and only the passing rows
+        are copied out.
         """
         flt = flt or Filter()
         curves = list(dict.fromkeys(curves if curves is not None else self.curves))
-        needed = list(dict.fromkeys(curves + flt.extra_columns))
-        well_names = [w for w in self.wells if flt.wells is None or w in flt.wells]
-        zone_codes = self.zone_codes(flt.zones)
-        zone_lookup = {z.name: z.code for z in self.zones}
-        frames = []
-        for wn in well_names:
-            df = self.wells[wn].data
-            if df.empty:
-                continue
-            out = pd.DataFrame({c: df[c].to_numpy() for c in RESERVED_COLUMNS})
-            dmd = sample_thickness(out["MD"].to_numpy())
-            out["DMD"] = dmd
-            if flt.weighting == "tvd":
-                if "INCL" in df.columns:
-                    incl = df["INCL"].to_numpy(dtype=float)
-                else:
-                    incl = path_geometry(out["MD"], out["X"], out["Y"], out["TVDSS"])[0]
-                out["W"] = dmd * np.abs(np.cos(np.radians(incl)))
-            elif flt.weighting == "equal":
-                out["W"] = 1.0
-            else:
-                out["W"] = dmd
-            for c in needed:
-                out[c] = df[c].to_numpy(dtype=float, copy=True) if c in df.columns else np.nan
-            mask = np.ones(len(out), dtype=bool)
-            if flt.apply_exclusions and self.exclusions:
-                m = out["MD"].to_numpy()
-                for ex in self.exclusions:
-                    if ex.well != wn:
-                        continue
-                    inside = (m >= ex.md_min) & (m <= ex.md_max)
-                    if not ex.curves:
-                        mask &= ~inside
-                    else:
-                        for c in ex.curves:
-                            if c in out.columns and c not in RESERVED_COLUMNS:
-                                out.loc[inside, c] = np.nan
-            if zone_codes is not None:
-                mask &= np.isin(out["ZONE"].to_numpy(), zone_codes)
-            if flt.selections:
-                rows = Rows(len(out), lambda c, _o=out: _o[c].to_numpy(dtype=float), wn, zone_lookup)
-                for sel in flt.selections:
-                    mask &= sel.passes(rows)
-            for cut in flt.cutoffs:
-                v = out[cut.curve].to_numpy()
-                ok = ~np.isnan(v)
-                if cut.min is not None:
-                    ok &= v >= cut.min
-                if cut.max is not None:
-                    ok &= v <= cut.max
-                mask &= ok
-            for cname, codes in flt.discrete.items():
-                mask &= np.isin(out[cname].to_numpy(), codes)
-            if flt.tvdss_range is not None:
-                z = out["TVDSS"].to_numpy()
-                mask &= (z >= flt.tvdss_range[0]) & (z <= flt.tvdss_range[1])
-            if flt.md_range is not None:
-                m = out["MD"].to_numpy()
-                mask &= (m >= flt.md_range[0]) & (m <= flt.md_range[1])
-            out = out.loc[mask]
-            if out.empty:
-                continue
-            out.insert(0, "WELL", wn)
-            frames.append(out)
-        columns = ["WELL", *RESERVED_COLUMNS, "DMD", "W", *needed]
-        if not frames:
-            res = pd.DataFrame({c: pd.Series(dtype=float) for c in columns})
-            res["WELL"] = pd.Categorical([], categories=list(self.wells))
-            return res[["WELL", *RESERVED_COLUMNS, "DMD", "W", *curves]]
-        res = pd.concat(frames, ignore_index=True)
-        res["WELL"] = pd.Categorical(res["WELL"], categories=list(self.wells))
-        res = res[["WELL", *RESERVED_COLUMNS, "DMD", "W", *curves]]
-        if dropna and curves:
-            res = res.dropna(subset=curves, how=dropna).reset_index(drop=True)
-        return res
+        return self.sample_store().table(curves, flt, dropna)
 
     def stratigraphic_rank(self, well: Well) -> np.ndarray:
         """Position of every sample of ``well`` in the zone order (0 = shallowest zone).
@@ -591,6 +568,23 @@ class Project:
 
     # ---------------------------------------------------------- zone intervals
     def zone_intervals(
+        self, wells: Iterable[str] | None = None, max_inclination: float = MAX_THICKNESS_INCLINATION
+    ) -> pd.DataFrame:
+        """One row per contiguous run of a zone along each well, and how the well crosses it.
+
+        Computed for all wells once per project state (:meth:`derived`); ``wells`` selects
+        rows from it. See :meth:`_zone_intervals` for the columns.
+        """
+        full = self.derived(("zone_intervals", float(max_inclination)), lambda: self._zone_intervals(None, max_inclination))
+        if wells is not None:
+            wanted = set(wells)
+            sel = full["well"].isin(wanted).to_numpy() if len(full) else np.zeros(0, dtype=bool)
+            if not sel.any():
+                return pd.DataFrame([], columns=ZONE_INTERVAL_COLUMNS)
+            return full[sel].reset_index(drop=True)
+        return full.copy()
+
+    def _zone_intervals(
         self, wells: Iterable[str] | None = None, max_inclination: float = MAX_THICKNESS_INCLINATION
     ) -> pd.DataFrame:
         """One row per contiguous run of a zone along each well, and how the well crosses it.
@@ -761,3 +755,220 @@ class Project:
             "zmin": float(np.nanmin(zs)) if zs else math.nan,
             "zmax": float(np.nanmax(zs)) if zs else math.nan,
         }
+
+
+class SampleStore:
+    """All wells' samples as one set of columns (in the well order of ``Project.wells``).
+
+    Built once per project state and shared by every request (safe for concurrent readers):
+
+    * ``well`` (category code per row), ``offsets`` (row range of each stored well), the
+      reserved columns and ``DMD`` (along-hole sample thickness, :func:`sample_thickness`
+      per well - its rolling median was the costliest part of every table) are
+      concatenated when the store is built;
+    * a curve column is concatenated on first use and kept in an LRU bounded by
+      ``LOGATLAS_STORE_MB`` (default 1536 MB); a well that lacks the curve is NaN there.
+
+    The values are exactly the ``Well.data`` values, so a table built here is identical to
+    one built well by well. The store is keyed by the project's data version
+    (:meth:`Project.touch`) and the identity and shape of every well's DataFrame; any other
+    change of ``Well.data`` must call ``touch()``.
+    """
+
+    def __init__(self, project: "Project", key: tuple):
+        self.key = key
+        self.project = project
+        self.names = [n for n, w in project.wells.items() if not w.data.empty]
+        self.categories = list(project.wells)
+        cat_of = {n: i for i, n in enumerate(self.categories)}
+        frames = [project.wells[n].data for n in self.names]
+        sizes = np.array([len(f) for f in frames], dtype=np.int64)
+        self.offsets = np.r_[0, np.cumsum(sizes)].astype(np.int64)
+        self.n = int(self.offsets[-1])
+        self.well = np.repeat(np.array([cat_of[n] for n in self.names], dtype=np.int32), sizes)
+        self.slot = {n: i for i, n in enumerate(self.names)}  # well name -> position in offsets
+        self._frames = frames
+        self._cols: dict[str, np.ndarray] = {}
+        for c in RESERVED_COLUMNS:
+            self._cols[c] = np.concatenate([f[c].to_numpy() for f in frames]) if frames else np.zeros(0)
+        self._cols["DMD"] = (np.concatenate([sample_thickness(f["MD"].to_numpy()) for f in frames])
+                             if frames else np.zeros(0))
+        for a in self._cols.values():
+            a.flags.writeable = False
+        self._lru: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._lock = threading.Lock()
+        self.derived: dict[tuple, Any] = {}  # see Project.derived
+        self._selections: OrderedDict[tuple, np.ndarray] = OrderedDict()  # filter -> selected rows
+        self._budget = float(os.environ.get("LOGATLAS_STORE_MB", "1536")) * 1e6
+
+    @staticmethod
+    def key_of(project: "Project") -> tuple:
+        return (getattr(project, "_data_version", 0),
+                tuple((n, id(w.data), w.data.shape) for n, w in project.wells.items()))
+
+    def has(self, name: str) -> bool:
+        return name in self._cols or any(name in f.columns for f in self._frames)
+
+    def column(self, name: str) -> np.ndarray:
+        """Float64 values of ``name`` over all stored rows (read-only; NaN where a well lacks it)."""
+        if name in self._cols:
+            return self._cols[name]
+        with self._lock:
+            hit = self._lru.get(name)
+            if hit is not None:
+                self._lru.move_to_end(name)
+                return hit
+        parts = [f[name].to_numpy(dtype=float) if name in f.columns else np.full(len(f), np.nan) for f in self._frames]
+        arr = np.concatenate(parts) if parts else np.zeros(0)
+        arr.flags.writeable = False
+        with self._lock:
+            self._lru[name] = arr
+            total = sum(a.nbytes for a in self._lru.values())
+            while len(self._lru) > 1 and total > self._budget:
+                _, old = self._lru.popitem(last=False)
+                total -= old.nbytes
+        return arr
+
+    def _incl(self) -> np.ndarray:
+        parts = []
+        for f in self._frames:
+            if "INCL" in f.columns:
+                parts.append(f["INCL"].to_numpy(dtype=float))
+            else:
+                parts.append(path_geometry(f["MD"], f["X"], f["Y"], f["TVDSS"])[0])
+        return np.concatenate(parts) if parts else np.zeros(0)
+
+    def _weight(self, weighting: str, dmd: np.ndarray, idx: np.ndarray) -> np.ndarray:
+        if weighting == "equal":
+            return np.ones(idx.size)
+        if weighting == "tvd":
+            incl = self.column("INCL")[idx] if all("INCL" in f.columns for f in self._frames) else self._incl()[idx]
+            return dmd * np.abs(np.cos(np.radians(incl)))
+        return dmd
+
+    def table(self, curves: list[str], flt: "Filter", dropna: str | None) -> pd.DataFrame:
+        """The ``Project.samples`` table: the selected rows, then the requested columns."""
+        return self.table_rows(curves, flt, dropna)[0]
+
+    def table_rows(self, curves: list[str], flt: "Filter", dropna: str | None = None) -> tuple[pd.DataFrame, np.ndarray]:
+        """:meth:`table` and the store row index of each of its rows."""
+        needed = list(dict.fromkeys(curves + flt.extra_columns))
+        idx, values = self.select(needed, flt)
+        if idx.size == 0:
+            columns = ["WELL", *RESERVED_COLUMNS, "DMD", "W", *needed]
+            res = pd.DataFrame({c: pd.Series(dtype=float) for c in columns})
+            res["WELL"] = pd.Categorical([], categories=self.categories)
+            return res[["WELL", *RESERVED_COLUMNS, "DMD", "W", *curves]], idx
+        dmd = self._cols["DMD"][idx]
+        data: dict[str, Any] = {"WELL": pd.Categorical.from_codes(self.well[idx], categories=self.categories)}
+        for c in RESERVED_COLUMNS:
+            data[c] = self._cols[c][idx]
+        data["DMD"] = dmd
+        data["W"] = self._weight(flt.weighting, dmd, idx)
+        for c in curves:
+            data[c] = values(c, idx)
+        res = pd.DataFrame(data, copy=False)
+        if dropna and curves:
+            keep = res[curves].notna().all(axis=1) if dropna == "any" else res[curves].notna().any(axis=1)
+            res = res.dropna(subset=curves, how=dropna).reset_index(drop=True)
+            idx = idx[keep.to_numpy()]
+        return res, idx
+
+    def select(self, needed: list[str], flt: "Filter"):
+        """Global row indices passing ``flt`` (ascending) and ``values(curve, idx)``, the curve's
+        values with curve-specific exclusions blanked. ``needed`` must hold the filter's own
+        columns (``flt.extra_columns``) and every curve ``values`` will be asked for."""
+        project = self.project
+        n = self.n
+        md = self._cols["MD"]
+        # curve-specific manual exclusions blank values (before any test, which sees the blanks)
+        blank: dict[str, list[tuple[int, int, float, float]]] = {}
+        exclusions = list(project.exclusions) if flt.apply_exclusions else []
+        for ex in exclusions:
+            k = self.slot.get(ex.well)
+            if k is not None and ex.curves:
+                for c in ex.curves:
+                    if c not in RESERVED_COLUMNS:
+                        blank.setdefault(c, []).append((int(self.offsets[k]), int(self.offsets[k + 1]), ex.md_min, ex.md_max))
+
+        def values(c: str, idx: np.ndarray | None = None) -> np.ndarray:
+            """Float values of ``c`` (at rows ``idx``); NaN inside curve-specific exclusions."""
+            v = self.column(c) if self.has(c) else np.full(n, np.nan)
+            if c in blank:
+                v = v.copy()
+                for a, b, lo, hi in blank[c]:
+                    seg = md[a:b]
+                    v[a:b][(seg >= lo) & (seg <= hi)] = np.nan
+            return v if idx is None else v[idx]
+
+        # the rows a filter selects are remembered: the calls of one view share a filter
+        key = pickle.dumps((flt, [(e.well, e.md_min, e.md_max, tuple(e.curves)) for e in exclusions]))  # full content
+        with self._lock:
+            hit = self._selections.get(key)
+            if hit is not None:
+                self._selections.move_to_end(key)
+                return hit, values
+        idx = self._select(needed, flt, exclusions, values)
+        idx.flags.writeable = False
+        with self._lock:
+            self._selections[key] = idx
+            total = sum(a.nbytes for a in self._selections.values())
+            while len(self._selections) > 1 and (len(self._selections) > 32 or total > self._budget / 4):
+                _, old = self._selections.popitem(last=False)
+                total -= old.nbytes
+        return idx, values
+
+    def _select(self, needed: list[str], flt: "Filter", exclusions: list, values) -> np.ndarray:
+        project = self.project
+        n = self.n
+        mask = np.ones(n, dtype=bool)
+        if flt.wells is not None:
+            wanted = set(flt.wells)
+            mask &= np.array([name in wanted for name in self.categories], dtype=bool)[self.well]
+        md = self._cols["MD"]
+        for ex in exclusions:  # whole-sample exclusions drop rows
+            k = self.slot.get(ex.well)
+            if k is not None and not ex.curves:
+                a, b = int(self.offsets[k]), int(self.offsets[k + 1])
+                seg = md[a:b]
+                mask[a:b] &= ~((seg >= ex.md_min) & (seg <= ex.md_max))
+        zone_codes = project.zone_codes(flt.zones)
+        if zone_codes is not None:
+            mask &= np.isin(self._cols["ZONE"], zone_codes)
+        for cut in flt.cutoffs:
+            v = values(cut.curve)
+            ok = ~np.isnan(v)
+            if cut.min is not None:
+                ok &= v >= cut.min
+            if cut.max is not None:
+                ok &= v <= cut.max
+            mask &= ok
+        for cname, codes in flt.discrete.items():
+            mask &= np.isin(values(cname), codes)
+        if flt.tvdss_range is not None:
+            z = self._cols["TVDSS"]
+            mask &= (z >= flt.tvdss_range[0]) & (z <= flt.tvdss_range[1])
+        if flt.md_range is not None:
+            mask &= (md >= flt.md_range[0]) & (md <= flt.md_range[1])
+        idx = np.flatnonzero(mask)
+        if flt.selections and idx.size:
+            # markings are per-row predicates, so they are evaluated on the rows still in
+            local = {"DMD": self._cols["DMD"][idx]}
+            local["W"] = self._weight(flt.weighting, local["DMD"], idx)
+            allowed = set(needed) | set(RESERVED_COLUMNS) | {"DMD", "W"}
+
+            def col(c: str, _idx: np.ndarray = idx) -> np.ndarray:
+                if c not in allowed:
+                    raise KeyError(c)
+                if c in local:
+                    return local[c]
+                if c in RESERVED_COLUMNS:
+                    return self._cols[c][_idx].astype(float)
+                return values(c, _idx)
+
+            rows = Rows(idx.size, col, (self.well[idx], self.categories), {z.name: z.code for z in project.zones})
+            keep = np.ones(idx.size, dtype=bool)
+            for sel in flt.selections:
+                keep &= sel.passes(rows)
+            idx = idx[keep]
+        return idx

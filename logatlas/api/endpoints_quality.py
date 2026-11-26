@@ -126,15 +126,20 @@ def filter_intervals(api, filter: dict | None = None, wells: list | None = None,
         raise ApiError(f"Unknown curve {curve!r}.")
     flt = Filter.from_dict(filter)
     names = [w for w in project.wells if wells is None or w in wells]
-    s = project.samples([curve] if curve else [], flt)
+    # rows of the columnar sample store that pass (and have the curve): the same rows a
+    # samples() table would hold, without building it
+    store = project.sample_store()
+    idx, values = store.select(list(dict.fromkeys(([curve] if curve else []) + flt.extra_columns)), flt)
     if curve:
-        s = s[s[curve].notna().to_numpy()]
-    passing = {name: g["MD"].to_numpy(dtype=float) for name, g in s.groupby("WELL", observed=True)}
+        idx = idx[~np.isnan(values(curve, idx))]
+    passed = np.zeros(store.n, dtype=bool)
+    passed[idx] = True
     out = []
     n_pass_total = n_total = 0
     for name in names:
-        md = project.wells[name].data["MD"].to_numpy(dtype=float) if not project.wells[name].data.empty else np.zeros(0)
-        kept = np.isin(md, passing.get(name, np.zeros(0)))
+        k = store.slot.get(name)
+        md = store.column("MD")[store.offsets[k]:store.offsets[k + 1]] if k is not None else np.zeros(0)
+        kept = passed[store.offsets[k]:store.offsets[k + 1]] if k is not None else np.zeros(0, dtype=bool)
         n_pass_total += int(kept.sum())
         n_total += int(md.size)
         out.append(

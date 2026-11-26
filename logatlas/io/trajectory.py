@@ -170,18 +170,33 @@ def simplify_path(x: np.ndarray, y: np.ndarray, z: np.ndarray, tolerance: float,
 
     Always keeps the first and last point and every index flagged in ``keep``.
     """
+    if len(x) <= 2:
+        return np.arange(len(x))
+    return np.flatnonzero(simplification_levels(x, y, z, keep) > tolerance)
+
+
+def simplification_levels(x: np.ndarray, y: np.ndarray, z: np.ndarray, keep: np.ndarray | None = None) -> np.ndarray:
+    """For every point, the largest tolerance at which Ramer-Douglas-Peucker still keeps it.
+
+    ``simplify_path(..., tolerance)`` is exactly ``flatnonzero(levels > tolerance)``: RDP always
+    splits a segment at its farthest point, so the recursion is the same for every tolerance
+    and only stops earlier for a larger one; a point survives when its own split distance and
+    those of all the segments above it exceed the tolerance. Computing the levels once lets a
+    caller search for the tolerance that meets a point budget without re-running RDP. The
+    first and last point and those flagged in ``keep`` get +inf; points never split -inf.
+    """
     n = len(x)
-    if n <= 2:
-        return np.arange(n)
-    pts = np.column_stack([x, y, z]).astype(float)
-    mask = np.zeros(n, dtype=bool)
-    mask[0] = mask[-1] = True
+    level = np.full(n, -np.inf)
+    level[0] = level[-1] = np.inf
     if keep is not None:
-        mask |= keep
-    anchors = np.flatnonzero(mask)
-    stack = list(zip(anchors[:-1], anchors[1:]))
+        level[np.asarray(keep, dtype=bool)] = np.inf
+    if n <= 2:
+        return level
+    pts = np.column_stack([x, y, z]).astype(float)
+    anchors = np.flatnonzero(np.isinf(level) & (level > 0))
+    stack = [(int(a), int(b), np.inf) for a, b in zip(anchors[:-1], anchors[1:])]
     while stack:
-        i0, i1 = stack.pop()
+        i0, i1, cap = stack.pop()
         if i1 - i0 < 2:
             continue
         seg = pts[i1] - pts[i0]
@@ -190,12 +205,17 @@ def simplify_path(x: np.ndarray, y: np.ndarray, z: np.ndarray, tolerance: float,
         if seg_len == 0:
             d = np.linalg.norm(rel, axis=1)
         else:
-            d = np.linalg.norm(np.cross(rel, seg / seg_len), axis=1)
+            u = seg / seg_len
+            # |rel x u|, written out as numpy's cross product computes it (same rounding)
+            c0 = rel[:, 1] * u[2] - rel[:, 2] * u[1]
+            c1 = rel[:, 2] * u[0] - rel[:, 0] * u[2]
+            c2 = rel[:, 0] * u[1] - rel[:, 1] * u[0]
+            d = np.sqrt(c0 * c0 + c1 * c1 + c2 * c2)
         d = np.nan_to_num(d, nan=0.0)
         j = int(np.argmax(d))
-        if d[j] > tolerance:
+        if d[j] > 0:
             k = i0 + 1 + j
-            mask[k] = True
-            stack.append((i0, k))
-            stack.append((k, i1))
-    return np.flatnonzero(mask)
+            level[k] = min(float(d[j]), cap)
+            stack.append((i0, k, level[k]))
+            stack.append((k, i1, level[k]))
+    return level
