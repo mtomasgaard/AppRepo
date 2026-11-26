@@ -116,7 +116,11 @@ class ChainStore {
   /** A view ran step `id` itself. With "Update downstream" on, bring what depends on it up to date. */
   async ran(id: string, trigger?: string) {
     const s = await this.refresh();
-    if (!s || !s.autoUpdate) return;
+    if (!s) return;
+    if (!s.autoUpdate) {
+      this.round = null; // the last round's report no longer describes the model
+      return;
+    }
     await this.update({ from: id, trigger: trigger ?? `${id} was run` });
   }
 
