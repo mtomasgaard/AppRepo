@@ -625,7 +625,7 @@ def build_drogon(raw: Path, out: Path, with_grid: bool) -> dict:
         old = json.loads((out / "project.json").read_text())
         if "grid" in old:
             manifest["grid"] = old["grid"]
-    (out / "project.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (out / "project.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     write_drogon_notice(raw, out)
     return report
 
