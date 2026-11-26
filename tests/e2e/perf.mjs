@@ -24,9 +24,11 @@
  * Then the JS heap after N view switches (garbage collected before reading).
  * Output: JSON (--out) and a Markdown table (--md, also printed).
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { launch } from './harness.mjs';
+import { launch, REPO } from './harness.mjs';
 
 function parseArgs(argv) {
   const o = {};
@@ -39,6 +41,36 @@ function parseArgs(argv) {
   return o;
 }
 const args = parseArgs(process.argv.slice(2));
+
+// ----------------------------------------------------------------------------- scenario definitions
+/**
+ * What each measurement is, recorded with every result. `budget`: the target at tier L with the
+ * GPU off (the brief's budgets): `settleMs` for the time to the settled frame, `frameMs` for the
+ * worst frame while the gesture runs (30 fps -> 33 ms typical, none over 100 ms for 2D; 15 fps
+ * for 3D under software rendering).
+ */
+export const SETTLED =
+  'no API call in flight and none started or answered for 300 ms (500 ms after a navigation), then the second animation frame after the last answer or the last input event';
+export const SCENARIOS = {
+  open: { action: 'setView(<view>) through the test hook, as a sidebar click', user: 'opens the view', budget: { settleMs: 1000 } },
+  scroll: { action: '10 mouse-wheel steps of 500 px over the content pane, 20 ms apart', user: 'scrolls the page of cards / tables', budget: { frameMs: 100 } },
+  wellPicker: { action: 'click the filter bar Wells picker; then type "A-1" (60 ms/key); then tick the first listed well', user: 'picks wells from a long list', budget: { settleMs: 300, frameMs: 100 } },
+  zone: { action: 'filter zones = the 4th-6th zone (global filter), then reset', user: 'changes the zone filter', budget: { settleMs: 300 } },
+  rule: { action: 'data-quality rule max inclination 60 deg, then reset', user: 'adds a filter rule', budget: { settleMs: 300 } },
+  wellToggle: { action: 'filter wells = all logged wells but the first, then reset', user: 'switches one well off', budget: { settleMs: 300 } },
+  curve: { action: "view's curve setting -> another continuous curve (PHI/VSH/SW/GR first), then back", user: 'changes the property shown', budget: { settleMs: 300 } },
+  pan: { action: 'mouse drag across the centre of the canvas, 3 legs of 15 steps', user: 'pans the map / log tracks', budget: { frameMs: 100, fps: 30 } },
+  zoom: { action: '8 wheel steps of 240 px (4 in, 4 out), 30 ms apart', user: 'zooms', budget: { frameMs: 100, fps: 30 } },
+  hover: { action: 'pointer moved across the canvas in 40 steps (no button)', user: 'reads tooltips', budget: { frameMs: 50 } },
+  lasso: { action: 'Shift-drag a square lasso over the middle of the map', user: 'marks wells by area', budget: { settleMs: 500, frameMs: 100 } },
+  dockOpen: { action: 'open the plot dock (setDock open)', user: 'opens the plots under the view', budget: { settleMs: 1000 } },
+  brush: { action: 'drag on the docked histogram across 4 positions, 10 steps each; settled = after mouse-up', user: 'brushes a value range (linked views)', budget: { settleMs: 500, frameMs: 100 } },
+  switchWell: { action: 'log viewer well -> the next of 5 logged wells, one after the other (mean, worst kept)', user: 'steps through wells', budget: { settleMs: 300 } },
+  wellList: { action: '12 wheel steps of 400 px over the log viewer well list', user: 'scrolls the well list', budget: { frameMs: 100 } },
+  search: { action: 'type "NX7-A-1" in the log viewer well search, 60 ms/key', user: 'searches a well', budget: { frameMs: 100 } },
+  correlation: { action: 'log viewer mode -> correlation, then back', user: 'opens the correlation panel', budget: { settleMs: 1000 } },
+  rotate: { action: 'drag on the 3D canvas, 3 legs of 20 steps', user: 'orbits the 3D scene', budget: { frameMs: 67, fps: 15 } },
+};
 const [width, height] = String(args.size ?? '1480x940').split('x').map(Number);
 const ALL_VIEWS = ['overview', 'map', 'logs', 'statistics', 'spatial', 'view3d', 'gridqc', 'modeling', 'simready'];
 const views = args.views ? String(args.views).split(',') : ALL_VIEWS;
@@ -154,11 +186,27 @@ async function runConfig(gpu) {
   };
   const renderer = await page.evaluate(() => {
     const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
-    if (!gl) return 'no WebGL';
+    if (!gl) return 'none';
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
   });
-  const out = { gpu, renderer, size: `${width}x${height}`, open: null, views: {}, memory: null, problems: [] };
+  const env = await page.evaluate(() => ({ dpr: window.devicePixelRatio, ua: navigator.userAgent, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, settings: window.__logatlas.perfSettings?.() ?? null }));
+  const out = {
+    gpu,
+    flags: GPU_FLAGS[gpu],
+    browser: `${app.browser.browserType().name()} ${app.browser.version()}`,
+    userAgent: env.ua,
+    renderer,
+    softwareRendering: renderer === 'none' || /swiftshader|llvmpipe|software|basic render/i.test(renderer),
+    size: `${width}x${height}`,
+    deviceScaleFactor: env.dpr,
+    reducedMotion: env.reducedMotion,
+    uiSettings: env.settings,
+    open: null,
+    views: {},
+    memory: null,
+    problems: [],
+  };
   const hook = (fn, a) => page.evaluate(fn, a);
   const idle = () => app.idle(NAV_TIMEOUT);
 
@@ -201,7 +249,17 @@ async function runConfig(gpu) {
   const zones = summary.zones.map((z) => z.name);
   const logged = summary.wells.filter((w) => w.nSamples > 0).map((w) => w.name);
   const curves = summary.curves.filter((c) => !c.discrete).map((c) => c.name);
-  out.project = { name: summary.name, wells: summary.wells.length, zones: zones.length, curves: summary.curves.length, grid: !!summary.grid };
+  out.project = {
+    name: summary.name,
+    wells: summary.wells.length,
+    loggedWells: logged.length,
+    samples: summary.wells.reduce((a, w) => a + (w.nSamples ?? 0), 0),
+    zones: zones.length,
+    curves: summary.curves.length,
+    grid: !!summary.grid,
+    gridCells: summary.grid?.nCells ?? 0,
+    gridDimensions: summary.grid?.dimensions ?? null,
+  };
   const filter0 = (await app.state()).filter;
   const resetFilter = async () => {
     await hook((f) => window.__logatlas.setFilter({ wells: f.wells ?? null, zones: f.zones ?? null, maxInclination: null }), filter0);
@@ -430,11 +488,19 @@ async function runConfig(gpu) {
 // ----------------------------------------------------------------------------- report
 const fmtMs = (ms) => (ms == null ? '' : ms >= 10000 ? `${(ms / 1000).toFixed(1)} s` : ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms} ms`);
 const fmtMB = (b) => (b >= 1e5 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`);
+/** ' ✓' / ' ✗' against the scenario's budget (blank when it has none) */
+function verdict(name, x) {
+  const b = SCENARIOS[name]?.budget;
+  if (!b) return '';
+  const ok = (b.settleMs == null || x.settleMs <= b.settleMs) && (b.frameMs == null || x.worstFrame <= b.frameMs);
+  return ok ? ' ✓' : ' ✗';
+}
 export function markdown(result) {
   const lines = [];
   for (const r of result.runs) {
-    lines.push(`### ${result.label} - GPU ${r.gpu} (${r.renderer}), ${r.size}`, '');
-    lines.push(`Open project: ${fmtMs(r.open.ms)}; ${r.project.wells} wells, ${r.project.zones} zones${r.project.grid ? ', grid' : ''}.`, '');
+    lines.push(`### ${result.label} - GPU ${r.gpu} (${r.renderer}${r.softwareRendering ? ', software' : ''}), ${r.size} @${r.deviceScaleFactor}x, ${r.browser}`, '');
+    if (result.machine) lines.push(`Machine: ${result.machine.os}, ${result.machine.cpus} cores, ${result.machine.ramGB} GB; commit ${result.machine.commit}${result.machine.uncommittedChanges ? ' + local changes' : ''}; bundle ${(result.machine.bundleBytes / 1e6).toFixed(2)} MB. ✓ / ✗: the scenario's budget (JSON \`scenarios\`).`, '');
+    lines.push(`Open project: ${fmtMs(r.open.ms)}; ${r.project.wells} wells, ${(r.project.samples / 1e6).toFixed(2)} M samples, ${r.project.zones} zones${r.project.grid ? `, grid ${(r.project.gridCells / 1e6).toFixed(2)} M cells` : ''}.`, '');
     lines.push('| view / interaction | settled | calls | received | superseded | frames > 50 ms | worst frame | DOM nodes | JS heap |');
     lines.push('|---|---|---|---|---|---|---|---|---|');
     for (const [v, rec] of Object.entries(r.views)) {
@@ -443,14 +509,14 @@ export function markdown(result) {
         continue;
       }
       const n = rec.nav;
-      lines.push(`| **${v}** (open) | ${fmtMs(n.settleMs)}${n.timedOut ? ' (timeout)' : ''} | ${n.calls} | ${fmtMB(n.bytes)} | ${n.superseded} | ${n.long50} / ${n.frames} | ${fmtMs(n.worstFrame)} | ${n.domNodes ?? n.nodes} | ${n.heapMB ?? ''} MB |`);
+      lines.push(`| **${v}** (open)${verdict('open', n)} | ${fmtMs(n.settleMs)}${n.timedOut ? ' (timeout)' : ''} | ${n.calls} | ${fmtMB(n.bytes)} | ${n.superseded} | ${n.long50} / ${n.frames} | ${fmtMs(n.worstFrame)} | ${n.domNodes ?? n.nodes} | ${n.heapMB ?? ''} MB |`);
       for (const [name, x] of Object.entries(rec.interactions)) {
         if (x.skipped || x.error) {
           lines.push(`| ${v}.${name} | ${x.skipped ? 'skipped' : 'error'}: ${x.skipped ?? x.error} | | | | | | | |`);
           continue;
         }
         if (x.typeSettleMs != null) lines.push(`| ${v}.${name}: type 3 chars / toggle a well | ${fmtMs(x.typeSettleMs)} / ${fmtMs(x.toggleSettleMs)} | ${x.toggleCalls ?? ''} | | | ${x.typeLong50} | ${fmtMs(x.typeWorstFrame)} | | |`);
-        lines.push(`| ${v}.${name} | ${fmtMs(x.settleMs)}${x.worstSettleMs ? ` (worst ${fmtMs(x.worstSettleMs)})` : ''}${x.timedOut ? ' (timeout)' : ''} | ${x.calls} | ${fmtMB(x.bytes)} | ${x.superseded} | ${x.long50} / ${x.frames} | ${fmtMs(x.worstFrame)} | ${x.nodes} | |`);
+        lines.push(`| ${v}.${name}${verdict(name, x)} | ${fmtMs(x.settleMs)}${x.worstSettleMs ? ` (worst ${fmtMs(x.worstSettleMs)})` : ''}${x.timedOut ? ' (timeout)' : ''} | ${x.calls} | ${fmtMB(x.bytes)} | ${x.superseded} | ${x.long50} / ${x.frames} | ${fmtMs(x.worstFrame)} | ${x.nodes} | |`);
       }
     }
     if (r.memory) lines.push('', `JS heap over ${r.memory.switches} view switches (${r.memory.cycle.join(', ')}; after GC): ${r.memory.before.heapMB} -> ${r.memory.after.heapMB} MB; DOM nodes ${r.memory.before.domNodes} -> ${r.memory.after.domNodes}.`);
@@ -460,7 +526,77 @@ export function markdown(result) {
   return lines.join('\n');
 }
 
-const result = { label, date: new Date().toISOString(), project: args.project ?? args.sample ?? 'drogon', runs: [] };
+function machine() {
+  let commit = null;
+  let dirty = null;
+  try {
+    commit = execSync('git rev-parse --short HEAD', { cwd: REPO }).toString().trim();
+    dirty = execSync('git status --porcelain -- frontend/src logatlas tests/e2e', { cwd: REPO }).toString().trim().length > 0;
+  } catch {
+    /* not a git checkout */
+  }
+  let bundleBytes = null;
+  try {
+    bundleBytes = readFileSync(resolve(REPO, 'logatlas/web/index.html')).length;
+  } catch {
+    /* no bundle */
+  }
+  return {
+    os: `${os.type()} ${os.release()} (${os.platform()} ${os.arch()})`,
+    cpus: os.cpus().length,
+    cpuModel: os.cpus()[0]?.model ?? null,
+    ramGB: +(os.totalmem() / 1e9).toFixed(1),
+    node: process.version,
+    commit,
+    uncommittedChanges: dirty,
+    bundleBytes,
+  };
+}
+
+// ----------------------------------------------------------------------------- compare two result files
+/** node tests/e2e/perf.mjs --compare before.json after.json  -> a table of settled times / worst frames and ratios */
+function compare(aPath, bPath) {
+  const A = JSON.parse(readFileSync(aPath, 'utf8'));
+  const B = JSON.parse(readFileSync(bPath, 'utf8'));
+  const lines = [`Comparing ${aPath} (a) with ${bPath} (b)`, ''];
+  for (const rb of B.runs) {
+    const ra = A.runs.find((r) => r.gpu === rb.gpu);
+    if (!ra) continue;
+    lines.push(`### GPU ${rb.gpu}: ${A.label} -> ${B.label}`, '');
+    lines.push('| view / interaction | settled a | settled b | b/a | worst frame a | worst frame b | frames > 50 ms a / b | calls a / b | superseded a / b |');
+    lines.push('|---|---|---|---|---|---|---|---|---|');
+    for (const [v, vb] of Object.entries(rb.views)) {
+      const va = ra.views[v];
+      if (!va || !va.nav || !vb.nav) continue;
+      const row = (name, x, y) => {
+        if (!x || !y || x.skipped || y.skipped || x.error || y.error) return;
+        const ratio = x.settleMs ? (y.settleMs / x.settleMs).toFixed(2) : '';
+        lines.push(`| ${name} | ${fmtMs(x.settleMs)} | ${fmtMs(y.settleMs)} | ${ratio} | ${fmtMs(x.worstFrame)} | ${fmtMs(y.worstFrame)} | ${x.long50} / ${y.long50} | ${x.calls} / ${y.calls} | ${x.superseded} / ${y.superseded} |`);
+      };
+      row(`**${v}** (open)`, va.nav, vb.nav);
+      for (const k of Object.keys(vb.interactions)) row(`${v}.${k}`, va.interactions[k], vb.interactions[k]);
+    }
+    if (ra.memory && rb.memory) lines.push('', `JS heap after view switches: ${ra.memory.after.heapMB} -> ${rb.memory.after.heapMB} MB`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+if (args.compare) {
+  const rest = process.argv.slice(process.argv.indexOf('--compare') + 1);
+  console.log(compare(rest[0], rest[1]));
+  process.exit(0);
+}
+
+const result = {
+  label,
+  date: new Date().toISOString(),
+  project: args.project ?? args.sample ?? 'drogon',
+  command: `node tests/e2e/perf.mjs ${process.argv.slice(2).join(' ')}`,
+  machine: machine(),
+  settled: SETTLED,
+  scenarios: SCENARIOS,
+  runs: [],
+};
 let failed = false;
 for (const g of gpus) {
   try {
