@@ -138,7 +138,7 @@ def store(key: str | None, project: "Project") -> None:
         folder.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
         with os.fdopen(fd, "wb") as fh:
-            pickle.dump(project, fh, protocol=pickle.HIGHEST_PROTOCOL)
+            pickle.dump(project, _SyncedWriter(fh), protocol=pickle.HIGHEST_PROTOCOL)
         os.replace(tmp, folder / f"{key}.pickle")
         _prune(folder)
     except Exception:  # noqa: BLE001 - a cache that cannot be written is just not used
@@ -147,6 +147,28 @@ def store(key: str | None, project: "Project") -> None:
             os.unlink(tmp)  # type: ignore[possibly-undefined]
         except (OSError, NameError):
             pass
+
+
+class _SyncedWriter:
+    """File writer that flushes to disk every 256 MB: a cache file of several GB written in
+    one go piles up as dirty page cache, which counts against the process's memory limit
+    (a container / job object) and got the engine killed while opening a 2,500-well field."""
+
+    STEP = 256 * 1024 * 1024
+
+    def __init__(self, fh) -> None:
+        self.fh, self.pending = fh, 0
+
+    def write(self, data) -> int:
+        n = self.fh.write(data)
+        self.pending += memoryview(data).nbytes
+        if self.pending >= self.STEP:
+            self.fh.flush()
+            os.fsync(self.fh.fileno())
+            if hasattr(os, "posix_fadvise"):
+                os.posix_fadvise(self.fh.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+            self.pending = 0
+        return n
 
 
 def _prune(folder: Path) -> None:
