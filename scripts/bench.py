@@ -478,6 +478,13 @@ def resolve(calls: list[Call], prev: list[list[Reply]]) -> list[tuple[str, Param
     return [(m, p(prev) if callable(p) else p) for m, p in calls]
 
 
+def _resolved(wave: list[Call], prev: list[list[Reply]]) -> list[tuple[str, Params]]:
+    try:
+        return resolve(wave, prev)
+    except Exception:  # noqa: BLE001 - shown as skipped in the calls
+        return []
+
+
 def run_scenario(t, sc: Scenario, ctx: dict, v: int) -> dict:
     waves = sc.waves(ctx, v)
     prev: list[list[Reply]] = []
@@ -495,6 +502,7 @@ def run_scenario(t, sc: Scenario, ctx: dict, v: int) -> dict:
         "wall_ms": round(wall, 1),
         "calls": [{"method": r.method, "ms": r.server_ms, "rtt_ms": round(r.rtt_ms, 1), "bytes": r.bytes, "ok": r.ok,
                    "error": r.error} for r in replies],
+        "sent": [[[m, p] for m, p in _resolved(w, prev)] for w in waves[:len(prev)]],  # what was asked, exactly
         "bytes": sum(r.bytes for r in replies),
         "max_bytes": max((r.bytes for r in replies), default=0),
         "errors": [f"{r.method}: {r.error}" for r in replies if not r.ok],
@@ -686,6 +694,96 @@ def columnar_open(args, folder: str) -> dict:
         t.close()
 
 
+LOGATLAS_SETTINGS = {  # every setting that changes speed or memory, and its default (docs/performance.md, settings)
+    "LOGATLAS_STORE_MB": "1024", "LOGATLAS_CACHE_MB": "512", "LOGATLAS_CACHE_DIR": "(user cache folder)",
+    "LOGATLAS_CACHE_MIN_MB": "20", "LOGATLAS_CACHE_KEEP": "3", "LOGATLAS_LOAD_WORKERS": "(by size)",
+    "LOGATLAS_MMAP": "(map unless on a network share)", "LOGATLAS_DATA": "(data/ beside the package)",
+}
+
+
+def environment(python: str, project: str | None) -> dict:
+    """The machine, library versions, settings and project format a result was measured with
+    (asked of the engine's interpreter, which may differ from this one)."""
+    probe = r"""
+import json, os, platform, sys
+info = {"os": platform.platform(), "python": platform.python_version(), "logical_cpus": os.cpu_count()}
+try:
+    info["physical_cpus"] = len({(l.split(":")[1].strip()) for l in open("/proc/cpuinfo") if l.startswith("core id")}) or None
+    info["cpu"] = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), None)
+    mem = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in open("/proc/meminfo")}
+    info["ram_total"], info["ram_available"] = mem.get("MemTotal"), mem.get("MemAvailable")
+except OSError:
+    info["cpu"] = platform.processor()
+versions = {}
+for m in ("numpy", "pandas", "scipy", "pyarrow", "xtgeo", "lasio", "polars"):
+    try:
+        versions[m] = __import__(m).__version__
+    except Exception:
+        versions[m] = None
+info["versions"] = versions
+print(json.dumps(info))
+"""
+    try:
+        out = json.loads(subprocess.run([python, "-c", probe], capture_output=True, text=True, check=True).stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        out = {}
+    out["settings"] = {k: os.environ.get(k) for k in LOGATLAS_SETTINGS}
+    out["defaults"] = LOGATLAS_SETTINGS
+    fmt = None
+    if project:
+        pp = Path(project)
+        fmt = "columnar folder" if (pp / "manifest.json").is_file() else "files folder (LAS / CSV / RMS)"
+    out["source_format"] = fmt
+    return out
+
+
+def _git_rev() -> str:
+    for args in (["git", "rev-parse", "--short", "HEAD"], ["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"]):
+        try:
+            r = subprocess.run(args, cwd=str(REPO), capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=str(REPO),
+                                       capture_output=True, text=True).stdout.strip()
+                return r.stdout.strip() + ("+changes" if dirty else "")
+        except OSError:
+            pass
+    return "unknown (not a git checkout)"
+
+
+def compare(a_path: str, b_path: str) -> str:
+    """Side by side table of two result files: open numbers and per scenario wall times, with b / a."""
+    a, b = (json.loads(Path(x).read_text()) for x in (a_path, b_path))
+    lines = [f"a = {a_path} ({a['meta'].get('git')}, {a['meta'].get('when')}); b = {b_path} ({b['meta'].get('git')}, "
+             f"{b['meta'].get('when')})", "", "| | transport | a | b | b / a |", "|---|---|---|---|---|"]
+
+    def row(label, transport, x, y):
+        ratio = f"{y / x:.2f}" if x and y is not None else "-"
+        lines.append(f"| {label} | {transport} | {_fmt_ms(x)} | {_fmt_ms(y)} | {ratio} |")
+
+    runs_b = {r["transport"]: r for r in b["runs"]}
+    for ra in a["runs"]:
+        rb = runs_b.get(ra["transport"])
+        if rb is None:
+            continue
+        for key in ("startup_ms", "open_ms", "reopen_ms", "grid_load_ms"):
+            if ra.get(key) is not None or rb.get(key) is not None:
+                row(key, ra["transport"], ra.get(key), rb.get(key))
+        sb = {s["name"]: s for s in rb["scenarios"]}
+        for sa in ra["scenarios"]:
+            o = sb.get(sa["name"])
+            if o is None:
+                continue
+            for phase in ("cold", "warm", "cached"):
+                x, y = (sa.get(phase) or {}).get("wall_ms"), (o.get(phase) or {}).get("wall_ms")
+                if x is not None or y is not None:
+                    row(f"{sa['name']} {phase}", ra["transport"], x, y)
+    for key, sub in (("fresh", "open_ms"), ("columnar", "open_ms"), ("frames", "from_frames_ms")):
+        x, y = (a.get(key) or {}).get(sub), (b.get(key) or {}).get(sub)
+        if x is not None or y is not None:
+            row(f"{key} {sub}", "", x, y)
+    return "\n".join(lines)
+
+
 def import_time(python: str) -> float:
     t0 = time.perf_counter()
     subprocess.run([python, "-c", "import logatlas.api.core as c; c._discover()"], cwd=str(REPO), check=True)
@@ -774,7 +872,7 @@ def markdown(report: dict) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("--project", help="project folder")
+    src.add_argument("--project", help="project folder (files or a columnar .logatlas folder)")
     src.add_argument("--sample", help="bundled sample id (drogon, volve)")
     ap.add_argument("--transport", choices=["inproc", "stdio", "both"], default="both")
     ap.add_argument("--only", help="comma-separated scenario name prefixes")
@@ -785,10 +883,16 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="write all numbers as JSON")
     ap.add_argument("--md", help="write the Markdown table")
     ap.add_argument("--label", default="", help="free text stored with the results (e.g. 'baseline')")
+    ap.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"), help="print two result files side by side and exit")
     ap.add_argument("--no-frames", dest="frames", action="store_false",
                     help="skip 'open from frames (in-process)' and 'open the columnar folder (fresh process)'")
     ap.add_argument("--keep-cache", action="store_true",
                     help="use the user's project cache (default: a fresh, empty one, so 'open' is a first open)")
+    if argv is None and "--compare" in sys.argv or argv is not None and "--compare" in argv:
+        rest = (sys.argv[1:] if argv is None else argv)
+        i = rest.index("--compare")
+        print(compare(rest[i + 1], rest[i + 2]))
+        return 0
     args = ap.parse_args(argv)
     scenarios = SCENARIOS
     if args.only:
@@ -802,14 +906,15 @@ def main(argv=None) -> int:
 
         os.environ["LOGATLAS_CACHE_DIR"] = tempfile.mkdtemp(prefix="logatlas-bench-cache-")
     kinds = ["inproc", "stdio"] if args.transport == "both" else [args.transport]
-    try:
-        rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(REPO), capture_output=True, text=True).stdout.strip()
-    except OSError:
-        rev = ""
+    rev = _git_rev()
     report: dict[str, Any] = {
         "meta": {"when": time.strftime("%Y-%m-%d %H:%M"), "label": args.label, "git": rev,
                  "machine": f"{platform.system()} {platform.machine()}, {os.cpu_count()} cpu, Python {platform.python_version()}",
-                 "project": args.project or args.sample},
+                 "project": args.project or args.sample,
+                 "environment": environment(args.python, args.project),
+                 "command": " ".join(["scripts/bench.py", *(sys.argv[1:] if argv is None else argv)]),
+                 "scenarios": [{"name": sc.name, "view": sc.view, "user_action": sc.what, "budget_ms": sc.budget_ms,
+                                "needs_grid": sc.needs_grid, "mutates": sc.mutates} for sc in scenarios]},
         "import_ms": import_time(args.python),
         "runs": [],
     }
