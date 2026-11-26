@@ -107,7 +107,10 @@ each must do is also summarised here.
    (Arrow IPC or Parquet, measured) that also replaces the pickle cache, a store that holds the
    logs once, the well-name collision fix (`well_key` merges "NX7-A1-12" with "NX7-A-112").
    `docs/performance.md` section 15 is the previous agent's hand-over note for it.
-3. Visualisation (after 2): rendering and interaction cost of every view on tier L - map, log
+3. Visualisation (running since 2026-11-26 20:35 UTC, IN PARALLEL with 2 - the user allowed two
+   agents for this round only: "you can run 2 parallel, but when one is done it is back to one at
+   the time"; the two share `flock <scratchpad>/heavy.lock` for tier-L runs and it writes
+   `docs/performance-views.md`): rendering and interaction cost of every view on tier L - map, log
    viewer, plots, 3D, lists - measured with the GPU off first (request 18); also the wire changes
    the engine could not make alone: superseded requests, progress, one call per view, bounded 3D
    payloads (`docs/performance.md` sections 9, 10, 12).
