@@ -141,7 +141,10 @@ Placement follows the shape of the view:
 * **Statistics: the bar only** - it has the same charts as cards.
 
 At 1100 x 700 with the dock open the Map and 3D keep roughly 300 px of height: enough to
-watch a brush land, and one click folds the dock away.
+watch a brush land, and one click folds the dock away. The Map makes room for itself while it
+is that low: its legend keeps to the colour bar and the keys the picture needs (under 570 px),
+and its notice becomes one line with the full text on hover (under 440 px). With the dock
+closed every view is laid out as it was before, less the height of the bar.
 
 ## 5. Interaction rules
 
@@ -292,5 +295,7 @@ Not done (known gaps):
   (filter rules made from one reach them through the filter like any other rule; grid cells are
   not selected by them);
 * brushing has no keyboard path (every value stays reachable through the table views);
+* small windows (1100 x 700) with the dock open: in the Log viewer the plots lie over the right
+  half of the tracks, and the Map's legend still covers its lower right corner;
 * a marking lives in memory only: it is not saved with the project, filter rules made from it
   last for the session, exclude-intervals are the saved form.

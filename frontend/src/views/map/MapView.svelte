@@ -762,8 +762,11 @@
   let rootW = $state(0);
   let rootH = $state(0);
   const narrow = $derived(rootW > 0 && rootW < 1180);
-  /** little height (plot dock open, small window): the legend keeps to what the map needs to be read */
-  const short = $derived(rootH > 0 && rootH < 600);
+  /** little height (plot dock open): the legend keeps to what the map needs to be read. The limit
+   *  sits below the height of the view in a 1100x700 window with the dock closed (about 590 px). */
+  const short = $derived(rootH > 0 && rootH < 570);
+  /** very little height (plot dock open in a small window): the notice is one line, its full text on hover */
+  const brief = $derived(rootH > 0 && rootH < 440);
   const resultsOpen = $derived(settings.resultsOpen ?? !narrow);
   const highlight = (w: string | null) => (ui.highlightedWell = w);
 </script>
@@ -819,7 +822,7 @@
           <span class="sub">{settings.zone} · {fmt.int(valued.length)} of {fmt.plural(wellValues.length, 'well')} with a value{busy ? ' · updating…' : ''}</span>
         </div>
         {#if notice}
-          <div class="notice {notice.tone}" role="status">
+          <div class="notice {notice.tone}" class:brief role="status" title={brief ? notice.text : undefined}>
             <Icon name={notice.tone === 'warn' ? 'warning' : 'info'} size={14} />
             <span>{notice.text}</span>
           </div>
@@ -994,6 +997,16 @@
   .notice :global(svg) {
     margin-top: 2px;
     color: var(--ink-2);
+    flex: none;
+  }
+  .notice.brief {
+    max-width: min(560px, 100%);
+  }
+  .notice.brief span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .legend {
     position: absolute;
