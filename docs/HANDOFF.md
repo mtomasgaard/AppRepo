@@ -144,6 +144,13 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
    `scripts/fetch_sample_grids.py`). The Volve grid comes via a CC BY-NC-SA repository - see
    `data/volve/NOTICE.md`.
 
+6. Facts about the user's data and machine, asked on 2026-11-26 and not answered yet ("not able to
+   do it now"): dataframe library and layout (one long table or a frame per well), column names /
+   units / null values, how zones and trajectories come, well and row counts, the grid's source and
+   size, and the VDI's operating system, RAM, cores, GPU state, WebView2 and pip access. Until
+   then the assumptions under request 18 stand; keep the DataFrame way in tolerant (column
+   mapping, both layouts) so the answers need no redesign.
+
 ## How to verify quickly
 
 ```sh
