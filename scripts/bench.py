@@ -109,6 +109,10 @@ def _parse(method: str, text: str, t0: float, keep: bool) -> Reply:
     return Reply(method, bool(env.get("ok")), env.get("ms"), rtt, len(text.encode()), err, env.get("result") if keep else None)
 
 
+class EngineDied(RuntimeError):
+    """The stdio engine process ended while answering (e.g. killed when out of memory)."""
+
+
 class InProc:
     name = "inproc"
 
@@ -170,7 +174,14 @@ class Stdio:
         sent = [(m, *self.send(m, p)) for m, p in calls]
         out = []
         for method, _, ev, box, t0 in sent:
-            if not ev.wait(timeout):
+            deadline = time.perf_counter() + timeout
+            while not ev.wait(0.5):
+                if self.proc.poll() is not None:
+                    raise EngineDied(f"engine process exited with code {self.proc.returncode} "
+                                     f"({'killed - out of memory?' if self.proc.returncode in (-9, 137) else 'crashed'})")
+                if time.perf_counter() > deadline:
+                    break
+            if not ev.is_set():
                 out.append(Reply(method, False, None, timeout * 1000, 0, "timeout"))
                 continue
             t1, line = box[0]
@@ -533,10 +544,26 @@ def bench_transport(kind: str, args, scenarios: list[Scenario]) -> dict:
             entry: dict[str, Any] = {"name": sc.name, "view": sc.view, "what": sc.what, "budget_ms": sc.budget_ms}
             reset_peak(t.pid)
             base = rss(t.pid)
-            entry["cold"] = run_scenario(t, sc, ctx, 0)
-            entry["warm"] = run_scenario(t, sc, ctx, 1)
-            if not sc.mutates:
-                entry["cached"] = run_scenario(t, sc, ctx, 1)
+            try:
+                for phase, v in (("cold", 0), ("warm", 1), ("cached", 1)):
+                    if phase == "cached" and sc.mutates:
+                        continue
+                    entry[phase] = run_scenario(t, sc, ctx, v)
+                    pk = peak_rss(t.pid)
+            except EngineDied as exc:
+                # record what happened, start a new engine and carry on with the next scenario
+                failed = {"wall_ms": None, "calls": [], "bytes": 0, "max_bytes": 0, "errors": [f"ENGINE DIED: {exc}"]}
+                for phase in ("cold", "warm", "cached"):
+                    entry.setdefault(phase, failed)
+                entry["died"] = str(exc)
+                entry["peak_rss"] = locals().get("pk")
+                res["scenarios"].append(entry)
+                print(f"  [{kind}] {sc.name:20} ENGINE DIED: {exc}", file=sys.stderr, flush=True)
+                t.close()
+                t = Stdio(args.python)
+                t.wave([("ping", {})], keep=False)
+                open_project(t, args)
+                continue
             pk = peak_rss(t.pid)
             entry["peak_rss"] = pk
             entry["peak_rss_delta"] = (pk - base) if pk and base else None
@@ -644,7 +671,10 @@ def markdown(report: dict) -> str:
         cached = _fmt_ms(s_last["cached"]["wall_ms"]) if s_last.get("cached") else "-"
         budget = s_last.get("budget_ms")
         warm = s_last["warm"]["wall_ms"]
-        verdict = "-" if budget is None else (f"{'ok' if warm <= budget else 'MISS'} ({budget:.0f})")
+        if s_last.get("died"):
+            verdict = "engine died"
+        else:
+            verdict = "-" if budget is None else (f"{'ok' if warm <= budget else 'MISS'} ({budget:.0f})")
         err = " (errors)" if s_last["cold"]["errors"] or s_last["warm"]["errors"] else ""
         lines.append(f"| {n}{err} | {calls} | " + " | ".join(row[1:]) + f" | {cached} | {s_last['cold']['max_bytes'] / 1e6:.2f} MB"
                      f" | {(s_last.get('peak_rss') or 0) / 1e9:.2f} GB | {verdict} |")
