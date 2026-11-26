@@ -230,3 +230,26 @@ def test_declared_grid_is_read_ahead_without_changing_the_project():
     env = json.loads(api.call("grid_load", "{}"))
     assert env["ok"] and api.project.grid is read_ahead
     assert json.loads(api.call("grid_prefetch", "{}"))["result"] == {"ready": False, "reason": "loaded"}
+
+
+def test_concurrent_grid_calls_do_not_deadlock(model, project):
+    """Grid QC sends several reading calls at once (the bridge runs them on 4 threads); xtgeo's
+    core deadlocked when two of them located samples at the same time. All finish now."""
+    import threading
+
+    from logatlas.grid.wells import locate
+
+    s = project.samples(["PHIT"], None)
+    x, y, z = (s[c].to_numpy(dtype=float) for c in ("X", "Y", "TVDSS"))
+    done = []
+
+    def work():
+        locate(model, x, y, z)
+        done.append(1)
+
+    threads = [threading.Thread(target=work, daemon=True) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=120)
+    assert len(done) == 6, "concurrent grid calls did not finish (deadlock)"

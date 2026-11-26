@@ -17,7 +17,7 @@ import pandas as pd
 
 from ..analysis.stats import weighted_quantiles  # the one percentile definition (Hazen) used everywhere
 from ..model import NO_ZONE, Filter, Project
-from .model import GridError, GridModel, GridProp, require_xtgeo
+from .model import XTGEO_LOCK, GridError, GridModel, GridProp, require_xtgeo
 
 # Upscaling method reported with every blocked-well result.
 BLOCKING_METHOD = {
@@ -40,10 +40,11 @@ def locate(model: GridModel, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.
     ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
     if not ok.any():
         return out
-    pts = xtgeo.Points(pd.DataFrame({"X_UTME": x[ok], "Y_UTMN": y[ok], "Z_TVDSS": z[ok]}))
-    res = model.xgrid.get_ijk_from_points(
-        pts, activeonly=False, zerobased=True, dataframe=True, includepoints=False, method="spatial"
-    )
+    with XTGEO_LOCK:  # xtgeo's core is not thread-safe (see grid.model.XTGEO_LOCK)
+        pts = xtgeo.Points(pd.DataFrame({"X_UTME": x[ok], "Y_UTMN": y[ok], "Z_TVDSS": z[ok]}))
+        res = model.xgrid.get_ijk_from_points(
+            pts, activeonly=False, zerobased=True, dataframe=True, includepoints=False, method="spatial"
+        )
     ijk = np.array(res[["IX", "JY", "KZ"]].to_numpy(), dtype=np.int64)
     ijk[(ijk < 0).any(axis=1)] = -1
     out[ok] = ijk

@@ -13,7 +13,7 @@ from __future__ import annotations
 import functools
 import os
 
-from ..grid.model import XTGEO_MISSING, GridError, GridModel, prop_info, xtgeo_available
+from ..grid.model import XTGEO_LOCK, XTGEO_MISSING, GridError, GridModel, prop_info, xtgeo_available
 from ..model import Filter
 from ..saturation.contacts import ContactModel
 from ..saturation.errors import SaturationError
@@ -86,6 +86,11 @@ def default_roles(grid: GridModel, project=None) -> dict:
     return roles
 
 
+def _handedness(grid: GridModel):
+    with XTGEO_LOCK:  # xtgeo's core is not thread-safe (see grid.model.XTGEO_LOCK)
+        return getattr(grid.xgrid, "ijk_handedness", None)
+
+
 @endpoint
 @_user_errors
 def simready_defaults(api):
@@ -102,7 +107,7 @@ def simready_defaults(api):
         "contactRules": ["partial", "centre"],
         "swatinitModes": list(SWATINIT_MODES),
         "groupBy": (["zone"] if grid.zones else []) + ["region"] + [n for n, p in grid.props.items() if p.discrete],
-        "handedness": getattr(grid.xgrid, "ijk_handedness", None),
+        "handedness": _handedness(grid),
     }
 
 
