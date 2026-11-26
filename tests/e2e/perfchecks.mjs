@@ -30,6 +30,8 @@ const inked = (page, sel) =>
   page.evaluate((s) => {
     const c = document.querySelector(s);
     if (!c) return -1;
+    // WebGL under software rendering does not keep its last frame: render it in this task first
+    if (s.includes('v3d')) window.__view3d?.scene?.renderNow();
     const t = document.createElement('canvas');
     t.width = 200;
     t.height = 120;

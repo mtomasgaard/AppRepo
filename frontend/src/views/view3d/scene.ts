@@ -7,7 +7,8 @@
  *   disposes the previous GPU resources.
  * - Z is up; camera presets look at the current content box.
  * - `preserveDrawingBuffer` keeps the last frame readable for PNG export and headless
- *   screenshots (the e2e harness captures the canvas after idle).
+ *   screenshots (the e2e harness captures the canvas after idle) - with hardware WebGL only;
+ *   under software rendering the copy costs too much and readers call `renderNow()` first.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -84,7 +85,9 @@ export class Scene3D {
       canvas,
       // multisampling on the CPU costs about as much as the rest of the frame
       antialias: !this.software,
-      preserveDrawingBuffer: true,
+      // keeping the last frame readable costs a full-frame copy per frame on the CPU; under
+      // software rendering it is off and a PNG export renders synchronously first (renderNow)
+      preserveDrawingBuffer: !this.software,
       powerPreference: 'default',
     });
     this.#restRatio = this.software ? PERF.view3dSoftwarePixelRatio : Math.min(window.devicePixelRatio || 1, 2);
