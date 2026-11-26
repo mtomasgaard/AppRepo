@@ -396,6 +396,8 @@ SCENARIOS: list[Scenario] = [
              budget_ms=300),
     Scenario("modeling.run", "modeling", "One modelling step into the grid (state-changing)", _run_waves, budget_ms=3000,
              needs_grid=True, mutates=True),
+    Scenario("workflow.after", "chain", "Model chain status with modelled properties in it (content fingerprints)",
+             lambda c, v: [[("workflow_status", {"filter": _flt(c, v + 2)})]], budget_ms=300),
 ]
 
 
