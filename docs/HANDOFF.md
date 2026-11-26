@@ -103,20 +103,27 @@ each must do is also summarised here.
    met and missed, libraries compared. At tier L most interactions went from 10 - 70 s to
    0.03 - 1.6 s and nothing is killed for memory any more; results are identical
    (`tests/test_perf_equality.py`).
-2. Data in (running since 2026-11-26 20:15 UTC; if cut off, commit what is in its worktree and resume it): `logatlas.from_frames(...)` / `save` / `show`, ONE columnar project folder
-   (Arrow IPC or Parquet, measured) that also replaces the pickle cache, a store that holds the
-   logs once, the well-name collision fix (`well_key` merges "NX7-A1-12" with "NX7-A-112").
-   `docs/performance.md` section 15 is the previous agent's hand-over note for it.
-3. Visualisation (running since 2026-11-26 20:35 UTC, IN PARALLEL with 2 - the user allowed two
-   agents for this round only: "you can run 2 parallel, but when one is done it is back to one at
-   the time"; the two share `flock <scratchpad>/heavy.lock` for tier-L runs and it writes
+2. Data in (done, merged): `logatlas.from_frames(...)` / `save` / `load` / `show`
+   (`logatlas/frames.py`, `logatlas/desktop.py`), ONE columnar project folder (`*.logatlas`: Arrow
+   IPC, uncompressed, memory-mapped; `logatlas/io/columnar.py`) that also replaced the pickle
+   cache, `python -m logatlas convert`, log values held once, exact-name-first well linking.
+   Tier L: re-open 12.4 s -> 1.5 s, resident after open 3.0 -> 0.95 GB, `from_frames` 9 s.
+   `docs/performance.md` section 16; raw results in `docs/perf-results/data-in/`.
+   NOT done: tier XL through the new path (needs the columns written to disk well by well -
+   section 16.8); folded into 4.
+3. Visualisation (running since 2026-11-26 20:35 UTC; it ran in parallel with 2 for one round -
+   the user: "you can run 2 parallel, but when one is done it is back to one at the time" - so
+   nothing else starts until it is merged; it branched BEFORE 2 was merged, expect small conflicts
+   in `logatlas/app.py`, `__main__.py`, `api/endpoints_project.py`; it writes
    `docs/performance-views.md`): rendering and interaction cost of every view on tier L - map, log
    viewer, plots, 3D, lists - measured with the GPU off first (request 18); also the wire changes
    the engine could not make alone: superseded requests, progress, one call per view, bounded 3D
    payloads (`docs/performance.md` sections 9, 10, 12).
 4. Compute kernels (after 3): the facies preview (Gibbs sampler, O(n^2) in Python: 65 - 90 s at
    tier L), the stratigraphic frame behind the variograms, Grid QC's first cell location, cell
-   volumes - compiled kernels or approximations to be agreed.
+   volumes - compiled kernels or approximations to be agreed. Plus what 2 left: a streamed write
+   of the columnar folder so tier XL can be built and measured, and the per-view memory peaks
+   re-measured on the columnar path.
 
 After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -m pytest -q`,
 `npm run e2e`, desktop smoke, commit the rebuilt bundle, push.

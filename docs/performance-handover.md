@@ -5,8 +5,20 @@ machine. It is the index of the performance work: every test, the command that r
 question it answers, where the numbers are, which settings exist and how to choose them. The
 detailed write-ups are linked, not repeated.
 
-**Status of this document:** engine part complete; the parts marked *pending* are filled in when
-the work they describe is merged (see `docs/HANDOFF.md` for what is running).
+**Status of this document:** engine and data-in parts complete; the parts marked *pending* are
+filled in when the work they describe is merged (see `docs/HANDOFF.md` for what is running).
+
+**The short route for the user's data** (details in `README.md` "From DataFrames" and
+`docs/performance.md` section 16):
+
+```python
+import logatlas
+project = logatlas.from_frames(logs=df, wells=heads, trajectories=surveys, tops=picks,
+                               columns={"DEPTH_M": "MD", "UWI": "well"}, units={"depth": "ft"})
+print(project.meta["warnings"])                      # what could not be used, and what to change
+logatlas.save(project, "D:/fields/myfield.logatlas") # columnar folder on a LOCAL disk: re-opens in seconds
+logatlas.show(project)                               # the window (does not block in Jupyter / IPython)
+```
 
 ## 1. The situation in five lines
 
@@ -32,7 +44,7 @@ the work they describe is merged (see `docs/HANDOFF.md` for what is running).
 | GPU | none (software rendering) | present but unreliable |
 | Window | QtWebEngine (PyQt 6.12) offscreen, and headless Chromium (Playwright 1.63) | WebView2 (Edge) through pywebview - **never run** |
 | Python | 3.13.18, numpy 2.5.5, pandas 3.1.1, scipy 1.18.1, pyarrow 26.0.1, xtgeo 4.28.0 | unknown |
-| Data | synthetic fields from LAS / RMS / CSV files | DataFrames from a database |
+| Data | synthetic fields as LAS / RMS / CSV files, as pandas frames and as a columnar folder | DataFrames from a database |
 
 What follows from the differences:
 
@@ -136,11 +148,31 @@ analysis functions (pandas), not in filtering; Polars would matter only together
 of `logatlas/analysis` or to escape the GIL. **Worth re-opening if** the target has many cores and
 the Statistics view's 1.2 s matters: the GIL is what stands in the way there.
 
-### 4.5 Data in: DataFrames and the on-disk format (*pending - agent running*)
+### 4.5 Data in: DataFrames and the on-disk format (done)
 
-To come in `docs/performance.md` and `docs/perf-results/data-in/`: Arrow IPC against Parquet
-(write time, size, open time cold and warm, memory, network share), `logatlas.from_frames` on
-frames in memory, memory accounting (log values held once or twice), tier XL re-run.
+Write-up with a what / how / why / result record per measurement: `docs/performance.md` section 16.
+Raw files and the probe scripts that produced them: `docs/perf-results/data-in/`.
+
+| test (record) | question it answers | how | result at tier L |
+|---|---|---|---|
+| format comparison (F1) | which on-disk format: Arrow IPC (plain, lz4, zstd) or Parquet (snappy, zstd)? | `docs/perf-results/data-in/formats.py write / open`, fresh process, cold and warm file cache, single runs | Arrow IPC uncompressed, memory-mapped: opens in 0.3 s with 0.11 GB resident (Parquet: 5 - 10 s, 6.9 GB). Chosen. 3.2 GB on disk against 0.9 GB compressed |
+| open times (O1, B1) | how long until the field answers, tomorrow? | `open_probe.py`; `scripts/bench.py --project <dir> --transport stdio` | fresh process 12.4 s -> 1.5 s; resident after open 3.0 -> 0.95 GB. First open of a LAS folder 26.7 -> 40.1 s (it now writes the columnar cache, once) |
+| frames (D1) | how long from a DataFrame in memory to a project? | `frames_probe.py`, a sorted long pandas table | 8.9 s, plus about 9 s to the first answer (geometry curves and summary, computed once; a saved folder stores them) |
+| memory accounting (M1) | are the log values held once? | resident memory after open and after a statistics call, old engine against new | columnar folder and sorted float64 frames: held once (the store adopts the arrays). LAS folder: once, but dense (NaN where a well lacks a curve) |
+| functional tests | same answers from frames as from files; round trip; cache validity; bad input; well names | `tests/test_frames.py`, `tests/test_perf_load.py` (table in section 16.6) | green |
+
+Not run: **tier XL** through the new path (building it needs one dense 11 GB copy - too much for
+the shared 15 GB test machine; writing the columns to disk well by well is the open step,
+`docs/performance.md` 16.8), a network share, Windows, unsorted frames at tier L.
+
+Things the data-in work established that matter on the real data:
+
+* A frame sorted by (well, MD) with float64 columns is adopted **without a copy**; anything else
+  (float32, nullable dtypes, unsorted rows) is converted, i.e. copied once. Check the dtypes first.
+* Columns are dense over all wells: a curve that exists in 5 of 600 wells still costs 8 bytes per
+  sample of the whole field. Pass only the curves that are used.
+* Bad input becomes warnings in `project.meta["warnings"]`, never a traceback or a silent drop
+  (examples in section 16.1). Read them after every `from_frames`.
 
 ### 4.6 Views: drawing and interaction (*pending - agent running*)
 
@@ -156,10 +188,14 @@ time). `docs/performance.md` sections 9 and 12 say what each needs.
 
 ## 5. What the numbers say, in short (tier L, warm, engine + transport, before -> after)
 
-Open 122 s -> 27 s first time, 12 - 13 s after; map 67 s -> 1.6 s; statistics view 53 s -> 1.2 s;
+Open from LAS files 122 s -> 27 - 40 s the first time, re-open 118 s -> 1.5 s (columnar cache);
+from DataFrames 9 s; map 67 s -> 1.6 s; statistics view 53 s -> 1.2 s;
 zone change 32 s -> 0.25 s; log viewer 3.3 s -> 0.03 s; brush 10 s -> 0.5 - 0.9 s; four views that
-were killed for memory now run. Memory: 4.5 GB after opening, 5 - 7 GB in the analysis views,
-8 - 12 GB in the grid views. Scaling, as measured (`docs/performance.md` section 13):
+were killed for memory now run. Memory (before the data-in work, with the 10 M-cell grid loaded):
+4.5 GB after opening, 5 - 7 GB in the analysis views, 8 - 12 GB in the grid views; a columnar
+folder now opens at 0.95 GB without the grid (memory-mapped: pages are read when a view needs them
+and can be reclaimed). The per-view peaks have not been re-measured after the data-in work.
+Scaling, as measured (`docs/performance.md` section 13):
 
 * opening from files: about 1.5 s per 100 MB of well files on 4 cores;
 * memory: about 0.17 GB per million log samples, plus about 1 GB per 10 million grid cells, plus
@@ -173,10 +209,12 @@ Environment variables read by the engine (all optional):
 
 | setting | default | what it does | how to choose |
 |---|---|---|---|
-| `LOGATLAS_STORE_MB` | 1024 | memory for curve columns kept in the sample store (least recently used curves are dropped and rebuilt on demand) | raise it until every curve in use fits: about 8 MB per million samples per curve (12 M samples x 25 curves = 2.4 GB). On a machine with memory to spare set it above that; too low shows as slow curve changes (`stats.curve`) |
+| `LOGATLAS_MMAP` (`logatlas.load(memory_map=)`) | map the columnar folder, except on a network share (detected: UNC paths, mapped network drives) | `1` map / `0` read fully into memory | local SSD: map (opens in about a second, low resident memory). Network share: read fully, or better copy the folder to a local disk. Measure the "open the columnar folder" line of the bench with 0 and 1 |
+| `logatlas.save(compression=)` | none | `"lz4"` makes the folder 3x smaller but it is decompressed into memory on open | none on a local disk; lz4 only when the folder must live on a slow share |
+| `LOGATLAS_STORE_MB` | 1024 | memory for curve columns the sample store had to build itself (least recently used are dropped); columns adopted from a columnar folder or a sorted float64 frame do not count | leave, unless well data is edited in place (then about 8 MB per million samples per curve in use) |
 | `LOGATLAS_CACHE_MB` | 512 | memory for encoded responses (repeat requests answer in milliseconds; a response above a quarter of it is not cached) | raise it when the 3D shell or large maps are re-requested often (the shell of a 10 M-cell grid is 30 MB); shows in the "cached" column of the bench |
 | `LOGATLAS_LOAD_WORKERS` | up to 8 (the core count), when there are 8+ well files above 40 MB in total | worker processes for parsing files (`0` = never) | irrelevant once the data comes in as frames or a columnar folder; on Windows process start is slower - measure `open` with 0 and with the core count |
-| `LOGATLAS_CACHE_DIR` | the user cache folder (`%LOCALAPPDATA%\logatlas`, `~/.cache/logatlas`) | where the parsed project is cached; `off` disables | must be a LOCAL disk with room for about the size of the well files; a roaming or network profile folder would make re-opening slow |
+| `LOGATLAS_CACHE_DIR` | the user cache folder (`%LOCALAPPDATA%\logatlas`, `~/.cache/logatlas`) | where a project parsed from files is cached as a columnar folder, and where `show()` saves an unsaved project; `off` disables the cache | must be a LOCAL disk with room for about 2x the size of the well files (3.4 GB for 1.7 GB of LAS at tier L); a roaming or network profile folder would make re-opening slow |
 | `LOGATLAS_CACHE_MIN_MB` / `LOGATLAS_CACHE_KEEP` | 20 / 3 | smallest project that is cached / number of projects kept | raise KEEP when switching between several fields |
 
 Built-in thresholds worth knowing (constants in the code, not settings): a project above 5 M
@@ -185,9 +223,12 @@ CLOSE_BEFORE_OPEN_SAMPLES` - avoids holding two fields at once; on a machine wit
 could be raised); cells are located in chunks (`grid/wells.py: LOCATE_CHUNK`); `grid_mesh` refuses
 above `maxTriangles` (1.5 M by default).
 
-*Pending:* the settings of the on-disk format (memory-mapped or read fully, compression) and of
-the views (thinning thresholds, point and triangle budgets, `--no-gpu`) are added here when that
-work is merged.
+Choices that are not settings but decide speed and memory: float64 everywhere (float32 would halve
+the logs and change results in the 7th digit - not done); dense columns (above); which curves are
+passed in at all. The full table with every data-in setting: `docs/performance.md` section 16.7.
+
+*Pending:* the settings of the views (thinning thresholds, point and triangle budgets, `--no-gpu`)
+are added here when that work is merged.
 
 How to reason from machine and data to settings (the engine part):
 
@@ -219,11 +260,15 @@ How to reason from machine and data to settings (the engine part):
 4. A synthetic field of the real field's size (section 3), then
    `python scripts/bench.py --project <dir> --out synth.json --md synth.md`; compare with
    `L-after.json`. This separates "the machine" from "the data".
-5. The real field: `python scripts/bench.py --project <real folder> --out real.json --md real.md`.
+5. The real field: build it with `logatlas.from_frames(...)` (time it, note the resident memory,
+   read `project.meta["warnings"]`), `logatlas.save(project, "<local disk>/field.logatlas")`, then
+   `python scripts/bench.py --project <that folder> --out real.json --md real.md`.
    Scenarios pick their zones, curves and wells from the project, so they run on any field; read
    the per-call times in the JSON for the scenario that misses its budget.
 6. Only then change settings (section 6), one at a time, re-running the scenarios it affects
-   (`--only stats.,map.`), and keep every result file with a `--label`.
+   (`--only stats.,map.`), and keep every result file with a `--label`. Result files describe
+   themselves (machine, library versions, settings in effect, scenario definitions);
+   `python scripts/bench.py --compare a.json b.json` prints two of them side by side with ratios.
 7. Report to the user in their terms: how long the field takes to open, what a zone or filter
    change costs, what does not fit - with the result files beside it.
 
@@ -248,6 +293,10 @@ installed; pip access (internet, mirror, offline wheels); free local disk.
   with a real database (naming, units, duplicated runs, depth shifts between runs).
 * All timings are from single runs or a few repetitions on a shared 4-core machine; treat
   differences below about 20 % as noise.
+* Tier XL (2,500 wells, 40 M samples) has not been run since the data-in work; before it, the
+  engine was killed at the spatial view on the 15 GB test machine.
 * Found and not changed: zonation from picks assumes beds dip less than 10 degrees
-  (`io/zonation.py: MAX_BED_DIP`); well names are matched across files ignoring punctuation
-  (`io/project.py: well_key` - being fixed by the data-in work). `docs/performance.md` section 14.
+  (`io/zonation.py: MAX_BED_DIP`; `docs/performance.md` section 14).
+* Found and fixed: well names were matched across files ignoring punctuation, so "NX7-A1-12" and
+  "NX7-A-112" were merged into one well; now an exact name always wins and an ambiguous link is a
+  warning (`docs/performance.md` section 16.9). Worth a look at the warnings on real well names.
