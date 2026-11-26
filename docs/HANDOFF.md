@@ -77,18 +77,19 @@ One agent at a time (request 12). Order of the remaining work:
   strip in `frontend/src/lib/workflow/`, `docs/model-chain.md`, `tests/test_workflow.py`,
   `tests/e2e/chain.mjs`, which is part of `npm run e2e`). The what-if is a button (4 - 5 s on
   Drogon), not live while a slider is dragged.
-* Then request 14: ONE Opus UI/UX reviewer drives the integrated app through complete analysis
-  workflows on both samples (through the e2e harness: real clicks, filters, zone chips, marking and
-  the plot dock, moving between views, the modelling chain and its live update) and reports friction,
-  dead ends, inconsistencies between views and missing links to `docs/review/ux.md` (saving as it
-  goes); then one agent fixes its findings.
+* Running: request 14 - ONE Opus UI/UX reviewer on a `worktree-agent-*` branch drives the integrated
+  app through complete analysis workflows on both samples (through the e2e harness: real clicks,
+  filters, zone chips, marking and the plot dock, moving between views, the model chain and its live
+  update) and writes its findings to `docs/review/ux.md`, committing as it goes (merge that branch if
+  it has commits not on this one; resume the agent with a message if it was cut off). It reviews
+  only. Then ONE agent fixes the findings from that report.
 * Then: a screenshot of every page sent to the user for review (request 10), README update.
 
 ## Still to do
 
 1. Merge the branches above when finished; after each: `cd frontend && npm run build`,
-   `npm run check`, `python -m pytest -q`, `node tests/e2e/smoke.mjs`. Then do request 11.
-   When everything is in: send the user a screenshot of every page (request 10).
+   `npm run check`, `python -m pytest -q`, `npm run e2e`. When everything is in: send the user a
+   screenshot of every page (request 10).
 2. Check that the two review reports still open have a "## Resolution" section, and that the
    deferred items across all four are acceptable or get done (notably: a better stratigraphic
    layering frame for high-angle wells in the horizontal variogram, which needs the zone-crossing
