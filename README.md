@@ -160,7 +160,9 @@ Large projects: well files are parsed by several processes, and the parsed proje
 your user cache folder (`~/.cache/logatlas`, `%LOCALAPPDATA%\logatlas`, `~/Library/Caches/logatlas`)
 so re-opening an unchanged folder takes seconds; a changed, added or removed file is noticed and
 re-read. `LOGATLAS_CACHE_DIR=off` turns the cache off. Measurements on synthetic fields of up to
-2,500 wells and what to expect on yours: [docs/performance.md](docs/performance.md).
+2,500 wells and what to expect on yours: [docs/performance.md](docs/performance.md); what was
+tested, how and why, and how to tune it for a given field and machine:
+[docs/performance-handover.md](docs/performance-handover.md).
 
 ## Sample data and licences
 

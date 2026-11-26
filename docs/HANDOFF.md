@@ -168,6 +168,17 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
    then the assumptions under request 18 stand; keep the DataFrame way in tolerant (column
    mapping, both layouts) so the answers need no redesign.
 
+## Handing the performance work to another agent
+
+The user (2026-11-26): "Its key that these tests are documented properly, so that when handing over
+this project to my other coding agent it can see what was tested, how and why. Then it can reason
+around my data and machine setup to find the optimum setup for me." The entry point for that agent
+is `docs/performance-handover.md` (inventory of every test with its command and its reason, the
+test machine against the target, settings and how to choose them, the procedure on the real field,
+the facts still to be collected); raw results are committed under `docs/perf-results/`. Every
+performance agent is told to record what / how / why / result per measurement and to keep that
+document's pending sections fillable; fill them in at each merge.
+
 ## How to verify quickly
 
 ```sh

@@ -1,0 +1,5776 @@
+{
+ "meta": {
+  "when": "2026-11-26 18:50",
+  "label": "",
+  "git": "",
+  "machine": "Linux x86_64, 4 cpu, Python 3.13.18",
+  "project": "drogon"
+ },
+ "import_ms": 1068.4,
+ "runs": [
+  {
+   "transport": "inproc",
+   "scenarios": [
+    {
+     "name": "map.open",
+     "view": "map",
+     "what": "Map view opens: paths, wells' zone values, zone tables, spacing, kriged map",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 87.5,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 5.5,
+        "rtt_ms": 5.6,
+        "bytes": 6836,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 4.5,
+        "rtt_ms": 4.5,
+        "bytes": 74382,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 8.5,
+        "rtt_ms": 8.5,
+        "bytes": 250,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 20.0,
+        "rtt_ms": 20.0,
+        "bytes": 8313,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 9.3,
+        "rtt_ms": 9.3,
+        "bytes": 10104,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_spacing",
+        "ms": 10.1,
+        "rtt_ms": 10.1,
+        "bytes": 1599,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "interpolate_map",
+        "ms": 27.1,
+        "rtt_ms": 27.2,
+        "bytes": 98399,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_outline",
+        "ms": 1.8,
+        "rtt_ms": 1.8,
+        "bytes": 10281,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 210164,
+      "max_bytes": 98399,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 37.5,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 5.5,
+        "rtt_ms": 0.0,
+        "bytes": 6836,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 3.2,
+        "rtt_ms": 3.2,
+        "bytes": 26115,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 8.5,
+        "rtt_ms": 0.0,
+        "bytes": 250,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 6.4,
+        "rtt_ms": 6.4,
+        "bytes": 6917,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 6.4,
+        "rtt_ms": 6.5,
+        "bytes": 8400,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_spacing",
+        "ms": 7.3,
+        "rtt_ms": 7.3,
+        "bytes": 1391,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "interpolate_map",
+        "ms": 13.6,
+        "rtt_ms": 13.7,
+        "bytes": 85807,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_outline",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 10281,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 145997,
+      "max_bytes": 85807,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.4,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 5.5,
+        "rtt_ms": 0.0,
+        "bytes": 6836,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 3.2,
+        "rtt_ms": 0.0,
+        "bytes": 26115,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 8.5,
+        "rtt_ms": 0.0,
+        "bytes": 250,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 6.4,
+        "rtt_ms": 0.0,
+        "bytes": 6917,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 6.4,
+        "rtt_ms": 0.0,
+        "bytes": 8400,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_spacing",
+        "ms": 7.3,
+        "rtt_ms": 0.0,
+        "bytes": 1391,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "interpolate_map",
+        "ms": 13.6,
+        "rtt_ms": 0.0,
+        "bytes": 85807,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_outline",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 10281,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 145997,
+      "max_bytes": 85807,
+      "errors": []
+     },
+     "peak_rss": 362696704,
+     "peak_rss_delta": 13860864
+    },
+    {
+     "name": "map.kriging",
+     "view": "map",
+     "what": "Kriged zone-average map alone, with a linear trend (zone change)",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 18.7,
+      "calls": [
+       {
+        "method": "interpolate_map",
+        "ms": 18.6,
+        "rtt_ms": 18.6,
+        "bytes": 98276,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 98276,
+      "max_bytes": 98276,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 9.3,
+      "calls": [
+       {
+        "method": "interpolate_map",
+        "ms": 9.1,
+        "rtt_ms": 9.2,
+        "bytes": 85840,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 85840,
+      "max_bytes": 85840,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.1,
+      "calls": [
+       {
+        "method": "interpolate_map",
+        "ms": 9.1,
+        "rtt_ms": 0.0,
+        "bytes": 85840,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 85840,
+      "max_bytes": 85840,
+      "errors": []
+     },
+     "peak_rss": 362979328,
+     "peak_rss_delta": 282624
+    },
+    {
+     "name": "logs.open",
+     "view": "logs",
+     "what": "Log viewer: one well, all curves",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 4.1,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 3.6,
+        "rtt_ms": 3.7,
+        "bytes": 147916,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.3,
+        "rtt_ms": 0.3,
+        "bytes": 167,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 148083,
+      "max_bytes": 147916,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 2.4,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 2.1,
+        "rtt_ms": 2.1,
+        "bytes": 70576,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.2,
+        "rtt_ms": 0.2,
+        "bytes": 165,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 70741,
+      "max_bytes": 70576,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.1,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 2.1,
+        "rtt_ms": 0.0,
+        "bytes": 70576,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.2,
+        "rtt_ms": 0.0,
+        "bytes": 165,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 70741,
+      "max_bytes": 70576,
+      "errors": []
+     },
+     "peak_rss": 363241472,
+     "peak_rss_delta": 262144
+    },
+    {
+     "name": "logs.correlation10",
+     "view": "logs",
+     "what": "Correlation panel of 10 wells",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 17.8,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 1.8,
+        "bytes": 36612,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 1.9,
+        "bytes": 36105,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 38276,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 1.8,
+        "bytes": 36621,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 35700,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 1.8,
+        "bytes": 36621,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.6,
+        "rtt_ms": 2.6,
+        "bytes": 147339,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 1.8,
+        "bytes": 36957,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 35163,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.5,
+        "bytes": 933,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 440327,
+      "max_bytes": 147339,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 0.6,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 36612,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 36105,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 38276,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 36621,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 35700,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 36621,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.6,
+        "rtt_ms": 0.0,
+        "bytes": 147339,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 36957,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 35163,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.0,
+        "bytes": 933,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 440327,
+      "max_bytes": 147339,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.5,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 36612,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 36105,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 38276,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 36621,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 35700,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 36621,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.6,
+        "rtt_ms": 0.0,
+        "bytes": 147339,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 36957,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 35163,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.0,
+        "bytes": 933,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 440327,
+      "max_bytes": 147339,
+      "errors": []
+     },
+     "peak_rss": 363266048,
+     "peak_rss_delta": 24576
+    },
+    {
+     "name": "stats.open",
+     "view": "statistics",
+     "what": "Statistics view opens (7 cards); warm = a cutoff change",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 42.8,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 2.2,
+        "rtt_ms": 2.2,
+        "bytes": 1281,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 4.4,
+        "rtt_ms": 4.4,
+        "bytes": 21432,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 8.7,
+        "rtt_ms": 8.7,
+        "bytes": 44631,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.5,
+        "bytes": 933,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.4,
+        "rtt_ms": 4.5,
+        "bytes": 257347,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 8.0,
+        "rtt_ms": 8.0,
+        "bytes": 745,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 13.6,
+        "rtt_ms": 13.6,
+        "bytes": 25312,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 8.5,
+        "rtt_ms": 0.0,
+        "bytes": 250,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 351931,
+      "max_bytes": 257347,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 32.3,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 2.0,
+        "rtt_ms": 2.0,
+        "bytes": 1252,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 3.9,
+        "rtt_ms": 3.9,
+        "bytes": 20042,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 5.1,
+        "rtt_ms": 5.1,
+        "bytes": 44587,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.6,
+        "bytes": 1940,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.0,
+        "rtt_ms": 4.0,
+        "bytes": 257347,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 2.1,
+        "rtt_ms": 2.1,
+        "bytes": 729,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 11.9,
+        "rtt_ms": 11.9,
+        "bytes": 25529,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 1.8,
+        "rtt_ms": 1.9,
+        "bytes": 257,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 351683,
+      "max_bytes": 257347,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.8,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 2.0,
+        "rtt_ms": 0.0,
+        "bytes": 1252,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 3.9,
+        "rtt_ms": 0.0,
+        "bytes": 20042,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 5.1,
+        "rtt_ms": 0.0,
+        "bytes": 44587,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.0,
+        "bytes": 1940,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.0,
+        "rtt_ms": 0.0,
+        "bytes": 257347,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 2.1,
+        "rtt_ms": 0.0,
+        "bytes": 729,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 11.9,
+        "rtt_ms": 0.0,
+        "bytes": 25529,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 257,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 351683,
+      "max_bytes": 257347,
+      "errors": []
+     },
+     "peak_rss": 367497216,
+     "peak_rss_delta": 4231168
+    },
+    {
+     "name": "stats.zone",
+     "view": "statistics",
+     "what": "Zone filter change",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 15.9,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.0,
+        "rtt_ms": 1.1,
+        "bytes": 789,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 1.4,
+        "rtt_ms": 1.4,
+        "bytes": 6330,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 2.4,
+        "rtt_ms": 2.4,
+        "bytes": 22950,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.4,
+        "bytes": 853,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 41425,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 1.2,
+        "rtt_ms": 1.2,
+        "bytes": 703,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 7.3,
+        "rtt_ms": 7.4,
+        "bytes": 9831,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 82881,
+      "max_bytes": 41425,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 21.1,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 745,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.2,
+        "rtt_ms": 2.2,
+        "bytes": 6762,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 3.1,
+        "rtt_ms": 3.1,
+        "bytes": 22909,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.5,
+        "bytes": 909,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 2.2,
+        "rtt_ms": 2.2,
+        "bytes": 148897,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 719,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 9.3,
+        "rtt_ms": 9.3,
+        "bytes": 11606,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 192547,
+      "max_bytes": 148897,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.5,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 745,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.2,
+        "rtt_ms": 0.0,
+        "bytes": 6762,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 3.1,
+        "rtt_ms": 0.0,
+        "bytes": 22909,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.0,
+        "bytes": 909,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 2.2,
+        "rtt_ms": 0.0,
+        "bytes": 148897,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 719,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 9.3,
+        "rtt_ms": 0.0,
+        "bytes": 11606,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 192547,
+      "max_bytes": 148897,
+      "errors": []
+     },
+     "peak_rss": 367497216,
+     "peak_rss_delta": 0
+    },
+    {
+     "name": "stats.curve",
+     "view": "statistics",
+     "what": "Curve change (statistics, histogram, raincloud, intervals)",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 13.2,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 2.3,
+        "rtt_ms": 2.3,
+        "bytes": 1528,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 4.4,
+        "rtt_ms": 4.4,
+        "bytes": 17159,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 5.7,
+        "rtt_ms": 5.7,
+        "bytes": 44883,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.5,
+        "bytes": 933,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 64503,
+      "max_bytes": 44883,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 11.8,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.8,
+        "rtt_ms": 1.9,
+        "bytes": 1198,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 3.7,
+        "rtt_ms": 3.8,
+        "bytes": 12531,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 5.5,
+        "rtt_ms": 5.5,
+        "bytes": 44560,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.5,
+        "bytes": 933,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 59222,
+      "max_bytes": 44560,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.2,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.8,
+        "rtt_ms": 0.0,
+        "bytes": 1198,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 3.7,
+        "rtt_ms": 0.0,
+        "bytes": 12531,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 5.5,
+        "rtt_ms": 0.0,
+        "bytes": 44560,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.0,
+        "bytes": 933,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 59222,
+      "max_bytes": 44560,
+      "errors": []
+     },
+     "peak_rss": 367497216,
+     "peak_rss_delta": 0
+    },
+    {
+     "name": "quality.rule",
+     "view": "filter",
+     "what": "Data-quality rule (inclination <= 60, then 55)",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 23.0,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.4,
+        "rtt_ms": 1.4,
+        "bytes": 1290,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.3,
+        "rtt_ms": 2.3,
+        "bytes": 13152,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 4.2,
+        "rtt_ms": 4.2,
+        "bytes": 44639,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.4,
+        "bytes": 902,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 2.0,
+        "rtt_ms": 2.0,
+        "bytes": 92447,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 1.5,
+        "rtt_ms": 1.5,
+        "bytes": 725,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 8.9,
+        "rtt_ms": 8.9,
+        "bytes": 25013,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 230,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 178398,
+      "max_bytes": 92447,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 22.4,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.4,
+        "rtt_ms": 1.4,
+        "bytes": 1290,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.1,
+        "rtt_ms": 2.1,
+        "bytes": 13152,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 3.8,
+        "rtt_ms": 3.8,
+        "bytes": 44639,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.5,
+        "bytes": 902,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 2.0,
+        "rtt_ms": 2.1,
+        "bytes": 92447,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 1.4,
+        "rtt_ms": 1.4,
+        "bytes": 725,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 8.8,
+        "rtt_ms": 8.8,
+        "bytes": 25013,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 230,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 178398,
+      "max_bytes": 92447,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.6,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.4,
+        "rtt_ms": 0.0,
+        "bytes": 1290,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.1,
+        "rtt_ms": 0.0,
+        "bytes": 13152,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 3.8,
+        "rtt_ms": 0.0,
+        "bytes": 44639,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.0,
+        "bytes": 902,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 2.0,
+        "rtt_ms": 0.0,
+        "bytes": 92447,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 1.4,
+        "rtt_ms": 0.0,
+        "bytes": 725,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 8.8,
+        "rtt_ms": 0.0,
+        "bytes": 25013,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 1.7,
+        "rtt_ms": 0.0,
+        "bytes": 230,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 178398,
+      "max_bytes": 92447,
+      "errors": []
+     },
+     "peak_rss": 367497216,
+     "peak_rss_delta": 0
+    },
+    {
+     "name": "well.toggle",
+     "view": "filter",
+     "what": "Toggle one well off in the filter",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 21.2,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.7,
+        "rtt_ms": 1.7,
+        "bytes": 1290,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.1,
+        "rtt_ms": 2.1,
+        "bytes": 13152,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 4.2,
+        "rtt_ms": 4.2,
+        "bytes": 44639,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.5,
+        "bytes": 902,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 1.9,
+        "rtt_ms": 1.9,
+        "bytes": 92447,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 1.3,
+        "rtt_ms": 1.4,
+        "bytes": 725,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 8.9,
+        "rtt_ms": 8.9,
+        "bytes": 23433,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 176588,
+      "max_bytes": 92447,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 35.1,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 2.1,
+        "rtt_ms": 2.2,
+        "bytes": 1270,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 5.0,
+        "rtt_ms": 5.1,
+        "bytes": 21391,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 5.5,
+        "rtt_ms": 5.6,
+        "bytes": 44621,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.4,
+        "bytes": 900,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.2,
+        "rtt_ms": 4.2,
+        "bytes": 257347,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 3.5,
+        "rtt_ms": 3.5,
+        "bytes": 741,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 13.5,
+        "rtt_ms": 13.5,
+        "bytes": 23619,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 349889,
+      "max_bytes": 257347,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.8,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 2.1,
+        "rtt_ms": 0.0,
+        "bytes": 1270,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 5.0,
+        "rtt_ms": 0.0,
+        "bytes": 21391,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 5.5,
+        "rtt_ms": 0.0,
+        "bytes": 44621,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 0.0,
+        "bytes": 900,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.2,
+        "rtt_ms": 0.0,
+        "bytes": 257347,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 3.5,
+        "rtt_ms": 0.0,
+        "bytes": 741,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 13.5,
+        "rtt_ms": 0.0,
+        "bytes": 23619,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 349889,
+      "max_bytes": 257347,
+      "errors": []
+     },
+     "peak_rss": 370073600,
+     "peak_rss_delta": 2576384
+    },
+    {
+     "name": "marking.brush",
+     "view": "dock",
+     "what": "Histogram brush: marking runs + marked histogram + marked crossplot",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 9.3,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 2.7,
+        "rtt_ms": 2.8,
+        "bytes": 3098,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.4,
+        "rtt_ms": 2.5,
+        "bytes": 4509,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 3.8,
+        "rtt_ms": 3.8,
+        "bytes": 198355,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 205962,
+      "max_bytes": 198355,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 8.6,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 2.7,
+        "rtt_ms": 2.7,
+        "bytes": 2982,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.1,
+        "rtt_ms": 2.2,
+        "bytes": 4208,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 3.4,
+        "rtt_ms": 3.4,
+        "bytes": 198008,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 205198,
+      "max_bytes": 198008,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.3,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 2.7,
+        "rtt_ms": 0.0,
+        "bytes": 2982,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.1,
+        "rtt_ms": 0.0,
+        "bytes": 4208,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 3.4,
+        "rtt_ms": 0.0,
+        "bytes": 198008,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 205198,
+      "max_bytes": 198008,
+      "errors": []
+     },
+     "peak_rss": 370098176,
+     "peak_rss_delta": 24576
+    },
+    {
+     "name": "marking.lasso",
+     "view": "dock",
+     "what": "Crossplot lasso",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 7.7,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 2.9,
+        "rtt_ms": 2.9,
+        "bytes": 2730,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.1,
+        "rtt_ms": 2.1,
+        "bytes": 4173,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 2.4,
+        "rtt_ms": 2.5,
+        "bytes": 173730,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 180633,
+      "max_bytes": 173730,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 7.8,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 3.0,
+        "rtt_ms": 3.0,
+        "bytes": 2754,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.1,
+        "rtt_ms": 2.1,
+        "bytes": 4107,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 2.4,
+        "rtt_ms": 2.4,
+        "bytes": 173273,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 180134,
+      "max_bytes": 173273,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.3,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 3.0,
+        "rtt_ms": 0.0,
+        "bytes": 2754,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.1,
+        "rtt_ms": 0.0,
+        "bytes": 4107,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 2.4,
+        "rtt_ms": 0.0,
+        "bytes": 173273,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 180134,
+      "max_bytes": 173273,
+      "errors": []
+     },
+     "peak_rss": 370118656,
+     "peak_rss_delta": 20480
+    },
+    {
+     "name": "spatial.open",
+     "view": "spatial",
+     "what": "Spatial view: variogram map, horizontal + vertical variograms (fitted), anisotropy",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 218.5,
+      "calls": [
+       {
+        "method": "variogram_map",
+        "ms": 17.2,
+        "rtt_ms": 17.2,
+        "bytes": 5280,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 24.2,
+        "rtt_ms": 24.2,
+        "bytes": 6525,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 43.1,
+        "rtt_ms": 43.1,
+        "bytes": 16577,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "anisotropy",
+        "ms": 133.4,
+        "rtt_ms": 133.4,
+        "bytes": 35789,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 64171,
+      "max_bytes": 35789,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 99.6,
+      "calls": [
+       {
+        "method": "variogram_map",
+        "ms": 13.5,
+        "rtt_ms": 13.5,
+        "bytes": 5223,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 20.6,
+        "rtt_ms": 20.7,
+        "bytes": 6247,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 47.5,
+        "rtt_ms": 47.5,
+        "bytes": 15029,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "anisotropy",
+        "ms": 17.2,
+        "rtt_ms": 17.3,
+        "bytes": 18985,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 45484,
+      "max_bytes": 18985,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.6,
+      "calls": [
+       {
+        "method": "variogram_map",
+        "ms": 13.5,
+        "rtt_ms": 0.0,
+        "bytes": 5223,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 20.6,
+        "rtt_ms": 0.0,
+        "bytes": 6247,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 47.5,
+        "rtt_ms": 0.0,
+        "bytes": 15029,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "anisotropy",
+        "ms": 17.2,
+        "rtt_ms": 0.0,
+        "bytes": 18985,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 45484,
+      "max_bytes": 18985,
+      "errors": []
+     },
+     "peak_rss": 373174272,
+     "peak_rss_delta": 3055616
+    },
+    {
+     "name": "variogram.fit",
+     "view": "spatial",
+     "what": "One fitted horizontal variogram, normal-score transform (zone change)",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 76.7,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 76.5,
+        "rtt_ms": 76.6,
+        "bytes": 6351,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 6351,
+      "max_bytes": 6351,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 64.7,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 64.6,
+        "rtt_ms": 64.6,
+        "bytes": 5996,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 5996,
+      "max_bytes": 5996,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.1,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 64.6,
+        "rtt_ms": 0.0,
+        "bytes": 5996,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 5996,
+      "max_bytes": 5996,
+      "errors": []
+     },
+     "peak_rss": 373223424,
+     "peak_rss_delta": 49152
+    },
+    {
+     "name": "view3d.open",
+     "view": "3d",
+     "what": "3D view: paths, INCL/TVDUNC along wells, grid shell mesh",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 104.0,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 6.0,
+        "rtt_ms": 6.0,
+        "bytes": 6836,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 6.2,
+        "rtt_ms": 6.2,
+        "bytes": 220302,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 6.8,
+        "rtt_ms": 6.8,
+        "bytes": 220312,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_mesh",
+        "ms": 73.5,
+        "rtt_ms": 74.6,
+        "bytes": 9094150,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_summary",
+        "ms": 0.3,
+        "rtt_ms": 0.3,
+        "bytes": 2790,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 9544390,
+      "max_bytes": 9094150,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 45.2,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 6.0,
+        "rtt_ms": 0.0,
+        "bytes": 6836,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 6.2,
+        "rtt_ms": 0.0,
+        "bytes": 220302,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 6.8,
+        "rtt_ms": 0.0,
+        "bytes": 220312,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_mesh",
+        "ms": 39.5,
+        "rtt_ms": 40.0,
+        "bytes": 4290306,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_summary",
+        "ms": 0.2,
+        "rtt_ms": 0.2,
+        "bytes": 2790,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 4740546,
+      "max_bytes": 4290306,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 5.3,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 6.0,
+        "rtt_ms": 0.0,
+        "bytes": 6836,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 6.2,
+        "rtt_ms": 0.0,
+        "bytes": 220302,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 6.8,
+        "rtt_ms": 0.0,
+        "bytes": 220312,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_mesh",
+        "ms": 39.5,
+        "rtt_ms": 0.0,
+        "bytes": 4290306,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_summary",
+        "ms": 0.2,
+        "rtt_ms": 0.3,
+        "bytes": 2790,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 4740546,
+      "max_bytes": 4290306,
+      "errors": []
+     },
+     "peak_rss": 418635776,
+     "peak_rss_delta": 45412352
+    },
+    {
+     "name": "gridqc.open",
+     "view": "gridqc",
+     "what": "Grid QC: compare, blocked wells, profiles, a layer, vertical trends",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 611.2,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.1,
+        "rtt_ms": 0.1,
+        "bytes": 2790,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 324.4,
+        "rtt_ms": 324.5,
+        "bytes": 4675,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 28.7,
+        "rtt_ms": 28.7,
+        "bytes": 3588,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 30.7,
+        "rtt_ms": 30.8,
+        "bytes": 3851,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 6.1,
+        "rtt_ms": 6.1,
+        "bytes": 40251,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 90.8,
+        "rtt_ms": 90.8,
+        "bytes": 13004,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 4.7,
+        "rtt_ms": 4.8,
+        "bytes": 788389,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 63.9,
+        "rtt_ms": 63.9,
+        "bytes": 1773,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 14.7,
+        "rtt_ms": 14.7,
+        "bytes": 3717,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 14.5,
+        "rtt_ms": 14.5,
+        "bytes": 2438,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 8.4,
+        "rtt_ms": 8.4,
+        "bytes": 4705,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 12.1,
+        "rtt_ms": 12.1,
+        "bytes": 1442,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 10.6,
+        "rtt_ms": 10.6,
+        "bytes": 3133,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 873756,
+      "max_bytes": 788389,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 174.1,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.1,
+        "rtt_ms": 0.2,
+        "bytes": 2790,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 324.4,
+        "rtt_ms": 0.0,
+        "bytes": 4675,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 28.7,
+        "rtt_ms": 0.0,
+        "bytes": 3588,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 30.7,
+        "rtt_ms": 0.0,
+        "bytes": 3851,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 5.6,
+        "rtt_ms": 5.6,
+        "bytes": 33646,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 90.2,
+        "rtt_ms": 90.3,
+        "bytes": 11969,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 4.7,
+        "rtt_ms": 4.8,
+        "bytes": 788389,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 13.4,
+        "rtt_ms": 13.4,
+        "bytes": 1773,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 13.1,
+        "rtt_ms": 13.2,
+        "bytes": 3673,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 15.4,
+        "rtt_ms": 15.5,
+        "bytes": 2438,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 8.6,
+        "rtt_ms": 8.7,
+        "bytes": 4689,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 11.9,
+        "rtt_ms": 11.9,
+        "bytes": 1442,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 9.5,
+        "rtt_ms": 9.5,
+        "bytes": 3090,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 866013,
+      "max_bytes": 788389,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 1.4,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.1,
+        "rtt_ms": 0.2,
+        "bytes": 2790,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 324.4,
+        "rtt_ms": 0.0,
+        "bytes": 4675,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 28.7,
+        "rtt_ms": 0.0,
+        "bytes": 3588,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 30.7,
+        "rtt_ms": 0.0,
+        "bytes": 3851,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 5.6,
+        "rtt_ms": 0.0,
+        "bytes": 33646,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 90.2,
+        "rtt_ms": 0.0,
+        "bytes": 11969,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 4.7,
+        "rtt_ms": 0.0,
+        "bytes": 788389,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 13.4,
+        "rtt_ms": 0.0,
+        "bytes": 1773,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 13.1,
+        "rtt_ms": 0.0,
+        "bytes": 3673,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 15.4,
+        "rtt_ms": 0.0,
+        "bytes": 2438,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 8.6,
+        "rtt_ms": 0.0,
+        "bytes": 4689,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 11.9,
+        "rtt_ms": 0.0,
+        "bytes": 1442,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 9.5,
+        "rtt_ms": 0.0,
+        "bytes": 3090,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 866013,
+      "max_bytes": 788389,
+      "errors": []
+     },
+     "peak_rss": 654737408,
+     "peak_rss_delta": 236101632
+    },
+    {
+     "name": "modeling.preview",
+     "view": "modeling",
+     "what": "Modelling: defaults, then a K-slice preview and the data panel (seed change)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 971.8,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 68.1,
+        "rtt_ms": 68.2,
+        "bytes": 1604,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 896.2,
+        "rtt_ms": 896.2,
+        "bytes": 73465,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 7.2,
+        "rtt_ms": 7.3,
+        "bytes": 11931,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 87000,
+      "max_bytes": 73465,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 561.4,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 5.7,
+        "rtt_ms": 5.7,
+        "bytes": 1603,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 548.4,
+        "rtt_ms": 548.4,
+        "bytes": 73465,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 6.9,
+        "rtt_ms": 7.0,
+        "bytes": 11931,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 86999,
+      "max_bytes": 73465,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 37.0,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 5.4,
+        "rtt_ms": 5.4,
+        "bytes": 1603,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 25.2,
+        "rtt_ms": 25.2,
+        "bytes": 73462,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 6.1,
+        "rtt_ms": 6.1,
+        "bytes": 11931,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 86996,
+      "max_bytes": 73462,
+      "errors": []
+     },
+     "peak_rss": 455057408,
+     "peak_rss_delta": 3129344
+    },
+    {
+     "name": "volumes",
+     "view": "simready",
+     "what": "Volumetrics with the saturation set-up (FWL what-if)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 1258.6,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 1.4,
+        "rtt_ms": 1.4,
+        "bytes": 5087,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 1256.9,
+        "rtt_ms": 1256.9,
+        "bytes": 2007,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 7094,
+      "max_bytes": 5087,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 340.4,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 0.8,
+        "rtt_ms": 0.8,
+        "bytes": 5087,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 339.3,
+        "rtt_ms": 339.4,
+        "bytes": 2002,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 7089,
+      "max_bytes": 5087,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 1.0,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 0.8,
+        "rtt_ms": 0.8,
+        "bytes": 5087,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 339.3,
+        "rtt_ms": 0.0,
+        "bytes": 2002,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 7089,
+      "max_bytes": 5087,
+      "errors": []
+     },
+     "peak_rss": 522088448,
+     "peak_rss_delta": 67031040
+    },
+    {
+     "name": "workflow.status",
+     "view": "chain",
+     "what": "Model chain status",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 3.9,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 3.7,
+        "rtt_ms": 3.7,
+        "bytes": 13548,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13548,
+      "max_bytes": 13548,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 3.6,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 3.4,
+        "rtt_ms": 3.4,
+        "bytes": 13912,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13912,
+      "max_bytes": 13912,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 3.4,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 3.2,
+        "rtt_ms": 3.3,
+        "bytes": 13912,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13912,
+      "max_bytes": 13912,
+      "errors": []
+     },
+     "peak_rss": 457494528,
+     "peak_rss_delta": 0
+    },
+    {
+     "name": "modeling.run",
+     "view": "modeling",
+     "what": "One modelling step into the grid (state-changing)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 320.9,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 58.7,
+        "rtt_ms": 58.8,
+        "bytes": 1789,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_run",
+        "ms": 261.8,
+        "rtt_ms": 261.8,
+        "bytes": 20782,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 22571,
+      "max_bytes": 20782,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 281.7,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 42.4,
+        "rtt_ms": 42.4,
+        "bytes": 1857,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_run",
+        "ms": 239.0,
+        "rtt_ms": 239.1,
+        "bytes": 20785,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 22642,
+      "max_bytes": 20785,
+      "errors": []
+     },
+     "peak_rss": 489189376,
+     "peak_rss_delta": 31694848
+    },
+    {
+     "name": "workflow.after",
+     "view": "chain",
+     "what": "Model chain status with modelled properties in it (content fingerprints)",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 18.2,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 18.0,
+        "rtt_ms": 18.0,
+        "bytes": 13664,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13664,
+      "max_bytes": 13664,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 16.1,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 15.9,
+        "rtt_ms": 15.9,
+        "bytes": 13664,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13664,
+      "max_bytes": 13664,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 15.3,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 15.2,
+        "rtt_ms": 15.2,
+        "bytes": 13664,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13664,
+      "max_bytes": 13664,
+      "errors": []
+     },
+     "peak_rss": 449724416,
+     "peak_rss_delta": 6324224
+    }
+   ],
+   "startup_ms": 802.6,
+   "open_ms": 228.0,
+   "open_bytes": 46706,
+   "grid_load_ms": 905.3,
+   "grid_error": null,
+   "rss_after_open": 344842240,
+   "peak_rss_open": 431558656,
+   "reopen_ms": 185.0,
+   "grid_reload_ms": 516.3,
+   "rss_after_reopen": 346869760,
+   "project": {
+    "name": "Drogon (synthetic)",
+    "wells": 9,
+    "samples": 11342,
+    "zones": 3,
+    "curves": 13,
+    "grid": [
+     92,
+     146,
+     67
+    ]
+   },
+   "rss_end": 449724416
+  },
+  {
+   "transport": "stdio",
+   "scenarios": [
+    {
+     "name": "map.open",
+     "view": "map",
+     "what": "Map view opens: paths, wells' zone values, zone tables, spacing, kriged map",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 210.3,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 7.4,
+        "rtt_ms": 8.0,
+        "bytes": 6837,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 35.6,
+        "rtt_ms": 40.7,
+        "bytes": 74384,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 43.7,
+        "rtt_ms": 51.6,
+        "bytes": 252,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 188.5,
+        "rtt_ms": 197.1,
+        "bytes": 8315,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 186.8,
+        "rtt_ms": 198.9,
+        "bytes": 10107,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_spacing",
+        "ms": 118.8,
+        "rtt_ms": 160.9,
+        "bytes": 1601,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "interpolate_map",
+        "ms": 157.9,
+        "rtt_ms": 209.8,
+        "bytes": 98401,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_outline",
+        "ms": 26.7,
+        "rtt_ms": 188.0,
+        "bytes": 10283,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 210180,
+      "max_bytes": 98401,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 58.8,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 7.4,
+        "rtt_ms": 0.4,
+        "bytes": 6837,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 25.6,
+        "rtt_ms": 27.0,
+        "bytes": 26117,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 43.7,
+        "rtt_ms": 5.2,
+        "bytes": 252,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 38.6,
+        "rtt_ms": 39.3,
+        "bytes": 6919,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 19.5,
+        "rtt_ms": 21.1,
+        "bytes": 8402,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_spacing",
+        "ms": 48.4,
+        "rtt_ms": 57.7,
+        "bytes": 1393,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "interpolate_map",
+        "ms": 37.3,
+        "rtt_ms": 58.4,
+        "bytes": 85808,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_outline",
+        "ms": 26.7,
+        "rtt_ms": 30.3,
+        "bytes": 10283,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 146011,
+      "max_bytes": 85808,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 6.5,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 7.4,
+        "rtt_ms": 6.0,
+        "bytes": 6837,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 25.6,
+        "rtt_ms": 2.4,
+        "bytes": 26117,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 43.7,
+        "rtt_ms": 6.0,
+        "bytes": 252,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 38.6,
+        "rtt_ms": 5.9,
+        "bytes": 6919,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 19.5,
+        "rtt_ms": 2.3,
+        "bytes": 8402,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_spacing",
+        "ms": 48.4,
+        "rtt_ms": 2.4,
+        "bytes": 1393,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "interpolate_map",
+        "ms": 37.3,
+        "rtt_ms": 2.6,
+        "bytes": 85808,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_outline",
+        "ms": 26.7,
+        "rtt_ms": 2.7,
+        "bytes": 10283,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 146011,
+      "max_bytes": 85808,
+      "errors": []
+     },
+     "peak_rss": 372330496,
+     "peak_rss_delta": 25907200
+    },
+    {
+     "name": "map.kriging",
+     "view": "map",
+     "what": "Kriged zone-average map alone, with a linear trend (zone change)",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 27.8,
+      "calls": [
+       {
+        "method": "interpolate_map",
+        "ms": 27.3,
+        "rtt_ms": 27.6,
+        "bytes": 98277,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 98277,
+      "max_bytes": 98277,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 24.2,
+      "calls": [
+       {
+        "method": "interpolate_map",
+        "ms": 20.5,
+        "rtt_ms": 24.0,
+        "bytes": 85842,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 85842,
+      "max_bytes": 85842,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.7,
+      "calls": [
+       {
+        "method": "interpolate_map",
+        "ms": 20.5,
+        "rtt_ms": 0.4,
+        "bytes": 85842,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 85842,
+      "max_bytes": 85842,
+      "errors": []
+     },
+     "peak_rss": 373112832,
+     "peak_rss_delta": 782336
+    },
+    {
+     "name": "logs.open",
+     "view": "logs",
+     "what": "Log viewer: one well, all curves",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 6.4,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 5.5,
+        "rtt_ms": 5.9,
+        "bytes": 147917,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 5.7,
+        "bytes": 168,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 148085,
+      "max_bytes": 147917,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 3.5,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 2.5,
+        "rtt_ms": 3.3,
+        "bytes": 70577,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.3,
+        "rtt_ms": 0.5,
+        "bytes": 166,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 70743,
+      "max_bytes": 70577,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.7,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 2.5,
+        "rtt_ms": 0.4,
+        "bytes": 70577,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.3,
+        "rtt_ms": 0.6,
+        "bytes": 166,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 70743,
+      "max_bytes": 70577,
+      "errors": []
+     },
+     "peak_rss": 373346304,
+     "peak_rss_delta": 233472
+    },
+    {
+     "name": "logs.correlation10",
+     "view": "logs",
+     "what": "Correlation panel of 10 wells",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 27.2,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 17.3,
+        "rtt_ms": 20.7,
+        "bytes": 36614,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 16.1,
+        "rtt_ms": 20.3,
+        "bytes": 36107,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 10.0,
+        "rtt_ms": 11.0,
+        "bytes": 38278,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 3.6,
+        "rtt_ms": 6.5,
+        "bytes": 36622,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 3.8,
+        "rtt_ms": 8.7,
+        "bytes": 35701,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.7,
+        "rtt_ms": 13.4,
+        "bytes": 36622,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 13.3,
+        "rtt_ms": 26.6,
+        "bytes": 147341,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.4,
+        "rtt_ms": 18.8,
+        "bytes": 36958,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 6.6,
+        "rtt_ms": 26.9,
+        "bytes": 35164,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 6.0,
+        "rtt_ms": 27.1,
+        "bytes": 934,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 440341,
+      "max_bytes": 147341,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 1.6,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 17.3,
+        "rtt_ms": 0.4,
+        "bytes": 36614,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 16.1,
+        "rtt_ms": 1.0,
+        "bytes": 36107,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 10.0,
+        "rtt_ms": 1.0,
+        "bytes": 38278,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 3.6,
+        "rtt_ms": 0.9,
+        "bytes": 36622,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 3.8,
+        "rtt_ms": 0.5,
+        "bytes": 35701,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.7,
+        "rtt_ms": 0.6,
+        "bytes": 36622,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 13.3,
+        "rtt_ms": 0.7,
+        "bytes": 147341,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.4,
+        "rtt_ms": 0.8,
+        "bytes": 36958,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 6.6,
+        "rtt_ms": 0.8,
+        "bytes": 35164,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 6.0,
+        "rtt_ms": 0.9,
+        "bytes": 934,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 440341,
+      "max_bytes": 147341,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 1.5,
+      "calls": [
+       {
+        "method": "well_logs",
+        "ms": 17.3,
+        "rtt_ms": 0.7,
+        "bytes": 36614,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 16.1,
+        "rtt_ms": 0.7,
+        "bytes": 36107,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 10.0,
+        "rtt_ms": 0.6,
+        "bytes": 38278,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 3.6,
+        "rtt_ms": 0.2,
+        "bytes": 36622,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 3.8,
+        "rtt_ms": 0.3,
+        "bytes": 35701,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.7,
+        "rtt_ms": 0.4,
+        "bytes": 36622,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 13.3,
+        "rtt_ms": 0.5,
+        "bytes": 147341,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 2.4,
+        "rtt_ms": 0.5,
+        "bytes": 36958,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "well_logs",
+        "ms": 6.6,
+        "rtt_ms": 0.5,
+        "bytes": 35164,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 6.0,
+        "rtt_ms": 0.6,
+        "bytes": 934,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 440341,
+      "max_bytes": 147341,
+      "errors": []
+     },
+     "peak_rss": 373350400,
+     "peak_rss_delta": 4096
+    },
+    {
+     "name": "stats.open",
+     "view": "statistics",
+     "what": "Statistics view opens (7 cards); warm = a cutoff change",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 116.7,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 16.5,
+        "rtt_ms": 19.5,
+        "bytes": 1283,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 71.7,
+        "rtt_ms": 75.5,
+        "bytes": 21434,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 85.5,
+        "rtt_ms": 89.2,
+        "bytes": 44633,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 11.5,
+        "rtt_ms": 19.4,
+        "bytes": 935,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 103.1,
+        "rtt_ms": 115.5,
+        "bytes": 257350,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 96.3,
+        "rtt_ms": 113.1,
+        "bytes": 747,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 35.2,
+        "rtt_ms": 107.5,
+        "bytes": 25313,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 43.7,
+        "rtt_ms": 89.4,
+        "bytes": 252,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 351947,
+      "max_bytes": 257350,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 48.5,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 13.8,
+        "rtt_ms": 16.5,
+        "bytes": 1254,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 7.3,
+        "rtt_ms": 10.1,
+        "bytes": 20043,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 27.5,
+        "rtt_ms": 28.2,
+        "bytes": 44589,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 7.8,
+        "rtt_ms": 8.3,
+        "bytes": 1941,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 16.8,
+        "rtt_ms": 25.5,
+        "bytes": 257349,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 2.5,
+        "rtt_ms": 10.8,
+        "bytes": 730,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 34.3,
+        "rtt_ms": 45.3,
+        "bytes": 25530,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 2.1,
+        "rtt_ms": 25.0,
+        "bytes": 258,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 351694,
+      "max_bytes": 257349,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 3.2,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 13.8,
+        "rtt_ms": 0.3,
+        "bytes": 1254,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 7.3,
+        "rtt_ms": 1.9,
+        "bytes": 20043,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 27.5,
+        "rtt_ms": 1.8,
+        "bytes": 44589,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 7.8,
+        "rtt_ms": 1.9,
+        "bytes": 1941,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 16.8,
+        "rtt_ms": 1.0,
+        "bytes": 257349,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 2.5,
+        "rtt_ms": 1.0,
+        "bytes": 730,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 34.3,
+        "rtt_ms": 1.0,
+        "bytes": 25530,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 2.1,
+        "rtt_ms": 1.1,
+        "bytes": 258,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 351694,
+      "max_bytes": 257349,
+      "errors": []
+     },
+     "peak_rss": 381091840,
+     "peak_rss_delta": 7741440
+    },
+    {
+     "name": "stats.zone",
+     "view": "statistics",
+     "what": "Zone filter change",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 19.2,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.2,
+        "rtt_ms": 6.4,
+        "bytes": 790,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 1.8,
+        "rtt_ms": 6.3,
+        "bytes": 6331,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 2.8,
+        "rtt_ms": 6.3,
+        "bytes": 22951,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.4,
+        "rtt_ms": 11.0,
+        "bytes": 854,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 3.6,
+        "rtt_ms": 14.1,
+        "bytes": 41426,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 1.3,
+        "rtt_ms": 12.3,
+        "bytes": 704,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 12.7,
+        "rtt_ms": 18.9,
+        "bytes": 9833,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 82889,
+      "max_bytes": 41426,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 31.2,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.6,
+        "rtt_ms": 1.9,
+        "bytes": 746,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.4,
+        "rtt_ms": 5.4,
+        "bytes": 6763,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 3.6,
+        "rtt_ms": 9.6,
+        "bytes": 22910,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 5.9,
+        "bytes": 910,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 24.4,
+        "rtt_ms": 26.6,
+        "bytes": 148899,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 4.3,
+        "rtt_ms": 19.2,
+        "bytes": 720,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 15.1,
+        "rtt_ms": 24.9,
+        "bytes": 11608,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 192556,
+      "max_bytes": 148899,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 1.4,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 1.6,
+        "rtt_ms": 0.4,
+        "bytes": 746,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.4,
+        "rtt_ms": 0.9,
+        "bytes": 6763,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 3.6,
+        "rtt_ms": 0.9,
+        "bytes": 22910,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.5,
+        "rtt_ms": 0.8,
+        "bytes": 910,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 24.4,
+        "rtt_ms": 0.7,
+        "bytes": 148899,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 4.3,
+        "rtt_ms": 0.7,
+        "bytes": 720,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 15.1,
+        "rtt_ms": 0.8,
+        "bytes": 11608,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 192556,
+      "max_bytes": 148899,
+      "errors": []
+     },
+     "peak_rss": 381095936,
+     "peak_rss_delta": 4096
+    },
+    {
+     "name": "stats.curve",
+     "view": "statistics",
+     "what": "Curve change (statistics, histogram, raincloud, intervals)",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 38.0,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 14.7,
+        "rtt_ms": 25.2,
+        "bytes": 1530,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 27.6,
+        "rtt_ms": 29.8,
+        "bytes": 17161,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 32.8,
+        "rtt_ms": 37.8,
+        "bytes": 44885,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 13.0,
+        "rtt_ms": 25.2,
+        "bytes": 935,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 64511,
+      "max_bytes": 44885,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 16.0,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 2.2,
+        "rtt_ms": 3.2,
+        "bytes": 1199,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 8.6,
+        "rtt_ms": 15.6,
+        "bytes": 12532,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 11.7,
+        "rtt_ms": 15.8,
+        "bytes": 44562,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.6,
+        "rtt_ms": 0.8,
+        "bytes": 934,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 59227,
+      "max_bytes": 44562,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 4.4,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 2.2,
+        "rtt_ms": 3.8,
+        "bytes": 1199,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 8.6,
+        "rtt_ms": 4.1,
+        "bytes": 12532,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 11.7,
+        "rtt_ms": 4.1,
+        "bytes": 44562,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 0.6,
+        "rtt_ms": 4.0,
+        "bytes": 934,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 59227,
+      "max_bytes": 44562,
+      "errors": []
+     },
+     "peak_rss": 381161472,
+     "peak_rss_delta": 65536
+    },
+    {
+     "name": "quality.rule",
+     "view": "filter",
+     "what": "Data-quality rule (inclination <= 60, then 55)",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 44.1,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 22.7,
+        "rtt_ms": 31.3,
+        "bytes": 1292,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 4.3,
+        "rtt_ms": 11.0,
+        "bytes": 13153,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 10.9,
+        "rtt_ms": 12.7,
+        "bytes": 44641,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 21.5,
+        "rtt_ms": 31.2,
+        "bytes": 904,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 8.7,
+        "rtt_ms": 27.4,
+        "bytes": 92448,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 9.5,
+        "rtt_ms": 31.0,
+        "bytes": 726,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 16.6,
+        "rtt_ms": 43.7,
+        "bytes": 25015,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 2.3,
+        "rtt_ms": 33.4,
+        "bytes": 231,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 178410,
+      "max_bytes": 92448,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 53.7,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 22.3,
+        "rtt_ms": 22.7,
+        "bytes": 1292,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 4.0,
+        "rtt_ms": 5.1,
+        "bytes": 13153,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 40.4,
+        "rtt_ms": 41.1,
+        "bytes": 44641,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 12.4,
+        "rtt_ms": 13.4,
+        "bytes": 904,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.6,
+        "rtt_ms": 10.7,
+        "bytes": 92448,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 23.8,
+        "rtt_ms": 35.3,
+        "bytes": 727,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 39.6,
+        "rtt_ms": 53.2,
+        "bytes": 25015,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 11.6,
+        "rtt_ms": 34.2,
+        "bytes": 232,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 178412,
+      "max_bytes": 92448,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 9.7,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 22.3,
+        "rtt_ms": 8.7,
+        "bytes": 1292,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 4.0,
+        "rtt_ms": 4.5,
+        "bytes": 13153,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 40.4,
+        "rtt_ms": 8.5,
+        "bytes": 44641,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 12.4,
+        "rtt_ms": 8.5,
+        "bytes": 904,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.6,
+        "rtt_ms": 8.2,
+        "bytes": 92448,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 23.8,
+        "rtt_ms": 9.2,
+        "bytes": 727,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 39.6,
+        "rtt_ms": 9.3,
+        "bytes": 25015,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_summary",
+        "ms": 11.6,
+        "rtt_ms": 9.3,
+        "bytes": 232,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 178412,
+      "max_bytes": 92448,
+      "errors": []
+     },
+     "peak_rss": 381161472,
+     "peak_rss_delta": 0
+    },
+    {
+     "name": "well.toggle",
+     "view": "filter",
+     "what": "Toggle one well off in the filter",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 48.7,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 21.7,
+        "rtt_ms": 22.3,
+        "bytes": 1292,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 40.8,
+        "rtt_ms": 41.1,
+        "bytes": 13154,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 30.9,
+        "rtt_ms": 31.4,
+        "bytes": 44641,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 5.5,
+        "rtt_ms": 6.6,
+        "bytes": 903,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 6.1,
+        "rtt_ms": 16.8,
+        "bytes": 92448,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 23.9,
+        "rtt_ms": 41.6,
+        "bytes": 727,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 25.4,
+        "rtt_ms": 48.3,
+        "bytes": 23435,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 176600,
+      "max_bytes": 92448,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 68.4,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 24.5,
+        "rtt_ms": 25.3,
+        "bytes": 1272,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 31.1,
+        "rtt_ms": 32.4,
+        "bytes": 21393,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 50.3,
+        "rtt_ms": 50.8,
+        "bytes": 44623,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 20.3,
+        "rtt_ms": 25.3,
+        "bytes": 902,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 28.8,
+        "rtt_ms": 52.2,
+        "bytes": 257349,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 3.7,
+        "rtt_ms": 28.9,
+        "bytes": 742,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 38.4,
+        "rtt_ms": 67.6,
+        "bytes": 23620,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 349901,
+      "max_bytes": 257349,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 6.2,
+      "calls": [
+       {
+        "method": "statistics",
+        "ms": 24.5,
+        "rtt_ms": 0.5,
+        "bytes": 1272,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 31.1,
+        "rtt_ms": 4.7,
+        "bytes": 21393,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "raincloud",
+        "ms": 50.3,
+        "rtt_ms": 4.6,
+        "bytes": 44623,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "filter_intervals",
+        "ms": 20.3,
+        "rtt_ms": 4.7,
+        "bytes": 902,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 28.8,
+        "rtt_ms": 1.0,
+        "bytes": 257349,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "correlation_matrix",
+        "ms": 3.7,
+        "rtt_ms": 4.5,
+        "bytes": 742,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "zone_table",
+        "ms": 38.4,
+        "rtt_ms": 4.6,
+        "bytes": 23620,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 349901,
+      "max_bytes": 257349,
+      "errors": []
+     },
+     "peak_rss": 386482176,
+     "peak_rss_delta": 5320704
+    },
+    {
+     "name": "marking.brush",
+     "view": "dock",
+     "what": "Histogram brush: marking runs + marked histogram + marked crossplot",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 19.1,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 9.5,
+        "rtt_ms": 12.5,
+        "bytes": 3099,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 15.8,
+        "rtt_ms": 18.4,
+        "bytes": 4511,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 12.6,
+        "rtt_ms": 18.3,
+        "bytes": 198357,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 205967,
+      "max_bytes": 198357,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 11.3,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 10.0,
+        "rtt_ms": 10.7,
+        "bytes": 2984,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.4,
+        "rtt_ms": 10.7,
+        "bytes": 4209,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.1,
+        "rtt_ms": 10.6,
+        "bytes": 198009,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 205202,
+      "max_bytes": 198009,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 1.2,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 10.0,
+        "rtt_ms": 0.7,
+        "bytes": 2984,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.4,
+        "rtt_ms": 0.6,
+        "bytes": 4209,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 4.1,
+        "rtt_ms": 0.6,
+        "bytes": 198009,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 205202,
+      "max_bytes": 198009,
+      "errors": []
+     },
+     "peak_rss": 386785280,
+     "peak_rss_delta": 303104
+    },
+    {
+     "name": "marking.lasso",
+     "view": "dock",
+     "what": "Crossplot lasso",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 14.8,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 9.3,
+        "rtt_ms": 14.1,
+        "bytes": 2731,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 3.5,
+        "rtt_ms": 5.8,
+        "bytes": 4174,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 10.2,
+        "rtt_ms": 14.4,
+        "bytes": 173732,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 180637,
+      "max_bytes": 173732,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 9.9,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 9.2,
+        "rtt_ms": 9.6,
+        "bytes": 2755,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.2,
+        "rtt_ms": 5.6,
+        "bytes": 4108,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 5.5,
+        "rtt_ms": 9.5,
+        "bytes": 173274,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 180137,
+      "max_bytes": 173274,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.8,
+      "calls": [
+       {
+        "method": "marking_intervals",
+        "ms": 9.2,
+        "rtt_ms": 0.3,
+        "bytes": 2755,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "histogram",
+        "ms": 2.2,
+        "rtt_ms": 0.3,
+        "bytes": 4108,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "crossplot",
+        "ms": 5.5,
+        "rtt_ms": 0.5,
+        "bytes": 173274,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 180137,
+      "max_bytes": 173274,
+      "errors": []
+     },
+     "peak_rss": 386805760,
+     "peak_rss_delta": 20480
+    },
+    {
+     "name": "spatial.open",
+     "view": "spatial",
+     "what": "Spatial view: variogram map, horizontal + vertical variograms (fitted), anisotropy",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 443.2,
+      "calls": [
+       {
+        "method": "variogram_map",
+        "ms": 38.4,
+        "rtt_ms": 44.0,
+        "bytes": 5281,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 314.4,
+        "rtt_ms": 314.9,
+        "bytes": 6527,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 358.1,
+        "rtt_ms": 358.8,
+        "bytes": 16579,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "anisotropy",
+        "ms": 441.9,
+        "rtt_ms": 442.5,
+        "bytes": 35790,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 64177,
+      "max_bytes": 35790,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 161.0,
+      "calls": [
+       {
+        "method": "variogram_map",
+        "ms": 40.0,
+        "rtt_ms": 41.8,
+        "bytes": 5224,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 123.2,
+        "rtt_ms": 124.8,
+        "bytes": 6249,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 158.0,
+        "rtt_ms": 160.2,
+        "bytes": 15031,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "anisotropy",
+        "ms": 98.2,
+        "rtt_ms": 98.7,
+        "bytes": 18986,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 45490,
+      "max_bytes": 18986,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 1.5,
+      "calls": [
+       {
+        "method": "variogram_map",
+        "ms": 40.0,
+        "rtt_ms": 0.8,
+        "bytes": 5224,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 123.2,
+        "rtt_ms": 0.5,
+        "bytes": 6249,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "variogram",
+        "ms": 158.0,
+        "rtt_ms": 0.7,
+        "bytes": 15031,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "anisotropy",
+        "ms": 98.2,
+        "rtt_ms": 0.4,
+        "bytes": 18986,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 45490,
+      "max_bytes": 18986,
+      "errors": []
+     },
+     "peak_rss": 387031040,
+     "peak_rss_delta": 225280
+    },
+    {
+     "name": "variogram.fit",
+     "view": "spatial",
+     "what": "One fitted horizontal variogram, normal-score transform (zone change)",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 69.0,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 68.4,
+        "rtt_ms": 68.8,
+        "bytes": 6352,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 6352,
+      "max_bytes": 6352,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 55.2,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 54.5,
+        "rtt_ms": 55.0,
+        "bytes": 5997,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 5997,
+      "max_bytes": 5997,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.7,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 54.5,
+        "rtt_ms": 0.5,
+        "bytes": 5997,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 5997,
+      "max_bytes": 5997,
+      "errors": []
+     },
+     "peak_rss": 385249280,
+     "peak_rss_delta": 53248
+    },
+    {
+     "name": "view3d.open",
+     "view": "3d",
+     "what": "3D view: paths, INCL/TVDUNC along wells, grid shell mesh",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 165.7,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 29.2,
+        "rtt_ms": 29.7,
+        "bytes": 6838,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 20.5,
+        "rtt_ms": 21.2,
+        "bytes": 220304,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 22.7,
+        "rtt_ms": 25.0,
+        "bytes": 220314,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_mesh",
+        "ms": 86.2,
+        "rtt_ms": 111.6,
+        "bytes": 9094151,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_summary",
+        "ms": 0.2,
+        "rtt_ms": 21.6,
+        "bytes": 2791,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 9544398,
+      "max_bytes": 9094151,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 60.8,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 29.2,
+        "rtt_ms": 1.6,
+        "bytes": 6838,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 20.5,
+        "rtt_ms": 1.6,
+        "bytes": 220304,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 22.7,
+        "rtt_ms": 1.0,
+        "bytes": 220314,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_mesh",
+        "ms": 42.4,
+        "rtt_ms": 53.3,
+        "bytes": 4290307,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_summary",
+        "ms": 0.3,
+        "rtt_ms": 1.3,
+        "bytes": 2791,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 4740554,
+      "max_bytes": 4290307,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 15.4,
+      "calls": [
+       {
+        "method": "trajectories",
+        "ms": 29.2,
+        "rtt_ms": 0.5,
+        "bytes": 6838,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 20.5,
+        "rtt_ms": 2.5,
+        "bytes": 220304,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "wells_curve",
+        "ms": 22.7,
+        "rtt_ms": 1.4,
+        "bytes": 220314,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_mesh",
+        "ms": 42.4,
+        "rtt_ms": 9.6,
+        "bytes": 4290307,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_summary",
+        "ms": 0.2,
+        "rtt_ms": 0.7,
+        "bytes": 2791,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 4740554,
+      "max_bytes": 4290307,
+      "errors": []
+     },
+     "peak_rss": 420859904,
+     "peak_rss_delta": 35610624
+    },
+    {
+     "name": "gridqc.open",
+     "view": "gridqc",
+     "what": "Grid QC: compare, blocked wells, profiles, a layer, vertical trends",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 585.4,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.3,
+        "rtt_ms": 1.3,
+        "bytes": 2791,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 446.4,
+        "rtt_ms": 447.8,
+        "bytes": 4676,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 419.4,
+        "rtt_ms": 421.0,
+        "bytes": 3590,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 389.9,
+        "rtt_ms": 390.5,
+        "bytes": 3853,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 320.4,
+        "rtt_ms": 321.7,
+        "bytes": 40254,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 196.3,
+        "rtt_ms": 518.1,
+        "bytes": 13006,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 9.9,
+        "rtt_ms": 405.8,
+        "bytes": 788390,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 142.6,
+        "rtt_ms": 548.5,
+        "bytes": 1775,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 23.8,
+        "rtt_ms": 444.8,
+        "bytes": 3718,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 137.7,
+        "rtt_ms": 582.6,
+        "bytes": 2440,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 19.3,
+        "rtt_ms": 467.2,
+        "bytes": 4707,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 117.8,
+        "rtt_ms": 585.0,
+        "bytes": 1444,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 42.9,
+        "rtt_ms": 561.1,
+        "bytes": 3134,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 873778,
+      "max_bytes": 788390,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 195.1,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.2,
+        "rtt_ms": 0.8,
+        "bytes": 2791,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 446.4,
+        "rtt_ms": 1.0,
+        "bytes": 4676,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 419.4,
+        "rtt_ms": 2.1,
+        "bytes": 3590,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 389.9,
+        "rtt_ms": 1.6,
+        "bytes": 3853,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 15.3,
+        "rtt_ms": 16.8,
+        "bytes": 33648,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 191.3,
+        "rtt_ms": 192.5,
+        "bytes": 11971,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 11.4,
+        "rtt_ms": 15.8,
+        "bytes": 788391,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 81.5,
+        "rtt_ms": 83.7,
+        "bytes": 1774,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 89.3,
+        "rtt_ms": 105.6,
+        "bytes": 3674,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 131.0,
+        "rtt_ms": 147.9,
+        "bytes": 2440,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 110.1,
+        "rtt_ms": 193.8,
+        "bytes": 4692,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 67.2,
+        "rtt_ms": 172.8,
+        "bytes": 1443,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 46.8,
+        "rtt_ms": 194.8,
+        "bytes": 3092,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 866035,
+      "max_bytes": 788391,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 5.1,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.2,
+        "rtt_ms": 2.9,
+        "bytes": 2791,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 446.4,
+        "rtt_ms": 0.6,
+        "bytes": 4676,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 419.4,
+        "rtt_ms": 2.8,
+        "bytes": 3590,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 389.9,
+        "rtt_ms": 3.0,
+        "bytes": 3853,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 15.3,
+        "rtt_ms": 1.2,
+        "bytes": 33648,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 191.3,
+        "rtt_ms": 1.3,
+        "bytes": 11971,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 11.4,
+        "rtt_ms": 2.8,
+        "bytes": 788391,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 81.5,
+        "rtt_ms": 4.6,
+        "bytes": 1774,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 89.3,
+        "rtt_ms": 4.7,
+        "bytes": 3674,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 131.0,
+        "rtt_ms": 4.6,
+        "bytes": 2440,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 110.1,
+        "rtt_ms": 4.6,
+        "bytes": 4692,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 67.2,
+        "rtt_ms": 4.6,
+        "bytes": 1443,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 46.8,
+        "rtt_ms": 4.6,
+        "bytes": 3092,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 866035,
+      "max_bytes": 788391,
+      "errors": []
+     },
+     "peak_rss": 681553920,
+     "peak_rss_delta": 260694016
+    },
+    {
+     "name": "modeling.preview",
+     "view": "modeling",
+     "what": "Modelling: defaults, then a K-slice preview and the data panel (seed change)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 984.3,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 96.9,
+        "rtt_ms": 97.4,
+        "bytes": 1605,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 878.4,
+        "rtt_ms": 879.0,
+        "bytes": 73466,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 885.4,
+        "rtt_ms": 886.3,
+        "bytes": 11934,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 87005,
+      "max_bytes": 73466,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 595.7,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 5.7,
+        "rtt_ms": 6.1,
+        "bytes": 1604,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 578.0,
+        "rtt_ms": 578.8,
+        "bytes": 73466,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 478.3,
+        "rtt_ms": 589.0,
+        "bytes": 11934,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 87004,
+      "max_bytes": 73466,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 42.5,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 6.2,
+        "rtt_ms": 6.6,
+        "bytes": 1604,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 28.4,
+        "rtt_ms": 29.0,
+        "bytes": 73463,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 34.3,
+        "rtt_ms": 35.2,
+        "bytes": 11933,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 87000,
+      "max_bytes": 73463,
+      "errors": []
+     },
+     "peak_rss": 555716608,
+     "peak_rss_delta": 31309824
+    },
+    {
+     "name": "volumes",
+     "view": "simready",
+     "what": "Volumetrics with the saturation set-up (FWL what-if)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 1223.8,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 1.4,
+        "rtt_ms": 1.7,
+        "bytes": 5088,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 1220.9,
+        "rtt_ms": 1221.6,
+        "bytes": 2008,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 7096,
+      "max_bytes": 5088,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 330.4,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 0.8,
+        "rtt_ms": 1.1,
+        "bytes": 5088,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 328.3,
+        "rtt_ms": 328.8,
+        "bytes": 2003,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 7091,
+      "max_bytes": 5088,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 2.4,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 0.9,
+        "rtt_ms": 1.3,
+        "bytes": 5088,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 328.3,
+        "rtt_ms": 0.5,
+        "bytes": 2003,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 7091,
+      "max_bytes": 5088,
+      "errors": []
+     },
+     "peak_rss": 660594688,
+     "peak_rss_delta": 104878080
+    },
+    {
+     "name": "workflow.status",
+     "view": "chain",
+     "what": "Model chain status",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 5.0,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 3.8,
+        "rtt_ms": 4.6,
+        "bytes": 13549,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13549,
+      "max_bytes": 13549,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 4.3,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 3.6,
+        "rtt_ms": 4.0,
+        "bytes": 13913,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13913,
+      "max_bytes": 13913,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 4.5,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 3.8,
+        "rtt_ms": 4.2,
+        "bytes": 13913,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13913,
+      "max_bytes": 13913,
+      "errors": []
+     },
+     "peak_rss": 660594688,
+     "peak_rss_delta": 0
+    },
+    {
+     "name": "modeling.run",
+     "view": "modeling",
+     "what": "One modelling step into the grid (state-changing)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 333.6,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 55.9,
+        "rtt_ms": 56.4,
+        "bytes": 1790,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_run",
+        "ms": 276.0,
+        "rtt_ms": 276.4,
+        "bytes": 20782,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 22572,
+      "max_bytes": 20782,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 286.2,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 60.2,
+        "rtt_ms": 60.7,
+        "bytes": 1858,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_run",
+        "ms": 224.2,
+        "rtt_ms": 224.7,
+        "bytes": 20786,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 22644,
+      "max_bytes": 20786,
+      "errors": []
+     },
+     "peak_rss": 673550336,
+     "peak_rss_delta": 12955648
+    },
+    {
+     "name": "workflow.after",
+     "view": "chain",
+     "what": "Model chain status with modelled properties in it (content fingerprints)",
+     "budget_ms": 300,
+     "cold": {
+      "wall_ms": 19.2,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 18.4,
+        "rtt_ms": 18.8,
+        "bytes": 13665,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13665,
+      "max_bytes": 13665,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 17.1,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 16.2,
+        "rtt_ms": 16.7,
+        "bytes": 13665,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13665,
+      "max_bytes": 13665,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 17.0,
+      "calls": [
+       {
+        "method": "workflow_status",
+        "ms": 16.1,
+        "rtt_ms": 16.7,
+        "bytes": 13665,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "bytes": 13665,
+      "max_bytes": 13665,
+      "errors": []
+     },
+     "peak_rss": 592760832,
+     "peak_rss_delta": 9228288
+    }
+   ],
+   "startup_ms": 882.2,
+   "open_ms": 239.3,
+   "open_bytes": 46707,
+   "grid_load_ms": 940.1,
+   "grid_error": null,
+   "rss_after_open": 342532096,
+   "peak_rss_open": 429465600,
+   "reopen_ms": 261.9,
+   "grid_reload_ms": 597.6,
+   "rss_after_reopen": 344653824,
+   "project": {
+    "name": "Drogon (synthetic)",
+    "wells": 9,
+    "samples": 11342,
+    "zones": 3,
+    "curves": 13,
+    "grid": [
+     92,
+     146,
+     67
+    ]
+   },
+   "drag": {
+    "updates": 10,
+    "spacing_ms": 40.0,
+    "calls": 30,
+    "last_update_answered_ms": 22.7,
+    "all_answered_ms": 390.4
+   },
+   "rss_end": 599949312
+  }
+ ],
+ "fresh": {
+  "startup_ms": 921.9,
+  "open_ms": 268.4,
+  "rss": 180862976
+ }
+}
