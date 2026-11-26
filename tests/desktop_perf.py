@@ -27,6 +27,9 @@ import threading
 import time
 from pathlib import Path
 
+# the checkout this script belongs to, not whatever `logatlas` is installed (the window loads its bundle)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 INSTRUMENT = r"""
 (function () {
   if (window.__dperf) return;

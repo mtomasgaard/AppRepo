@@ -1,0 +1,70 @@
+{
+ "config": "desktop",
+ "noGpu": true,
+ "qtFlags": "--no-sandbox --disable-gpu",
+ "machine": {
+  "os": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+  "cpus": 4,
+  "python": "3.13.18"
+ },
+ "project": "/tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/views/fields/L",
+ "views": {
+  "overview": {
+   "open": {
+    "settleMs": 0,
+    "calls": 0,
+    "frames": 12,
+    "long50": 0,
+    "worstFrame": 17
+   }
+  },
+  "map": {
+   "open": {
+    "settleMs": 13128,
+    "calls": 9,
+    "frames": 1429,
+    "long50": 11,
+    "worstFrame": 383
+   },
+   "zoom": {
+    "settleMs": 0,
+    "calls": 0,
+    "frames": 29,
+    "long50": 0,
+    "worstFrame": 33
+   }
+  },
+  "logs": {
+   "open": {
+    "settleMs": 350,
+    "calls": 2,
+    "frames": 151,
+    "long50": 2,
+    "worstFrame": 83
+   }
+  },
+  "statistics": {
+   "open": {
+    "settleMs": 2768,
+    "calls": 7,
+    "frames": 634,
+    "long50": 3,
+    "worstFrame": 583
+   }
+  },
+  "view3d": {
+   "open": {
+    "settleMs": 4195,
+    "calls": 5,
+    "frames": 1385,
+    "long50": 7,
+    "worstFrame": 217
+   }
+  }
+ },
+ "openS": 43.8,
+ "webgl": {
+  "renderer": "none"
+ },
+ "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine/6.140.0 Chrome/140.0.0.0 Safari/537.36"
+}
