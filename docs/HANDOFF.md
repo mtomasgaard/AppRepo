@@ -75,44 +75,42 @@ smoke): all four review-fix branches (every report in `docs/review/` ends with a
 section) and request 9, linked views (`docs/linked-views.md`: filter vs marking, the marking bar,
 the plot dock, brushable plots in `frontend/src/lib/plots/`).
 
-One agent at a time (request 12). Order of the remaining work:
+All requests 1 - 15 are implemented and merged; nothing is running.
 
-* Merged: request 11, the live model chain (`logatlas/workflow/`, `workflow_*` endpoints, the model
-  strip in `frontend/src/lib/workflow/`, `docs/model-chain.md`, `tests/test_workflow.py`,
-  `tests/e2e/chain.mjs`, which is part of `npm run e2e`). The what-if is a button (4 - 5 s on
-  Drogon), not live while a slider is dragged.
-* Merged: request 14, the UI/UX review - `docs/review/ux.md` (1 blocker, 12 major, 19 minor,
-  6 polish, 9 bugs; a fix plan in its section 6). The blocker, UX-01: the Simulation model defaults
-  to the IMPORTED porosity / facies and N/G = 1, so editing the porosity model hardly moves the
-  volumes although the chain looks live.
-* Running: ONE Opus agent on a `worktree-agent-*` branch fixes the findings group by group in the
-  order of that plan (UX-01 first, with a regression check), committing after every group, and ends
-  with a "## Resolution" section in `docs/review/ux.md` (merge that branch if it has commits not on
-  this one; resume the agent with a message if it was cut off). It also adds the missing
-  side-by-side the review asked for (UX-12: a Log panel in the plot dock).
-* Then: a screenshot of every page sent to the user for review (request 10), README screenshots.
+* Request 11, the live model chain: `logatlas/workflow/`, `workflow_*` endpoints, the model strip in
+  `frontend/src/lib/workflow/`, `docs/model-chain.md`, `tests/test_workflow.py`,
+  `tests/e2e/chain.mjs` (part of `npm run e2e`). The what-if is a button (4 - 5 s on Drogon), not
+  live while a slider is dragged.
+* Request 14, the UI/UX review and its fixes: `docs/review/ux.md` (38 findings, 9 bugs; its
+  "## Resolution" section lists every ID). The blocker UX-01 (Sw and volumes read the imported
+  properties, so a porosity edit did not move the volumes) is fixed and covered by regression checks
+  that use the default inputs. Also from that work: every call into xtgeo goes through one lock
+  (`XTGEO_LOCK`, its compiled core is not thread-safe), a Log panel in the plot dock, the declared
+  grid loads by itself on open, "Run all zones" in Modelling.
+* Request 15, less text: help sentences are `lib/ui/Info.svelte` tooltips, warnings are one chip or a
+  folded "Notes (n)"; the last pass is recorded at the end of `docs/review/ux.md`.
+* Request 10: screenshots of every page were sent to the user for review (README gallery in
+  `docs/img/`).
 
-## Still to do
+## Open (for the user to decide, or later work)
 
-1. Merge the branches above when finished; after each: `cd frontend && npm run build`,
-   `npm run check`, `python -m pytest -q`, `npm run e2e`. When everything is in: send the user a
-   screenshot of every page (request 10).
-2. Check that the two review reports still open have a "## Resolution" section, and that the
-   deferred items across all four are acceptable or get done (notably: a better stratigraphic
-   layering frame for high-angle wells in the horizontal variogram, which needs the zone-crossing
-   information the well-data fixes add; exact geometry of cells with diverging pillars in the
-   above-contact fraction; simulator-side verification with OPM Flow, whose Python bindings could
-   not be installed here).
+1. Deferred by the reviews (see each "## Resolution"): a stratigraphic layering frame for
+   high-angle wells in the horizontal variogram; dip-corrected thickness; the scale-up coverage
+   definition; exact geometry of cells with diverging pillars in the above-contact fraction;
+   simulator-side verification with OPM Flow (its Python bindings could not be installed here).
+   From the UX review: the locator map in the correlation header (UX-12), toolbar wrapping (UX-20).
+2. Modelling semantics found by the UX fix: with porosity modelled per facies, ONE target
+   distribution applies to every facies (coal and floodplain are lifted to the target too), so
+   "raise the target mean" moves the volumes less than the cell mean. Per-facies overrides exist in
+   the engine (`docs/modeling.md` 7.7); the UI does not offer a target per facies yet.
 3. Grid backend refinements requested by views: `grid_compare.byZone` with std / percentiles,
    I/J/K and zone on its `pairs`, per-well zone agreement; `grid_layer` for a list of zones;
-   `grid_section` for an existing property (I / J sections in the Modelling view).
-4. README: add the modelling / saturation / export workflow, the linked views, and fresh
-   screenshots (`docs/img`); delete `docs/modeling-STATUS.md` once nothing in it is unique.
-5. Cloud environment `apprepo` (personal): a setup script is saved (apt Qt libraries, venv +
+   `grid_section` for an existing property.
+4. Cloud environment `apprepo` (personal): a setup script is saved (apt Qt libraries, venv +
    `pip install -e ".[desktop,grid,dev]" "pywebview[qt]"`, `npm ci` in `frontend/`, the sample
    grids via `scripts/fetch_sample_grids.py`; about 3 minutes; tested in a scratch clone, not yet
    proven in a fresh session).
-6. Decide whether to commit the sample grids (`data/*/grid`, ~37 MB, git-ignored; rebuilt by
+5. Whether to commit the sample grids (`data/*/grid`, ~37 MB, git-ignored; rebuilt by
    `scripts/fetch_sample_grids.py`). The Volve grid comes via a CC BY-NC-SA repository - see
    `data/volve/NOTICE.md`.
 

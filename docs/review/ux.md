@@ -760,3 +760,21 @@ The largest element of every analysis view at 1480x940 and 1100x700 is now the v
 
 **Deferred.** The correlation locator map (UX-12, see above); UX-20's toolbar wrapping; UX-22's
 tile truncation and Rs column; finding 2 above (modelling semantics, outside the UX scope).
+
+**After the merge (final pass against "less text, visualisations first").** Looking at the page
+screenshots once more turned up one wrong default and some remaining prose:
+
+* *Net facies of zones modelled later (bug, fixed).* The N/G step guessed its net facies once, from
+  the facies the model property had at that moment - the first zone's. A zone modelled afterwards
+  with other facies (Drogon: Therys, upper shoreface) silently got N/G = 0 and no volume. A facies
+  code that was not on offer before now gets its name-based default as it appears
+  (`views/modeling/Workspace.svelte`, `netCodesSeen`); a choice the user made is kept.
+* *Simulation model.* Contacts: one full-width card (the Rs column no longer clips, UX-22), help on
+  hover, the sourcing folded into the card; Volumes: the simulator comparison in one line, notes
+  folded.
+* *Modelling.* The status line reads "PHIT_model · Valysar as run · seed 1 · current" (the reason of
+  an out-of-date step on hover); the N/G result is a few numbers with the per-zone comparison on
+  hover; the facies background rule and the slice caption are shortened.
+* *Map.* How the surface was made is folded under one line ("Ordinary kriging · spherical, range
+  3,198 m"), the grid outline is drawn quietly, the results panel is narrower.
+* *Grid QC.* The statistics legend is a few words with the rule on hover.

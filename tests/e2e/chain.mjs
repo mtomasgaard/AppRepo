@@ -6,7 +6,7 @@
  * re-run (permeability, Sw, volumes; not facies or N/G), that the STOIIP moved and the strip says so;
  * then reopen the project and "Rebuild model".
  *
- *   node tests/e2e/chain.mjs [--theme dark] [--size 1100x700] [--shots tests/e2e/out/chain]
+ *   node tests/e2e/chain.mjs [--theme dark] [--size 1100x700] [--shots tests/e2e/out/chain] [--scale 2]
  *
  * Works on a private copy of the sample (the recipes are saved in a sidecar beside the project).
  */
@@ -39,7 +39,7 @@ const check = (ok, what) => {
 };
 
 const t0 = Date.now();
-const app = await launch({ width, height, theme });
+const app = await launch({ width, height, theme, scale: Number(args.scale ?? 1) });
 const { page } = app;
 let tmp = null;
 let reported = 0;

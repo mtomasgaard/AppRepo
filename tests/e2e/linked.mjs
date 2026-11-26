@@ -45,7 +45,7 @@ const check = (ok, what) => {
 };
 
 const t0 = Date.now();
-const app = await launch({ width, height, theme });
+const app = await launch({ width, height, theme, scale: Number(args.scale ?? 1) });
 const { page } = app;
 let tmp = null;
 let reported = 0;
