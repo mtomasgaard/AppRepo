@@ -1,0 +1,183 @@
+"""Compiled kernels (logatlas.kernels, docs/performance.md section 17): bit-identical to the
+numpy code they replace, off with LOGATLAS_NUMBA=0, and the app answers every benchmark
+scenario identically with them on and off (Drogon, Volve, synthetic tier S)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from logatlas import kernels
+from logatlas.api import Api
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(HERE))
+import perf_reference as ref  # noqa: E402
+from test_perf_equality import _without_timings, load_bench  # noqa: E402
+
+needs_numba = pytest.mark.skipif(not kernels.available(), reason="Numba not installed or LOGATLAS_NUMBA=0")
+
+
+# ------------------------------------------------------------------ Gibbs sampler
+def _problem(n: int, seed: int, kind: str):
+    r = np.random.default_rng(seed)
+    x = np.sort(r.random(n)) * n / 10
+    h = np.abs(x[:, None] - x[None, :])
+    if kind == "hole":  # damped cosine: negative correlations, so negative Cholesky entries
+        c = np.exp(-h / 3) * np.cos(h)
+    else:
+        c = 0.9 ** h
+    c = c + 1e-6 * np.eye(n)
+    L = np.linalg.cholesky(c)
+    t = r.normal(size=n) * 0.5
+    cls = r.integers(0, 3, n)
+    lo = np.where(cls == 0, -np.inf, np.where(cls == 1, t, t - 1.0))
+    hi = np.where(cls == 0, t, np.where(cls == 1, np.inf, t + 0.3))
+    return L, lo, hi
+
+
+@needs_numba
+@pytest.mark.parametrize("n,seed,kind,sweeps", [(1, 1, "exp", 10), (7, 2, "exp", 10), (60, 3, "hole", 20), (150, 4, "exp", 12),
+                                                (220, 5, "hole", 10)])
+def test_gibbs_sweeps_bit_identical(monkeypatch, n, seed, kind, sweeps):
+    from logatlas.modeling import facies as fc
+
+    assert kernels.require("gibbs_sweeps") is not None
+    L, lo, hi = _problem(n, seed, kind)
+    d_ref, d_new, d_off = {}, {}, {}
+    y_ref = ref.reference_sample_truncated(L, lo, hi, np.random.default_rng(seed), sweeps, d_ref)
+    rng = np.random.default_rng(seed)
+    y_new = fc.sample_truncated(L, lo, hi, rng, sweeps, d_new)
+    monkeypatch.setenv("LOGATLAS_NUMBA", "0")
+    assert kernels.get("gibbs_sweeps") is None
+    rng_off = np.random.default_rng(seed)
+    y_off = fc.sample_truncated(L, lo, hi, rng_off, sweeps, d_off)
+    assert y_new.tobytes() == y_ref.tobytes() == y_off.tobytes()
+    assert d_new == d_ref == d_off
+    assert rng.random() == rng_off.random()  # the generator is left in the same state
+
+
+@needs_numba
+def test_gibbs_kernel_on_non_finite_input():
+    """NaN and infinite values take the exact (NaN-aware) loop: same numbers as numpy, NaN included."""
+    from logatlas.modeling import facies as fc
+
+    k = kernels.require("gibbs_sweeps")
+    L, lo, hi = _problem(40, 9, "hole")
+    lo[5], hi[11] = np.nan, np.nan
+    lo[20], hi[20] = -np.inf, -np.inf
+    for chain in range(2):
+        a = ref.ReferenceChain(L, lo, hi, np.random.default_rng(chain))
+        b = fc._Chain(L, lo, hi, np.random.default_rng(chain))
+        with np.errstate(invalid="ignore"):
+            for _ in range(3):
+                a.sweep()
+            b.sweeps(3, k)
+        assert np.array_equal(np.array(a.trace), np.array(b.trace), equal_nan=True)
+
+
+@needs_numba
+def test_truncated_normal_scalar_identical():
+    """The compiled draw against facies._truncated_normal on edge and tail values."""
+    from logatlas.modeling import facies as fc
+
+    k = kernels.require("gibbs_sweeps")
+    vals = [-np.inf, -40.0, -8.5, -1.0, -1e-9, 0.0, 1e-9, 0.3, 2.0, 9.0, 38.0, np.inf]
+    us = [0.0, 1e-15, 1e-6, 0.25, 0.5, 0.75, 1 - 1e-9, 1.0]
+    for a in vals:
+        for b in vals:
+            for u in us:
+                for w0, d in ((0.0, 1.0), (-0.7, 1.0), (0.4, -2.0)):
+                    # one variable: y = d w, bounds (a - y + d w) / d, widened to contain w (as the sweep does)
+                    lt = np.array([[d]])
+                    with np.errstate(invalid="ignore"):
+                        base = d * w0 - d * w0
+                        x1, x2 = (a - base) / d, (b - base) / d
+                    lower, upper = (x1, x2) if d > 0 else (x2, x1)
+                    want = fc._truncated_normal(min(lower, w0), max(upper, w0), u)
+                    w, y = np.array([w0]), np.array([d * w0])
+                    k(lt, np.array([a]), np.array([b]), w, y, np.array([[u]]), np.empty((1, 1)))
+                    assert w[0] == want or (np.isnan(w[0]) and np.isnan(want)), (a, b, u, w0, d, w[0], want)
+
+
+def test_kernels_switch(monkeypatch):
+    monkeypatch.setenv("LOGATLAS_NUMBA", "0")
+    assert not kernels.wanted() and kernels.get("gibbs_sweeps") is None and kernels.require("gibbs_sweeps") is None
+    st = kernels.status()
+    assert st["wanted"] is False
+    monkeypatch.setenv("LOGATLAS_NUMBA", "1")
+    assert kernels.wanted()
+
+
+def test_run_parallel_order_and_errors():
+    assert kernels.run_parallel([lambda i=i: i * i for i in range(5)]) == [0, 1, 4, 9, 16]
+
+    def boom():
+        raise ValueError("x")
+
+    with pytest.raises(ValueError):
+        kernels.run_parallel([lambda: 1, boom])
+
+
+# ------------------------------------------------------------------ the app, kernels on and off
+@pytest.fixture(scope="module")
+def tier_s(tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("synth") / "S"
+    subprocess.run([sys.executable, str(REPO / "scripts/make_synthetic_field.py"), "--tier", "S", "--out", str(out), "--jobs", "1"],
+                   check=True, capture_output=True)
+    return out
+
+
+def scenario_answers(bench, source: dict) -> dict[str, str]:
+    api = Api()
+    api.call("open_sample" if "id" in source else "open_project", json.dumps(source))
+    api.call("grid_load", "{}")
+    summary = json.loads(api.call("project_summary", "{}"))["result"]
+
+    def call(method, params):
+        env = json.loads(api.call(method, json.dumps(params)))
+        return bench.Reply(method, env["ok"], env.get("ms"), 0.0, 0, None, env.get("result"))
+
+    ctx = bench.build_context(summary, call)
+    out = {}
+    for sc in bench.SCENARIOS:
+        if sc.mutates or (sc.needs_grid and not ctx["grid"]):
+            continue
+        for v in (0, 1):
+            prev = []
+            for wave in sc.waves(ctx, v):
+                replies = []
+                for i, (method, params) in enumerate(bench.resolve(wave, prev)):
+                    text = api.call(method, json.dumps(params))
+                    out[f"{sc.name}/{v}/{len(prev)}/{i}/{method}"] = _without_timings(text)
+                    env = json.loads(text)
+                    replies.append(bench.Reply(method, env["ok"], None, 0.0, 0, None, env.get("result")))
+                prev.append(replies)
+    return out
+
+
+@needs_numba
+@pytest.mark.parametrize("which", ["drogon", "volve", "S"])
+def test_scenarios_identical_kernels_on_and_off(monkeypatch, which, request):
+    from logatlas.samples import data_dir
+
+    if which == "S":
+        source = {"path": str(request.getfixturevalue("tier_s"))}
+    else:
+        if not (data_dir() / which / "project.json").is_file():
+            pytest.skip(f"data/{which} not present")
+        source = {"id": which}
+    bench = load_bench()
+    kernels.warm_up(background=False)
+    on = scenario_answers(bench, source)
+    monkeypatch.setenv("LOGATLAS_NUMBA", "0")
+    off = scenario_answers(bench, source)
+    assert on.keys() == off.keys()
+    differ = [k for k in on if on[k] != off[k]]
+    assert not differ, f"{len(differ)} of {len(on)} responses differ, e.g. {differ[:5]}"

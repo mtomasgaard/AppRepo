@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.special import ndtri
 
+from .. import kernels
 from . import facies as fc
 from . import qc as qcm
 from . import sgs
@@ -587,6 +588,7 @@ def _facies_fields(session: Session, prep: Prepared, p: Params, realization: int
     f, box = prep.facies, prep.box
     fields, infos = [], []
     bk = f.idx[:, 2]
+    levels = []
     for level, vario in enumerate(f.variograms):
         lo, hi, use = fc.data_bounds(f.index, bk, f.t, p.facies.rule, level)
         fld = session.field(box, vario)
@@ -602,7 +604,15 @@ def _facies_fields(session: Session, prep: Prepared, p: Params, realization: int
             diag: dict = {}
             return fc.sample_truncated(kr.L, lo, hi, rng, p.facies.sweeps, diag), diag
 
-        yd, gibbs = session._truncated.get(key, draw)
+        levels.append((vario, fld, kr, seed, key, draw))
+    # Every level has its own random stream: with the compiled sweeps (which release the GIL) the
+    # levels not remembered yet are drawn at the same time; the numbers are those drawn one by one.
+    todo = [(key, draw) for (_, _, _, _, key, draw) in levels if key not in session._truncated.items]
+    ready = {}
+    if len(todo) > 1 and kernels.get("gibbs_sweeps") is not None:
+        ready = dict(zip([k for k, _ in todo], kernels.run_parallel([d for _, d in todo])))
+    for level, (vario, fld, kr, seed, key, draw) in enumerate(levels):
+        yd, gibbs = session._truncated.get(key, (lambda key=key, draw=draw: ready.pop(key) if key in ready else draw()))
         fields.append(kr.condition(session.unconditional(fld, seed), yd))
         infos.append({"facies": f.codes[level] if p.facies.rule == "hierarchical" else None, **fld.info(), "nData": int(kr.n),
                       "jitter": kr.jitter, "gibbs": gibbs})
