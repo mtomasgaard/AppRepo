@@ -29,6 +29,8 @@ import { ui } from '$lib/state/ui.svelte';
 /** One update round: what triggered it, and per step what happened. */
 export interface ChainRound {
   trigger: string;
+  /** the step whose run started the round (it is not "not affected") */
+  origin: string | null;
   /** step ids planned, in order */
   planned: string[];
   ran: WorkflowRan[];
@@ -131,7 +133,9 @@ class ChainStore {
     const scope = opts.from ? downstreamOf(s.nodes, opts.from) : null;
     const planned = s.nodes.filter((n) => n.state !== 'current' && (!scope || scope.has(n.id))).map((n) => n.id);
     if (!planned.length) return;
-    const round: ChainRound = { trigger, planned, ran: [], skipped: [], startedAt: performance.now(), finishedAt: null, error: null };
+    const round: ChainRound = {
+      trigger, origin: opts.from ?? null, planned, ran: [], skipped: [], startedAt: performance.now(), finishedAt: null, error: null,
+    };
     this.round = round;
     this.queue = [...planned];
     let changed = false;

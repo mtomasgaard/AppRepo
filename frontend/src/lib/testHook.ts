@@ -10,6 +10,7 @@ import { filter } from './state/filter.svelte';
 import { marking } from './state/marking.svelte';
 import { quality } from './state/quality.svelte';
 import { ui, type ThemePref } from './state/ui.svelte';
+import { chain } from './workflow/chain.svelte';
 import { VIEWS, type ViewId } from '../views/index';
 
 declare global {
@@ -90,6 +91,15 @@ export function installTestHook() {
       },
       exclusions: quality.exclusions.length,
       dock: { open: dock.open, panels: dock.order },
+      chain: {
+        busy: chain.busy,
+        autoUpdate: chain.autoUpdate,
+        nodes: chain.nodes.map((n) => ({ id: n.id, stage: n.stage, state: n.state, reasons: n.reasons, missing: n.missing, headline: n.headline, previous: n.previous })),
+        round: chain.round && { trigger: chain.round.trigger, planned: chain.round.planned, ran: chain.round.ran.map((r) => ({ id: r.id, ok: r.ok, ms: r.ms, error: r.error })), skipped: chain.round.skipped, done: chain.round.finishedAt !== null },
+      },
     }),
+    /** the model chain: refresh its status, or run an update / rebuild (resolves when done) */
+    chain: (action: 'refresh' | 'update' | 'rebuild' = 'refresh') =>
+      action === 'rebuild' ? chain.rebuild() : action === 'update' ? chain.update() : chain.refresh(),
   };
 }

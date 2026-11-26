@@ -296,6 +296,8 @@ def record(api, method: str, params: dict, result: dict, ms: float | None = None
     node = wf.nodes.get(info.node_id)
     if node is None or node.method != method:
         node = Node(info.node_id, info.stage, method, [])
+    elif method == "volumes" and node.calls and next(iter(node.calls.values())).params != params:
+        node.headline = None  # volumes of other properties: no "change since the previous run" to show
     if method not in ("modeling_run", "modeling_realizations"):
         node.calls = {}
     probe = ChainProbe(project)

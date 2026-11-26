@@ -19,6 +19,10 @@
     const out = stepOutput(id, desc);
     if (s.source === 'existing') return out ? { text: `uses ${out}`, done: true } : { text: 'no property chosen', done: false, warn: true };
     if (!out) {
+      // a stored step whose property is not in the grid (a reopened project)
+      const stored = chain.node(s.outName.trim());
+      if (stored && stored.missing.length)
+        return { text: `${stored.id} · not in the grid, rebuild`, done: false, warn: true, title: stored.reasons.join('\n') };
       if (id === 'ntg' && s.ntgRoute === 'facies') return { text: 'from facies, not written yet', done: false };
       return { text: `${s.curve ?? 'no curve'} · not run yet`, done: false };
     }

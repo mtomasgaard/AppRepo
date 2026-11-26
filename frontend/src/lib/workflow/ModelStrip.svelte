@@ -141,7 +141,10 @@
     if (ok.length) parts.push(`re-ran ${ok.map((x) => name(x.id)).join(', ')} in ${fmt.duration(r.finishedAt - r.startedAt)}`);
     if (failed.length) parts.push(`${failed.map((x) => `${name(x.id)} failed: ${x.error}`).join('; ')}`);
     if (r.skipped.length) parts.push(`not re-run: ${r.skipped.map((x) => `${name(x.id)} (${x.reason})`).join('; ')}`);
-    const unaffected = chain.nodes.filter((n) => !r.planned.includes(n.id)).map((n) => labelOf(n));
+    const touched = new Set([...r.ran.map((x) => x.id), ...r.skipped.map((x) => x.id)]);
+    const already = r.planned.filter((id) => !touched.has(id));
+    if (already.length) parts.push(`up to date without a re-run (its inputs came back identical): ${already.map(name).join(', ')}`);
+    const unaffected = chain.nodes.filter((n) => !r.planned.includes(n.id) && n.id !== r.origin).map((n) => labelOf(n));
     if (unaffected.length && ok.length) parts.push(`not affected: ${unaffected.join(', ')}`);
     if (r.error) parts.push(`the update stopped: ${r.error.message}`);
     return { text: `After ${r.trigger}: ${parts.join(' · ') || 'nothing to re-run'}`, tone: failed.length || r.error || r.skipped.length ? 'warn' : 'ok' };
@@ -224,7 +227,6 @@
         </ol>
 
         {#if numbers.length}
-          <span class="sep" aria-hidden="true"></span>
           <div class="nums">
             {#each numbers as x (x.key)}
               {@const s = nodeState(x.node)}
@@ -294,6 +296,7 @@
     min-height: 38px;
   }
   .title {
+    width: 44px;
     font-weight: 600;
     color: var(--ink-2);
     font-size: var(--fs-xs);
@@ -443,12 +446,10 @@
     margin-top: 6px;
     color: var(--ink-3);
   }
-  .sep {
-    width: 1px;
-    height: 18px;
-    background: var(--border);
-  }
   .nums {
+    order: 3;
+    flex-basis: 100%;
+    margin-left: calc(44px + var(--space-3) - 6px);
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -499,6 +500,7 @@
     line-height: 16px;
   }
   .ctl {
+    order: 2;
     display: flex;
     align-items: center;
     gap: var(--space-3);

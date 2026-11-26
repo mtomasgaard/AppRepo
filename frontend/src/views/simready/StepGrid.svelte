@@ -23,6 +23,7 @@
   import Select from '$lib/ui/Select.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
   import GridPreviewCanvas from './GridPreviewCanvas.svelte';
+  import { chain } from '$lib/workflow/chain.svelte';
   import { sr } from './store.svelte';
   import { refetchOnRev, type SimQueries } from './queries.svelte';
   import { gridSwState } from './summary.svelte';
@@ -162,6 +163,11 @@
       hc: w.grid.hcpvRatio,
     })),
   );
+  // why the model chain says the applied Sw is out of date (an upstream property changed ...)
+  const chainReason = $derived.by(() => {
+    const n = chain.producing(sr.applied?.name);
+    return n && n.state !== 'current' ? n.reasons.join('; ') : null;
+  });
   const o = $derived(wq.data?.overall);
   const same = $derived(wq.data?.sameRockType);
 </script>
@@ -252,7 +258,7 @@
           </Button>
           {#if swState !== 'none'}
             <p class="state">
-              <b>{sr.applied?.name}</b> is {swState === 'current' ? 'current: it matches the set-up' : swState === 'updating' ? 'being updated to the set-up' : 'outdated: contacts or function changed since'}.
+              <b>{sr.applied?.name}</b> is {swState === 'current' ? 'current: it matches the set-up' : swState === 'updating' ? 'being updated' : `outdated: ${chainReason ?? 'contacts or function changed since'}`}.
             </p>
             <Toggle label="Keep in step with the set-up" bind:checked={sr.autoApply} />
           {/if}
