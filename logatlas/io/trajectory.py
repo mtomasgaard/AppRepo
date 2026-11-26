@@ -172,10 +172,12 @@ def simplify_path(x: np.ndarray, y: np.ndarray, z: np.ndarray, tolerance: float,
     """
     if len(x) <= 2:
         return np.arange(len(x))
-    return np.flatnonzero(simplification_levels(x, y, z, keep) > tolerance)
+    return np.flatnonzero(simplification_levels(x, y, z, keep, floor=max(float(tolerance), 0.0)) > tolerance)
 
 
-def simplification_levels(x: np.ndarray, y: np.ndarray, z: np.ndarray, keep: np.ndarray | None = None) -> np.ndarray:
+def simplification_levels(
+    x: np.ndarray, y: np.ndarray, z: np.ndarray, keep: np.ndarray | None = None, floor: float = 0.0
+) -> np.ndarray:
     """For every point, the largest tolerance at which Ramer-Douglas-Peucker still keeps it.
 
     ``simplify_path(..., tolerance)`` is exactly ``flatnonzero(levels > tolerance)``: RDP always
@@ -184,6 +186,10 @@ def simplification_levels(x: np.ndarray, y: np.ndarray, z: np.ndarray, keep: np.
     those of all the segments above it exceed the tolerance. Computing the levels once lets a
     caller search for the tolerance that meets a point budget without re-running RDP. The
     first and last point and those flagged in ``keep`` get +inf; points never split -inf.
+
+    Segments are not split below ``floor`` (the smallest tolerance the caller will ask for):
+    the levels are exact for every tolerance >= ``floor``, and a densely sampled straight
+    hole is not split down to every sample.
     """
     n = len(x)
     level = np.full(n, -np.inf)
@@ -213,7 +219,7 @@ def simplification_levels(x: np.ndarray, y: np.ndarray, z: np.ndarray, keep: np.
             d = np.sqrt(c0 * c0 + c1 * c1 + c2 * c2)
         d = np.nan_to_num(d, nan=0.0)
         j = int(np.argmax(d))
-        if d[j] > 0:
+        if d[j] > floor:
             k = i0 + 1 + j
             level[k] = min(float(d[j]), cap)
             stack.append((i0, k, level[k]))

@@ -405,8 +405,8 @@ def trajectories(api, maxPointsPerWell: int | None = DEFAULT_MAX_TRAJ_POINTS):
         change = np.r_[False, zone[1:] != zone[:-1]]
         keep = change | np.r_[change[1:], False]
         # RDP once; each tolerance of the search is then a threshold on the levels (same points)
-        level = simplification_levels(x, y, z, keep) if md.size > 2 else np.full(md.size, np.inf)
         tol = 0.5
+        level = simplification_levels(x, y, z, keep, floor=tol) if md.size > 2 else np.full(md.size, np.inf)
         idx = np.flatnonzero(level > tol)
         while maxPointsPerWell and idx.size > maxPointsPerWell and tol < 1e4:
             tol *= 2
