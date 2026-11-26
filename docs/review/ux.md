@@ -8,15 +8,319 @@ Screenshots and driver scripts: `$S/ux/` with
 (screenshots in `$S/ux/shots/`). Data: a scratch copy of `data/` (`LOGATLAS_DATA=$S/ux/data`),
 saved model recipes moved aside so the first contact is a first contact.
 
-*Status: in progress - sections are filled scenario by scenario.*
+All paths below such as `G08-volumes.png` are in `$S/ux/shots/`. Viewport 1480x940 light unless
+the finding says otherwise. No console errors and no failed API calls occurred in the session.
 
 ## 1. Verdict
 
-(written at the end)
+The QC-and-statistics half of the work (overview, log viewer, data-quality filter, statistics,
+spatial analysis, Grid QC) can be done fluently: views settle in 0.2-1.4 s, n is everywhere, and
+the honesty of the warnings is exceptional. The modelling half looks live but is not wired the way
+it looks, and the linked views lose the map behind their own overlays on any real window size.
+**Most in the way:** (1) the Simulation model defaults to the imported PHIT / FACIES and N/G = 1,
+so editing the porosity model moves φ +37 % and STOIIP -0.1 % while the strip shows a green
+chain (UX-01); (2) the map with the plot dock: legend, warning banner and a missing re-fit hide
+the lateral the marking is about, worst at 1100x700 (UX-02, UX-06); (3) one colour means two
+things - facies, comparison series and curves reuse the zone hues on the same screen (UX-03).
+**Works best:** the data-quality filter for horizontal wells (exclusion by shift-drag, ≤ 60°,
+weighting, dominance warning, everything demoted not hidden); the marking bar and the log
+viewer's bands; the model chain's stale / updating / what-if states and Grid QC.
 
-## 2. Findings
+| Severity | Count |
+|---|---|
+| blocker | 1 |
+| major | 12 |
+| minor | 19 |
+| polish | 6 |
 
-(being collected; see the walk-throughs in section 3)
+## 2. Findings (most severe first)
+
+### UX-01 · blocker · Simulation model uses the imported properties, not the model just built
+* Where: Simulation model, steps 3 and 5 - `frontend/src/views/simready/store.svelte.ts:249`
+  (`gridPorosity = s.defaults.grid.porosity`), `StepVolumes.svelte:29` ("defaults: grid porosity"),
+  backend `default_grid_properties` (`logatlas/api/endpoints_saturation.py:237`); strip
+  `frontend/src/lib/workflow/ModelStrip.svelte`.
+* Repro: Drogon, load grid, Modelling: run facies, porosity, permeability in all three zones, Write
+  N/G. Simulation model: Save model (SHF), Grid saturation > Apply, Volumes.
+* What happens: Grid inputs default to Porosity `PHIT` (imported), Permeability `KLOGH_model`,
+  Rock type `FACIES` (imported); Volumes to Porosity `PHIT`, N/G "none (= 1)" (`G07-gridsat.png`,
+  `G08-volumes.png`). The strip shows Facies › Porosity › Perm › N/G › Sw › Volumes, all green.
+  Back in Modelling, Valysar porosity target Normal 0.25 / 0.05 and major range 3000 m, Run:
+  φ Valysar 0.171 -> 0.234 (+37 %), the chain re-runs KLOGH_model, SW_SHF, volumes (9.8 s) and
+  reports PV 83.23 -> 83.23, STOIIP 32.79 -> 32.77 (-0.1 %) (`G12-after-run.png`); what-if with
+  mean 0.15: φ -34 %, STOIIP +0.0 % (`G13-whatif.png`).
+* Why it matters: the user's stated goal is "edit porosity, see volumes change". With the
+  defaults a user accepts, the chain looks live and tells them porosity hardly matters.
+* Change: when the model chain has a step for a role (porosity, permeability, rock type, N/G),
+  default the Grid saturation and Volume inputs to that property, and show in the strip which
+  property each downstream step reads ("Volumes ← PHIT (imported)" in amber when it is not the
+  chain's).
+
+### UX-02 · major · Map with the plot dock: the map is covered by its own legend and warning
+* Where: Map - `views/map/MapCanvas.svelte` (fit / frame), `MapView.svelte`, `Warnings.svelte`.
+* Repro: Drogon, Map, *Plots*, drag the PHIT tail in the docked histogram.
+* What happens: the canvas shrinks to 660x536 and is not re-fitted: 55_33-A-5 under the
+  3-4-line kriging warning, 55_33-3 and the A-4 lateral (the well whose marked stretches matter)
+  under the legend box (`E02-brush-tail-map.png`). *Fit* puts A-4 under the legend again
+  (`E03-brush-map-fit.png`); only a manual pan shows it (`E05-brush-map-A4-panned.png`). The
+  same warning text is repeated in the results panel.
+* Why: "brush, see it on the map" is the core linked-view gesture; the answer is hidden.
+* Change: fit to the canvas minus the legend and banner rectangles and re-fit whenever the canvas
+  size changes (dock open / resize) unless the user has panned; reduce the canvas warning to a
+  one-line chip ("assumed variogram - details") whose text lives in the results panel only.
+
+### UX-03 · major · The zone hues are reused for facies, comparison series and curves
+* Where: `frontend/src/lib/charts/colors.ts:166` (`codeColor` = `categorical(index)`), Grid QC
+  `views/gridqc/DistributionChart.svelte` / `SummaryTable.svelte` (Logs / Blocked / Grid),
+  Modelling `views/modeling/QcStrip.svelte` / `FractionBars.svelte` (Wells / Target / Model),
+  log viewer NET track.
+* Repro: Drogon Log viewer (`B01-logs-default.png`): zone track Valysar blue / Therys orange /
+  Volon teal next to the facies track Floodplain blue / Channel orange / Crevasse teal. Statistics
+  > Group by FACIES (`C03-group-by-facies.png`). Grid QC: Logs blue / Blocked orange / Grid green
+  beside a crossplot coloured Valysar blue / Therys orange / Volon green (`F02-grid-loading.png`).
+  Modelling Fractions: series bars orange / gray / teal labelled with facies swatches
+  (`G01-modelling-initial.png`). Volve: GR green beside Skagerrak green, NET Non-net blue / Net
+  orange beside Draupne blue / Heather orange (`V04-volve-logs.png`).
+* Why: "same colour = same thing" is broken exactly where zones and facies are read together.
+* Change: give discrete codes their own palette (a second categorical set or the slots from the
+  end of the order, never those taken by the visible zones), and draw comparison series
+  (logs / blocked / grid; wells / target / model) in ink / gray / dash styles, not categorical hues.
+
+### UX-04 · major · Map and Spatial analysis do not share curve, zone or variogram
+* Where: `views/map/mapState.svelte.ts`, `views/map/ControlPanel.svelte` (Variogram Auto-fit /
+  Manual), `views/spatial/*`.
+* Repro: Spatial analysis: PHIT / Valysar shows a fitted horizontal variogram (gaussian, range
+  3,237 m, `D01-spatial-default.png`); Map for the same PHIT / Valysar says "no variogram could be
+  fitted: the map uses an ASSUMED model ... range 3198 m" (`A04-map-default.png`). Set Spatial to
+  SW / Volon, go to Map: still Mean PHIT / Valysar. Map > Variogram > Manual: four fields, no link.
+* Why: task D (variogram -> kriged map with its uncertainty) needs both on one model; today the
+  map's std comes from a model the app itself calls uncalibrated, while the fitted one is a view away.
+* Change: add "Use the Spatial analysis model" to the Map's Manual variogram (Modelling already
+  has exactly this: "Spatial analysis fitted a gaussian model ... Use the fitted model",
+  `G14-manual-stale.png`), and let Map and Spatial analysis share curve + zone.
+
+### UX-05 · major · The docked distribution cannot compare a small marked subset with the rest
+* Where: `frontend/src/lib/link/DistributionPanel.svelte`, `lib/plots/Histogram.svelte`.
+* Repro: Drogon Map, *Plots*, Shift-lasso four vertical wells on the map (`E09-map-lasso.png`).
+* What happens: 1,180 marked samples of 10,802 are slivers at the foot of bars dominated by the
+  A-4 lateral (along-hole weighting); the crossplot cluster (181 samples) is invisible in the
+  histogram (`E10-crossplot-lasso-and-map.png`). In dark theme the washed bars nearly vanish
+  (`T01-dark-map-dock-brush.png`).
+* Why: "these wells against all the others" is what the lasso is for.
+* Change: a "Marked vs rest" mode that normalises each to 100 % (two outlines or side-by-side
+  bars), switched on automatically when the marked share is under ~20 %.
+
+### UX-06 · major · At 1100x700 there is no workable dock size; the dock height ignores the window
+* Where: `frontend/src/lib/link/dock.svelte.ts`, `PlotDock.svelte`, `PlotPanels.svelte`.
+* Repro: drag the dock taller at 1480x940, resize to 1100x700 (Map): map 200 px high, all of it
+  under warning + legend (`S02-map-dock-1100x700.png`); arrow the grip to its minimum: plots 130 px,
+  crossplot squashed (`S03-map-dock-1100x700-small.png`). Log viewer: the plot column lies over the
+  correlation toolbar and hides *Show filter* (`S04-logs-dock-1100x700.png`).
+* Change: keep the dock height as a fraction of the work area clamped so the map keeps ≥ 320 px;
+  at that size show one plot at a time with tabs instead of two squashed ones; double-click on the
+  grip resets the height; in the Log viewer never overlay the toolbar row.
+
+### UX-07 · major · The model strip compares unlike numbers ("from")
+* Where: `frontend/src/lib/workflow/ModelStrip.svelte` (headline vs `previous`).
+* Repro: Drogon Modelling > Porosity, run Valysar, Therys, then Volon for the first time.
+* What happens: "φ Volon 0.184 from 0.175 +0.010" - Volon had no previous value; 0.175 is the
+  mean over Valysar + Therys. After all zones: "φ 0.178 from 0.175 +0.003" (3 zones vs 2)
+  (`G03-porosity-run.png`, `G05-simready-initial.png`).
+* Why: the strip exists to show what a change did; it shows a change that did not happen.
+* Change: compare per zone and only when the previous headline has that zone (and the same
+  zone set for the total); otherwise show "first run".
+
+### UX-08 · major · Statistics has a second, invisible weighting switch
+* Where: `views/statistics/StatisticsView.svelte` / `shared.svelte.ts` ("Weighted by ... thickness").
+* Repro: Data quality > Vertical thickness; Statistics: toggle "Weighted by TVD thickness" off.
+* What happens: every card says "per sample (unweighted)"; the filter bar still says *Vertical
+  weighting*; Map, Spatial, Grid QC stay weighted. Back in Statistics the switch keeps its state.
+* Change: make the switch set the global `filter.weighting` (it then shows in the filter bar), or
+  remove it.
+
+### UX-09 · major · The per-well, per-zone table clips its numbers
+* Where: `views/statistics/ZoneTableCard.svelte` (DataTable).
+* Repro: Statistics, scroll to *Zones per well* at 1480x940 (`C02-zones-per-well.png`).
+* What happens: table 1296 px in a 1190 px card; KLOGH mean is cut mid-number ("599.", "1,01"),
+  SW mean off screen; the empty *No thickness* column takes ~300 px.
+* Why: this is the "porosity per well per zone" table of task A.
+* Change: hide columns that are empty for every row, give numeric columns a fixed min width and
+  let *Note*-type columns wrap.
+
+### UX-10 · major · The declared grid is not loaded, under three names, and a saved model is hidden
+* Where: `views/map/ControlPanel.svelte` ("Load 3D grid"), `views/view3d` ("Load declared grid"),
+  `views/gridqc/GridLoadPanel.svelte` / `views/modeling/NoGrid.svelte` ("Load the project's
+  grid"); project open in `lib/state/project.svelte.ts`.
+* Repro: open Drogon; Map / 3D / Grid QC / Modelling each ask. Reopen a project with a saved
+  6-step model: Modelling shows only "A grid is needed" (`G16-reopen.png`); *Rebuild model*
+  appears after loading (`G17-...`), and took 16 s (docs: ~5 s).
+* Change: load the manifest's grid in the background on open (3.6-3.8 s here) with a progress
+  chip in the shell; one name for the action; on the no-grid page say "a saved model with 6
+  steps will be rebuilt after the grid loads".
+
+### UX-11 · major · Volve opens framed on all 33 wellbores
+* Where: `views/map/MapCanvas.svelte` (initial fit).
+* Repro: Volve, Map (`V02-volve-map.png`): the 7 logged wells and the kriged surface are a
+  ~50x50 px cluster in a 14 x 9 km frame of picks-only wells.
+* Change: fit initially to the wells with a value in the selected zone (and the surface), with
+  *Fit to data* cycling to "all wells".
+
+### UX-12 · major · Missing side-by-side: a well's logs next to the map (and a map inset for the correlation)
+* Where: shell / `views/logs`, `views/map`.
+* Repro: on the Map, a click focuses a well and the tooltip is rich, but seeing its logs means a
+  view switch; the correlation panel picks "first 8 of 9" wells in project order with no map to
+  choose them (`B06-correlation.png`).
+* Why: "does this well's log explain its map value?" and "where are these wells?" are the
+  questions of tasks A, B and E; Petrel / RMS users expect a well section drawn from the map.
+* Change: a "Log" panel in the plot dock that shows the focus well's tracks (the dock already
+  hosts plots), and a small locator map in the correlation header where wells are picked by
+  clicking.
+
+### UX-13 · major · Building the model takes 15 clicks and 8 zone switches
+* Where: `views/modeling/RunMenu.svelte`, `Workspace.svelte`.
+* Repro: facies, porosity, permeability each need zone select + *Run <zone>* x3.
+* Change: "Run all zones" (same parameters, one undoable step per zone) in the run menu.
+
+### UX-14 · minor · Escape does not clear a brush or marking
+* Where: `frontend/src/lib/link/MarkingBar.svelte:55` (Escape only closes menus).
+* Repro: brush the docked histogram, press Escape: the marking stays.
+* Change: Escape clears the live brush first, then the marking (Undo stays for the rest).
+
+### UX-15 · minor · The exclude dialog does not show the interval it will exclude
+* Where: `views/logs/ExclusionForm.svelte`, `SingleWell.svelte`.
+* Repro: A-4, Shift-drag 3087-3168 m: only the cursor line is drawn (`B03-shift-drag-exclude.png`).
+* Change: draw the pending interval as a hatched band while the dialog is open, following the
+  MD fields.
+
+### UX-16 · minor · The inclination limit is reported as "cutoffs" and well counts ignore the filter
+* Where: map well notes (`views/map/WellValuesCard.svelte`), statistics subtitles
+  (`views/statistics/shared.svelte.ts`).
+* Repro: Data quality ≤ 60°: A-4 row "no PHIT samples in the zone passing the cutoffs" while
+  *Cutoffs: None* (`B08-map-after-filter.png`); Statistics subtitles "9 logged wells" with 8
+  contributing (0 with PHIT ≥ 0.9, `H04-empty-stats.png`).
+* Change: name the rule that removed the samples ("steeper than 60°"); count wells that
+  contribute.
+
+### UX-17 · minor · Sample counts do not reconcile on one screen
+* Repro: A-4: list / Overview 8,963, header "n = 9,129 samples in view range"; Grid QC "Blocking
+  located 10,805 of 13,624 filtered samples" with 10,802 in the filter bar (`F02-...`).
+* Change: say what each count covers ("9,129 incl. 166 outside the zones"); Grid QC should count
+  in the filter bar's units.
+
+### UX-18 · minor · The filter bar changes height and the view jumps
+* Where: `frontend/src/lib/ui/FilterBar.svelte`.
+* Repro: Drogon, a weighting or ≤ 60° change makes the dominance warning appear / disappear: the
+  bar goes from two rows to one and the content moves 22 px (`B02-...`, `B07-...`).
+* Change: reserve the second row (or put the warning in the summary row).
+
+### UX-19 · minor · Data quality popover is taller than the window
+* Where: `frontend/src/lib/ui/QualityFilter.svelte`.
+* Repro: 1480x940, open Data quality: exclusions list and *Done* below the fold
+  (`A07-dataquality-dropdown.png`, `B07-...`).
+* Change: cap the popover at the viewport and scroll its body; keep *Done* sticky.
+
+### UX-20 · minor · Log viewer tracks lose space and labels at 1480 px
+* Where: `views/logs/SingleWell.svelte`, `TrackHeader.svelte`, `draw.ts`.
+* Repro: Drogon with plots beside: KLOGH / RHOB / FACIES behind a horizontal scroll, well name
+  "55_33-..." (`E08-...`); Volve without plots: headers "IN... d.", "KLO... m..", "RD... oh...",
+  pick labels cut at the right edge, export icon alone on a wrapped row (`V04-...`, `V05-...`).
+* Change: right-align pick labels inside the last track, abbreviate units not names, and let the
+  toolbar wrap as one group.
+
+### UX-21 · minor · 3D view frames the data loosely and labels float
+* Where: `views/view3d/View3dView.svelte`, `builders.ts`.
+* Repro: Drogon 3D with the marking, *Fit* (`E07-brush-3d-fit.png`): the wells fill ~40 % of the
+  frame, labels sit at the top of the drawn context path far above the logged part.
+* Change: fit to the logged / zone part when *Paths drawn* is "Context"; anchor labels at the
+  top of the zone part.
+
+### UX-22 · minor · Simulation model header stack
+* Where: `views/simready/SimreadyView.svelte`, `SummaryStrip.svelte`, `ModelStrip.svelte`.
+* Repro: 1100x700, Simulation model: filter bar + model strip + report line + sim strip -> content
+  starts at y = 230 (`S07-...`); stat tiles truncate ("v/v over 9,766 calibrating sa..."), the
+  contacts table cuts the Rs column (`G05-...`).
+* Change: merge the two strips into one row, put the report line in a popover on the strip.
+
+### UX-23 · minor · Developer words in the UI
+* Repro: "Changed since the stored run ... transform.distribution.source: declustered → normal ·
+  transform.outputRange.min" (`G09-...`); contacts help "made (simready_derive 'regions')".
+* Change: use the field labels ("Target distribution: declustered → normal").
+
+### UX-24 · minor · No input validation for output range; wrong error cause
+* Where: `views/modeling/ParamGroups.svelte`.
+* Repro: Porosity > Output range min = 3000 (v/v): accepted; preview fails with "The data have no
+  variability; give the distribution a standard deviation" (`G09-porosity-edited.png`).
+* Change: validate against the curve's physical range; report the parameter that is wrong.
+
+### UX-25 · minor · Simulation model without a grid: wrong step states
+* Where: `views/simready/Stepper.svelte`, `store.svelte.ts`.
+* Repro: project without grid, Simulation model: *Contacts & fluids* green check with "no FWL";
+  *Saturation height* "fitting…" with nothing in flight, indefinitely (`H02-nogrid-simready.png`).
+* Change: step 1 "needs an FWL" (not done); step 2 "needs an FWL".
+
+### UX-26 · minor · Own data without locations: degenerate map, no fix hints
+* Where: `views/map/MapCanvas.svelte`, `views/map/WellValuesCard.svelte`, load warnings in
+  `views/overview/OverviewView.svelte`, `ProjectChooser.svelte`.
+* Repro: folder with 2 LAS + tops, no wellheads: map axes "−0 m / 0 m / 1 m", one well in a corner,
+  the other missing, note "high-angle crossing (–° apparent inclination)" (`I04-own-map.png`);
+  warnings say "no wellhead location found" without saying what to add (`I03-...`); in the path-
+  only chooser nothing is said about formats.
+* Change: on the map, "2 wells have no location - add wellheads.csv (well, x, y, kb)"; every load
+  warning ends with its fix; show the format line and a link to the conventions under the path
+  field always.
+
+### UX-27 · minor · *Keep only* chip does not say what was kept
+* Where: `frontend/src/lib/link/SelectionChips.svelte`.
+* Repro: lasso on map + crossplot, Keep only: chip "Only map area · area on KLOGH × PHIT"
+  (`E11-after-keep-only.png`).
+* Change: name it ("area of 4 wells on the map", "KLOGH 0.13-7.5 × PHIT 0.03-0.18") and draw the
+  map polygon while the chip is hovered.
+
+### UX-28 · minor · Empty states do not name the rule that emptied them
+* Repro: Cutoffs PHIT ≥ 0.9: "No PHIT values in the current selection - widen the global filter"
+  (`H04-...`).
+* Change: "PHIT ≥ 0.9 removes all samples - [remove]".
+
+### UX-29 · minor · Three zone controls on the Map
+* Where: `views/map/ControlPanel.svelte`.
+* Repro: filter-bar *Zones*, "Zones shown" chips, "Zone value · Zone" select, all on screen
+  (`A04-...`); their meanings differ (filter / display / mapped zone).
+* Change: label the select "Map zone" and put it above the chips; chips read "Filter".
+
+### UX-30 · minor · Statistics has no zone chips in its header
+* Where: `views/statistics/StatisticsView.svelte`.
+* Repro: Map and Log viewer have zone chips; Statistics only in *Zones per well*.
+* Change: the same `ZoneChips` in the header row.
+
+### UX-31 · minor · Dock grip has no reset and coarse keyboard steps
+* Repro: double-click / Home / End on the grip do nothing; ArrowDown moves 24 px.
+* Change: double-click resets; Home / End go to min / max.
+
+### UX-32 · minor · Map is not refreshed for its zone count while the filter drops wells
+* Repro: ≤ 60°: the zone select still reads "Valysar · 9 wells" with 8 contributing (`B08-...`).
+* Change: "8 of 9 wells".
+
+### UX-33 · polish · Contour labels read like well values; well labels overlap
+* Repro: Drogon map: white tags 0.26 / 0.24 / 0.22 stacked in a column under 55_33-A-1; 55_33-1
+  and 55_33-A-1 labels overlap (`A05-map-hover-A1.png`).
+* Change: thinner, borderless contour labels along the line; label collision avoidance.
+
+### UX-34 · polish · Wording and number formats
+* "1 well here have"; "mean phit" (lower case, `H03-...`); Volve TVDSS top "81.96" among integers;
+  *Max incl.* "–" for wells "assumed vertical".
+
+### UX-35 · polish · Volve labels
+* Correlation zone labels "Hugi...", "Draup..."; white text on the pink Sleipner band.
+
+### UX-36 · polish · Horizontal variogram label sits on a point
+* "sill = variance 0.00708" overlaps the last experimental point (`D01-...`).
+
+### UX-37 · polish · Changed-since count disagrees with the what-if
+* "1 dependent step will update" while the what-if (and the update) ran 3 (`G13-...`).
+
+### UX-38 · polish · Stale report line under an all-amber strip
+* After a filter change the line still says "After update ...: re-ran KLOGH_model, SW_SHF,
+  volumes" above six out-of-date chips (`G15-...`).
 
 ## 3. Walk-throughs
 
@@ -261,3 +565,92 @@ there is no "run all zones". Times: facies 0.7-1.3 s per zone, porosity ~1.0 s, 
 * Map of that project (`I04-own-map.png`): a degenerate frame (axes "−0 m, 0 m, 1 m", scale bar
   0.2 m), one well in the corner, the other not drawn, and the well's note reads
   "high-angle crossing (–° apparent inclination)" for a well assumed vertical.
+
+### Clicks and settle times at a glance (Drogon, 1480x940)
+
+| Step | Clicks | Settle |
+|---|---|---|
+| open sample from the start screen | 1 | 0.56 s |
+| Overview -> Map (first time) | 1 | 1.3 s |
+| Map -> Log viewer / Statistics / Spatial / 3D / Grid QC | 1 | 0.3 / 0.9 / 1.4 / 1.0 / 0.2 s |
+| exclude a stretch (Shift-drag, reason chip, Apply) | 1 drag + 2 | 0.3 s |
+| data-quality ≤ 60° / weighting | 2 | 0.45 s each |
+| open plots, brush the tail | 1 + 1 drag | 0.35 s + 0.67 s |
+| Keep only / Undo / Exclude as intervals / Undo | 1 / 1 / 3 / 1 | 1.65 / 0.4 / 1.6 / 1.8 s |
+| load the declared grid | 1 | 3.6 s |
+| first model (facies, φ, k x 3 zones, N/G, SHF, Sw, volumes) | 15 + 8 zone switches | ~25 s of runs |
+| porosity re-run with Update downstream | 1 | 1.2 s + 9.8 s chain |
+| What-if downstream | 1 | 10.9 s |
+| Rebuild model after reopen | 2 (load grid, rebuild) | 3.8 s + 16.0 s |
+
+## 4. Bugs (wrong on screen, each with a repro)
+
+| ID | Bug | Repro | Finding |
+|---|---|---|---|
+| B-01 | Model strip "from" compares a zone mean with an all-zone mean of a partial previous run | Modelling > Porosity, run Valysar, Therys, then Volon: "φ Volon 0.184 from 0.175" | UX-07 |
+| B-02 | Overview curve coverage shows INCL and TVDUNC at 0 % for every well | open any sample, Overview (`A02-...`, `I03-...`); the curves exist (`B02-logs-A4-MD.png`) | - (`views/overview/CoverageMatrix.svelte`) |
+| B-03 | "Saturation height · fitting…" forever and a green check on "Contacts · no FWL" without a grid / FWL | project without grid, Simulation model (`H02-...`) | UX-25 |
+| B-04 | Wells without location: map frame "−0 m / 0 m / 1 m", one of two wells drawn, note "high-angle crossing (–° apparent inclination)" | folder with LAS + tops only, Map (`I04-...`) | UX-26 |
+| B-05 | Grid QC counts 13,624 filtered samples in a project of 11,342 (10,802 after the filter) | Drogon, 1 exclusion, Grid QC (`F02-...`) | UX-17 |
+| B-06 | Statistics subtitles count logged wells, not contributing wells ("9 logged wells" with 8, and with 0) | ≤ 60° or PHIT ≥ 0.9, Statistics | UX-16 |
+| B-07 | Output range min 3000 accepted for porosity; error blames "no variability" | Modelling > Porosity > Output range | UX-24 |
+| B-08 | "1 dependent step will update" while 3 are re-run | edit porosity, read the Changed-since line, What-if | UX-37 |
+| B-09 | Map zone select keeps "9 wells" when the filter leaves 8 | ≤ 60°, Map | UX-32 |
+
+Performance against the docs: KLOGH_model co-simulation 8.2 s in the chain (docs: 2.5-3 s);
+Rebuild model 16.0 s on Drogon (docs: about 5 s). Both were signalled with progress, so they read
+as slow, not broken.
+
+## 5. Keep (do not lose these when fixing)
+
+* The **data-quality filter** as a whole: well-path types with counts, ≤ 45/60/75° shortcuts,
+  TVDUNC limit, the three weightings with an explanation each, the filter-bar dominance warning
+  with its one-click remedy, the quick action "Exclude section steeper than 60°" on a lateral.
+* **Shift-drag to exclude** with reason chips, the hatched band with its reason, and the
+  "Excluded" list under the tracks; removed data demoted (dashed on the map, hatched in logs).
+* **Honest numbers**: n on every card, "assumed variogram / not calibrated / r = 0.02" on the map,
+  "fitted range ran into its upper limit", "1 well without a low-angle top-to-base crossing left
+  out", the picks-only notice in the log viewer.
+* The **marking bar**: chips per brush, intersect-by-default, Invert / Keep only / Exclude /
+  Exclude as intervals each with Undo, counts "3,613 samples in 9 wells · 542 m of hole"; the log
+  viewer's bands, flags and per-well marked counts (`E08-...`).
+* The **model chain's states**: spinner chips and "updating" tags during a run, amber "out of
+  date" with reasons, "Update 3 steps", what-if labelled "not stored", rebuild with "inputs came
+  back identical", and *Use the fitted model* from Spatial analysis in Modelling.
+* **Grid QC**'s logs -> blocked -> grid chain with the two named deltas and per-zone profiles.
+* Statistics' raincloud, table twins on every chart, correlation cell -> crossplot.
+* Empty and error states ("Volumes needs the 3D grid - Open Grid QC", "Folder not found").
+* Dark theme and keyboard-resizable dock grip (separator role, visible focus ring).
+
+## 6. Fix plan for one agent (value for effort, grouped by component)
+
+1. **Simulation model inputs** (`views/simready/store.svelte.ts`, `StepVolumes.svelte`,
+   `logatlas/api/endpoints_saturation.py` `default_grid_properties`, `lib/workflow/ModelStrip.svelte`):
+   UX-01 defaults from the chain + "reads" hint on the strip; then B-01 / UX-07 (per-zone
+   "from"), UX-38 (clear the report line when the strip goes stale), UX-37 (dependent count).
+   Highest value; small code.
+2. **Map frame and overlays** (`views/map/MapCanvas.svelte`, `MapView.svelte`, `Warnings.svelte`,
+   `ControlPanel.svelte`): UX-02 (fit to the free rectangle, re-fit on resize, one-line warning),
+   UX-11 (initial fit to wells with values), UX-04 (Use the Spatial analysis variogram - reuse the
+   Modelling code path), UX-29, UX-32, UX-33, B-04 / UX-26 (no-location state).
+3. **Dock** (`lib/link/dock.svelte.ts`, `PlotDock.svelte`, `PlotPanels.svelte`,
+   `DistributionPanel.svelte`, `MarkingBar.svelte`, `SelectionChips.svelte`): UX-06 (fractional,
+   clamped height, tabs when low, reset), UX-05 (marked-vs-rest normalisation, dark-theme washed
+   contrast), UX-14 (Escape), UX-27 (chip names), UX-31.
+4. **Colour** (`lib/charts/colors.ts` `codeColor`, Grid QC and Modelling QC series): UX-03. One
+   palette decision, then mechanical changes; re-run the palette validator in both themes.
+5. **Statistics** (`StatisticsView.svelte`, `shared.svelte.ts`, `ZoneTableCard.svelte`): UX-08
+   (weighting switch -> global), UX-09 (table columns), UX-16 / B-06 (contributing wells), UX-30.
+6. **Grid loading** (`lib/state/project.svelte.ts`, `GridLoadPanel.svelte`, `NoGrid.svelte`, Map and
+   3D load buttons): UX-10 auto-load + one name + saved-model note.
+7. **Modelling** (`RunMenu.svelte`, `ParamGroups.svelte`, Changed-since line): UX-13 run all
+   zones, UX-24 validation, UX-23 wording.
+8. **Small fixes**: B-02 coverage of derived curves (`CoverageMatrix.svelte`), UX-15 pending
+   exclusion band, UX-17 / B-05 counts, UX-18 filter-bar height, UX-19 popover height, UX-25 step
+   states, UX-28 empty-state rule names, UX-20 / UX-21 / UX-22 / UX-34-36 labels and layout.
+9. **Larger, decide with the user first**: UX-12 (a focus-well log panel in the dock and a locator
+   map in the correlation) - most valuable missing link, but a new panel.
+
+Leave alone: the filter / marking split and its rules, the marking colour, the honesty of the
+warnings (shorten where they sit, not what they say), the stepper structure of both modelling
+views, and the per-zone run model (add "all zones", do not replace it).
