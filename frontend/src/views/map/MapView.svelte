@@ -19,6 +19,7 @@
   import { createQuery } from '$lib/api/query.svelte';
   import type { Cutoff, Filter, Trajectories, WellsCurve } from '$lib/api/types';
   import type { FilterIntervals } from '$lib/api/types.quality';
+  import type { MarkClause } from '$lib/api/types.marking';
   import { quality, WELL_TYPES } from '$lib/state/quality.svelte';
   import type { ZoneTableResult } from '$lib/api/types.stats';
   import type { InterpolateMapResult, LateralTrendResult, WellSpacingResult } from '$lib/api/types.spatial';
@@ -511,10 +512,13 @@
   /** lassos drawn on the map that are part of the marking */
   const markAreas = $derived.by<MarkArea[]>(() => {
     const g = marking.group(MAP_KEY);
-    if (!g) return [];
-    const area = (c: (typeof g.include)[number], kind: 'in' | 'out'): MarkArea[] =>
+    const area = (c: MarkClause, kind: 'in' | 'out'): MarkArea[] =>
       c.kind === 'polygon' ? [{ kind, points: c.points.map(([x, y]) => [x - origin[0], y - origin[1]] as [number, number]) }] : [];
-    return [...g.include.flatMap((c) => area(c, 'in')), ...g.exclude.flatMap((c) => area(c, 'out'))];
+    const own = g ? [...g.include.flatMap((c) => area(c, 'in')), ...g.exclude.flatMap((c) => area(c, 'out'))] : [];
+    // a "Keep only" / "Exclude" rule pointed at in the filter bar: its map areas (UX-27)
+    const rule = marking.previewRule?.marking.groups.find((gg) => gg.key === MAP_KEY);
+    const preview = rule ? [...rule.include.flatMap((c) => area(c, marking.previewRule!.mode === 'keep' ? 'in' : 'out'))] : [];
+    return [...own, ...preview];
   });
   function onLasso(points: [number, number][], mode: BrushMode) {
     // whole metres are plenty for a hand-drawn outline

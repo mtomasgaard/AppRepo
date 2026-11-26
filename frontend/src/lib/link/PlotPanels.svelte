@@ -10,7 +10,7 @@
   import { project } from '$lib/state/project.svelte';
   import CrossplotPanel from './CrossplotPanel.svelte';
   import DistributionPanel from './DistributionPanel.svelte';
-  import { dock, MIN_DOCK_H, MIN_PANEL_H, MIN_PANEL_W } from './dock.svelte';
+  import { dock, MIN_DOCK_H, MIN_PANEL_H, MIN_PANEL_W, ONE_PLOT_H } from './dock.svelte';
 
   interface Props {
     placement: 'bottom' | 'right';
@@ -32,7 +32,10 @@
   /** bottom: about a third of the window by default, never more than about half of it */
   const rowH = $derived(dock.heightFor(windowH));
 
-  const fit = $derived(side ? Math.max(1, Math.floor(boxH / MIN_PANEL_H)) : Math.max(1, Math.floor(width / MIN_PANEL_W)));
+  // low plots: one at a time over the full width (the bar's plot buttons act as tabs), not two squashed
+  const fit = $derived(
+    side ? Math.max(1, Math.floor(boxH / MIN_PANEL_H)) : rowH < ONE_PLOT_H ? 1 : Math.max(1, Math.floor(width / MIN_PANEL_W)),
+  );
   $effect(() => {
     dock.fit = fit;
   });
@@ -44,7 +47,8 @@
 
 <svelte:window bind:innerHeight={windowH} />
 
-<section class="panels" class:side class:overlay={side && overlay} style:height={side ? undefined : `${rowH}px`} bind:clientWidth={width} bind:clientHeight={boxH} aria-label="Plots">
+<section class="panels" class:side class:overlay={side && overlay} style:height={side ? undefined : `${rowH}px`}
+  style:top={side && overlay ? `${dock.overlayTop}px` : undefined} bind:clientWidth={width} bind:clientHeight={boxH} aria-label="Plots">
   {#if side ? boxH > 0 : true}
     {#each shown as id (id)}
       {#if id === 'dist'}

@@ -11,6 +11,7 @@
   "Mark interval" (then drag) adds a depth interval of this well to the marking.
 -->
 <script lang="ts">
+  import { dock } from '$lib/link/dock.svelte';
   import type { Snippet } from 'svelte';
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import { createQuery } from '$lib/api/query.svelte';
@@ -815,10 +816,17 @@
     return vis.length ? [Math.min(...vis.map((v) => v[0])), Math.max(...vis.map((v) => v[1]))] : null;
   });
   const highAngle = $derived(logs.axis === 'tvdss' && (info?.maxInclination ?? 0) > 60);
+
+  // plots lying over the view in a narrow window start below this toolbar (UX-06)
+  let toolbarH = $state(0);
+  $effect(() => {
+    dock.overlayTop = toolbarH;
+    return () => (dock.overlayTop = 0);
+  });
 </script>
 
 <div class="single">
-  <div class="toolbar">
+  <div class="toolbar" bind:clientHeight={toolbarH}>
     {@render modeSwitch()}
     <span class="sep"></span>
     <Segmented

@@ -20,6 +20,7 @@
   import Segmented from '$lib/ui/Segmented.svelte';
   import Select from '$lib/ui/Select.svelte';
   import { dock } from './dock.svelte';
+  import { marking } from '$lib/state/marking.svelte';
 
   /** height available to the panel, px */
   let { height }: { height: number } = $props();
@@ -70,6 +71,11 @@
     {#if hasZones}
       <Segmented label="Grouping" size="sm" bind:value={dock.distGroup} options={[{ value: 'none', label: 'All' }, { value: 'zone', label: 'By zone' }]} />
     {/if}
+    {#if marking.active && !rain && !discrete && dock.distKind === 'hist' && groupBy === 'none'}
+      <button class="vs" class:on={dock.distCompare !== false} aria-pressed={dock.distCompare !== false} data-dist-compare
+        title="Marked vs rest, each normalised to 100 % (automatic when the marked share is under 20 %); off: the marked share of every bar"
+        onclick={() => (dock.distCompare = dock.distCompare === false ? true : false)}>vs rest</button>
+    {/if}
     {#if !narrow}<span class="n num" class:stale={q.stale}>{n != null ? `n = ${fmt.int(n)}` : ''}</span>{/if}
   </header>
   <div class="body" class:stale={q.stale}>
@@ -80,7 +86,7 @@
     {:else if rain && rd}
       <Raincloud data={rd} compact />
     {:else if hc}
-      <Histogram data={hc} marked={hq.marked} mode={dock.distKind === 'cdf' ? 'cdf' : 'hist'} layout="overlay" {plotHeight} compact />
+      <Histogram data={hc} marked={hq.marked} mode={dock.distKind === 'cdf' ? 'cdf' : 'hist'} layout="overlay" {plotHeight} compact compare={dock.distCompare} />
     {:else if hd}
       <Proportions data={hd} compact />
     {/if}
@@ -112,6 +118,22 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+  }
+  .vs {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .vs.on {
+    border-color: var(--accent);
+    color: var(--ink);
   }
   .n.stale {
     opacity: 0.55;

@@ -19,11 +19,20 @@ export const MIN_PANEL_W = 380;
 export const MIN_PANEL_H = 250;
 export const MIN_DOCK_H = 190;
 export const MAX_DOCK_H = 560;
+/** the view above the dock keeps at least this much (a map under its overlays needs it) ... */
+export const MIN_VIEW_H = 320;
+/** ... below the filter bar and above the marking bar (px of the window they take, about) */
+const CHROME_H = 110;
+/** below this plot height one plot at a time is shown (the bar's plot buttons switch it) */
+export const ONE_PLOT_H = 230;
 
 class DockState {
   open = $state(false);
-  /** height of the plot area, px, once the user has dragged the dock's top edge; null = automatic */
-  height = $state<number | null>(null);
+  /** height of the plot area as a fraction of the window, once the user has dragged the dock's top
+   *  edge (a fraction, so it scales with the window: UX-06); null = automatic */
+  frac = $state<number | null>(null);
+  /** px the plots beside the view keep free at the top when they lie over it (its toolbar) */
+  overlayTop = $state(0);
   /** panels switched on, oldest first: when not all fit, the most recent are shown */
   order = $state<PanelId[]>(['dist', 'xplot']);
   /** how many plots fit at once where the dock is shown now (set by the dock itself) */
@@ -33,6 +42,8 @@ class DockState {
   curve = $state('');
   distKind = $state<'hist' | 'cdf' | 'raincloud'>('hist');
   distGroup = $state<'none' | 'zone'>('none');
+  /** marked vs rest in the histogram: null = automatic (under 20 % marked), true / false = the user's */
+  distCompare = $state<boolean | null>(null);
   // crossplot
   x = $state('');
   y = $state('');
@@ -86,14 +97,19 @@ class DockState {
       else this.open = false;
     } else this.order = [...this.order.filter((p) => p !== id), id];
   }
-  setHeight(h: number, max = MAX_DOCK_H) {
-    this.height = Math.round(Math.max(MIN_DOCK_H, Math.min(max, h)));
+  /** Set the plot height (px) in a window `windowH` px tall; kept as a fraction of the window. */
+  setHeight(h: number, windowH: number) {
+    this.frac = Math.max(MIN_DOCK_H, Math.min(this.maxFor(windowH), h)) / windowH;
   }
-  /** plot-area height for a window `windowH` px tall: the user's, else about a third of the window */
+  /** the tallest the plots may be: the view keeps MIN_VIEW_H */
+  maxFor(windowH: number): number {
+    return Math.max(MIN_DOCK_H, Math.min(MAX_DOCK_H, windowH - CHROME_H - MIN_VIEW_H));
+  }
+  /** plot-area height for a window `windowH` px tall: the user's share of it, else about a third */
   heightFor(windowH: number): number {
-    const max = Math.min(MAX_DOCK_H, Math.round(windowH * 0.55));
     const auto = Math.min(300, Math.round(windowH * 0.34));
-    return Math.max(MIN_DOCK_H, Math.min(this.height ?? auto, max));
+    const want = this.frac != null ? Math.round(this.frac * windowH) : auto;
+    return Math.max(MIN_DOCK_H, Math.min(want, this.maxFor(windowH)));
   }
 }
 

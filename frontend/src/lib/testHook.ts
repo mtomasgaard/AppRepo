@@ -66,7 +66,7 @@ export function installTestHook() {
     setDock: (d: { open?: boolean; panels?: PanelId[]; height?: number } & Partial<Pick<typeof dock, 'curve' | 'distKind' | 'distGroup' | 'x' | 'y' | 'logX' | 'logY' | 'colorBy' | 'tool' | 'depthCurve' | 'depthAxis'>>) => {
       const { open, panels, height, ...settings } = d;
       if (panels) dock.order = panels;
-      if (typeof height === 'number') dock.setHeight(height);
+      if (typeof height === 'number') dock.setHeight(height, window.innerHeight);
       if (typeof open === 'boolean') dock.open = open;
       Object.assign(dock, settings);
     },

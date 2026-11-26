@@ -4,16 +4,18 @@
 -->
 <script lang="ts">
   import { filter } from '$lib/state/filter.svelte';
+  import { marking } from '$lib/state/marking.svelte';
   import Icon from '$lib/ui/Icon.svelte';
 
   function remove(i: number) {
     filter.selections = filter.selections.filter((_, k) => k !== i);
+    marking.previewRule = null;
   }
 </script>
 
 {#each filter.selections as rule, i (i)}
   {@const text = rule.label || 'a selection'}
-  <span class="rule" title="{rule.mode === 'keep' ? 'Only the samples in' : 'Without the samples in'}: {text} (made from a marking)">
+  <span class="rule" role="note" onmouseenter={() => (marking.previewRule = rule)} onmouseleave={() => (marking.previewRule = null)} title="{rule.mode === 'keep' ? 'Only the samples in' : 'Without the samples in'}: {text} (made from a marking)">
     <span class="pre">{rule.mode === 'keep' ? 'Only' : 'Without'}</span>
     <span class="txt">{text}</span>
     <button type="button" aria-label="Remove this rule: {rule.mode === 'keep' ? 'only' : 'without'} {text}" onclick={() => remove(i)}>

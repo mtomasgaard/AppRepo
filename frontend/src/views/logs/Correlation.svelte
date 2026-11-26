@@ -5,6 +5,7 @@
   per-well read-out, and the zone tops as a table.
 -->
 <script lang="ts">
+  import { dock } from '$lib/link/dock.svelte';
   import type { Snippet } from 'svelte';
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import type { WellLogs } from '$lib/api/types';
@@ -626,10 +627,17 @@
     { value: 'northing', label: 'North → south' },
     { value: 'distance', label: 'Distance from first well' },
   ];
+
+  // plots lying over the view in a narrow window start below this toolbar (UX-06)
+  let toolbarH = $state(0);
+  $effect(() => {
+    dock.overlayTop = toolbarH;
+    return () => (dock.overlayTop = 0);
+  });
 </script>
 
 <div class="corr">
-  <div class="toolbar">
+  <div class="toolbar" bind:clientHeight={toolbarH}>
     {@render modeSwitch()}
     <span class="sep"></span>
     <MultiSelect

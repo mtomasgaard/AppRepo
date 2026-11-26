@@ -47,12 +47,21 @@
       closeMenus();
     }
   }
+  /** Escape: closes a menu; else cancels a brush being dragged; else clears the marking (UX-14) */
+  function onEscape(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (menu || asIntervals) return closeMenus();
+    const t = e.target as HTMLElement | null;
+    if (t?.closest('input, select, textarea, [role=dialog], [role=menu], [role=listbox]')) return;
+    if (marking.cancelLive()) return;
+    if (marking.active) marking.clear();
+  }
   function pick(id: PanelId) {
     dock.toggle(id, fit);
   }
 </script>
 
-<svelte:window onpointerdown={onWindowPointer} onkeydown={(e) => e.key === 'Escape' && closeMenus()} />
+<svelte:window onpointerdown={onWindowPointer} onkeydown={onEscape} />
 
 <div class="bar" role="toolbar" aria-label="Marking" bind:this={root}>
   {#if dockable}
