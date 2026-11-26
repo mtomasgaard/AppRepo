@@ -12,7 +12,7 @@ export const PERF = {
   queryDebounceMs: 120,
   /** the same for the linked-views marking evaluation and the marked-subset plots, ms */
   markingDebounceMs: 40,
-  /** at most this many requests of one query in flight; newer ones wait and only the newest is sent */
+  /** requests of one query in flight; newer ones wait and only the newest is sent (documents createQuery: fixed at 1, not read) */
   queryMaxInFlight: 1,
   /** while a brush is dragged, the marking is updated at most this often (ms) */
   brushLiveMs: 140,

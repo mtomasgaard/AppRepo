@@ -364,11 +364,14 @@
     if (!data || sliceIndex === null) return;
     const c = data.cells;
     const acc = new Map<number, { x: number; y: number; n: number }>();
+    /** the conditioning-cell markers: labels keep clear of them */
+    const cellsAt: { x: number; y: number; w: number; h: number }[] = [];
     for (let n = 0; n < c.i.length; n++) {
       const onSlice = axis === 'k' ? c.k[n] === sliceIndex : axis === 'i' ? c.i[n] === sliceIndex : c.j[n] === sliceIndex;
       if (!onSlice) continue;
       const p = at(c.i[n], c.j[n], c.k[n]);
       if (!p) continue;
+      cellsAt.push({ x: p[0] - 5, y: p[1] - 5, w: 10, h: 10 });
       const a = acc.get(c.well[n]) ?? { x: 0, y: 0, n: 0 };
       a.x += p[0];
       a.y += p[1];
@@ -386,7 +389,7 @@
       ctx.font = `${hi ? 600 : 400} 11px ${t.fontFamily}`;
       items.push({ id: String(w), x: a.x / a.n, y: a.y / a.n, r: 7, w: ctx.measureText(name).width + 4, h: 14, priority: hi ? 1e9 : a.n });
     }
-    const placed = placeLabels(items, [], { x: 0, y: 0, w: size.width, h: size.height });
+    const placed = placeLabels(items, cellsAt, { x: 0, y: 0, w: size.width, h: size.height });
     for (const [w] of acc) {
       const box = placed.get(String(w));
       if (!box) continue;
