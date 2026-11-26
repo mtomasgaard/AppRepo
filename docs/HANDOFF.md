@@ -47,6 +47,9 @@ of the work and what is left. Delete it when the list at the bottom is empty.
 16. (2026-11-26) "I will use the dashboard on a large, old field with a very large database. Thus,
     performance is very important, both visualizations and computation. Deploy dedicated agents to
     look into this."
+17. (2026-11-26) "Im open to other faster libraries." - for the performance work: libraries may be
+    replaced or added where measurements show a gain (engine and UI), within the no-port rule,
+    pip-installable wheels on Windows / macOS / Linux, a single-file UI bundle.
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 
