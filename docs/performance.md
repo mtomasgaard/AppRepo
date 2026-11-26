@@ -683,6 +683,7 @@ project and the project cache (the pickle is gone). At tier L (600 wells, 12 M s
 | resident memory after that open | 3.0 GB | **0.95 GB** |
 | `from_frames` on frames in memory | - | **8.9 s** (+9.5 s to the first answer: geometry curves, summary) |
 | frames + project in memory | - | 5.9 GB (frames alone 4.7 GB): the logs are not copied |
+| first open of the LAS folder (bench, stdio) | 26.7 s | 40.1 s (+ writing the columnar cache, once) |
 | first open of the LAS folder, resident after | 3.0 GB | 3.4 GB (one dense copy, see 16.4) |
 | tier XL (2,500 wells, 40 M samples) | killed in the spatial view | **not run** (16.8) |
 
@@ -813,6 +814,17 @@ The arrays are read-only; replace a column and call `Project.touch()`, as before
   codes) about 4 s, the zonation from 26 K picks about 3 s (`io/zonation.py`, unchanged code),
   consolidation of the new columns 1 s. WHY: target under 10 s.
 * `convert` of the L files folder: 40.6 s, 3.4 GB written (`L-convert-after.json`, single run).
+* B1, the harness (WHAT: open, re-open, fresh process, frames, columnar folder and the log /
+  statistics / kriging scenarios over stdio; HOW: `flock $S/heavy.lock python scripts/bench.py
+  --project $S/perf/fields/L --transport stdio --no-grid --only logs.,stats.,map.kriging --out
+  docs/perf-results/data-in/L-open-after.json`, empty cache, single run, the machine shared with a
+  second agent that held the same lock between runs; RESULT `L-open-after.md`): first open
+  **40.1 s** (26.7 s before: the parse is the same, the extra is writing the 3.4 GB columnar cache
+  with the summary - once per changed folder); re-open in the same process 1.9 s (13.2 s), in a
+  fresh process **1.5 s** (12.4 s), the saved columnar folder 1.5 s, resident 0.96 GB;
+  `from_frames` 10.5 s (frames from `to_frames`); warm scenario times as before (stats.open 1.1 s,
+  stats.zone 0.26 s, logs.open 27 ms, kriging 0.7 s); cold ones read the mapped pages first
+  (stats.open 3.8 s cold vs 1.5 s before). Compare with `scripts/bench.py --compare`.
 
 ### 16.6 Results do not change: the functional tests
 
