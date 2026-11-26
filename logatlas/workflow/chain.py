@@ -50,21 +50,18 @@ def _now() -> str:
 
 
 # ---------------------------------------------------------------- fingerprints
-_ARRAY_FP: dict[tuple, tuple] = {}
-
-
-def array_fp(values: np.ndarray, scope: tuple[int, int] | None = None) -> str:
-    """Content hash of a property array (or of layers ``scope``), cached per array object."""
+def array_fp(values: np.ndarray, scope: tuple[int, int] | None = None, cache: dict | None = None) -> str:
+    """Content hash of a property array (or of layers ``scope``). ``cache`` memoises it per array
+    object for the lifetime of one evaluation (arrays can be changed in place, so never longer)."""
     key = (id(values), scope)
-    hit = _ARRAY_FP.get(key)
-    if hit is not None and hit[0]() is values:
-        return hit[1]
+    if cache is not None:
+        hit = cache.get(key)
+        if hit is not None and hit[0]() is values:
+            return hit[1]
     a = values if scope is None else values[:, :, scope[0]:scope[1]]
     fp = hashlib.blake2b(np.ascontiguousarray(a).tobytes(), digest_size=10).hexdigest()
-    if len(_ARRAY_FP) > 1024:
-        for k in [k for k, (ref, _) in _ARRAY_FP.items() if ref() is None]:
-            del _ARRAY_FP[k]
-    _ARRAY_FP[key] = (weakref.ref(values), fp)
+    if cache is not None:
+        cache[key] = (weakref.ref(values), fp)
     return fp
 
 
@@ -114,6 +111,7 @@ class ChainProbe:
         self.model = project.grid
         self.filter = job_filter(current_filter) if current_filter is not None else None
         self.setup = get_setup(project)
+        self._cache: dict = {}
 
     def prop_fp(self, name: str, scope=None) -> str | None:
         model = self.model
@@ -121,10 +119,10 @@ class ChainProbe:
             return None
         p = model.props.get(name)
         if p is not None:
-            return array_fp(p.values, scope)
+            return array_fp(p.values, scope, self._cache)
         members = set_members(model, name)
         if members:
-            return fingerprint([(m.name, array_fp(m.values, scope)) for m in members])
+            return fingerprint([(m.name, array_fp(m.values, scope, self._cache)) for m in members])
         return None
 
     def input_fp(self, inp: Input, call: Call) -> str | None:
@@ -146,7 +144,7 @@ class ChainProbe:
 
     def output_fp(self, name: str) -> str | None:
         p = self.model.props.get(name) if self.model is not None else None
-        return array_fp(p.values) if p is not None else None
+        return array_fp(p.values, None, self._cache) if p is not None else None
 
     def recipe_fp(self, call: Call) -> str:
         return fingerprint([call.method, _without_filter(call.method, call.params)])
