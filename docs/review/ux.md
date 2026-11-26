@@ -60,3 +60,39 @@ saved model recipes moved aside so the first contact is a first contact.
   the results panel. A-4's row says "no PHIT samples in the zone passing **the cutoffs**" while
   the filter bar says *Cutoffs: None* - the inclination limit leaks out under the wrong name.
 * Statistics subtitles say "9 logged wells · inclination ≤ 60°" while only 8 wells contribute.
+
+### C. Zone statistics (Drogon)
+
+* Statistics: 0.9 s; raincloud, distribution (panels / overlay, histogram / CDF), summary table,
+  crossplot, correlation matrix, *Zones per well* (`C01-stats-default.png`, `C01-stats-full.png`).
+  Group by Zone / Well / FACIES: 0.5 s (`C03-group-by-facies.png`).
+* **Facies codes are drawn in the zone hues**: Floodplain = Valysar blue, Channel = Therys orange,
+  Crevasse = Volon teal (Statistics grouped by FACIES, log-viewer facies track next to the zone
+  track `B01-logs-default.png`, crossplot coloured by FACIES).
+* **Statistics has its own "Weighted by TVD thickness" switch.** Turning it off makes every card
+  "per sample (unweighted)" while the filter bar still says *Vertical weighting* and every other
+  view stays weighted - two weighting controls, one of them invisible outside Statistics.
+* *Zones per well* (the per-well, per-zone answer of task A) is wider than its card at 1480 px
+  (scrollWidth 1296 vs 1190): KLOGH mean is cut mid-number ("599.", "1,01") and SW mean is off
+  screen; the empty *No thickness* column takes ~300 px (`C02-zones-per-well.png`).
+* Table twin (raincloud) and CSV export work; export reports "Saved /root/statistics-PHIT.csv"
+  next to the button (no dialog in the harness - in the desktop a save dialog).
+* Correlation matrix: click a cell -> crossplot switches to that pair (0.23 s). Good.
+* Zone chips: only in *Zones per well*; the Statistics header row has none (the map and the log
+  viewer have them) - zone filtering inside this view means the filter-bar dropdown.
+
+### D. Spatial analysis (Drogon)
+
+* 1.4 s to open; *Modelling parameters* strip (vertical / horizontal range, nugget, anisotropy,
+  Copy, CSV), vertical and horizontal variograms with editable models, honest warnings
+  (`D01-spatial-default.png`). Trends 0.5 s (`D02-spatial-trends.png`), Data configuration 0.4 s.
+* The headline "Vertical range 26.09 m" is beyond the last lag (8.85 m) - the card says so in a
+  footnote and "no sill" in small print; the strip shows it as a plain number.
+* **Spatial analysis and the Map do not share curve or zone, nor the variogram.** Spatial set to
+  SW / Volon -> Map still shows Mean PHIT / Valysar; back in Spatial it is SW / Volon again. The
+  Map's kriging fits (or assumes) its own variogram on 9 zone means and says "no variogram could
+  be fitted: ASSUMED model" while Spatial analysis has a fitted horizontal variogram for the very
+  same PHIT / Valysar (gaussian, range 3,237 m). *Manual* in the Map offers type / nugget / sill /
+  range fields with no "use the Spatial analysis model".
+* Kriging std map (`D04-map-kriging-std.png`): the legend box covers the lower-right part of
+  the surface and half of the 55_33-3 label.
