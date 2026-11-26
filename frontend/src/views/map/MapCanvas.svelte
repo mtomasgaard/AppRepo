@@ -374,8 +374,9 @@
         else ctx.moveTo(sx, sy);
       }
       if (pl.closed) ctx.closePath();
-      ctx.strokeStyle = t.ink;
-      ctx.lineWidth = 1.25;
+      // quiet: outlines are context, the wells and the surface are the content
+      ctx.strokeStyle = t.ink2;
+      ctx.lineWidth = 1;
       ctx.stroke();
     }
 

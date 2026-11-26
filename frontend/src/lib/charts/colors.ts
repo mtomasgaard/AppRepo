@@ -173,15 +173,28 @@ export function codeSlots(): number[] {
   return out;
 }
 
-/** Slot-based colour for the code at `index` of its code list; past the free slots: gray. */
+/**
+ * Neutral shades for the codes past the free hue slots (the hue budget stays at 8): the "other"
+ * gray first, then a dark and a light one, so that e.g. three shoreface facies in one zone still
+ * differ from each other on a log track. Lightness between the surface and the ink of the theme.
+ */
+const NEUTRAL_STEPS = [0.72, 0.2, 0.55, 0.32];
+function neutralShade(k: number): string {
+  const t = chartTheme();
+  if (k <= 0) return t.other;
+  return d3color(interpolateLab(t.surface, t.ink)(NEUTRAL_STEPS[(k - 1) % NEUTRAL_STEPS.length]))?.formatHex() ?? t.other;
+}
+
+/** Slot-based colour for the code at `index` of its code list; past the free slots: neutral shades. */
 export function codeColorAt(index: number): string {
   const slots = codeSlots();
-  return index >= 0 && index < slots.length ? categorical(slots[index]) : chartTheme().other;
+  if (index < 0) return chartTheme().other;
+  return index < slots.length ? categorical(slots[index]) : neutralShade(index - slots.length);
 }
 
 /**
  * Colour for a discrete-curve code (facies...): codes take the free slots (`codeSlots`) in the
- * order of `CurveInfo.codes`; codes beyond them fold to gray.
+ * order of `CurveInfo.codes`; codes beyond them take neutral shades (gray, dark, light).
  */
 export function codeColor(curve: string, code: number): string {
   const codes = project.curve(curve)?.codes ?? [];
