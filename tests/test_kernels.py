@@ -294,6 +294,17 @@ def test_bulk_volumes_bit_identical(monkeypatch, which, request):
     monkeypatch.setenv("LOGATLAS_NUMBA", "0")
     old = geometry.bulk_volumes(model)
     assert new.tobytes() == old.tobytes()
+    # the part above a contact: scalar and per-cell depths, both rules
+    z = model.Z
+    zmid = float(np.nanmedian(z))
+    depths = [zmid, float(np.nanpercentile(z, 20)), np.full(model.dims, zmid) + np.random.default_rng(0).normal(0, 5, model.dims)]
+    for depth in depths:
+        for rule in ("partial", "centre"):
+            monkeypatch.setenv("LOGATLAS_NUMBA", "1")
+            a = geometry.fraction_above(model, depth, rule)
+            monkeypatch.setenv("LOGATLAS_NUMBA", "0")
+            b = geometry.fraction_above(model, depth, rule)
+            assert a.tobytes() == b.tobytes(), rule
 
 
 @needs_numba

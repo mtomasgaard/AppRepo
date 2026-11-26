@@ -64,6 +64,36 @@ def hexahedron_volumes(x, y, z, out):
         out[q] = abs(vol)
 
 
+@njit(cache=True, nogil=True, parallel=True, error_model="numpy")
+def contact_parts(z, zc, centre, shallow, deep):
+    """For ``geometry.fraction_above``: per cell (z: (n, 8) float32 corner depths, zc: (n,) contact)
+    ``mean(z) < zc`` with numpy's float32 mean (pairwise: ((z0+z1)+(z2+z3))+((z4+z5)+(z6+z7)),
+    divided by 8 in float32), the shallowest top corner and the deepest base corner (NaN
+    propagates, as in numpy's min / max)."""
+    n = z.shape[0]
+    eight = np.float32(8.0)
+    for q in prange(n):
+        s = ((z[q, 0] + z[q, 1]) + (z[q, 2] + z[q, 3])) + ((z[q, 4] + z[q, 5]) + (z[q, 6] + z[q, 7]))
+        m = s / eight
+        centre[q] = np.float64(m) < zc[q]
+        lo = z[q, 0]
+        for c in range(1, 4):
+            v = z[q, c]
+            if v != v or lo != lo:
+                lo = np.float32(np.nan)
+            elif v < lo:
+                lo = v
+        hi = z[q, 4]
+        for c in range(5, 8):
+            v = z[q, c]
+            if v != v or hi != hi:
+                hi = np.float32(np.nan)
+            elif v > hi:
+                hi = v
+        shallow[q] = lo
+        deep[q] = hi
+
+
 def build():
     x = np.array([[0, 1, 0, 1, 0, 1, 0, 1]], dtype=np.float32)
     y = np.array([[0, 0, 1, 1, 0, 0, 1, 1]], dtype=np.float32)
@@ -71,4 +101,9 @@ def build():
     out = np.empty(1)
     hexahedron_volumes(x, y, z, out)
     assert abs(out[0] - 1.0) < 1e-12
-    return hexahedron_volumes
+    zz = np.zeros((1, 8), dtype=np.float32)
+    zz[0, 4:] = 1.0
+    c, sh, dp = np.empty(1, dtype=np.bool_), np.empty(1, dtype=np.float32), np.empty(1, dtype=np.float32)
+    contact_parts(zz, np.array([0.7]), c, sh, dp)
+    assert c[0] and sh[0] == 0 and dp[0] == 1
+    return {"hexahedron_volumes": hexahedron_volumes, "contact_parts": contact_parts}
