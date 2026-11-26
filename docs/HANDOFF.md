@@ -44,6 +44,9 @@ of the work and what is left. Delete it when the list at the bottom is empty.
     visualisations is the key elements!!" - applies to all UI work: explanations into tooltips /
     popovers, warnings as one chip with details on demand, the chart / map / tracks the largest
     thing on screen.
+16. (2026-11-26) "I will use the dashboard on a large, old field with a very large database. Thus,
+    performance is very important, both visualizations and computation. Deploy dedicated agents to
+    look into this."
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 
@@ -75,7 +78,19 @@ smoke): all four review-fix branches (every report in `docs/review/` ends with a
 section) and request 9, linked views (`docs/linked-views.md`: filter vs marking, the marking bar,
 the plot dock, brushable plots in `frontend/src/lib/plots/`).
 
-All requests 1 - 15 are implemented and merged; nothing is running.
+Requests 1 - 15 are implemented and merged. Request 16 (performance at the scale of a large
+mature field) is in progress, one Opus agent at a time on `worktree-agent-*` branches:
+
+1. Engine and data (running): a seeded generator of a synthetic large field
+   (`scripts/make_synthetic_field.py`, tiers M 150 wells / 2 M samples, L 600 / 12 M, XL 2,500 /
+   40 M - assumed sizes until the user gives real ones), a benchmark harness (`scripts/bench.py`),
+   the baseline and the fixes in `docs/performance.md`. If it was cut off: commit what is in its
+   worktree and resume it with a message.
+2. Visualisation (next, after 1 is merged): rendering and interaction cost of every view on the
+   L tier - map, log viewer, plots, 3D, lists - using the same generator and harness.
+
+After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -m pytest -q`,
+`npm run e2e`, desktop smoke, commit the rebuilt bundle, push.
 
 * Request 11, the live model chain: `logatlas/workflow/`, `workflow_*` endpoints, the model strip in
   `frontend/src/lib/workflow/`, `docs/model-chain.md`, `tests/test_workflow.py`,
