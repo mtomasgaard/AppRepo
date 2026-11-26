@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { VIEWS } from './views/index';
+  import { VIEWS, type ViewDef } from './views/index';
   import { project } from '$lib/state/project.svelte';
   import { ui } from '$lib/state/ui.svelte';
   import AppShell from '$lib/ui/AppShell.svelte';
@@ -24,7 +24,7 @@
 {:else if project.bridge === 'waiting'}
   <div class="boot" aria-busy="true"></div>
 {:else}
-  <AppShell showFilter={active.usesFilter && !blocked}>
+  <AppShell showFilter={active.usesFilter && !blocked} linked={blocked ? undefined : (active as ViewDef).linked}>
     {#if project.startupError}
       <div class="view-page"><ErrorNotice error={project.startupError} title="LogAtlas could not start" /></div>
     {:else if blocked}

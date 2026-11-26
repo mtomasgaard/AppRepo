@@ -17,11 +17,15 @@
  *   applyExclusions    honour the manual exclude-intervals
  * The two limits travel as ordinary cutoffs on the derived INCL / TVDUNC curves.
  *
+ * `selections` are markings the user made part of the filter ("Keep only" / "Exclude" in the
+ * marking bar, see marking.svelte.ts): rules that keep or drop the samples a marking selects.
+ *
  * Reset on every project load: all wells, zones = project's `focusZones` (or all
  * samples when there are none), no cutoffs, default data-quality settings.
  */
 import type { Cutoff, Filter } from '$lib/api/types';
 import type { WellType } from '$lib/api/types.quality';
+import type { SelectionRule } from '$lib/api/types.marking';
 import { project } from './project.svelte';
 import { quality } from './quality.svelte';
 
@@ -43,6 +47,8 @@ class FilterState {
   weighting = $state<'md' | 'tvd' | 'equal'>('md');
   /** honour the manual exclude-intervals */
   applyExclusions = $state(true);
+  /** markings made part of the filter: keep only / drop the samples they select */
+  selections = $state.raw<SelectionRule[]>([]);
 
   /** wells currently in scope (names, project order): the well selection narrowed by path type */
   activeWells = $derived.by<string[]>(() => {
@@ -76,6 +82,7 @@ class FilterState {
     if (cuts.length) f.cutoffs = cuts;
     if (this.weighting !== 'md') f.weighting = this.weighting;
     if (!this.applyExclusions) f.applyExclusions = false;
+    if (this.selections.length) f.selections = this.selections.map(({ mode, marking }) => ({ mode, marking }));
     // not a filter rule: it only makes every query refetch after a data-quality edit
     if (quality.revision > 0) f.rev = quality.revision;
     return f;
@@ -114,6 +121,7 @@ class FilterState {
     this.maxTvdUncertainty = null;
     this.weighting = 'md';
     this.applyExclusions = true;
+    this.selections = [];
   }
 }
 

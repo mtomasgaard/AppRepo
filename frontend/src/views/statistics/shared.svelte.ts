@@ -2,14 +2,15 @@
  * Statistics view: view-local UI state (module level, so it survives navigating away and back)
  * and small helpers shared by the cards.
  */
-import type { CurveInfo } from '$lib/api/types';
-import type { GroupInfo, SummaryStats } from '$lib/api/types.stats';
+import type { SummaryStats } from '$lib/api/types.stats';
 import { project } from '$lib/state/project.svelte';
 import { filter } from '$lib/state/filter.svelte';
-import { ui } from '$lib/state/ui.svelte';
-import { chartTheme, codeColor, curveColor, zoneColor } from '$lib/charts/colors';
-import { fmt, tickFormat } from '$lib/charts/fmt';
-import { scaleLinear, scaleLog } from 'd3-scale';
+import { fmt } from '$lib/charts/fmt';
+import { isLogCurve } from '$lib/plots/curves';
+
+// chart helpers live in the kit (lib/plots) since the plot dock shares these charts
+export { axisLabel, continuousCurves, discreteCurves, groupColor, isLogCurve, unitOf, val } from '$lib/plots/curves';
+export { barPath, logTicks, logTickText, makeScale, type Scale } from '$lib/plots/scale';
 
 export type AxisPref = 'auto' | 'linear' | 'log';
 
@@ -42,6 +43,8 @@ class StatsUi {
   logX = $state(false);
   logY = $state(false);
   cloud = $state<'points' | 'density'>('points');
+  /** how a drag on the crossplot marks points */
+  brushTool = $state<'lasso' | 'box'>('lasso');
 
   corrCurves = $state<string[]>([]);
   coefficient = $state<'pearson' | 'spearman'>('pearson');
@@ -92,19 +95,6 @@ export function mainCurves(): string[] {
   return out;
 }
 
-export function continuousCurves(): CurveInfo[] {
-  return (project.summary?.curves ?? []).filter((c) => c.kind === 'continuous' && c.nSamples > 0);
-}
-export function discreteCurves(): CurveInfo[] {
-  return (project.summary?.curves ?? []).filter((c) => c.kind === 'discrete' && c.nSamples > 0);
-}
-
-/** A curve conventionally shown on a log axis (permeability, resistivity, or display scale 'log'). */
-export function isLogCurve(name: string): boolean {
-  const c = project.curve(name);
-  return !!c && (c.scale === 'log' || c.family === 'perm' || c.family === 'resistivity');
-}
-
 /** Log axis for the primary curve, honouring the view's axis preference. */
 export function primaryLog(): boolean {
   const c = project.curve(st.curve);
@@ -112,34 +102,11 @@ export function primaryLog(): boolean {
   return st.axis === 'auto' ? isLogCurve(st.curve) : st.axis === 'log';
 }
 
-export function unitOf(curve: string): string {
-  const u = project.curve(curve)?.unit ?? '';
-  return u;
-}
-/** "PHIT (v/v)" */
-export function axisLabel(curve: string): string {
-  const u = unitOf(curve);
-  return u ? `${curve} (${u})` : curve;
-}
-
 export function groupByLabel(g: string): string {
   if (g === 'none') return 'no grouping';
   if (g === 'zone') return 'zone';
   if (g === 'well') return 'well';
   return g;
-}
-
-/**
- * Colour of a statistics group. Zones keep their project colour, discrete codes their code
- * colour; wells are told apart by position (one colour), the highlighted well in ink.
- */
-export function groupColor(g: Partial<GroupInfo> & { key: string }, groupBy: string, curve: string): string {
-  const t = chartTheme();
-  if (g.key === 'all') return curveColor(curve);
-  if (groupBy === 'zone') return zoneColor(g.zone ?? g.key);
-  if (groupBy === 'well') return ui.highlightedWell === (g.well ?? g.key) ? t.highlight : curveColor(curve);
-  if (g.code != null) return codeColor(groupBy, g.code);
-  return t.other;
 }
 
 /** Text describing the global filter scope, e.g. "3 zones · 9 wells · VSH ≤ 0.4". */
@@ -157,6 +124,7 @@ export function scopeText(): string {
     else if (c.min != null) parts.push(`${c.curve} ≥ ${fmt.num(c.min)}`);
     else if (c.max != null) parts.push(`${c.curve} ≤ ${fmt.num(c.max)}`);
   }
+  for (const r of filter.selections) parts.push(`${r.mode === 'keep' ? 'only' : 'without'} ${r.label || 'a selection'}`);
   // data-quality rules (filter bar's quality panel); weighting is reported by weightText()
   if (filter.wellTypes) parts.push(`well types: ${filter.wellTypes.join(', ')}`);
   if (filter.maxInclination != null) parts.push(`inclination ≤ ${fmt.num(filter.maxInclination)}°`);
@@ -172,96 +140,9 @@ export function weightText(weighted: boolean): string {
   return filter.weighting === 'tvd' ? 'TVD-thickness-weighted' : 'MD-thickness-weighted';
 }
 
-/** Value with the curve's unit, adaptive precision. */
-export function val(v: number | null | undefined, curve: string): string {
-  const u = unitOf(curve);
-  if (v == null || !Number.isFinite(v)) return fmt.num(v);
-  return u && u !== 'v/v' ? `${fmt.num(v)} ${u}` : fmt.num(v);
-}
-
-/** Path of a bar with a 4px rounded data-end, square at the baseline. dir: 'up' | 'right'. */
-export function barPath(x: number, y: number, w: number, h: number, dir: 'up' | 'right', r = 4): string {
-  if (w <= 0 || h <= 0) return '';
-  if (dir === 'up') {
-    const rr = Math.min(r, w / 2, h);
-    return `M${x},${y + h}V${y + rr}Q${x},${y} ${x + rr},${y}H${x + w - rr}Q${x + w},${y} ${x + w},${y + rr}V${y + h}Z`;
-  }
-  const rr = Math.min(r, h / 2, w);
-  return `M${x},${y}H${x + w - rr}Q${x + w},${y} ${x + w},${y + rr}V${y + h - rr}Q${x + w},${y + h} ${x + w - rr},${y + h}H${x}Z`;
-}
-
 /** Statistics are only meaningful with a few samples: n < this is flagged in the UI. */
 export const MIN_N = 3;
 
 export function hasSpread(s: SummaryStats | undefined): boolean {
   return !!s && s.n >= MIN_N && s.p10 != null && s.p90 != null;
-}
-
-/** Nice log-axis ticks: powers of ten (plus 2 and 5 when the span is short). */
-export function logTicks(lo: number, hi: number): number[] {
-  if (!(lo > 0) || !(hi > lo)) return [];
-  const a = Math.floor(Math.log10(lo));
-  const b = Math.ceil(Math.log10(hi));
-  const mult = b - a <= 2 ? [1, 2, 5] : [1];
-  const out: number[] = [];
-  const step = b - a > 8 ? 2 : 1;
-  for (let e = a; e <= b; e += step) for (const m of mult) {
-    const v = m * 10 ** e;
-    if (v >= lo * 0.999 && v <= hi * 1.001) out.push(v);
-  }
-  return out;
-}
-
-export interface Scale {
-  (v: number): number;
-  ticks: number[];
-  format: (v: number) => string;
-  domain: [number, number];
-  range: [number, number];
-  log: boolean;
-  invert: (px: number) => number;
-}
-
-/** A linear or log10 scale with nice ticks and a matching tick formatter. */
-export function makeScale(domain: [number, number], range: [number, number], log: boolean, nTicks = 5): Scale {
-  let [d0, d1] = domain;
-  if (log) {
-    if (!(d0 > 0)) d0 = d1 > 0 ? d1 / 1000 : 1e-3;
-    if (!(d1 > d0)) d1 = d0 * 10;
-    const s = scaleLog().domain([d0, d1]).range(range);
-    let ticks = logTicks(d0, d1);
-    if (ticks.length < 2) ticks = s.ticks(3);
-    const f = Object.assign((v: number) => (v > 0 ? s(v) : NaN), {
-      ticks,
-      format: logTickText,
-      domain: [d0, d1] as [number, number],
-      range,
-      log: true,
-      invert: (px: number) => s.invert(px),
-    });
-    return f;
-  }
-  if (!(d1 > d0)) {
-    const pad = Math.abs(d0) * 0.05 || 0.5;
-    d0 -= pad;
-    d1 += pad;
-  }
-  const s = scaleLinear().domain([d0, d1]).range(range);
-  const ticks = s.ticks(nTicks);
-  const tf = tickFormat(Math.max(Math.abs(d0), Math.abs(d1)));
-  return Object.assign((v: number) => s(v), {
-    ticks,
-    format: tf,
-    domain: [d0, d1] as [number, number],
-    range,
-    log: false,
-    invert: (px: number) => s.invert(px),
-  });
-}
-
-/** Compact tick text for log axes: 0.001, 0.01 ... 1,000, 10K. */
-export function logTickText(v: number): string {
-  if (v >= 10_000) return fmt.compact(v);
-  if (v >= 1) return fmt.int(v);
-  return String(+v.toPrecision(1));
 }

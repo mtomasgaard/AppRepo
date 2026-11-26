@@ -31,6 +31,8 @@ from typing import Any, Iterable
 import numpy as np
 import pandas as pd
 
+from .marking import Rows, Selection
+
 RESERVED_COLUMNS = ("MD", "X", "Y", "TVDSS", "ZONE")
 NO_ZONE = -1
 GEOMETRY_CURVES = ("INCL", "TVDUNC")
@@ -183,7 +185,8 @@ class Filter:
          "discrete": {"FACIES": [1, 2]},   # keep samples whose code is in the list
          "tvdssRange": [2700, 3100], "mdRange": [..],
          "weighting": "md",                # how samples are weighted in statistics, see below
-         "applyExclusions": true}          # honour the project's manual exclude-intervals
+         "applyExclusions": true,          # honour the project's manual exclude-intervals
+         "selections": [{"mode": "keep", "marking": {...}}]}   # see below
 
     Geometry filters are ordinary cutoffs on the derived curves, e.g.
     ``{"curve": "INCL", "max": 60}`` or ``{"curve": "TVDUNC", "max": 3}``.
@@ -193,6 +196,12 @@ class Filter:
     represents; ``"tvd"`` = its vertical thickness (along-hole length x
     |cos(inclination)|), which stops long laterals from dominating averages;
     ``"equal"`` = one count per sample.
+
+    ``selections`` are markings made durable (``logatlas/marking.py``): each rule
+    keeps only (``"keep"``) or drops (``"exclude"``) the samples its marking
+    selects - a value range, a lasso in a two-curve space or on the map, wells,
+    depth intervals. Adding ``{"mode": "keep", "marking": m}`` to any filter is
+    also how the *marked subset* of an analysis is computed.
     """
 
     wells: list[str] | None = None
@@ -203,6 +212,7 @@ class Filter:
     md_range: tuple[float, float] | None = None
     weighting: str = "md"
     apply_exclusions: bool = True
+    selections: list[Selection] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Filter":
@@ -226,12 +236,16 @@ class Filter:
             md_range=_range("mdRange"),
             weighting=d.get("weighting") if d.get("weighting") in WEIGHTINGS else "md",
             apply_exclusions=d.get("applyExclusions", True) is not False,
+            selections=[Selection.from_dict(x) for x in d.get("selections") or []],
         )
 
     @property
     def extra_columns(self) -> list[str]:
         """Curves the filter itself needs, beyond those being analysed."""
-        return [c.curve for c in self.cutoffs] + list(self.discrete)
+        return (
+            [c.curve for c in self.cutoffs] + list(self.discrete)
+            + [c for sel in self.selections for c in sel.marking.columns]
+        )
 
 
 def sample_thickness(md: np.ndarray, gap_factor: float = SAMPLE_GAP_FACTOR) -> np.ndarray:
@@ -479,6 +493,7 @@ class Project:
         needed = list(dict.fromkeys(curves + flt.extra_columns))
         well_names = [w for w in self.wells if flt.wells is None or w in flt.wells]
         zone_codes = self.zone_codes(flt.zones)
+        zone_lookup = {z.name: z.code for z in self.zones}
         frames = []
         for wn in well_names:
             df = self.wells[wn].data
@@ -514,6 +529,10 @@ class Project:
                                 out.loc[inside, c] = np.nan
             if zone_codes is not None:
                 mask &= np.isin(out["ZONE"].to_numpy(), zone_codes)
+            if flt.selections:
+                rows = Rows(len(out), lambda c, _o=out: _o[c].to_numpy(dtype=float), wn, zone_lookup)
+                for sel in flt.selections:
+                    mask &= sel.passes(rows)
             for cut in flt.cutoffs:
                 v = out[cut.curve].to_numpy()
                 ok = ~np.isnan(v)

@@ -17,6 +17,8 @@ export interface LogRun {
   y: Float64Array;
   tvdss: Float64Array;
   value: Float64Array;
+  /** linked views: every sample of the run is marked */
+  marked?: boolean;
 }
 
 export interface WellGeom {
@@ -27,6 +29,8 @@ export interface WellGeom {
   demoted: PathPiece[];
   /** logged runs inside the window (curve colour mode only) */
   runs: LogRun[];
+  /** linked views: the marked parts of `pieces` (drawn on top, emphasised) */
+  marked?: PathPiece[];
 }
 
 export interface WellStyle {
@@ -42,12 +46,24 @@ export interface WellStyle {
   neutral: string;
   highlightColor: string;
   highlighted: string | null;
+  /** linked views: something is marked - marked parts are emphasised, the rest of the used path recedes */
+  marking?: boolean;
+  /** colour of the silhouette around marked parts */
+  markColor?: string;
 }
 
 const DIM_OPACITY = 0.22;
 /** demoted (not used) path parts: thin, desaturated, see-through */
 const DEMOTED_OPACITY = 0.38;
 const DEMOTED_RADIUS = 0.5;
+/** linked views: used but unmarked parts get thinner and lose some colour (they stay solid) */
+const UNMARKED_RADIUS = 0.55;
+const UNMARKED_KEEP = 0.5;
+const MARKED_RADIUS = 1.3;
+/** silhouette around a marked tube, as a fraction of the base radius */
+const MARK_OUTLINE = 0.42;
+/** sides of the marked tubes and of their silhouette (the two must match: their end rings are joined) */
+const MARK_RADIAL = 10;
 
 /** linear-rgb mix of a colour toward gray: what is not used loses its hue */
 function desaturate(c: [number, number, number], gray: [number, number, number], keep = 0.3): [number, number, number] {
@@ -78,6 +94,48 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
   group.name = 'wells';
   const neutral = linearRGB(st.neutral);
   const hiCol = linearRGB(st.highlightColor);
+  const marking = !!st.marking;
+  // marked parts wear a silhouette in the marking colour: a slightly larger tube seen from
+  // inside (back faces only), so the tube's own colour stays what it was
+  const markCss = new THREE.Color().setStyle(st.markColor ?? '#000');
+  const outline = new THREE.MeshBasicMaterial({ color: markCss, side: THREE.BackSide });
+  const collar = new THREE.MeshBasicMaterial({ color: markCss, side: THREE.DoubleSide });
+  let outlined = false;
+  /**
+   * `inner` is the marked tube just built from `pts`. The silhouette tube has no ends of its
+   * own, so each end is closed with a flat ring from the tube's rim to the silhouette's rim:
+   * from any direction a marked stretch then reads as the tube inside a collar.
+   */
+  const silhouette = (g: THREE.Group, pts: Float32Array, radius: number | Float32Array, n: number, inner: THREE.BufferGeometry) => {
+    const extra = st.radius * MARK_OUTLINE;
+    const r = typeof radius === 'number' ? radius + extra : radius.map((v) => v + extra);
+    const geo = tubeGeometry(pts, r, new Float32Array(n * 3), MARK_RADIAL);
+    if (!geo) return;
+    g.add(new THREE.Mesh(geo, outline));
+    outlined = true;
+    const pi = inner.getAttribute('position');
+    const po = geo.getAttribute('position');
+    if (pi.count !== po.count) return;
+    const rings = pi.count / MARK_RADIAL;
+    const pos: number[] = [];
+    const idx: number[] = [];
+    for (const ring of [0, rings - 1]) {
+      const base = pos.length / 3;
+      for (let s = 0; s < MARK_RADIAL; s++) {
+        const a = ring * MARK_RADIAL + s;
+        pos.push(pi.getX(a), pi.getY(a), pi.getZ(a), po.getX(a), po.getY(a), po.getZ(a));
+      }
+      for (let s = 0; s < MARK_RADIAL; s++) {
+        const a = base + 2 * s;
+        const b = base + 2 * ((s + 1) % MARK_RADIAL);
+        idx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+    const cap = new THREE.BufferGeometry();
+    cap.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    cap.setIndex(idx);
+    g.add(new THREE.Mesh(cap, collar));
+  };
   for (const w of wells) {
     const isHi = st.highlighted === w.name;
     const dim = !!st.highlighted && !isHi;
@@ -86,16 +144,29 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
     const rScale = isHi ? 1.5 : 1;
     // trajectory: thinner under logs in curve mode, so the logged interval stands out
     const pathR = st.radius * rScale * (st.mode === 'curve' ? 0.6 : 1);
-    for (const p of w.pieces) {
+    const pathColor = (p: PathPiece, keep: number) => {
       const n = p.md.length;
       const col = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {
         const c =
           st.mode === 'zone' ? linearRGB(st.zoneColor(p.zone[i])) : isHi && st.mode === 'neutral' ? hiCol : neutral;
-        col.set(c, 3 * i);
+        col.set(keep < 1 ? desaturate(c, neutral, keep) : c, 3 * i);
       }
-      const geo = tubeGeometry(scenePoints(f, p.x, p.y, p.tvdss), pathR, col, 8);
+      return col;
+    };
+    for (const p of w.pieces) {
+      // while something is marked, what is used but not marked recedes (thinner, paler, still solid)
+      const geo = tubeGeometry(scenePoints(f, p.x, p.y, p.tvdss), pathR * (marking ? UNMARKED_RADIUS : 1), pathColor(p, marking ? UNMARKED_KEEP : 1), 8);
       if (geo) g.add(new THREE.Mesh(geo, wellMaterial(dim)));
+    }
+    for (const p of w.marked ?? []) {
+      const pts = scenePoints(f, p.x, p.y, p.tvdss);
+      const r = pathR * (st.mode === 'curve' ? 1 : MARKED_RADIUS);
+      // marked parts stay solid whatever the focus well is: the marking is about samples, not wells
+      const geo = tubeGeometry(pts, r, pathColor(p, 1), MARK_RADIAL);
+      if (geo) g.add(new THREE.Mesh(geo, wellMaterial(false)));
+      // under logs the silhouette goes around the (thicker) logged run instead
+      if (geo && st.mode !== 'curve') silhouette(g, pts, r, p.md.length, geo);
     }
     for (const p of w.demoted) {
       const n = p.md.length;
@@ -123,18 +194,54 @@ export function buildWells(f: Frame, wells: WellGeom[], st: WellStyle): THREE.Gr
         const n = r.md.length;
         const col = new Float32Array(n * 3);
         const rad = new Float32Array(n);
+        const recede = marking && !r.marked;
         for (let i = 0; i < n; i++) {
-          col.set(st.valueColor(r.value[i]) ?? neutral, 3 * i);
+          const c = st.valueColor(r.value[i]) ?? neutral;
+          col.set(recede ? desaturate(c, neutral, UNMARKED_KEEP) : c, 3 * i);
           const t = st.valueT ? st.valueT(r.value[i]) : 0.5;
-          rad[i] = st.radius * rScale * (st.valueT ? 0.7 + 1.5 * (Number.isFinite(t) ? t : 0) : 1.6);
+          rad[i] = st.radius * rScale * (st.valueT ? 0.7 + 1.5 * (Number.isFinite(t) ? t : 0) : 1.6) * (recede ? UNMARKED_RADIUS : 1);
         }
-        const geo = tubeGeometry(scenePoints(f, r.x, r.y, r.tvdss), rad, col, 10);
-        if (geo) g.add(new THREE.Mesh(geo, wellMaterial(dim)));
+        const pts = scenePoints(f, r.x, r.y, r.tvdss);
+        const lit = marking && !!r.marked;
+        const geo = tubeGeometry(pts, rad, col, MARK_RADIAL);
+        if (geo) g.add(new THREE.Mesh(geo, wellMaterial(dim && !lit)));
+        if (geo && lit) silhouette(g, pts, rad, n, geo);
       }
     }
     group.add(g);
   }
+  if (!outlined) {
+    outline.dispose();
+    collar.dispose();
+  }
   return group;
+}
+
+/**
+ * Split a logged run by marked measured-depth runs (flat [start, end, ...]): consecutive
+ * sub-runs, each flagged `marked`, sharing their end sample so the tube stays continuous.
+ */
+export function splitRunByMark(r: LogRun, mark: (md: number) => boolean): LogRun[] {
+  const n = r.md.length;
+  const out: LogRun[] = [];
+  let start = 0;
+  let cur = mark(r.md[0]);
+  const push = (a: number, b: number, marked: boolean) => {
+    if (b - a < 1) return;
+    out.push({ md: r.md.slice(a, b + 1), x: r.x.slice(a, b + 1), y: r.y.slice(a, b + 1), tvdss: r.tvdss.slice(a, b + 1), value: r.value.slice(a, b + 1), marked });
+  };
+  for (let i = 1; i < n; i++) {
+    const m = mark(r.md[i]);
+    if (m !== cur) {
+      // the boundary sample closes the marked side, so a marked stretch is never drawn short
+      const end = cur ? i - 1 : i;
+      push(start, end, cur);
+      start = cur ? i - 1 : i;
+      cur = m;
+    }
+  }
+  push(start, n - 1, cur);
+  return out;
 }
 
 /**

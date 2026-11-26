@@ -32,7 +32,9 @@
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
   import Select from '$lib/ui/Select.svelte';
   import { datumLabel, hangWells, orderWells, zoneExtents, type Hang } from './correlation';
-  import { capture, depthStep, drawCurveTrack, ellipsize, logValue, nearestRow, veilRows, yOf } from './draw';
+  import { capture, depthStep, drawCurveTrack, ellipsize, logValue, markRows, nearestRow, veilRows, yOf } from './draw';
+  import { marking } from '$lib/state/marking.svelte';
+  import { maskByRuns } from '$lib/link/runs';
   import { logs, type WellOrder } from './store.svelte';
   import { defaultCurve, gridFractions, valueToFrac, type TrackCurve } from './tracks';
 
@@ -147,6 +149,17 @@
     for (const w of intervalsQ.data.wells) {
       const d = data.get(w.name);
       if (d) m.set(w.name, mdPassMask(d.md, w.pass));
+    }
+    return m;
+  });
+  /** linked views - per well, per shown row: 1 = the sample is marked */
+  const markMasks = $derived.by(() => {
+    const m = new Map<string, Uint8Array>();
+    if (!marking.active) return m;
+    for (const well of shownWells) {
+      const d = data.get(well);
+      const runs = marking.runsOf(well);
+      if (d && runs) m.set(well, maskByRuns(d.md, runs));
     }
     return m;
   });
@@ -315,13 +328,14 @@
       h: bodyH,
       datum: flattened,
       masks: passMasks,
+      marks: markMasks,
     };
     for (const c of curves) curveColor(c);
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(() => {
       if (!canvas || !input.v) return;
       const ctx = setupCanvas(canvas, input.panels.width, input.h);
-      paint(ctx, input.t, input.v, input.h, input.zc, input.sc, input.curves, input.cursor, input.cutoffs, input.datum, input.masks);
+      paint(ctx, input.t, input.v, input.h, input.zc, input.sc, input.curves, input.cursor, input.cutoffs, input.datum, input.masks, input.marks);
     });
     return () => cancelAnimationFrame(raf);
   });
@@ -338,6 +352,7 @@
     cutoffs: { curve: string; min?: number | null; max?: number | null }[],
     isFlat: boolean,
     masks: Map<string, Uint8Array>,
+    marks: Map<string, Uint8Array>,
   ) {
     const scale = { top: v.top, base: v.base, height: H };
     const y = yOf(scale);
@@ -489,6 +504,9 @@
         ctx.fillStyle = withAlpha(t.surface, 0.72);
         veilRows(ctx, ys, mask, P.x + ZONE_W, P.x + P.w);
       }
+      // linked views: the marked samples of this well, as bands with a flag strip
+      const mk = marks.get(P.well);
+      if (mk && cs.length) markRows(ctx, ys, mk, P.x + ZONE_W, P.x + P.w, t);
 
       // borders: track separators and panel frame (highlighted well in ink, 2px)
       ctx.strokeStyle = t.axis;

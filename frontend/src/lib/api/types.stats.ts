@@ -432,7 +432,7 @@ export interface RaincloudResult {
 }
 
 export interface CrossplotParams {
-  /** continuous curves for the axes */
+  /** continuous curves for the axes; either may also be 'TVDSS' or 'MD' (a depth plot) */
   x: string;
   y: string;
   /** colour by a curve (continuous or discrete), 'zone' or 'well' */

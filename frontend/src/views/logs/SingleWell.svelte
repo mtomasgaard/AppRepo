@@ -5,6 +5,10 @@
 
   Data: the whole well once at overview resolution, plus the visible MD window (padded) at a
   resolution matched to the pixel height, re-requested (debounced) as the user zooms/pans.
+
+  Linked views: the samples of this well that are marked (lib/state/marking.svelte.ts) are
+  drawn as bands in the marking colour with a flag strip, and ticked on the depth overview bar;
+  "Mark interval" (then drag) adds a depth interval of this well to the marking.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -20,6 +24,8 @@
   import { filter } from '$lib/state/filter.svelte';
   import { project } from '$lib/state/project.svelte';
   import { ui } from '$lib/state/ui.svelte';
+  import { DEPTH_KEY, marking } from '$lib/state/marking.svelte';
+  import { maskByRuns } from '$lib/link/runs';
   import Button from '$lib/ui/Button.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
@@ -279,6 +285,17 @@
   const passShare = $derived(showFilter && fiWell && fiWell.nTotal ? fiWell.nPass / fiWell.nTotal : null);
   const cutoffCurves = $derived(new Set((filter.value.cutoffs ?? []).map((c) => c.curve)));
 
+  // ------------------------------------------------------------ linked views: the marking
+  const markInfo = $derived(logs.well && marking.active ? marking.well(logs.well) : undefined);
+  /** per shown row: 1 = the sample is marked (rows are actual samples, so the runs test exactly) */
+  const marked = $derived<Uint8Array | null>(
+    marking.active && arrays && logs.well ? maskByRuns(arrays.md, marking.runsOf(logs.well)) : null,
+  );
+  /** marked rows of the overview (whole well), for the navigation bar */
+  const ovMarked = $derived<Uint8Array | null>(
+    marking.active && ov && logs.well && markInfo?.nRuns ? maskByRuns(ov.md, marking.runsOf(logs.well)) : null,
+  );
+
   // ------------------------------------------------------------ layout
   let areaW = $state(0);
   let areaH = $state(0);
@@ -361,7 +378,12 @@
   /** open form: a new interval from a depth selection, or an existing exclusion */
   let form = $state<{ initial: Exclusion; index: number | null } | null>(null);
   let excludeMode = $state(false);
+  /** "Mark interval" is armed: a drag marks that depth interval instead of panning */
+  let markMode = $state(false);
   let selection = $state<[number, number] | null>(null);
+  /** what the depth range being dragged is for */
+  let selectionKind = $state<'exclude' | 'mark'>('exclude');
+  let selectionAlt = false;
   function openNew(mdMin: number, mdMax: number) {
     if (!logs.well) return;
     form = { initial: { well: logs.well, mdMin, mdMax, reason: '', curves: [] }, index: null };
@@ -469,8 +491,16 @@
     if (!view || e.button !== 0) return;
     const p = local(e);
     capture(canvas!, e.pointerId);
+    // "Mark interval" mode: the range is added to the marking (Alt: taken out of it)
+    if (markMode) {
+      selectionKind = 'mark';
+      selectionAlt = e.altKey;
+      selection = [p.y, p.y];
+      return;
+    }
     // "Exclude interval" mode or shift-drag: select a depth range instead of panning
     if (excludeMode || e.shiftKey) {
+      selectionKind = 'exclude';
       selection = [p.y, p.y];
       return;
     }
@@ -484,8 +514,17 @@
         const d0 = depthAtY(Math.min(a, b));
         const d1 = depthAtY(Math.max(a, b));
         const mdr = mdRangeOf(d0, d1);
-        if (mdr) openNew(mdr[0], mdr[1]);
-        excludeMode = false;
+        if (mdr && selectionKind === 'mark' && logs.well) {
+          // intervals accumulate (several stretches, several wells); the chip in the marking bar clears them
+          marking.brush(
+            DEPTH_KEY,
+            { kind: 'intervals', intervals: [{ well: logs.well, mdMin: Math.round(mdr[0] * 10) / 10, mdMax: Math.round(mdr[1] * 10) / 10 }] },
+            selectionAlt ? 'subtract' : 'add',
+          );
+        } else if (mdr) {
+          openNew(mdr[0], mdr[1]);
+          excludeMode = false;
+        }
       }
       return;
     }
@@ -573,6 +612,9 @@
       hoverZone,
       exMarks,
       selection,
+      selectionKind,
+      marked,
+      ovMarked,
       zc: new Map(s.zones.map((z) => [z.name, zoneColor(z.name)])),
       extent: depthExtent,
       map,
@@ -608,11 +650,13 @@
           hoverZone: input.hoverZone,
           exclusions: input.exMarks,
           selection: input.selection,
+          selectionKind: input.selectionKind,
+          marked: input.marked,
           map: input.map,
           rowKeep: input.rowKeep,
         });
       }
-      if (ovCanvas && input.extent && input.scale) drawOverview(input.extent, input.scale, input.theme, input.zc, input.map);
+      if (ovCanvas && input.extent && input.scale) drawOverview(input.extent, input.scale, input.theme, input.zc, input.map, input.ovMarked);
     });
     return () => cancelAnimationFrame(raf);
   });
@@ -623,6 +667,7 @@
     t: ReturnType<typeof chartTheme>,
     zc: Map<string, string>,
     m: DepthMap,
+    mk: Uint8Array | null,
   ) {
     const H = bodyH;
     const ctx = setupCanvas(ovCanvas!, OV_W, H);
@@ -649,6 +694,24 @@
       ctx.fillStyle = t.ink2;
       for (const sg of m.segs) ctx.fillRect(0, y(sg.a), 2, Math.max(1, y(sg.b) - y(sg.a)));
     }
+    // linked views: where the marked samples sit along the whole well (find them when zoomed in)
+    if (mk && ov) {
+      const depth = logs.axis === 'md' ? ov.md : ov.tvdss;
+      ctx.fillStyle = t.mark;
+      let i = 0;
+      while (i < mk.length) {
+        if (!mk[i]) {
+          i++;
+          continue;
+        }
+        let j = i;
+        while (j + 1 < mk.length && mk[j + 1]) j++;
+        const a = y(depth[i]);
+        const b = y(depth[j]);
+        ctx.fillRect(OV_W - 4, Math.min(a, b) - 0.75, 4, Math.max(1.5, Math.abs(b - a) + 1.5));
+        i = j + 1;
+      }
+    }
     ctx.strokeStyle = t.ink;
     ctx.lineWidth = 1.5;
     for (const [a, b] of wins) ctx.strokeRect(1, crisp(a), OV_W - 2, Math.max(2, b - a - 1));
@@ -670,6 +733,7 @@
       tvdss: ok ? arrays.tvdss[i] : logs.axis === 'tvdss' ? cd : NaN,
       zone: iv?.zone ?? null,
       pass: ok && pass ? pass[i] === 1 : null,
+      marked: ok && marked ? marked[i] === 1 : null,
       excluded: ok ? (wellExclusions.find((e) => arrays.md[i] >= e.ex.mdMin && arrays.md[i] <= e.ex.mdMax)?.ex ?? null) : null,
     };
   });
@@ -787,7 +851,7 @@
       variant={excludeMode ? 'primary' : 'default'}
       aria-pressed={excludeMode}
       title="Drag over a depth range to exclude it from the analyses (or shift-drag at any time)"
-      onclick={() => (excludeMode = !excludeMode)}
+      onclick={() => { excludeMode = !excludeMode; if (excludeMode) markMode = false; }}
       disabled={!quality.available || !ov}
     >{excludeMode ? 'Drag a depth range…' : 'Exclude interval'}</Button>
   </div>
@@ -798,6 +862,15 @@
       <span class="muted segs">{keptMap.segs.length} intervals shown, {fmt.int(keptMap.gaps().reduce((a, g) => a + g.skipped, 0))} m between them not shown</span>
     {/if}
     <span class="grow"></span>
+    <Button
+      size="sm"
+      icon="plus"
+      variant={markMode ? 'primary' : 'default'}
+      aria-pressed={markMode}
+      title="Drag over a depth range to mark it: the marked samples are highlighted in the map, the 3D view and the plots (Alt-drag takes a range out again). Nothing is removed from the analyses."
+      onclick={() => { markMode = !markMode; if (markMode) excludeMode = false; }}
+      disabled={!ov || !hasLogs}
+    >{markMode ? 'Drag to mark…' : 'Mark interval'}</Button>
     <Select label="Add track" hideLabel bind:value={addPick} options={addOptions} onchange={(v) => v && addTrack(v)} width="150px" />
     <IconButton icon="layers" label="Reset track layout" onclick={() => logs.resetLayout()} />
     <IconButton icon="download" label="Export visible interval as CSV (full resolution)" onclick={exportCsv} disabled={!hasLogs || exporting} />
@@ -814,7 +887,8 @@
         </div>
         <IconButton icon="chevronRight" label="Next well" onclick={() => step(1)} />
       </div>
-      <WellPicker {wells} selected={logs.well} {inFilter} onselect={choose} typeOf={(n) => quality.wellType(n)} />
+      <WellPicker {wells} selected={logs.well} {inFilter} onselect={choose} typeOf={(n) => quality.wellType(n)}
+        markedOf={(n) => (marking.active ? marking.well(n)?.nMarked : undefined)} />
     </aside>
 
     <section class="plotcol">
@@ -830,6 +904,7 @@
           {/if}
           {#if visibleRange}<span>· {fmt.range(visibleRange[0], visibleRange[1], 'm')} {logs.axis === 'md' ? 'MD' : 'TVDSS'}{map.broken ? ' (selected zones only)' : ''}</span>{/if}
           {#if passShare !== null && fiWell}<span title="Samples of this well used by the analyses under the global filter (zones, cutoffs, data-quality rules, exclusions); the rest is dimmed">· {fmt.pct(passShare)} of the well's samples pass the filter ({fmt.int(fiWell.nPass)} of {fmt.int(fiWell.nTotal)})</span>{/if}
+          {#if marking.active && markInfo}<span class="mkd" title="Samples of this well in the current marking (bands in the tracks, ticks on the depth bar)">· <i></i>{markInfo.nMarked ? `${fmt.int(markInfo.nMarked)} marked samples · ${fmt.metres(markInfo.mdMarked)}` : 'nothing marked in this well'}</span>{/if}
           {#if info.maxInclination != null && info.maxInclination > 10}<span>· max incl. {fmt.deg(info.maxInclination)}</span>{/if}
           {#if highAngle}<span class="warn"><Icon name="warning" size={12} /> high-angle well: a TVDSS axis folds the log</span>{/if}
           {#if exportMsg}<span>· {exportMsg}</span>{/if}
@@ -882,7 +957,7 @@
                 <canvas
                   bind:this={canvas}
                   class:dragging={!!drag}
-                  class:selecting={excludeMode || !!selection}
+                  class:selecting={excludeMode || markMode || !!selection}
                   class:onex={hoverEx !== null && !excludeMode}
                   tabindex="0"
                   aria-label="Log tracks of {logs.well}: wheel to zoom, drag to pan, shift-drag to exclude an interval, click an excluded band to edit it, arrow keys / PageUp / PageDown / + / - from the keyboard"
@@ -921,6 +996,7 @@
                   {#if readout}
                     <span class="rv zone"><span class="chip" style:background={readout.zone ? zoneColor(readout.zone) : 'transparent'}></span><b>{readout.zone ?? 'no zone'}</b></span>
                     {#if readout.excluded}<span class="rv" title={readout.excluded.reason}><i>excluded{readout.excluded.curves.length ? ` (${readout.excluded.curves.join(', ')})` : ''}</i></span>
+                    {:else if readout.marked}<span class="rv"><i>marked</i></span>
                     {:else if readout.pass !== null}<span class="rv"><i>{readout.pass ? 'passes filter' : 'fails filter'}</i></span>{/if}
                   {/if}
                 </div>
@@ -1078,6 +1154,17 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+  }
+  .status .mkd {
+    color: var(--ink);
+  }
+  .status .mkd i {
+    display: inline-block;
+    width: 3px;
+    height: 11px;
+    margin: 0 5px -1px 3px;
+    border-radius: 1px;
+    background: var(--mark);
   }
   .area {
     position: relative;

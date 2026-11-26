@@ -194,6 +194,17 @@ export class Scene3D {
     this.requestRender();
   }
 
+  /** Fit a box (scene coordinates) from the current viewing direction, without animation. */
+  frame(box: THREE.Box3) {
+    const c = box.getCenter(new THREE.Vector3());
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+    this.#tween = null;
+    this.camera.position.copy(c).addScaledVector(dir, this.#fitDistance(box, dir));
+    this.controls.target.copy(c);
+    this.controls.update();
+    this.requestRender();
+  }
+
   /**
    * Look along a well stretch from behind its start (heel) toward its end (toe), slightly
    * above it: how one inspects a lateral against zone tops and grid layers.

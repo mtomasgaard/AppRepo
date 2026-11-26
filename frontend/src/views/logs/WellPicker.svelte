@@ -15,8 +15,10 @@
     onselect: (name: string) => void;
     /** well path type (quality.wellType) for the small badge */
     typeOf?: (name: string) => string;
+    /** linked views: marked samples in a well (0 / undefined = none) */
+    markedOf?: (name: string) => number | undefined;
   }
-  let { wells, selected, inFilter, onselect, typeOf }: Props = $props();
+  let { wells, selected, inFilter, onselect, typeOf, markedOf }: Props = $props();
 
   /** short badge for non-vertical paths; vertical wells stay unmarked to keep the list quiet */
   const BADGE: Record<string, { short: string; long: string }> = {
@@ -83,6 +85,9 @@
     {#if typeOf && BADGE[typeOf(w.name)]}
       {@const b = BADGE[typeOf(w.name)]}
       <span class="badge" class:steep={b.short !== 'DEV'} title={b.long}>{b.short}</span>
+    {/if}
+    {#if markedOf?.(w.name)}
+      <span class="mk num" title="{fmt.int(markedOf(w.name))} marked samples in this well">{fmt.compact(markedOf(w.name))}</span>
     {/if}
     <span class="meta num">
       {#if w.nSamples > 0}{fmt.compact(w.nSamples)}{:else}–{/if}
@@ -186,6 +191,21 @@
     color: var(--ink-2);
     font-size: var(--fs-xs);
     flex: none;
+  }
+  .mk {
+    flex: none;
+    margin-left: auto;
+    padding: 0 5px 0 6px;
+    border-left: 3px solid var(--mark);
+    border-radius: 2px;
+    background: var(--mark-wash);
+    color: var(--ink);
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    line-height: 16px;
+  }
+  .badge + .mk {
+    margin-left: 0;
   }
   .none {
     padding: 8px;

@@ -5,6 +5,11 @@
 
   Scene layers are rebuilt from Svelte $effects (one per layer); the overlay (well
   names, tick labels, gizmo) is recomputed after every rendered frame.
+
+  Linked views: the marked stretches of every path (lib/state/marking.svelte.ts) are drawn
+  thicker, in their own colour, inside a marking-colour silhouette while the rest of the used
+  path recedes. Shift-click a well, or drag a lasso with Shift (add) / Alt (subtract) / the
+  Mark tool, to mark wells from here.
 -->
 <script lang="ts">
   import * as THREE from 'three';
@@ -32,6 +37,9 @@
   import { project } from '$lib/state/project.svelte';
   import { filter } from '$lib/state/filter.svelte';
   import { ui } from '$lib/state/ui.svelte';
+  import { brushMode, marking, type BrushMode } from '$lib/state/marking.svelte';
+  import { inRuns, mergeRuns, padRuns } from '$lib/link/runs';
+  import { pointInPolygon, polygonPath, simplify } from '$lib/plots/lasso';
   import Colorbar from '$lib/ui/Colorbar.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
@@ -49,6 +57,7 @@
     buildUncertainty,
     buildWells,
     logRuns,
+    splitRunByMark,
     zoneEntries,
     type LogRun,
     type Tick,
@@ -292,6 +301,28 @@
     rulesActive && project.has('filter_intervals') ? { method: 'filter_intervals', params: { filter: filter.value } } : null,
   );
   const intervals = $derived(rulesActive ? new Map((intervalsQ.data?.wells ?? []).map((w) => [w.name, w])) : null);
+  /**
+   * Linked views: marked MD runs per well, at the resolution a tube can show. Runs closer
+   * than half a tube radius are merged and none is drawn shorter than two radii, so a single
+   * outlier stays visible without a scattered marking becoming thousands of tube pieces. The
+   * lengths are measured as a vertical hole shows them (depth is exaggerated, the tube is not);
+   * along a lateral a short run is then a narrow collar.
+   */
+  const markRuns = $derived.by(() => {
+    const m = new Map<string, Float64Array>();
+    if (!marking.active || !marking.intervals) return m;
+    const unit = Math.max(0.25, tubeRadius / ve);
+    for (const w of marking.intervals.wells) {
+      if (!w.nRuns) continue;
+      let gap = Math.max(0.5, unit * 0.5);
+      let runs = mergeRuns(w.runs, gap);
+      while (runs.length > 2 * 300) runs = mergeRuns(w.runs, (gap *= 2));
+      m.set(w.name, padRuns(runs, unit * 2));
+    }
+    return m;
+  });
+  const nMarkedWells = $derived(marking.active ? markRuns.size : 0);
+
   /** samples are ~0.1-1 m apart: a run end within this of a path point counts as inside */
   const RUN_TOL = 1;
   function passes(well: string, md: number): boolean {
@@ -389,7 +420,25 @@
         ))
           (part.cls === 'demoted' ? demoted : pieces).push(part.piece);
       }
-      return { name: g.name, pieces, demoted: prefs.showUnused ? demoted : [], runs: runsByWell.get(g.name) ?? [] };
+      // linked views: lift the marked parts of the used path out of `pieces`
+      let runs = runsByWell.get(g.name) ?? [];
+      let marked: PathPiece[] = [];
+      let plain = pieces;
+      if (marking.active) {
+        const mk = markRuns.get(g.name) ?? null;
+        const isMarked = (md: number) => inRuns(mk, md);
+        plain = [];
+        const breaks = mk ? Array.from(mk) : [];
+        for (const p of pieces) {
+          if (!mk) {
+            plain.push(p);
+            continue;
+          }
+          for (const part of splitPiece(p, breaks, (md) => (isMarked(md) ? 'marked' : 'plain'))) (part.cls === 'marked' ? marked : plain).push(part.piece);
+        }
+        runs = runs.flatMap((r) => splitRunByMark(r, isMarked));
+      }
+      return { name: g.name, pieces: plain, marked, demoted: prefs.showUnused ? demoted : [], runs };
     }),
   );
 
@@ -537,7 +586,20 @@
       return;
     }
     scene = s;
-    const hook = { prefs, scene: s, preset: (p: CameraPreset) => s.preset(p, true) };
+    const hook = {
+      prefs,
+      scene: s,
+      preset: (p: CameraPreset) => s.preset(p, true),
+      /** e2e: fit the camera to one well's drawn path */
+      frameWell: (name: string) => {
+        const g = lassoPaths.find((w) => w.name === name);
+        if (!g) return false;
+        const box = new THREE.Box3();
+        for (const p of g.pieces) for (let i = 0; i < p.md.length; i++) box.expandByPoint(new THREE.Vector3(sx(frame, p.x[i]), sy(frame, p.y[i]), sz(frame, p.tvdss[i])));
+        s.frame(box.expandByScalar(tubeRadius * 4));
+        return true;
+      },
+    };
     (window as unknown as { __view3d?: typeof hook }).__view3d = hook;
     return () => {
       s.dispose();
@@ -584,10 +646,13 @@
       neutral: curveMode ? theme.other : theme.ink2,
       highlightColor: theme.highlight,
       highlighted: hi,
+      marking: marking.active,
+      markColor: theme.mark,
     });
     scene.setLayer('wells', group);
     const logged = new Set(summary.wells.filter((w) => w.nSamples > 0).map((w) => w.name));
     const toPick = [...clipped, ...unselectedGeoms.map((g) => ({ name: g.name, pieces: g.demoted }))];
+    lassoPaths = clipped;
     pickPaths = toPick.flatMap((g) =>
       g.pieces.map((p) => {
         const pts = new Float32Array(p.md.length * 3);
@@ -972,6 +1037,10 @@
     if (sig !== null) rows.push({ label: 'TVD uncertainty (1σ)', value: `±${fmt.fixed(sig, 1)} m` });
     const why = unusedReason(w.well, w.md, w.zone, incl, sig);
     if (why) rows.push({ label: 'not used', value: why });
+    if (marking.active) {
+      const on = inRuns(marking.runsOf(w.well), w.md);
+      rows.push({ label: 'marking', value: on ? 'marked here' : 'not marked here', color: on ? theme.mark : undefined });
+    }
     return rows;
   }
 
@@ -1020,7 +1089,7 @@
   // click a well -> highlight it everywhere (click on nothing clears)
   let downAt: { x: number; y: number } | null = null;
   function onDown(e: PointerEvent) {
-    downAt = { x: e.clientX, y: e.clientY };
+    downAt = lasso ? null : { x: e.clientX, y: e.clientY };
   }
   function onUp(e: PointerEvent) {
     if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return;
@@ -1030,6 +1099,71 @@
     const r = canvas!.getBoundingClientRect();
     const w = pickWell(s, e.clientX - r.left, e.clientY - r.top);
     ui.highlightedWell = w ? (ui.highlightedWell === w.well ? null : w.well) : null;
+  }
+
+  // ------------------------------------------------------ marking gestures
+  /** the Mark tool is armed: a plain drag draws a lasso instead of orbiting */
+  let markTool = $state(false);
+  let lasso = $state.raw<{ pts: [number, number][]; mode: BrushMode; moved: boolean } | null>(null);
+  /** paths a lasso can catch: the selected wells as drawn */
+  let lassoPaths: { name: string; pieces: PathPiece[] }[] = [];
+  const stagePoint = (e: PointerEvent): [number, number] => {
+    const r = canvas!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  /**
+   * Runs before the orbit controls see the event (capture phase on the stage): a Shift / Alt
+   * drag, or any drag with the Mark tool, is a marking gesture and the camera stays put.
+   */
+  function onStageDown(e: PointerEvent) {
+    if (e.button !== 0 || e.target !== canvas || !scene || !(markTool || e.shiftKey || e.altKey)) return;
+    scene.controls.enabled = false;
+    lasso = { pts: [stagePoint(e)], mode: markTool ? brushMode(e) : e.altKey ? 'subtract' : 'add', moved: false };
+    tip = null;
+    try {
+      canvas!.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic pointer */
+    }
+  }
+  function onStageMove(e: PointerEvent) {
+    if (!lasso) return;
+    const p = stagePoint(e);
+    const last = lasso.pts[lasso.pts.length - 1];
+    const first = lasso.pts[0];
+    const moved = lasso.moved || Math.hypot(p[0] - first[0], p[1] - first[1]) > 4;
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 2.5) lasso = { ...lasso, pts: [...lasso.pts, p], moved };
+  }
+  function onStageUp(e: PointerEvent) {
+    const l = lasso;
+    if (!l) return;
+    lasso = null;
+    const s = scene;
+    if (!s) return;
+    s.controls.enabled = true;
+    if (!l.moved) {
+      // a click: add / remove that well; empty space with the tool clears the picked wells
+      const [px, py] = stagePoint(e);
+      const w = pickWell(s, px, py);
+      if (w) marking.toggleWell(w.well);
+      else if (markTool) marking.setWells([]);
+      return;
+    }
+    const poly = simplify(l.pts, 1.5, 200);
+    if (poly.length < 3) return;
+    const v = new THREE.Vector3();
+    const caught = lassoPaths
+      .filter((g) =>
+        g.pieces.some((p) => {
+          for (let i = 0; i < p.md.length; i++) {
+            const q = s.project(v.set(sx(frame, p.x[i]), sy(frame, p.y[i]), sz(frame, p.tvdss[i])));
+            if (q && pointInPolygon(q.x, q.y, poly)) return true;
+          }
+          return false;
+        }),
+      )
+      .map((g) => g.name);
+    marking.setWells(caught, l.mode);
   }
 
   // --------------------------------------------------------------- screenshot
@@ -1098,6 +1232,7 @@
       ? [{ label: 'Hidden: outside the selected zones', color: 'transparent', hint: fmt.plural(nOutsideZones, 'well') }]
       : []),
     ...(uncertaintyStrips.length ? [{ label: '±1σ TVD uncertainty, ≥ 60° sections', color: withAlpha(theme.ink2, 0.4) }] : []),
+    ...(marking.active ? [{ label: 'Marked (outlined, thicker); the rest recedes', color: theme.mark, hint: fmt.plural(nMarkedWells, 'well') }] : []),
   ]);
   const curveLegend = $derived(
     curveMode && curveInfo?.kind === 'discrete'
@@ -1121,10 +1256,19 @@
 </script>
 
 <div class="v3d">
-  <div class="stage" use:resize={(s) => (stageSize = s)}>
+  <div
+    class="stage"
+    use:resize={(s) => (stageSize = s)}
+    role="presentation"
+    onpointerdowncapture={onStageDown}
+    onpointermovecapture={onStageMove}
+    onpointerupcapture={onStageUp}
+    onpointercancelcapture={() => { lasso = null; if (scene) scene.controls.enabled = true; }}
+  >
     <canvas
       bind:this={canvas}
       class:pointer={!!hoverWell}
+      class:marktool={markTool}
       onpointermove={onMove}
       onpointerleave={onLeave}
       onpointerdown={onDown}
@@ -1159,6 +1303,16 @@
           disabled={!alongTarget}
           title={alongTarget ? `Look along ${alongTarget.name} from heel to toe` : 'Click a well first to look along it'}
         >Along well</button>
+        <span class="sep"></span>
+        <button
+          type="button"
+          class:armed={markTool}
+          aria-pressed={markTool}
+          onclick={() => (markTool = !markTool)}
+          title={markTool
+            ? 'Mark tool on: drag a lasso over wells or click one to mark it (Shift adds, Alt subtracts). Click to switch off.'
+            : 'Mark tool: lasso or click wells to mark them in every view (or hold Shift and click / drag without the tool)'}
+        >Mark</button>
         <span class="sep"></span>
         <IconButton icon="download" label="Save view as PNG" size="sm" onclick={savePng} />
       </div>
@@ -1220,7 +1374,12 @@
         {/if}
       </div>
 
-      <Tooltip open={!!tip} x={tip?.x} y={tip?.y} title={tip?.title} subtitle={tip?.subtitle} rows={tip?.rows ?? []} />
+      {#if lasso?.moved}
+        <svg class="lasso" aria-hidden="true">
+          <path d={polygonPath(lasso.pts)} class:out={lasso.mode === 'subtract'} />
+        </svg>
+      {/if}
+      <Tooltip open={!!tip && !lasso} x={tip?.x} y={tip?.y} title={tip?.title} subtitle={tip?.subtitle} rows={tip?.rows ?? []} />
     {/if}
 
     {#if glError}
@@ -1302,6 +1461,29 @@
   }
   canvas.pointer {
     cursor: pointer;
+  }
+  canvas.marktool {
+    cursor: crosshair;
+  }
+  .lasso {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .lasso path {
+    fill: var(--mark-wash);
+    stroke: var(--mark);
+    stroke-width: 1.25;
+  }
+  .lasso path.out {
+    fill: color-mix(in srgb, var(--surface) 50%, transparent);
+    stroke-dasharray: 4 3;
+  }
+  .toolbar button.armed:not(:global(.ibtn)) {
+    background: var(--accent-wash);
+    color: var(--accent-ink);
   }
   .labels {
     position: absolute;

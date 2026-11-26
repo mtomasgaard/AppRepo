@@ -87,8 +87,11 @@ export interface SingleDrawInput {
   hoverZone: string | null;
   /** manual exclude-intervals of this well, already in screen space */
   exclusions: ExclusionMark[];
-  /** depth range being selected for a new exclusion (screen y) */
+  /** depth range being selected (screen y): for a new exclusion, or to mark that interval */
   selection: [number, number] | null;
+  selectionKind?: 'exclude' | 'mark';
+  /** linked views: per row 1 = the sample is marked (null = nothing is marked) */
+  marked?: Uint8Array | null;
   /** depth axis (identity, or broken into the kept zone intervals); `scale` is in its display units */
   map: DepthMap;
   /** per row: 0 = not shown (outside the selected zones); null = every row shown */
@@ -132,6 +135,24 @@ export function veilRows(ctx: CanvasRenderingContext2D, ys: Float32Array, mask: 
     const top = a > 0 ? (ys[a - 1] + ys[a]) / 2 : ys[a];
     const bot = b < n - 1 ? (ys[b] + ys[b + 1]) / 2 : ys[b];
     ctx.fillRect(x0, Math.min(top, bot), x1 - x0, Math.max(1, Math.abs(bot - top)));
+  }
+}
+
+/**
+ * Linked views: rows that are marked, as a band in the marking colour across x0..x1 with a
+ * solid flag strip at its left edge (so a single marked sample still shows as a tick).
+ */
+export function markRows(ctx: CanvasRenderingContext2D, ys: Float32Array, mask: Uint8Array, x0: number, x1: number, t: ChartTheme) {
+  const n = ys.length;
+  for (const [a, b] of runs(n, (i) => mask[i] === 1 && Number.isFinite(ys[i]))) {
+    const top = a > 0 && Number.isFinite(ys[a - 1]) ? (ys[a - 1] + ys[a]) / 2 : ys[a];
+    const bot = b < n - 1 && Number.isFinite(ys[b + 1]) ? (ys[b] + ys[b + 1]) / 2 : ys[b];
+    const y0 = Math.min(top, bot);
+    const h = Math.max(1.5, Math.abs(bot - top));
+    ctx.fillStyle = withAlpha(t.mark, t.mode === 'dark' ? 0.2 : 0.13);
+    ctx.fillRect(x0, y0, x1 - x0, h);
+    ctx.fillStyle = t.mark;
+    ctx.fillRect(x0, y0, 4, h);
   }
 }
 
@@ -248,6 +269,13 @@ export function drawSingle(p: SingleDrawInput) {
     }
   }
 
+  // ---- linked views: marked samples as bands over all the tracks
+  if (p.marked && p.data && depth && p.tracks.length) {
+    const ys = new Float32Array(n);
+    for (let i = 0; i < n; i++) ys[i] = p.rowKeep && !p.rowKeep[i] ? NaN : y(depth[i]);
+    markRows(ctx, ys, p.marked, p.tracks[0].x, allX1, t);
+  }
+
   // ---- manual exclusions: hatched band over the affected tracks, reason as a small label
   if (p.exclusions.length) {
     const pat = hatch(ctx, t);
@@ -333,13 +361,14 @@ export function drawSingle(p: SingleDrawInput) {
   }
   ctx.setLineDash([]);
 
-  // ---- depth selection for a new exclusion
+  // ---- depth selection: for a new exclusion (accent) or to mark the interval (marking colour)
   if (p.selection) {
     const [a, b] = p.selection;
     const x0 = p.tracks.length ? p.tracks[0].x : p.zoneX;
-    ctx.fillStyle = withAlpha(t.accent, 0.14);
+    const tone = p.selectionKind === 'mark' ? t.mark : t.accent;
+    ctx.fillStyle = withAlpha(tone, 0.14);
     ctx.fillRect(x0, Math.min(a, b), allX1 - x0, Math.abs(b - a));
-    ctx.strokeStyle = t.accent;
+    ctx.strokeStyle = tone;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(x0, Math.min(a, b));

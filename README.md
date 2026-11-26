@@ -61,6 +61,24 @@ printf '%s\n' '{"id":1,"method":"open_sample","params":{"id":"drogon"}}' \
 A global filter (wells, zones, cutoffs, data quality) scopes every view. Every chart has a table
 view and CSV export; numbers always come with their sample count.
 
+## Linked views: mark in one display, see it in all
+
+The filter is the scope of the analysis; a **marking** is a selection inside it that every view
+highlights without changing a single number. *Plots* at the bottom of the Map, the 3D view, the
+Log viewer and Spatial analysis opens a dock with a distribution, a crossplot and a depth plot:
+
+* drag over the high-porosity tail of the histogram - the marked stretches light up along the
+  well paths on the map and in 3D, as bands in the log tracks, as solid points in the crossplot;
+* lasso a cluster on the poro-perm crossplot to see which wells and depths it comes from;
+* Shift-click wells, or Shift-drag a lasso, on the map or in 3D - the plots show those samples
+  against all the others; *Mark interval* in the Log viewer does the same for a depth range;
+* brushes in different plots intersect (Shift adds to a brush, Alt subtracts); each is a chip
+  in the marking bar.
+
+When the selection is worth keeping: **Keep only** / **Exclude** make it a rule of the filter,
+**Exclude as intervals** saves the marked stretches as manual exclusions with a reason. Each can
+be undone. Design and rules: `docs/linked-views.md`.
+
 ## Horizontal wells and data quality
 
 High-angle and horizontal sections are essential in producing fields and are also where logs and
@@ -144,7 +162,7 @@ python -m pytest                      # engine tests
 cd frontend && npm install            # only needed to change the UI
 npm run build                         # -> ../logatlas/web/index.html (single file)
 npm run check                         # svelte-check
-npm run e2e                           # headless browser + stdio bridge, both samples, all views
+npm run e2e                           # headless browser + stdio bridge: all views on both samples, then linked views with real gestures
 QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox \
   python tests/desktop_smoke.py       # the real pywebview window, headless
 ```

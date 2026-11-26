@@ -8,6 +8,12 @@
   Everything is drawn on one HiDPI canvas, redrawn on requestAnimationFrame; the surface is
   a cached image so panning stays smooth. Hit-testing is done here; the parent says what a
   hit means through `tooltip` and `onpick`.
+
+  Linked views (docs/linked-views.md): while something is marked, the marked stretches of
+  every path are drawn in their own colour inside a marking-colour casing and the rest of the
+  used path recedes; a ring around each well shows the marked share of its samples. Shift-click
+  a well, or drag a lasso with Shift (add) / Alt (subtract) / the Mark tool, to mark from here;
+  the parent turns those gestures into marking clauses (`onmarkwell`, `onlasso`).
 -->
 <script lang="ts" module>
   import type { Box, Extent, Raster } from './geo';
@@ -30,6 +36,8 @@
     md: Float32Array;
     /** MD runs passing the filter; null = the whole path is used */
     pass: [number, number][] | null;
+    /** marked MD runs (flat [start, end, ...]); null = none on this well */
+    mark?: ArrayLike<number> | null;
   }
   /** curve values along a path, colours already on the shared scale ('' = no value) */
   export interface Lateral {
@@ -40,6 +48,13 @@
     color: string[];
     /** MD gap (m) that breaks the painted line */
     maxGap: number;
+    /** per point: 1 = marked; null = nothing is marked */
+    mark?: Uint8Array | null;
+  }
+  /** a lasso kept as part of the marking, local world coordinates */
+  export interface MarkArea {
+    points: [number, number][];
+    kind: 'in' | 'out';
   }
   export interface GridCells {
     /** n x 4 x 2 local corner coordinates */
@@ -83,6 +98,9 @@
   import { resize } from '$lib/charts/resize';
   import IconButton from '$lib/ui/IconButton.svelte';
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
+  import { splitByRuns } from '$lib/link/runs';
+  import { simplify } from '$lib/plots/lasso';
+  import { brushMode, type BrushMode } from '$lib/state/marking.svelte';
   import {
     coordLabel, fitView, fromX, fromY, inQuad, niceStep, placeLabels, scaleBar, segDist, ticks, toX, toY,
     type LabelItem, type View,
@@ -121,11 +139,24 @@
     /** overlays (legends, colour bars, notices) */
     children?: Snippet;
     stale?: boolean;
+    /** linked views: something is marked (unmarked path parts recede) */
+    marking?: boolean;
+    /** well -> marked share (0..1) of its samples in the filter */
+    markShare?: Map<string, number> | null;
+    /** lassos that are part of the marking */
+    markAreas?: MarkArea[];
+    /** Shift-click (or a click with the Mark tool) on a well */
+    onmarkwell?: (well: string) => void;
+    /** a lasso was drawn: local world coordinates and how it combines */
+    onlasso?: (points: [number, number][], mode: BrushMode) => void;
+    /** a click on empty map with the Mark tool: drop the selections made on the map */
+    onclearmark?: () => void;
   }
   let {
     origin, extent, polylines, trajectories, activeWells, zoneCodes, markers, raster, laterals, rasterOpacity = 1, contours,
     grid, gridOutline, arrow, highlighted, showTrajectories, showLabels, tooltip, onpick, children, stale = false,
     zonesOnly = false, entries = null, heads = [],
+    marking = false, markShare = null, markAreas = [], onmarkwell, onlasso, onclearmark,
   }: Props = $props();
 
   const BAND = 22; // tick band along the bottom and left edges
@@ -150,7 +181,8 @@
     const z = d3zoom<HTMLCanvasElement, unknown>()
       .scaleExtent([0.4, 400])
       .clickDistance(4)
-      .filter((e: Event) => (e.type === 'wheel' || !(e as MouseEvent).button) && e.type !== 'dblclick')
+      // Shift / Alt drags and the Mark tool draw a lasso instead of panning
+      .filter((e: Event) => (e.type === 'wheel' || (!(e as MouseEvent).button && !lassoGesture(e as MouseEvent))) && e.type !== 'dblclick')
       .on('zoom', (e) => (transform = e.transform));
     zoomer = z;
     const sel = select(canvas);
@@ -248,7 +280,8 @@
   $effect(() => {
     // dependencies of a frame
     void [view, size, raster, laterals, rasterOpacity, contours, grid, gridOutline, polylines, trajectories, activeWells,
-      zoneCodes, markers, arrow, highlighted, showTrajectories, showLabels, hover, zonesOnly, entries, heads, chartTheme()];
+      zoneCodes, markers, arrow, highlighted, showTrajectories, showLabels, hover, zonesOnly, entries, heads, chartTheme(),
+      marking, markShare, markAreas, lasso];
     untrack(requestDraw);
   });
 
@@ -316,7 +349,11 @@
 
     if (arrow) drawArrow(ctx, v, arrow, t.ink, t.surface);
 
+    // lassos that are part of the marking, under the wells
+    if (markAreas.length) drawAreas(ctx, v);
+
     // trajectories
+    markedPieces = [];
     if (showTrajectories) {
       for (const tr of trajectories) if (tr.name !== highlighted) drawTrajectory(ctx, v, tr, false);
     }
@@ -324,6 +361,8 @@
     if (hiTraj) drawTrajectory(ctx, v, hiTraj, true);
 
     if (laterals.length) drawLaterals(ctx, v);
+    // marked stretches on top of every path
+    if (markedPieces.length) drawMarked(ctx, v);
 
     // wellheads / platform slots
     if (heads.length) {
@@ -389,11 +428,42 @@
         ctx.fillStyle = t.other;
         ctx.fill();
       }
+      if (marking && !(markShare?.get(m.well) ?? 0)) {
+        // nothing of this well is marked: the marker recedes under a surface veil
+        ctx.beginPath();
+        ctx.arc(sx, sy, R + 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = withAlpha(t.surface, 0.62);
+        ctx.fill();
+      }
       if (hi || hov) {
         ctx.beginPath();
-        ctx.arc(sx, sy, R + 3.5, 0, Math.PI * 2);
+        ctx.arc(sx, sy, R + (marking && (markShare?.get(m.well) ?? 0) > 0 ? 7.5 : 3.5), 0, Math.PI * 2);
         ctx.strokeStyle = hi ? t.highlight : t.ink2;
         ctx.lineWidth = hi ? 2 : 1.25;
+        ctx.stroke();
+      }
+    }
+    // marked share of each well: a ring gauge around its marker (or where it is labelled)
+    if (marking && markShare) {
+      for (const [well, a] of anchors) {
+        const share = markShare.get(well) ?? 0;
+        if (!(share > 0)) continue;
+        const sx = toX(v, a.x);
+        const sy = toY(v, a.y);
+        const r = a.marker ? R + 4 : 7;
+        ctx.lineCap = 'butt';
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = withAlpha(t.surface, 0.9);
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+        ctx.strokeStyle = withAlpha(t.mark, 0.28);
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, -Math.PI / 2, -Math.PI / 2 + Math.max(0.3, Math.min(1, share) * Math.PI * 2));
+        ctx.strokeStyle = t.mark;
+        ctx.lineWidth = 2.5;
         ctx.stroke();
       }
     }
@@ -412,6 +482,19 @@
       ctx.strokeText(l.text, l.box.x + 2, ty);
       ctx.fillStyle = activeWells.has(l.well) ? t.ink : t.ink2;
       ctx.fillText(l.text, l.box.x + 2, ty);
+    }
+    // the lasso being drawn
+    if (lasso && lasso.moved) {
+      ctx.beginPath();
+      lasso.pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+      ctx.closePath();
+      ctx.fillStyle = lasso.mode === 'subtract' ? withAlpha(t.surface, 0.5) : withAlpha(t.mark, 0.12);
+      ctx.fill();
+      ctx.strokeStyle = t.mark;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash(lasso.mode === 'subtract' ? [4, 3] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     ctx.restore();
 
@@ -469,9 +552,22 @@
       // surface halo first (all pieces), so a zone colour stays legible on a surface of a similar hue
       // (zones-only mode has no ink path to carry the highlight: the halo does)
       stroke(used, hi && zonesOnly ? t.highlight : withAlpha(t.surface, 0.85), hi ? 7 : 5);
+      // linked views: marked stretches are lifted out (drawn last, in a casing); the rest recedes
+      let plain = used;
+      if (marking) {
+        plain = [];
+        for (const p of used) {
+          for (const [a, b, inside] of splitByRuns(p.m0, p.m1, tr.mark)) {
+            const q = subPiece(p, a, b);
+            if (inside) markedPieces.push({ ...q, core: zoneColorByCode(p.z), hi });
+            else plain.push(q);
+          }
+        }
+      }
       const byZone = new Map<number, Piece[]>();
-      for (const p of used) byZone.set(p.z, [...(byZone.get(p.z) ?? []), p]);
-      for (const [z, pieces] of byZone) stroke(pieces, zoneColorByCode(z), hi ? 4 : 3);
+      for (const p of plain) byZone.set(p.z, [...(byZone.get(p.z) ?? []), p]);
+      for (const [z, pieces] of byZone)
+        stroke(pieces, marking ? withAlpha(zoneColorByCode(z), 0.4) : zoneColorByCode(z), marking ? (hi ? 3 : 2) : hi ? 4 : 3);
       if (excluded.length) {
         ctx.lineCap = 'butt';
         stroke(excluded, withAlpha(t.surface, 0.8), 4);
@@ -479,6 +575,15 @@
         stroke(excluded, t.ink2, 1.75);
         ctx.setLineDash([]);
         ctx.lineCap = 'round';
+      }
+    }
+    // marked samples outside the zone-coloured parts (without a zone filter, unzoned samples can be marked)
+    if (marking && tr.mark && active && !zonesOnly) {
+      for (let i = 0; i < n - 1; i++) {
+        const z = tr.zone[i];
+        if (z >= 0 && zoneCodes.has(z) && tr.zone[i + 1] === z) continue;
+        const seg: Piece = { x0: tr.x[i], y0: tr.y[i], x1: tr.x[i + 1], y1: tr.y[i + 1], z, m0: tr.md[i], m1: tr.md[i + 1] };
+        for (const [a, b, inside] of splitByRuns(seg.m0, seg.m1, tr.mark)) if (inside) markedPieces.push({ ...subPiece(seg, a, b), core: t.ink2, hi });
       }
     }
   }
@@ -489,6 +594,61 @@
     x1: number;
     y1: number;
     z: number;
+    /** measured depth at its ends */
+    m0: number;
+    m1: number;
+  }
+  /** marked path parts collected while the trajectories of a frame are drawn */
+  let markedPieces: (Piece & { core: string; hi: boolean })[] = [];
+  /** the part of a piece between two measured depths */
+  function subPiece(p: Piece, a: number, b: number): Piece {
+    const f = (m: number) => (p.m1 > p.m0 ? (m - p.m0) / (p.m1 - p.m0) : 0);
+    const fa = f(a);
+    const fb = f(b);
+    return {
+      x0: p.x0 + fa * (p.x1 - p.x0), y0: p.y0 + fa * (p.y1 - p.y0),
+      x1: p.x0 + fb * (p.x1 - p.x0), y1: p.y0 + fb * (p.y1 - p.y0),
+      z: p.z, m0: a, m1: b,
+    };
+  }
+  /**
+   * Marked stretches: the path's own colour inside a casing in the marking colour (a surface
+   * gap between the two keeps the colour readable). Short stretches end up as dots.
+   */
+  function drawMarked(ctx: CanvasRenderingContext2D, v: View) {
+    const t = chartTheme();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const pass = (style: string, width: number, pick: (p: (typeof markedPieces)[number]) => boolean = () => true) => {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      for (const p of markedPieces) {
+        if (!pick(p)) continue;
+        ctx.moveTo(toX(v, p.x0), toY(v, p.y0));
+        ctx.lineTo(toX(v, p.x1), toY(v, p.y1));
+      }
+      ctx.stroke();
+    };
+    pass(t.mark, 9.5);
+    pass(t.surface, 6);
+    for (const core of new Set(markedPieces.map((p) => p.core))) pass(core, 4, (p) => p.core === core);
+  }
+  /** Lassos kept in the marking: outline in the marking colour, subtracted ones dashed. */
+  function drawAreas(ctx: CanvasRenderingContext2D, v: View) {
+    const t = chartTheme();
+    for (const a of markAreas) {
+      ctx.beginPath();
+      a.points.forEach(([x, y], i) => (i ? ctx.lineTo(toX(v, x), toY(v, y)) : ctx.moveTo(toX(v, x), toY(v, y))));
+      ctx.closePath();
+      ctx.fillStyle = a.kind === 'in' ? withAlpha(t.mark, 0.07) : withAlpha(t.surface, 0.5);
+      ctx.fill();
+      ctx.strokeStyle = t.mark;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(a.kind === 'in' ? [] : [4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
   /** Split path segment i -> i+1 by the well's pass runs (MD), interpolating positions along MD. */
   function splitByPass(tr: TrajectoryPath, i: number, z: number, used: Piece[], excluded: Piece[]) {
@@ -501,7 +661,7 @@
     const push = (list: Piece[], a: number, b: number) => {
       const [x0, y0] = at(a);
       const [x1, y1] = at(b);
-      list.push({ x0, y0, x1, y1, z });
+      list.push({ x0, y0, x1, y1, z, m0: a, m1: b });
     };
     if (!tr.pass) return push(used, m0, m1);
     // runs are [first, last] passing sample MD: pad by half a typical step so slivers between
@@ -525,6 +685,8 @@
     ctx.lineCap = 'round';
     for (const L of laterals) {
       const hi = L.name === highlighted;
+      const mk = marking ? (L.mark ?? null) : null;
+      const on = (i: number) => !!mk && mk[i] === 1 && mk[i - 1] === 1;
       // halo under the whole painted run
       ctx.strokeStyle = hi ? t.highlight : withAlpha(t.surface, 0.9);
       ctx.lineWidth = hi ? 9 : 7.5;
@@ -535,15 +697,32 @@
         ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
       }
       ctx.stroke();
-      ctx.lineWidth = 5;
+      if (mk) {
+        // linked views: marked stretches of the painted run get the marking-colour casing
+        for (const [style, width] of [[t.mark, 11.5], [t.surface, 8]] as const) {
+          ctx.strokeStyle = style;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          for (let i = 1; i < L.x.length; i++) {
+            if (!on(i) || L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
+            ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
+            ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
+          }
+          ctx.stroke();
+        }
+      }
       for (let i = 1; i < L.x.length; i++) {
         if (L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
+        // while something is marked, the unmarked values are painted thinner and paler
+        ctx.lineWidth = mk && !on(i) ? 2.5 : 5;
+        ctx.globalAlpha = mk && !on(i) ? 0.55 : 1;
         ctx.strokeStyle = L.color[i];
         ctx.beginPath();
         ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
         ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     }
   }
 
@@ -801,16 +980,77 @@
     return { kind: 'map', wx, wy };
   }
 
+  // e2e hook: where a well is on screen (client coordinates), so tests can click it for real
+  $effect(() => {
+    const hook = {
+      locate: (well: string): [number, number] | null => {
+        const a = anchors.get(well);
+        if (!a) return null;
+        const r = canvas.getBoundingClientRect();
+        return [r.left + toX(view, a.x), r.top + toY(view, a.y)];
+      },
+    };
+    (window as unknown as { __map?: typeof hook }).__map = hook;
+    return () => {
+      delete (window as unknown as { __map?: typeof hook }).__map;
+    };
+  });
+
+  // ------------------------------------------------------- marking gestures
+  /** the Mark tool is armed: a plain drag draws a lasso, a click on a well marks it */
+  let markTool = $state(false);
+  let lasso = $state.raw<{ pts: [number, number][]; mode: BrushMode; moved: boolean } | null>(null);
+  /** does this mouse-down start a lasso rather than a pan? */
+  function lassoGesture(e: MouseEvent): boolean {
+    return !!onlasso && (markTool || e.shiftKey || e.altKey);
+  }
+  function ondown(e: PointerEvent) {
+    if (e.button !== 0 || !lassoGesture(e)) return;
+    const r = canvas.getBoundingClientRect();
+    // without the tool Shift adds and Alt subtracts; with it a plain drag replaces
+    const mode: BrushMode = markTool ? brushMode(e) : e.altKey ? 'subtract' : 'add';
+    lasso = { pts: [[e.clientX - r.left, e.clientY - r.top]], mode, moved: false };
+    hover = null;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic pointer */
+    }
+  }
+  function onup(e: PointerEvent) {
+    const l = lasso;
+    lasso = null;
+    if (!l) return;
+    const r = canvas.getBoundingClientRect();
+    if (l.moved) {
+      const pts = simplify(l.pts, 1.5, 200);
+      if (pts.length >= 3) onlasso?.(pts.map(([px, py]) => [fromX(view, px), fromY(view, py)] as [number, number]), l.mode);
+      return;
+    }
+    // a click: a well is added to / removed from the marking; empty map with the tool clears the map's selections
+    const hit = hitTest(e.clientX - r.left, e.clientY - r.top);
+    if (hit?.kind === 'well') onmarkwell?.(hit.well);
+    else if (markTool) onclearmark?.();
+  }
+
   function onmove(e: PointerEvent) {
-    if (e.buttons) return; // dragging
     const r = canvas.getBoundingClientRect();
     const x = e.clientX - r.left;
     const y = e.clientY - r.top;
+    if (lasso) {
+      const last = lasso.pts[lasso.pts.length - 1];
+      const first = lasso.pts[0];
+      const moved = lasso.moved || Math.hypot(x - first[0], y - first[1]) > 4;
+      if (Math.hypot(x - last[0], y - last[1]) >= 2.5) lasso = { ...lasso, pts: [...lasso.pts, [x, y]], moved };
+      return;
+    }
+    if (e.buttons) return; // dragging
     const hit = hitTest(x, y);
     hover = hit ? { hit, x, y } : null;
-    canvas.style.cursor = hit?.kind === 'well' ? 'pointer' : 'grab';
+    canvas.style.cursor = markTool ? 'crosshair' : hit?.kind === 'well' ? 'pointer' : 'grab';
   }
   function onclick(e: MouseEvent) {
+    if (lassoGesture(e)) return; // handled as a marking gesture
     const r = canvas.getBoundingClientRect();
     const hit = hitTest(e.clientX - r.left, e.clientY - r.top);
     if (hit?.kind === 'well') onpick(hit.well === highlighted ? null : hit.well);
@@ -822,11 +1062,15 @@
 <div class="map" use:resize={(s) => (size = s)} class:stale>
   <canvas
     bind:this={canvas}
+    class:marktool={markTool}
     onpointermove={onmove}
+    onpointerdown={ondown}
+    onpointerup={onup}
+    onpointercancel={() => (lasso = null)}
     onpointerleave={() => (hover = null)}
     {onclick}
     ondblclick={fit}
-    aria-label="Map of wells{raster || grid ? ' and the mapped surface' : ''}; drag to pan, wheel to zoom, double-click to fit"
+    aria-label="Map of wells{raster || grid ? ' and the mapped surface' : ''}; drag to pan, wheel to zoom, double-click to fit{onlasso ? '; Shift-click a well or Shift-drag a lasso to mark' : ''}"
   ></canvas>
   <div class="tools">
     <IconButton icon="plus" label="Zoom in" size="sm" onclick={() => zoomBy(1.6)} />
@@ -838,6 +1082,12 @@
         <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
       </svg>
     </button>
+    {#if onlasso}
+      <IconButton icon="lasso" size="sm" pressed={markTool} onclick={() => (markTool = !markTool)}
+        label={markTool
+          ? 'Mark tool on: drag a lasso to mark the samples inside it, click a well to mark it (Shift adds, Alt subtracts). Click to switch off.'
+          : 'Mark tool: lasso an area or click wells to mark them in every view (or hold Shift without the tool)'} />
+    {/if}
   </div>
   {#if children}{@render children()}{/if}
   <Tooltip open={!!tip} x={hover?.x} y={hover?.y} title={tip?.title} subtitle={tip?.subtitle} rows={tip?.rows ?? []} />
@@ -859,6 +1109,10 @@
   }
   canvas:active {
     cursor: grabbing;
+  }
+  canvas.marktool,
+  canvas.marktool:active {
+    cursor: crosshair;
   }
   .stale canvas {
     opacity: 0.7;

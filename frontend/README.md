@@ -17,7 +17,9 @@ node ../tests/e2e/shot.mjs --sample drogon --view map --theme dark --size 1480x9
 (unroll the scrolling content pane), `--fake` (in-memory bridge), `--scale n`.
 Any console / page / API error is printed and the exit code is 1.
 The harness exposes `window.__logatlas` (`setView`, `setTheme`, `openSample`,
-`highlight`, `setFilter`, `pending()`, `idle()`, `state()`).
+`highlight`, `setFilter`, `setMarking`, `markAction`, `setDock`, `pending()`, `idle()`, `state()`).
+`node ../tests/e2e/linked.mjs [--sample --theme --size --shots <dir>]` runs the linked-views
+scenario with real pointer gestures (part of `npm run e2e`).
 
 ## Adding a view
 
@@ -27,7 +29,9 @@ props, is mounted in the scrolling content area when its sidebar entry is active
 module-level `$state`), and can assume `project.summary` is non-null. Use
 `<div class="view-page">` for a padded column of cards (`.view-grid` + `.span-N`
 for a 12-column grid), or a `height: 100%` root for full-bleed canvas views.
-Put sub-components next to it in the same folder. Registry: `src/views/index.ts`.
+Put sub-components next to it in the same folder. Registry: `src/views/index.ts`
+(`linked: 'dock' | 'dock-right' | 'bar'` puts the marking bar, and the plot dock under or beside
+the view, below it - see "Linked views").
 
 ## Data layer (`$lib/api`)
 
@@ -65,7 +69,49 @@ quality.exclusions / quality.wellType(name) / quality.addExclusion({well, mdMin,
 // `filter_intervals` (types.quality.ts) returns, per well, the MD runs that pass the filter:
 // draw those solid and the rest dimmed.
 ui.view, ui.theme ('light'|'dark'), ui.highlightedWell (string | null)
+// filter.selections: markings made part of the filter (keep / exclude rules) - in filter.value
 ```
+
+## Linked views (`$lib/state/marking.svelte`, `$lib/link`, `$lib/plots`)
+
+Concept, rules and visual language: `docs/linked-views.md`. In short: the **filter** is the scope
+of the analysis; the **marking** is a transient selection inside it that every view highlights
+and that never changes a number until the user says so.
+
+```ts
+import { marking, brushMode, rangeKey, xyKey, WELLS_KEY } from '$lib/state/marking.svelte';
+import { inRuns, maskByRuns, mergeRuns, padRuns, splitByRuns } from '$lib/link/runs';
+
+marking.active                       // is anything marked?
+marking.runsOf(well)                 // marked MD runs, flat [start0, end0, ...] | null   (exact; one shared request)
+marking.well(well)                   // { nMarked, nPass, mdMarked, ... } | undefined
+marking.totals / .stale / .label     // counts, "a newer marking is being evaluated", what is marked in words
+marking.keepFilter(filter.value)     // pass as `filter` to ANY analysis endpoint -> that analysis for the marked subset
+
+marking.brush(rangeKey('PHIT'), { kind: 'range', curve: 'PHIT', min: 0.25 }, brushMode(event));  // replace / Shift add / Alt subtract
+const live = marking.beginBrush(xyKey('PHIT', 'KLOGH'), brushMode(event));   // while dragging:
+live.update(clause); live.end(clause /* or null = cancelled */);
+marking.toggleWell(name); marking.setWells(names, mode); marking.clearGroup(key); marking.clear();
+marking.keepOnly(); marking.exclude(); await marking.excludeAsIntervals(reason); await marking.undo();
+```
+
+One group per place a brush is made (the key); groups intersect; clause kinds are in
+`lib/api/types.marking.ts`. A view shows the marking by testing its own samples against
+`runsOf(well)` (`maskByRuns(md, runs)` for rows, `splitByRuns(m0, m1, runs)` for path segments).
+
+Kit plots with brushing built in (used by Statistics and by the dock - do not fork them):
+
+| Component | Use |
+|---|---|
+| `plots/Histogram` | `data marked? mode layout plotHeight compact` - `histogram` result; drag = value range. Get both results from `histogramQueries(() => ({curve, groupBy, weighted, log?, filter}))` |
+| `plots/Proportions` | `data compact` - discrete `histogram` result; click a segment = its code |
+| `plots/Raincloud` | `data mode rain scaling compact` - `raincloud` result; drag = value range; `measure(w)` / `render(ctx, w)` for export |
+| `plots/Crossplot` | `data cloud tool height compact reverseY fits hoverFit oncolors` - `crossplot` result (an axis may be `TVDSS` / `MD`); drag = lasso or box |
+| `plots/scale.ts`, `curves.ts`, `lasso.ts` | `makeScale`, `barPath`, `tidy`; `axisLabel`, `val`, `groupColor`, `isLogCurve`; `simplify`, `pointInPolygon` |
+| `link/MarkingBar`, `PlotDock`, `PlotPanels` | the shell's bottom bar and dock; `link/dock.svelte.ts` holds which plots are on and their settings |
+
+Colours: marked data keep their own colour, the rest recede; `theme.mark` / `var(--mark)` /
+`var(--mark-wash)` are for the brush shapes, casings, bands and flags only - never a data colour.
 
 ## UI kit (`$lib/ui`)
 
@@ -120,6 +166,7 @@ ui.view, ui.theme ('light'|'dark'), ui.highlightedWell (string | null)
 2. Categorical: fixed slot order, max 8 hues, the rest neutral gray. Colour follows the entity - filtering never repaints survivors.
 3. Zones: focus zones (else all zones if <= 8, else the first 8 selected) get slots in stratigraphic order; others gray; same colour in every view. Zone bands in log tracks carry text labels.
 4. Wells are told apart by labels/position, not hue; `ui.highlightedWell` is drawn in `theme.highlight` (ink), the rest recede.
+   Marked samples (linked views) keep their own colour inside a `theme.mark` outline; unmarked ones recede but stay solid.
 5. Curves use `curveColor` (GR green, porosity/neutron blue, Sw aqua, Vsh yellow, perm violet, density red, resistivity orange, sonic magenta).
 6. Magnitude: `sequential()` one-hue (orange for a 2nd simultaneous scale); residuals/anomalies: `diverging()` with gray midpoint. Never rainbow. Always a `Colorbar`.
 7. Marks: 2px lines, bars <= 24px with 4px rounded data-end, markers >= 8px with a 2px surface ring, area fills ~10% alpha, solid hairline grid.

@@ -16,6 +16,7 @@
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import QualityFilter from './QualityFilter.svelte';
+  import SelectionChips from '$lib/link/SelectionChips.svelte';
   import { keepInViewport } from './popover';
 
   const s = $derived(project.summary!);
@@ -70,7 +71,8 @@
       filter.maxInclination === null &&
       filter.maxTvdUncertainty === null &&
       filter.weighting === 'md' &&
-      filter.applyExclusions
+      filter.applyExclusions &&
+      filter.selections.length === 0
     );
   });
 
@@ -156,6 +158,7 @@
   </div>
 
   <QualityFilter />
+  <SelectionChips />
 
   {#if !isDefault}
     <Button size="sm" variant="ghost" icon="refresh" onclick={() => filter.reset()} title="Back to the project defaults">Reset</Button>
