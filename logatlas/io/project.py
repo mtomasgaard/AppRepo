@@ -98,10 +98,10 @@ def link_names(known: Iterable[str], names: Iterable[str], source: str, warnings
     The rule: an exact name match always wins. Otherwise the normalised name
     (:func:`well_key`) links the name to a known well from another source - only when
     exactly one known well has that key and no other name of this source claims it. Two
-    different names of the same source are never merged: a name whose only candidates
-    are claimed becomes a well of its own. A name with several candidates is not linked
-    (``None``) and the warning names them. A name with no candidate is a new well
-    (mapped to itself).
+    different names of the same source are never merged: a name whose only candidate is
+    claimed becomes a well of its own (with a warning). A name with several candidates is
+    not linked (``None``) and the warning names them. A name with no candidate is a new
+    well (mapped to itself).
     """
     known = list(dict.fromkeys(known))
     known_set = set(known)
@@ -116,14 +116,13 @@ def link_names(known: Iterable[str], names: Iterable[str], source: str, warnings
             out[n] = n
             continue
         cands = by_key.get(well_key(n), [])
-        free = [k for k in cands if k not in claimed]
-        if len(free) == 1:
-            out[n] = free[0]
-            claimed.add(free[0])
-        elif len(free) > 1:
+        if len(cands) > 1:
             out[n] = None
-            warnings.append(f"{source}: well {n!r} matches {' and '.join(repr(k) for k in free)} only by a normalised "
+            warnings.append(f"{source}: well {n!r} matches {' and '.join(repr(k) for k in cands)} only by a normalised "
                             "name (case, spaces and punctuation ignored); not linked - use the exact well name")
+        elif cands and cands[0] not in claimed:
+            out[n] = cands[0]
+            claimed.add(cands[0])
         else:
             out[n] = n
             if cands:

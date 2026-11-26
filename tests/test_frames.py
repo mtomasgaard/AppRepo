@@ -129,8 +129,8 @@ def test_tolerant_dtypes_and_warnings():
     odd["FACIES"] = pd.array([1, 2, None] * (len(odd) // 3) + [1] * (len(odd) % 3), dtype="Int64")
     odd.loc[5, "GR"] = -999.25
     odd = odd.iloc[::-1]  # unsorted
-    odd = pd.concat([odd, odd.iloc[:4]])  # duplicate (well, MD) rows
-    odd.loc[odd.index[0], "MD"] = np.nan
+    odd = pd.concat([odd, odd.iloc[:4]], ignore_index=True)  # duplicate (well, MD) rows
+    odd.loc[0, "MD"] = np.nan
     odd["NOTE"] = "text"
     with pytest.warns(UserWarning, match="load warning"):
         p = logatlas.from_frames(odd, codes={"FACIES": {1: "Sand", 2: "Shale"}})
@@ -139,15 +139,14 @@ def test_tolerant_dtypes_and_warnings():
     assert "without a well name (0) or a depth (1)" in w
     assert "null marker" in w and "GR" in w
     assert "'NOTE' holds text" in w
-    assert list(p.wells) == ["W-1", "W-2"]  # order of first appearance
+    assert list(p.wells) == ["W-2", "W-1"]  # order of first appearance (the rows were reversed)
     s = p.samples(["GR", "PHIT", "FACIES"])
     r = ref.samples(["GR", "PHIT"])
-    assert s["MD"].is_monotonic_increasing or True
     for well in p.wells:
         md = p.wells[well].data["MD"].to_numpy()
         assert np.all(np.diff(md) > 0)
     assert np.isnan(s["GR"]).sum() == 1 and np.isnan(s["PHIT"]).sum() == 1
-    assert len(s) == len(r) - 1  # the row without MD
+    assert len(s) == len(r)  # the row without MD had a duplicate, which is kept
     assert p.curves["FACIES"].kind == "discrete" and p.curves["FACIES"].codes == {1: "Sand", 2: "Shale"}
     # Arrow-backed and string well columns
     pa = pytest.importorskip("pyarrow")
