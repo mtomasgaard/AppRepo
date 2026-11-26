@@ -244,3 +244,20 @@ there is no "run all zones". Times: facies 0.7-1.3 s per zone, porosity ~1.0 s, 
 * Dark theme (sidebar Theme > moon, one click): consistent and calm (`T01-dark-map-dock-brush.png`,
   `T02-dark-logs-marked.png`). In the docked histogram the "washed" unmarked bars are nearly
   invisible on the dark surface, so the marked share has nothing to be read against.
+
+### I. Own data
+
+* Chooser (`A01-start.png`, `I01-chooser-files.png`): in the harness (no native dialogs) only the
+  "Project folder / Files" switch and a path field show; the one line that explains formats
+  ("A project folder, or LAS / CSV / RMS well files plus a tops table") is rendered only next to
+  the dialog buttons, so a path-only user is told nothing about formats or conventions
+  (metres, TVDSS positive down, tops columns).
+* Bad path: "The project could not be opened - Folder not found: /nonexistent/folder" (`I02-...`).
+* A folder with 2 Volve LAS files, a broken LAS and a semicolon tops file with other column
+  names (`Well Name;Surface;Depth`), no wellheads: opens in 0.56 s with "5 load warnings" listed
+  plainly (`I03-own-folder-overview.png`) - but none says what to add to fix it (e.g. a
+  `wellheads.csv` with `well, x, y, kb`). Overview says "0 × 0 km area"; *Max incl.* "–" for wells
+  "assumed vertical".
+* Map of that project (`I04-own-map.png`): a degenerate frame (axes "−0 m, 0 m, 1 m", scale bar
+  0.2 m), one well in the corner, the other not drawn, and the well's note reads
+  "high-angle crossing (–° apparent inclination)" for a well assumed vertical.
