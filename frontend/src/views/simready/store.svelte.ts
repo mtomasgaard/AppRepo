@@ -23,6 +23,7 @@ import type {
 import type { SimRole, SimRoles, SimreadyDefaults } from '$lib/api/types.simready';
 import type { ModelingProperties } from '$lib/api/types.modeling';
 import { project } from '$lib/state/project.svelte';
+import { chain } from '$lib/workflow/chain.svelte';
 
 export type StepId = 1 | 2 | 3 | 4 | 5 | 6;
 export const STEPS: { id: StepId; label: string; needsGrid: boolean }[] = [
@@ -199,6 +200,7 @@ class SimStore {
     try {
       const s = await call<SatSetup>('sat_setup');
       this.#adopt(s, true);
+      void chain.refresh();
     } catch (e) {
       this.setupError = toApiError(e, 'sat_setup');
     }
@@ -361,6 +363,7 @@ class SimStore {
       if (outputs.swl) this.roles.SWL = outputs.swl;
       await project.refreshSummary();
       this.rev++;
+      void chain.ran(name, 'grid Sw was applied');
     }
     return r;
   }
@@ -372,6 +375,7 @@ class SimStore {
       if (role) this.roles[role] = r.created;
       await project.refreshSummary();
       this.rev++;
+      void chain.ran(r.created, `${r.created} was derived`);
     }
     return r;
   }
@@ -385,6 +389,9 @@ class SimStore {
     }
   }
 }
+
+/** `AppliedSw.key` of an Sw restored from the stored model chain (no draft key known yet). */
+export const CHAIN_KEY = 'chain';
 
 export function groupKey(g: { code: number; fluid: string }): string {
   return `${g.code}:${g.fluid}`;

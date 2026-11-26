@@ -3,6 +3,7 @@
   import Icon from '$lib/ui/Icon.svelte';
   import { fmt } from '$lib/charts/fmt';
   import { project } from '$lib/state/project.svelte';
+  import { chain } from '$lib/workflow/chain.svelte';
   import { sr, STEPS, type StepId } from './store.svelte';
   import type { SimQueries } from './queries.svelte';
   import { contactsText, gridSwState, inPlaceText, lastCheck, rockTypingText } from './summary.svelte';
@@ -17,6 +18,8 @@
     const ip = inPlaceText(q);
     const chk = lastCheck.value;
     const modelSaved = !!q.model && sr.savedModelKey === JSON.stringify(q.model);
+    const staleDerived = chain.byStage('derived').filter((n) => n.state !== 'current').map((n) => n.id);
+    const volNode = chain.byStage('volumes')[0];
     return {
       1: { text: contactsText() + (sr.contactsDirty ? ' · unsaved' : ''), tone: sr.contactsDirty ? 'warn' : 'ok' },
       2: {
@@ -28,8 +31,18 @@
         : swState === 'none'
           ? { text: 'not applied yet', tone: 'todo' }
           : { text: `${sr.applied?.name} · ${swState}`, tone: swState === 'outdated' ? 'warn' : 'ok' },
-      4: !grid ? { text: 'needs the grid', tone: 'off' } : { text: `${assigned} of 11 simulator roles assigned`, tone: assigned >= 3 ? 'ok' : 'todo' },
-      5: !grid ? { text: 'needs the grid', tone: 'off' } : ip ? { text: `${ip.label} ${ip.value}`, tone: 'ok' } : { text: 'needs a Sw property', tone: 'todo' },
+      4: !grid
+        ? { text: 'needs the grid', tone: 'off' }
+        : staleDerived.length
+          ? { text: `${staleDerived.join(', ')} out of date`, tone: 'warn' }
+          : { text: `${assigned} of 11 simulator roles assigned`, tone: assigned >= 3 ? 'ok' : 'todo' },
+      5: !grid
+        ? { text: 'needs the grid', tone: 'off' }
+        : volNode && volNode.state !== 'current'
+          ? { text: `stored volumes out of date`, tone: 'warn' }
+          : ip
+            ? { text: `${ip.label} ${ip.value}`, tone: 'ok' }
+            : { text: 'needs a Sw property', tone: 'todo' },
       6: !grid
         ? { text: 'needs the grid', tone: 'off' }
         : chk

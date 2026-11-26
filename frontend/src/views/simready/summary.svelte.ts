@@ -1,7 +1,8 @@
 /** One-line descriptions of the current set-up, shared by the summary strip and the stepper. */
 import { project } from '$lib/state/project.svelte';
 import type { SimreadyCheck } from '$lib/api/types.simready';
-import { applyKey, sr } from './store.svelte';
+import { chain } from '$lib/workflow/chain.svelte';
+import { applyKey, CHAIN_KEY, sr } from './store.svelte';
 import type { SimQueries } from './queries.svelte';
 import { FUNCTION_SHORT, volUnit } from './units';
 import { fmt } from '$lib/charts/fmt';
@@ -41,8 +42,12 @@ export function gridSwState(q: SimQueries): SwState {
   const a = sr.applied;
   if (!a || !project.summary?.grid?.properties.some((p) => p.name === a.name)) return 'none';
   if (sr.busy === 'Applying saturation') return 'updating';
+  // the model chain: an input (porosity, permeability, saved contacts ...) changed since it was made
+  const node = chain.producing(a.name);
+  if (node && (chain.running === node.id || chain.queue.includes(node.id))) return 'updating';
+  if (node && node.state !== 'current') return 'outdated';
   const m = q.model;
-  if (!m) return 'current';
+  if (!m || a.key === CHAIN_KEY) return 'current';
   return applyKey(sr.contacts, m, sr.gridInputs) === a.key ? 'current' : sr.autoApply ? 'updating' : 'outdated';
 }
 

@@ -5,6 +5,7 @@
 <script lang="ts">
   import type { ModelingDescription } from '$lib/api/types.modeling';
   import Icon from '$lib/ui/Icon.svelte';
+  import { chain } from '$lib/workflow/chain.svelte';
   import { stepOutput } from './job';
   import { modeling, STEPS, type StepId } from './store.svelte';
 
@@ -13,7 +14,7 @@
   }
   let { desc }: Props = $props();
 
-  function status(id: StepId): { text: string; done: boolean; warn?: boolean } {
+  function status(id: StepId): { text: string; done: boolean; warn?: boolean; title?: string } {
     const s = modeling.steps[id];
     const out = stepOutput(id, desc);
     if (s.source === 'existing') return out ? { text: `uses ${out}`, done: true } : { text: 'no property chosen', done: false, warn: true };
@@ -24,6 +25,11 @@
     const entry = modeling.properties?.properties.find((p) => p.name === out);
     const zones = entry?.intervals.map((i) => i.interval) ?? [];
     const zone = modeling.zone ?? null;
+    // the model chain knows whether the stored result still matches its inputs
+    const node = chain.producing(out);
+    const chainState =
+      chain.running === node?.id ? 'updating…' : node && node.state !== 'current' ? (node.state === 'failed' ? 'update failed' : 'out of date') : null;
+    if (chainState) return { text: `${out} · ${chainState}`, done: false, warn: true, title: node?.reasons.join('\n') };
     if (entry?.derivedFrom) return { text: `${out} · whole grid`, done: true };
     if (zone && zones.length && !zones.includes(zone)) return { text: `${out} · not in ${zone} yet`, done: false, warn: true };
     return { text: `${out}${zones.length ? ' · ' + zones.join(', ') : ''}`, done: true };
@@ -46,7 +52,7 @@
         </span>
         <span class="txt">
           <span class="label">{st.label}</span>
-          <span class="status" class:warn={s.warn}>{s.text}</span>
+          <span class="status" class:warn={s.warn} title={s.title}>{s.text}</span>
         </span>
       </button>
     </li>
