@@ -264,13 +264,32 @@ def open_project(api, path: str):
     return _open(api, str(p))
 
 
+# Above this many samples the open project is closed before another one is read: two large
+# fields side by side do not fit in memory (2,500 wells / 40 M samples hold about 7 GB). A
+# failed open then leaves no project open; the error says so.
+CLOSE_BEFORE_OPEN_SAMPLES = 5_000_000
+
+
 def _open(api, path: str) -> dict:
+    old = api.project
+    closed = False
+    if old is not None and sum(len(w.data) for w in old.wells.values()) > CLOSE_BEFORE_OPEN_SAMPLES:
+        from .core import release_memory
+
+        api.set_project(None)
+        for key in [k for k in api.state if k != "startup"]:  # per-project sessions (modelling ...) hold it too
+            del api.state[key]
+        old = None
+        release_memory()
+        closed = True
     try:
         project = load_project(path)
     except (OSError, ValueError) as exc:
-        raise ApiError(f"Could not open {path}: {exc}") from exc
+        note = ". The previous project was closed to make room." if closed else ""
+        raise ApiError(f"Could not open {path}: {exc}{note}") from exc
     if not project.wells:
-        raise ApiError(f"No wells found in {path}. " + " ".join(project.meta.get("warnings", [])[:5]))
+        raise ApiError(f"No wells found in {path}. " + " ".join(project.meta.get("warnings", [])[:5])
+                       + (" The previous project was closed to make room." if closed else ""))
     api.set_project(project)
     return project_summary_dict(project)
 

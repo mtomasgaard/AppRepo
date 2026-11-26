@@ -239,3 +239,19 @@ def test_concurrent_first_requests_compute_once(drogon):
     for t in threads:
         t.join()
     assert len(calls) == 2 and len({id(o) for o in out}) == 2
+
+
+def test_a_large_project_is_closed_before_the_next_is_read(monkeypatch, tmp_path):
+    if not (DROGON / "project.json").is_file():
+        pytest.skip("data/drogon not present")
+    import logatlas.api.endpoints_project as ep
+
+    api = Api()
+    assert json.loads(api.call("open_project", json.dumps({"path": str(DROGON)})))["ok"]
+    monkeypatch.setattr(ep, "CLOSE_BEFORE_OPEN_SAMPLES", 0)  # Drogon counts as large now
+    (tmp_path / "empty").mkdir()
+    env = json.loads(api.call("open_project", json.dumps({"path": str(tmp_path / "empty")})))
+    assert not env["ok"] and "previous project was closed" in env["error"]["message"]
+    assert api.project is None
+    assert json.loads(api.call("open_project", json.dumps({"path": str(DROGON)})))["ok"]
+    assert json.loads(api.call("open_project", json.dumps({"path": str(DROGON)})))["ok"]  # re-open works
