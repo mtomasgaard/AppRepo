@@ -9,6 +9,7 @@
   only actions that turn a marking into something the analyses use - each can be undone here.
 -->
 <script lang="ts">
+  import { ui } from '$lib/state/ui.svelte';
   import { fmt } from '$lib/charts/fmt';
   import { describeGroup, marking, MAX_EXCLUDE_INTERVALS } from '$lib/state/marking.svelte';
   import { quality } from '$lib/state/quality.svelte';
@@ -71,7 +72,7 @@
       <span>Plots</span>
     </button>
     <div class="tabs" role="group" aria-label="Plots shown">
-      {#each PANELS as p (p.id)}
+      {#each PANELS.filter((p) => p.id !== 'log' || ui.view !== 'logs') as p (p.id)}
         <button type="button" class="tab" class:on={shown.includes(p.id)} aria-pressed={shown.includes(p.id)} title={p.hint} onclick={() => pick(p.id)}>{p.label}</button>
       {/each}
     </div>

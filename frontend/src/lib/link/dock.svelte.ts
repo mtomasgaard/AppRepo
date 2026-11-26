@@ -6,12 +6,14 @@
  */
 import { defaultCurve, isLogCurve } from '$lib/plots/curves';
 import { project } from '$lib/state/project.svelte';
+import { ui } from '$lib/state/ui.svelte';
 
-export type PanelId = 'dist' | 'xplot' | 'depth';
+export type PanelId = 'dist' | 'xplot' | 'depth' | 'log';
 export const PANELS: { id: PanelId; label: string; hint: string }[] = [
   { id: 'dist', label: 'Distribution', hint: 'Histogram, CDF or raincloud of a curve: drag along the axis to mark a value range' },
   { id: 'xplot', label: 'Crossplot', hint: 'Two curves against each other: lasso or box points to mark them' },
   { id: 'depth', label: 'Depth', hint: 'A curve against depth: mark where in the column' },
+  { id: 'log', label: 'Log', hint: "The focus well's log tracks: click a well on the map or in 3D to show it" },
 ];
 /** narrower than this a plot is not worth showing side by side with another */
 export const MIN_PANEL_W = 380;
@@ -77,9 +79,11 @@ class DockState {
   has(id: PanelId): boolean {
     return this.order.includes(id);
   }
-  /** panels to draw given how many fit side by side, in their fixed left-to-right order */
+  /** panels to draw given how many fit side by side, in their fixed left-to-right order (the Log
+   *  panel not beside the Log viewer itself) */
   visible(fit: number): PanelId[] {
-    const shown = this.order.slice(-Math.max(1, fit));
+    const order = ui.view === 'logs' ? this.order.filter((p) => p !== 'log') : this.order;
+    const shown = (order.length ? order : (['dist'] as PanelId[])).slice(-Math.max(1, fit));
     return PANELS.map((p) => p.id).filter((id) => shown.includes(id));
   }
   /** Switch a panel on / off; with room for one only, choosing a panel replaces the one shown. */

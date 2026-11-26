@@ -10,6 +10,7 @@
   import { project } from '$lib/state/project.svelte';
   import CrossplotPanel from './CrossplotPanel.svelte';
   import DistributionPanel from './DistributionPanel.svelte';
+  import LogPanel from './LogPanel.svelte';
   import { dock, MIN_DOCK_H, MIN_PANEL_H, MIN_PANEL_W, ONE_PLOT_H } from './dock.svelte';
 
   interface Props {
@@ -53,6 +54,8 @@
     {#each shown as id (id)}
       {#if id === 'dist'}
         <DistributionPanel height={panelH} />
+      {:else if id === 'log'}
+        <LogPanel height={panelH} />
       {:else}
         <CrossplotPanel height={panelH} kind={id === 'depth' ? 'depth' : 'xy'} />
       {/if}
