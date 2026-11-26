@@ -14,7 +14,7 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
-from ..model import MAX_THICKNESS_INCLINATION, NO_ZONE, Cutoff, Filter, Project, sample_thickness
+from ..model import MAX_THICKNESS_INCLINATION, NO_ZONE, Cutoff, Filter, Project
 
 GEOMETRY_COLUMNS = [
     "well", "zone", "zone_code", "x", "y", "top_md", "base_md", "top_tvdss", "base_tvdss",
@@ -32,71 +32,107 @@ def stat_column(curve: str, stat: str) -> str:
     return f"{curve}__{stat}"
 
 
-def _first_crossing(g: pd.DataFrame, boundary: str) -> tuple[float, float, float, float]:
-    """(md, tvdss, x, y) of the first crossing of the zone's ``boundary`` ("top"/"base") in MD order."""
-    best = None
-    for r in g.itertuples():
-        for side, md, z, x, y in (
-            (r.entry_side, r.top_md, r.entry_tvdss, r.entry_x, r.entry_y),
-            (r.exit_side, r.base_md, r.exit_tvdss, r.exit_x, r.exit_y),
-        ):
-            if side == boundary and (best is None or md < best[0]):
-                best = (float(md), float(z), float(x), float(y))
-    return best or (np.nan, np.nan, np.nan, np.nan)
+def _first_crossing(side_in, md_in, z_in, x_in, y_in, side_out, md_out, z_out, x_out, y_out, boundary: str):
+    """(md, tvdss, x, y) of the first crossing of the zone's ``boundary`` ("top"/"base") in MD order.
+
+    The arguments are one group's run columns; candidates are taken run by run, entry before
+    exit, and the first one with the smallest MD wins (as a scan in that order would).
+    """
+    n = md_in.size
+    side = np.empty(2 * n, dtype=object)
+    side[0::2], side[1::2] = side_in, side_out
+    md = np.empty(2 * n)
+    md[0::2], md[1::2] = md_in, md_out
+    hit = np.flatnonzero(side == boundary)
+    if hit.size == 0:
+        return (np.nan, np.nan, np.nan, np.nan)
+    j = int(hit[np.argmin(md[hit])])
+    r, out = divmod(j, 2)
+    if out:
+        return (float(md_out[r]), float(z_out[r]), float(x_out[r]), float(y_out[r]))
+    return (float(md_in[r]), float(z_in[r]), float(x_in[r]), float(y_in[r]))
 
 
 def _zone_geometry(project: Project, flt: Filter, max_inclination: float = MAX_THICKNESS_INCLINATION) -> pd.DataFrame:
-    """Aggregate zone runs to one geometry row per (well, zone)."""
-    runs = project.zone_intervals(wells=flt.wells, max_inclination=max_inclination)
+    """Aggregate zone runs to one geometry row per (well, zone).
+
+    Geometry depends only on the wells' data and zonation, not on the filter's cutoffs, so
+    the table for all wells and zones is computed once per project state (see
+    :meth:`Project.derived`) and the filter's wells and zones select rows from it - the
+    same rows, in the same order, as aggregating the selected runs would give.
+    """
+    full = project.derived(("zone_geometry", float(max_inclination)), lambda: _zone_geometry_all(project, max_inclination))
+    if full.empty:
+        return pd.DataFrame(columns=GEOMETRY_COLUMNS)
+    keep = np.ones(len(full), dtype=bool)
+    if flt.wells is not None:
+        keep &= full["well"].isin(list(flt.wells)).to_numpy()
     codes = project.zone_codes(flt.zones)
     if codes is not None:
-        runs = runs[runs["zone_code"].isin(codes)]
+        keep &= full["zone_code"].isin(codes).to_numpy()
+    if not keep.any():
+        return pd.DataFrame(columns=GEOMETRY_COLUMNS)
+    return full[keep].reset_index(drop=True)
+
+
+def _zone_geometry_all(project: Project, max_inclination: float) -> pd.DataFrame:
+    runs = project.zone_intervals(max_inclination=max_inclination)
     if runs.empty:
         return pd.DataFrame(columns=GEOMETRY_COLUMNS)
+    col = {c: runs[c].to_numpy() for c in runs.columns}
+    gid, _ = pd.MultiIndex.from_arrays([runs["well"], runs["zone_code"]]).factorize()
+    order = np.argsort(gid, kind="stable")  # rows of each group, in run order; groups by first appearance
+    bounds = np.r_[0, np.flatnonzero(np.diff(gid[order])) + 1, order.size]
+    status_all, crossing_all, mdt_all = col["thickness_status"], col["crossing"], col["md_thickness"].astype(float)
     rows = []
-    for (well, code), g in runs.groupby(["well", "zone_code"], sort=False):
-        w = g["md_thickness"].to_numpy()
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        ix = order[a:b]
+        w = mdt_all[ix]
         wsum = w.sum()
-        weights = w / wsum if wsum > 0 else np.full(len(g), 1 / len(g))
-        first, last = g.iloc[0], g.iloc[-1]
-        valid = g[g["thickness_status"] == "ok"]
-        full = g[g["crossing"] != "partial"]
-        if len(valid) == 1:
-            status, rep = "ok", valid.iloc[0]
-        elif len(valid) > 1:
-            status, rep = "multiple_crossings", valid.iloc[0]
-        elif len(full):
-            status, rep = "high_angle", full.iloc[0]
+        weights = w / wsum if wsum > 0 else np.full(ix.size, 1 / ix.size)
+        first, last = ix[0], ix[-1]
+        st = status_all[ix]
+        valid = ix[st == "ok"]
+        full = ix[crossing_all[ix] != "partial"]
+        if valid.size == 1:
+            status, rep = "ok", valid[0]
+        elif valid.size > 1:
+            status, rep = "multiple_crossings", valid[0]
+        elif full.size:
+            status, rep = "high_angle", full[0]
         else:
-            status = next(s for s in _STATUS_PRIORITY if (g["thickness_status"] == s).any())
-            rep = g[g["thickness_status"] == status].sort_values("md_thickness").iloc[-1]
+            status = next(s_ for s_ in _STATUS_PRIORITY if (st == s_).any())
+            sub = ix[st == status]
+            rep = sub[np.argsort(mdt_all[sub], kind="quicksort")[-1]]  # as DataFrame.sort_values(...).iloc[-1]
         ok = status == "ok"
-        t_md, t_z, t_x, t_y = _first_crossing(g, "top")
-        b_md, b_z, b_x, b_y = _first_crossing(g, "base")
+        crossing = [col[k][ix] for k in ("entry_side", "top_md", "entry_tvdss", "entry_x", "entry_y",
+                                          "exit_side", "base_md", "exit_tvdss", "exit_x", "exit_y")]
+        t_md, t_z, t_x, t_y = _first_crossing(*crossing, "top")
+        b_md, b_z, b_x, b_y = _first_crossing(*crossing, "base")
         rows.append(
             {
-                "well": well,
-                "zone": first["zone"],
-                "zone_code": int(code),
+                "well": col["well"][first],
+                "zone": col["zone"][first],
+                "zone_code": int(col["zone_code"][first]),
                 # thickness-weighted midpoint of the runs: where this well "sees" the zone
-                "x": float(np.dot(weights, g["x"])),
-                "y": float(np.dot(weights, g["y"])),
+                "x": float(np.dot(weights, col["x"][ix])),
+                "y": float(np.dot(weights, col["y"][ix])),
                 "top_md": t_md, "top_tvdss": t_z, "top_x": t_x, "top_y": t_y,
                 "base_md": b_md, "base_tvdss": b_z, "base_x": b_x, "base_y": b_y,
-                "entry_md": float(first["top_md"]),
-                "exit_md": float(last["base_md"]),
+                "entry_md": float(col["top_md"][first]),
+                "exit_md": float(col["base_md"][last]),
                 "md_thickness": float(wsum),
-                "tvd_thickness": float(rep["tvd_thickness"]) if ok else np.nan,
-                "n_runs": int(len(g)),
+                "tvd_thickness": float(col["tvd_thickness"][rep]) if ok else np.nan,
+                "n_runs": int(ix.size),
                 # the well's data starts inside the zone / ends inside the zone
-                "open_top": bool(first["open_top"]),
-                "open_base": bool(last["open_base"]),
+                "open_top": bool(col["open_top"][first]),
+                "open_base": bool(col["open_base"][last]),
                 "complete": ok,
                 "thickness_status": status,
-                "offset": float(rep["offset"]),
-                "apparent_incl": float(rep["apparent_incl"]),
-                "thickness_x": float(rep["x"]) if ok else np.nan,
-                "thickness_y": float(rep["y"]) if ok else np.nan,
+                "offset": float(col["offset"][rep]),
+                "apparent_incl": float(col["apparent_incl"][rep]),
+                "thickness_x": float(col["x"][rep]) if ok else np.nan,
+                "thickness_y": float(col["y"][rep]) if ok else np.nan,
             }
         )
     return pd.DataFrame(rows, columns=GEOMETRY_COLUMNS)
@@ -321,11 +357,16 @@ def unzoned_stretches(project: Project, wells: Iterable[str] | None = None) -> l
     for wells with any such stretch; ``below`` names the zone the stretch lies
     under when the zonation knows it (else None).
     """
+    every = project.derived(("unzoned_stretches",), lambda: _unzoned_stretches(project))
+    wanted = None if wells is None else set(wells)
+    return [{**d, "intervals": [dict(i) for i in d["intervals"]]} for d in every if wanted is None or d["well"] in wanted]
+
+
+def _unzoned_stretches(project: Project) -> list[dict]:
     names = [z.name for z in project.zones]
+    store = project.sample_store()
     out = []
     for wn, well in project.wells.items():
-        if wells is not None and wn not in wells:
-            continue
         df = well.data
         if df.empty:
             continue
@@ -334,7 +375,8 @@ def unzoned_stretches(project: Project, wells: Iterable[str] | None = None) -> l
         if zoned.size == 0:
             continue
         md = df["MD"].to_numpy(dtype=float)
-        dmd = sample_thickness(md)
+        k = store.slot[wn]
+        dmd = store.column("DMD")[store.offsets[k]:store.offsets[k + 1]]  # = sample_thickness(md), computed once
         rank = project.stratigraphic_rank(well)
         un = zone == NO_ZONE
         un[: zoned[0]] = False

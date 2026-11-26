@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +49,53 @@ def _header_text(las, keys: tuple[str, ...]) -> str:
     return ""
 
 
+def _read_fast(path: Path):
+    """Header with lasio, the ~A data section with numpy's C parser: (las, 2-D array) or (None, None).
+
+    lasio's pure-Python data reader takes ~85 % of a project's load time on large
+    fields (about 3 us per value). The fast path is taken only for what it reads exactly
+    like lasio: an unwrapped file whose data rows are plain numbers, one row per depth
+    with one value per ~C curve; anything else (wrapped files, text columns, run-on
+    numbers, decimal commas) returns (None, None) and goes through lasio unchanged.
+    """
+    import lasio
+
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None, None
+    text = raw.decode("utf-8", errors="replace") if b"\x00" not in raw else None
+    if text is None:
+        return None, None
+    m = _DATA_RE.search(text)
+    if m is None:
+        return None, None
+    try:
+        las = lasio.read(text[: m.start()], ignore_header_errors=True, ignore_data=True, mnemonic_case="preserve")
+    except Exception:  # noqa: BLE001 - let the full reader report it
+        return None, None
+    try:
+        wrap = str(las.well["WRAP"].value).strip().upper() if "WRAP" in las.well else "NO"
+    except Exception:  # noqa: BLE001
+        wrap = "NO"
+    if wrap.startswith("Y") or not las.curves:
+        return None, None
+    body = text[m.end():]
+    n = len(las.curves)
+    try:
+        data = np.loadtxt(io.StringIO(body), dtype=float, comments="#", ndmin=2)
+    except ValueError:
+        return None, None
+    if data.size == 0:
+        data = np.zeros((0, n))
+    if data.shape[1] != n:
+        return None, None
+    return las, data
+
+
+_DATA_RE = re.compile(r"^[ \t]*~A[^\r\n]*\r?\n", re.IGNORECASE | re.MULTILINE)
+
+
 def read_las(path: str | Path) -> RawWell:
     """Read one LAS file.
 
@@ -63,7 +112,10 @@ def read_las(path: str | Path) -> RawWell:
     import lasio
 
     path = Path(path)
-    las = lasio.read(str(path), ignore_header_errors=True, engine="normal", mnemonic_case="preserve")
+    las, data = _read_fast(path)
+    if las is None:  # wrapped, irregular or non-numeric data section: lasio's own parser
+        las = lasio.read(str(path), ignore_header_errors=True, engine="normal", mnemonic_case="preserve")
+        data = None
     if not las.curves:
         raise ValueError(f"{path.name}: no curves in ~C section")
     name = _header_text(las, ("WELL", "WBN", "UWI", "API")) or path.stem
@@ -74,7 +126,7 @@ def read_las(path: str | Path) -> RawWell:
         except KeyError:
             pass
     depth_unit = depth_unit.upper()
-    md = np.asarray(las.index, dtype=float)
+    md = np.asarray(las.index if data is None else data[:, 0], dtype=float)
     to_m = 0.3048 if depth_unit.rstrip(".") in _FEET else 1.0
     md = md * to_m
     null = None
@@ -83,11 +135,14 @@ def read_las(path: str | Path) -> RawWell:
     except (KeyError, ValueError, TypeError):
         pass
     curves: dict[str, RawCurve] = {}
-    for c in las.curves[1:]:
-        v = np.asarray(c.data, dtype=float)
-        if v.dtype.kind != "f":
-            continue
-        v = v.copy()
+    for i, c in enumerate(las.curves[1:], start=1):
+        if data is not None:
+            v = data[:, i].copy()
+        else:
+            v = np.asarray(c.data, dtype=float)
+            if v.dtype.kind != "f":
+                continue
+            v = v.copy()
         if null is not None:
             v[v == null] = np.nan
         v[np.isin(v, (-999.25, -999.0, -9999.0, -99999.0))] = np.nan

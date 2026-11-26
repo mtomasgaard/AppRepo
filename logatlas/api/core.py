@@ -32,7 +32,9 @@ from __future__ import annotations
 import importlib
 import inspect
 import json
+import os
 import pkgutil
+import sys
 import threading
 import time
 import traceback
@@ -45,6 +47,30 @@ _REGISTRY: dict[str, "_Endpoint"] = {}
 _DISCOVERED = False
 _DISCOVER_LOCK = threading.Lock()
 _CACHE_SIZE = 96
+# The cache also stops at this many megabytes of encoded responses (a grid shell mesh or a
+# layer of a 10-million-cell grid is tens of MB); a response larger than a quarter of it is
+# not cached at all. LOGATLAS_CACHE_MB overrides.
+_CACHE_MB = 512.0
+
+
+def release_memory() -> None:
+    """Collect garbage and hand freed heap back to the operating system.
+
+    After a state change (another project or grid, new properties) the old arrays are
+    freed, but glibc keeps most of the freed heap mapped, so the resident size of the
+    process kept the high-water mark of every project opened. ``malloc_trim`` returns
+    it (Linux / glibc only; elsewhere this is just a garbage collection).
+    """
+    import gc
+
+    gc.collect()
+    if sys.platform.startswith("linux"):
+        try:
+            import ctypes
+
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except (OSError, AttributeError):
+            pass
 
 
 class ApiError(Exception):
@@ -165,6 +191,7 @@ class Api:
         self.state: dict[str, Any] = {}  # scratch space for endpoint modules
         self._generation = 0
         self._cache: OrderedDict[tuple, str] = OrderedDict()
+        self._cache_bytes = 0  # total length of the cached responses
         self._lock = threading.RLock()
         self._state_lock = _ReadWriteLock()
 
@@ -193,11 +220,24 @@ class Api:
             self.state["editsPath"] = str(edits_path) if edits_path else None
             self.invalidate()
 
+    def _remember(self, key: tuple, out: str) -> None:
+        """Keep an encoded response, within the entry and size bounds (LRU)."""
+        limit = float(os.environ.get("LOGATLAS_CACHE_MB", _CACHE_MB)) * 1e6
+        if len(out) > limit / 4:
+            return
+        with self._lock:
+            self._cache[key] = out
+            self._cache_bytes += len(out)
+            while len(self._cache) > _CACHE_SIZE or (self._cache_bytes > limit and len(self._cache) > 1):
+                _, old = self._cache.popitem(last=False)
+                self._cache_bytes -= len(old)
+
     def invalidate(self) -> None:
         """Drop cached results; call after mutating the project (new zones, grid, wells...)."""
         with self._lock:
             self._generation += 1
             self._cache.clear()
+            self._cache_bytes = 0
 
     def require_project(self):
         if self.project is None:
@@ -242,15 +282,14 @@ class Api:
             self._state_lock.acquire(write)
             try:
                 body = dumps(self.invoke(method, **params))
+                if write:
+                    release_memory()  # a replaced project / grid leaves gigabytes of freed heap
             finally:
                 self._state_lock.release(write)
             ms = round((time.perf_counter() - t0) * 1000, 1)
             out = f'{{"ok":true,"ms":{ms},"result":{body}}}'
             if key is not None and key[2] == self._generation:
-                with self._lock:
-                    self._cache[key] = out
-                    while len(self._cache) > _CACHE_SIZE:
-                        self._cache.popitem(last=False)
+                self._remember(key, out)
             return out
         except ApiError as exc:
             return dumps({"ok": False, "error": {"kind": "user", "message": str(exc), "trace": None}})

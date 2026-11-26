@@ -278,6 +278,32 @@ def _idw_surface(px, py, pv, qx, qy, power: float = 2.0) -> np.ndarray:
     return (w @ pv) / w.sum(axis=1)
 
 
+IDW_MATRIX_BYTES = 2e9  # larger weight matrices are processed in row chunks (see _idw_surfaces)
+
+
+def _idw_surfaces(px, py, values, qx, qy, power: float = 2.0) -> list[np.ndarray]:
+    """:func:`_idw_surface` of several value sets at the same query points, with the distance
+    weights computed once - the same weight matrix and products, so the same numbers.
+
+    The matrix is query points x reference wells (hundreds of thousands of lateral samples
+    x thousands of wells on a large field: several GB). Above ``IDW_MATRIX_BYTES`` it is
+    processed in chunks of rows; the matrix-vector product then rounds differently in the
+    last bits (relative differences ~1e-16), which only happens where one matrix would
+    not fit in memory.
+    """
+    n, m = len(qx), len(px)
+    rows = n if n * m * 8 <= IDW_MATRIX_BYTES else max(1, int(IDW_MATRIX_BYTES // 4 // (8 * max(m, 1))))
+    out = [np.empty(n) for _ in values]
+    for a in range(0, n, rows):
+        sl = slice(a, a + rows)
+        d = np.hypot(qx[sl, None] - px[None, :], qy[sl, None] - py[None, :])
+        w = 1.0 / np.maximum(d, 1.0) ** power
+        ws = w.sum(axis=1)
+        for o, pv in zip(out, values):
+            o[sl] = (w @ pv) / ws
+    return out
+
+
 def stratigraphic_position(prep: PreparedSamples) -> tuple[np.ndarray, int]:
     """Proportional position (0 = zone top, 1 = zone base) of each sample, and the
     number of samples that got no defensible position.
@@ -313,8 +339,7 @@ def stratigraphic_position(prep: PreparedSamples) -> tuple[np.ndarray, int]:
             continue
         rx, ry = r["x"].to_numpy(), r["y"].to_numpy()
         qx, qy = f["X"].to_numpy(float)[sel], f["Y"].to_numpy(float)[sel]
-        top[sel] = _idw_surface(rx, ry, r["top_tvdss"].to_numpy(), qx, qy)
-        base[sel] = _idw_surface(rx, ry, r["base_tvdss"].to_numpy(), qx, qy)
+        top[sel], base[sel] = _idw_surfaces(rx, ry, [r["top_tvdss"].to_numpy(), r["base_tvdss"].to_numpy()], qx, qy)
         # tie each run's frame to its own boundary crossing (constant shift, isochore kept)
         for rid in np.unique(run[sel]):
             a = runs.iloc[rid]
@@ -786,6 +811,23 @@ def vertical_variogram(
 
 
 def _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
+    """Prepared samples and pseudo-blocks of a zone (see :func:`_compute_blocks`).
+
+    The spatial view asks for the same blocks three times at once (variogram map, horizontal
+    variogram, anisotropy); they are remembered per project state and arguments (a few at a
+    time) and handed out as copies.
+    """
+    import copy
+    import pickle
+
+    key = ("blocks", pickle.dumps((curve, flt, zone, transform, int(n_layers), float(horizontal_step))))
+    prep, blocks = project.memo(key, lambda: _compute_blocks(project, curve, flt, zone, transform, n_layers, horizontal_step))
+    prep = copy.copy(prep)
+    prep.warnings = list(prep.warnings)
+    return prep, blocks.copy()
+
+
+def _compute_blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
     if n_layers < 1:
         raise ValueError("nLayers must be at least 1")
     prep = prepare_samples(project, curve, _zone_filter(flt, zone), transform, zoned_only=True)

@@ -23,6 +23,7 @@ import copy
 import json
 import logging
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,6 +55,7 @@ TABLE_EXT = {".csv", ".txt", ".tsv", ".dat", ".prn", ".asc"}
 POLY_EXT = {".pol", ".poly", ".xyz"}
 GRID_EXT = {".roff", ".roffasc", ".egrid", ".grdecl", ".grid", ".init", ".unrst"}
 PICKS_ONLY_STEP = 1.0  # m: station spacing for wells that have picks but no logs
+PARALLEL_LOAD_BYTES = 40e6  # well files larger than this in total are parsed by worker processes
 
 
 @dataclass
@@ -250,6 +252,82 @@ def _read_logs(path: str) -> list[RawWell]:
     return read_log_table(p)
 
 
+def _read_logs_safe(path: str) -> list[RawWell] | str:
+    """``_read_logs``, with a failure returned as its message (picklable for worker processes)."""
+    try:
+        return _read_logs(path)
+    except Exception as exc:  # noqa: BLE001 - reported as a load warning
+        return str(exc)
+
+
+def load_workers(paths: list[str]) -> int:
+    """Worker processes for parsing ``paths``: 0 (parse here) for small projects.
+
+    ``LOGATLAS_LOAD_WORKERS`` overrides (0 = never). Parsing is CPU-bound Python/numpy
+    code, so threads would share one core; separate processes use them all. Starting a
+    worker costs about half a second (it imports numpy, pandas and lasio), which pays off
+    from some tens of megabytes of well files.
+    """
+    env = os.environ.get("LOGATLAS_LOAD_WORKERS")
+    if env is not None:
+        try:
+            return max(0, int(env))
+        except ValueError:
+            return 0
+    if len(paths) < 8:
+        return 0
+    total = 0
+    for f in paths:
+        try:
+            total += os.path.getsize(f)
+        except OSError:
+            pass
+    if total < PARALLEL_LOAD_BYTES:
+        return 0
+    return max(0, min(os.cpu_count() or 1, 8, len(paths) // 4))
+
+
+def read_log_files(paths: list[str]) -> list[tuple[str, list[RawWell] | str]]:
+    """Parse every log file: ``(path, wells or error message)`` in the order given.
+
+    Large projects are parsed by a pool of worker processes (``spawn`` start method on
+    every platform, safe in a process that runs threads); the result - and so the
+    project - is the same as parsing one file after the other.
+    """
+    paths = list(paths)
+    n = load_workers(paths)
+    if n <= 1:
+        return [(f, _read_logs_safe(f)) for f in paths]
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    # biggest files first so the pool finishes together; results are put back in order
+    order = sorted(range(len(paths)), key=lambda i: -_size(paths[i]))
+    out: list = [None] * len(paths)
+    try:
+        with ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn"), initializer=_worker_init) as pool:
+            for i, res in zip(order, pool.map(_read_logs_safe, [paths[i] for i in order], chunksize=1)):
+                out[i] = (paths[i], res)
+    except Exception:  # noqa: BLE001 - no worker processes available here: parse in this process
+        log.warning("parallel parsing failed; parsing in the main process", exc_info=True)
+        return [(f, _read_logs_safe(f)) for f in paths]
+    return out
+
+
+def _worker_init() -> None:
+    """In a parsing worker: nothing may reach stdout (it is the stdio bridge's protocol stream)."""
+    import sys
+
+    sys.stdout = sys.stderr
+
+
+def _size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
 def _merge_raw(primary: RawWell, other: RawWell, warnings: list[str]) -> None:
     """Add ``other``'s curves to ``primary`` (same well, another file), nearest-sample
     matched within half a sample step; curves already present in ``primary`` are kept."""
@@ -329,8 +407,19 @@ def load_project(path: str | Path) -> Project:
     ``trajectories`` (file names or globs, overriding auto-discovery); ``grid``
     (geometry + properties + optional zone layer ranges, stored resolved at
     ``project.meta["grid"]``).
+
+    A large project's parse is cached (``logatlas.io.cache``): re-opening an unchanged
+    folder reads it back instead of parsing every file again.
     """
-    return build_project(discover(path))
+    from . import cache
+
+    src = discover(path)
+    project, key = cache.load(src)
+    if project is not None:
+        return project
+    project = build_project(src)
+    cache.store(key, project)
+    return project
 
 
 def import_files(paths: Iterable[str | Path], base: Project | None = None) -> Project:
@@ -357,11 +446,9 @@ def build_project(src: Sources) -> Project:
 
     # ---- logs
     raw_by_key: dict[str, RawWell] = {}
-    for f in src.logs:
-        try:
-            wells = _read_logs(f)
-        except Exception as exc:  # noqa: BLE001 - one bad file must not stop the project
-            warnings.append(f"{Path(f).name}: could not be read ({exc})")
+    for f, wells in read_log_files(src.logs):
+        if isinstance(wells, str):  # one bad file must not stop the project
+            warnings.append(f"{Path(f).name}: could not be read ({wells})")
             continue
         for rw in wells:
             warnings += rw.notes
@@ -419,7 +506,7 @@ def build_project(src: Sources) -> Project:
     for k, wname in names.items():
         try:
             well, traj = _build_well(
-                wname, raw_by_key.get(k), picks[picks["key"] == k], heads.get(k), traj_recs.get(k),
+                wname, raw_by_key.pop(k, None), picks[picks["key"] == k], heads.get(k), traj_recs.get(k),
                 aliases, discrete_codes, warnings,
             )
         except Exception as exc:  # noqa: BLE001
@@ -736,6 +823,7 @@ def apply_zonation(project: Project, source: str = "tops", curve: str | None = N
     manifest = sources.manifest if isinstance(sources, Sources) else {}
     colors = {**(manifest.get("zoneColors") or {}), **{z.name: z.color for z in project.zones if z.color}}
     project.zones = [Zone(i, n, colors.get(n)) for i, n in enumerate(order)]
+    project.touch()  # ZONE columns were replaced
     project.meta["zonation"] = {"source": source, "curve": curve, "exclude": exclude, "notes": notes}
     # the manifest's focus zones that exist in this zonation
     project.meta["focusZones"] = [z for z in (manifest.get("focusZones") or []) if z in order]

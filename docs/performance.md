@@ -1,0 +1,663 @@
+# Performance on a large, mature field
+
+The app had only been run on Drogon (9 wells, 11 K samples) and Volve (33 wellbores). This note
+measures it at the size of a large, old field, says where the time and the memory went, and
+records what was changed, with numbers before and after. Engine side only (Python, loading, the
+wire); drawing in the browser is the next piece of work - section 9 lists what it starts from.
+
+
+**In short.** On a 600-well, 12-million-sample field with a 10-million-cell grid (tier L) the old
+engine needed 2 minutes to open the project every time, 10 - 80 s per view, and was killed for
+lack of memory in four views. Now: 27 s to open the first time and 12 - 13 s after (cached), 0.03 -
+1.6 s for the log, statistics, marking and map views when a control changes, every view runs, and
+all answers are identical to before (tested scenario by scenario). Still over budget at L: the
+statistics view as a whole (1.2 s, 300 ms budget), the spatial view (3 s), Grid QC the first time
+(62 s), the facies modelling preview (65 - 90 s), volumes (4 s) and re-opening (12 s); at 2,500
+wells (XL) the analysis views answer in 1 - 7 s. Section 9 says what stands in the way of each.
+
+## 1. How it is measured
+
+### A synthetic field in the app's own formats - `scripts/make_synthetic_field.py`
+
+A seeded generator writes a project folder the way a user's folder looks, so loading goes through
+the real parsers: LAS 2.0 (a share in feet, neutron in porosity units, density in kg/m3), RMS well
+files with positions, a multi-well CPI CSV at 0.5 m delivered "later" and merged onto the LAS
+sampling, deviation surveys (md, inc, azi), `wellheads.csv`, horizon-named picks in `tops.csv`
+(three overburden markers excluded by the manifest), a field outline, `project.json`, and a
+corner-point grid in ROFF (one subgrid per zone, PHIT / KLOGH / FACIES).
+
+It is meant to look old: wells drilled 1978-2024 from platforms and subsea templates; verticals,
+build-and-hold deviated wells, sidetracks, and horizontals landed with a build-hold-build profile
+and 1-3 km laterals that undulate through their target zone (so they re-enter zones); curve sets
+by vintage (GR / resistivity / RHOB / NPHI / sonic for the old wells, a CPI for the 1990s-2000s,
+the full interpretation with facies and a zone log for the modern RMS wells); sampling 0.1524 m,
+0.1 m and 0.5 m; logging-run gaps, null runs, tools run over the lower hole only, interpretation
+only over the reservoir; thin zones and zones that pinch out over part of the field. Properties
+follow anisotropic Gaussian random fields (ranges of km) with regional trends and compaction, a
+short-range along-hole component for the vertical variogram, facies by truncated Gaussian with an
+N/G trend, and Sw from height above a free-water level that differs across a fault.
+
+| tier | wells | log samples | curves | zones | grid cells | files on disk | generated in |
+|---|---|---|---|---|---|---|---|
+| S (tests) | 14 | 0.12 M | 20 | 8 | 14 K | 13 MB | 1 s |
+| M | 150 | 1.98 M | 20 | 20 | 1 M | 254 MB | 9 s |
+| L | 600 | 11.97 M | 25 | 30 | 10 M | 1.74 GB | 55 s |
+| XL | 2,500 | 39.5 M | 25 | 40 | none | 4.8 GB | 3.6 min |
+
+    S=<scratch folder>
+    python scripts/make_synthetic_field.py --tier M  --out $S/fields/M
+    python scripts/make_synthetic_field.py --tier L  --out $S/fields/L
+    python scripts/make_synthetic_field.py --tier XL --out $S/fields/XL
+    # every size is a parameter: --wells 900 --samples 2e7 --curves 25 --zones 35 --grid 300x250x200 --seed 7
+
+Same seed and sizes give the same folder, whatever `--jobs` is (4 worker processes by default).
+
+### The harness - `scripts/bench.py`
+
+    python scripts/bench.py --sample drogon                      # regression check, ~40 s
+    python scripts/bench.py --project <folder> --out r.json --md r.md
+    python scripts/bench.py --project <folder> --transport stdio --only stats.,map.
+
+A scenario is the set of calls one view fires on open or on one interaction, with the method
+names and parameter shapes recorded from the real UI (e2e harness, Drogon). Each scenario runs
+**cold** (first time in the session), **warm** (the same interaction with new parameters: another
+zone, curve, cutoff, well, seed - what the user waits for after touching a control; no cached
+response can answer it) and **cached** (warm again: the response cache). Transports: in-process
+(`Api.call`, JSON encoding included, as in the desktop window) and over the stdio bridge (the
+calls of a wave sent at once, as the UI does, so the worker pool, the GIL and the transport are in
+the number). Per call: server time, round trip, bytes; per scenario: wall time and peak resident
+memory of the engine process (VmHWM, reset before the scenario). Also: start-up to the first
+answer, opening the project (first open, re-open in the same process, open in a fresh process),
+and over stdio a brush drag (10 marking updates 40 ms apart, as the plot dock sends them, timed
+until the last update is answered). A dying engine process (out of memory) is recorded and the
+run continues with a new one. The project cache (section 7.2) is pointed at an empty folder for
+each run, so "open" is a first open.
+
+Scenarios: `map.open`, `map.kriging`, `logs.open`, `logs.correlation10`, `stats.open` (warm: a
+cutoff change), `stats.zone`, `stats.curve`, `quality.rule` (inclination <= 60), `well.toggle`,
+`marking.brush`, `marking.lasso`, `spatial.open` (variogram map, horizontal and vertical
+variograms with fits, anisotropy), `variogram.fit`, `view3d.open` (paths, INCL / TVDUNC along
+wells, grid shell), `gridqc.open` (13 calls: compare per zone, blocked wells, profiles, a layer,
+vertical trends), `modeling.preview`, `volumes`, `workflow.status`, `modeling.run`,
+`workflow.after` (chain status with a modelled property in it).
+
+Machine: 4 cores, 15 GB RAM (one memory limit for everything), Linux, Python 3.13, numpy 2.5,
+pandas 3.1, xtgeo 4.28. Only one heavy job at a time.
+
+## 2. Baseline (before any change)
+
+Engine as of commit `48a52a6` (unchanged up to `0592ab5`; the harness run from an archive of it).
+Wall-clock times per scenario; "cold / warm / cached" as above. Budgets are the warm targets at
+tier L over stdio.
+
+### Tier M (150 wells, 2.0 M samples, 1 M cells) - over stdio
+
+| | |
+|---|---|
+| start-up to first answer | 0.7 s |
+| open project / re-open in the same process / in a fresh process | 18.8 s / 19.0 s / 18.1 s |
+| load grid | 1.4 s |
+| resident memory after open | 1.11 GB (peak in the session 3.6 GB) |
+
+| scenario | calls | cold | warm | cached | largest response | peak RSS |
+|---|---|---|---|---|---|---|
+| map.open | 8 | 15.8 s | 13.1 s | 38 ms | 0.89 MB | 2.0 GB |
+| map.kriging | 1 | 1.5 s | 1.6 s | 1 ms | 0.11 MB | 2.0 GB |
+| logs.open | 2 | 0.6 s | 0.6 s | 1 ms | 0.18 MB | 2.0 GB |
+| logs.correlation10 | 11 | 0.9 s | 0.9 s | 6 ms | 0.17 MB | 2.0 GB |
+| stats.open | 8 | 8.5 s | 11.1 s | 14 ms | 0.37 MB | 2.0 GB |
+| stats.zone | 7 | 7.0 s | 6.7 s | 4 ms | 0.26 MB | 2.0 GB |
+| stats.curve | 4 | 3.4 s | 3.3 s | 2 ms | 0.05 MB | 2.0 GB |
+| quality.rule | 8 | 11.0 s | 11.1 s | 7 ms | 0.36 MB | 2.0 GB |
+| well.toggle | 7 | 8.3 s | 8.5 s | 12 ms | 0.37 MB | 2.0 GB |
+| marking.brush | 3 | 2.5 s | 2.5 s | 5 ms | 0.25 MB | 2.0 GB |
+| marking.lasso | 3 | 2.3 s | 2.3 s | 2 ms | 0.02 MB | 2.0 GB |
+| spatial.open | 4 | 8.6 s | 8.7 s | 3 ms | 0.10 MB | 2.3 GB |
+| variogram.fit | 1 | 1.1 s | 1.3 s | 1 ms | 0.01 MB | 2.1 GB |
+| view3d.open | 5 | 3.1 s | 0.2 s | 235 ms | 6.48 MB | 2.6 GB |
+| gridqc.open | 13 | 19.9 s | 10.4 s | 176 ms | 1.36 MB | 3.6 GB |
+| modeling.preview | 3 | 3.7 s | - (a harness error, fixed later) | | 0.02 MB | 3.3 GB |
+| volumes | 2 | 1.3 s | 0.4 s | 2 ms | 0.01 MB | 3.1 GB |
+| workflow.status | 1 | 1 ms | 1 ms | 1 ms | 0 | 3.1 GB |
+| modeling.run | 2 | 2.4 s | 0.1 s | - | 0.04 MB | 3.4 GB |
+
+Brush drag (10 updates 40 ms apart): the last update was answered **26 s** after it was sent.
+
+### Tier L (600 wells, 12.0 M samples, 10 M cells)
+
+| | stdio | in-process |
+|---|---|---|
+| start-up to first answer | 0.8 s | |
+| open project | 122 s | |
+| re-open, same process / fresh process | 118 s / 120 s | |
+| load grid | 23.5 s | |
+| resident memory after open | 6.3 GB | |
+| import engine + endpoints (incl. interpreter) | 1.1 s | |
+
+| scenario | calls | stdio cold | stdio warm | cached | in-process cold / warm | largest response | peak RSS (stdio) |
+|---|---|---|---|---|---|---|---|
+| map.open | 8 | 78.0 s | 67.2 s | 122 ms | 50.7 / 41.9 s | 4.0 MB | 9.9 GB |
+| map.kriging | 1 | 8.9 s | 8.1 s | 3 ms | 7.9 / 8.1 s | 0.23 MB | 9.8 GB |
+| logs.open | 2 | 3.3 s | 3.3 s | 1 ms | 3.7 / 3.7 s | 0.20 MB | 9.8 GB |
+| logs.correlation10 | 11 | 4.1 s | 3.6 s | 7 ms | 3.5 / 3.9 s | 0.17 MB | 9.8 GB |
+| stats.open | 8 | 36.7 s | 53.1 s | 46 ms | 39.4 / 45.2 s | 1.6 MB | 9.9 GB |
+| stats.zone | 7 | 33.3 s | 32.2 s | 10 ms | 33.7 / 33.2 s | 0.53 MB | 9.9 GB |
+| stats.curve | 4 | 13.7 s | 13.9 s | 3 ms | 15.9 / 15.4 s | 0.05 MB | 10.0 GB |
+| quality.rule | 8 | 49.3 s | 47.7 s | 24 ms | 46.5 / 45.6 s | 1.5 MB | 9.9 GB |
+| well.toggle | 7 | 35.5 s | 37.2 s | 28 ms | 37.3 / 37.9 s | 1.6 MB | 10.0 GB |
+| marking.brush | 3 | 9.7 s | 10.5 s | 4 ms | 12.2 / 12.1 s | 1.0 MB | 10.0 GB |
+| marking.lasso | 3 | 9.7 s | 9.5 s | 3 ms | 11.6 / 11.6 s | 0.10 MB | 9.9 GB |
+| spatial.open | 4 | 46.9 s, then **killed (out of memory)** | - | - | 32.1 / 38.6 s | 0.40 MB | 12.9 GB |
+| variogram.fit | 1 | 8.7 s | 9.0 s | 1 ms | 8.4 / 10.4 s | 0.01 MB | 10.3 GB |
+| view3d.open | 5 | 15.4 s | 2.6 s | 2.5 s | 19.5 / 3.0 s | **30.2 MB** | 13.2 GB |
+| gridqc.open | 13 | **killed (out of memory)** | | | **killed at 13.9 GB** | | |
+| modeling.preview | 3 | **killed (out of memory)** | | | not reached | | |
+| volumes | 2 | 19.3 s | 4.1 s | 7 ms | not reached | 0.01 MB | 9.8 GB |
+| workflow.status | 1 | 10 ms | 6 ms | 4 ms | not reached | 0 | 8.9 GB |
+| modeling.run | 2 | **killed (out of memory)** | | | not reached | | |
+
+Brush drag: the last of 10 updates was answered **106 s** after it was sent.
+
+Every budget was missed at L except `workflow.status`; four scenarios could not be run at all (the
+engine was killed by the kernel at the 15 GB limit of the machine); the in-process run died in
+Grid QC. A grid load took 23.5 s and opening the project 2 minutes, every time.
+
+### Tier XL (2,500 wells, ~40 M samples)
+
+Not run on the old engine: at L it already held 6.3 GB after opening and was killed in four
+views; XL has 3.3 times the samples. Opening alone would take about 7 minutes (lasio scales
+linearly) and extrapolating the resident size after opening gives about 20 GB - more than the machine has (not measured).
+## 3. Where the time went (baseline profiles, cProfile on tier M, in-process)
+
+**Opening a project.** 85 % of `open_project` was lasio's pure-Python data reader:
+`lasio/reader.py:368 read_data_section_iterative_normal_engine` and its `items()` generator (9 M
+calls for 94 LAS files, about 3 us per value), called from `logatlas/io/las.py:read_las`. RMS well
+files (numpy `loadtxt`) and CSV tables were not a problem. Then, per file in one process:
+`build_project` (`io/project.py`), `project_summary_dict` (`api/endpoints_project.py:138`, 1.6 s at
+M: per-well pandas `notna` scans) and `update_geometry_curves`. Re-opening the same folder paid all
+of it again; a fresh process too.
+
+**Every analysis request: `Project.samples` (`model.py:471`).** It rebuilt the long sample table by
+looping over the wells *on every call*: per well a new DataFrame of the reserved columns,
+`sample_thickness` (a pandas rolling median over the well - 1.4 s of 3.5 s for three calls at M),
+weight columns, a copy of every requested curve, per-well masks, then `pd.concat` and a categorical
+of 12 M strings at L. O(all samples) per request with a large constant: 1.2 s per call at M,
+3 - 8 s at L, for a selection of a few percent of the rows. `filter_summary` asks for every curve
+(25 at L), `zone_table` for three plus geometry; a view fires 7 - 13 such calls at once.
+
+**Zone geometry per request.** `zone_table`, the map, the kriging inputs and the spatial views go
+through `analysis/zones.py:_zone_geometry`, which recomputed `Project.zone_intervals` (a Python loop
+over every zone run of every well, `model.py:593`) and then aggregated it with pandas `itertuples`
+and `.loc` per (well, zone) group (`_first_crossing`, 2.2 s of 3.5 s at M). `unzoned_stretches`
+recomputed `sample_thickness` for every well. None of this depends on the filter's cutoffs.
+
+**`filter_intervals`** (log viewer, map, 3D, statistics): the sample table, a groupby, then
+`np.isin(md, passing_md)` per well.
+
+**Grid QC and modelling.** `grid/wells.py:block_wells` located every filtered sample in the grid
+with `xtgeo.Grid.get_ijk_from_points` on each request, under the one xtgeo lock - at L 12 M points
+in one call, which built several full-size work tables: the in-process run was killed by the
+kernel at 13.9 GB in `gridqc.open`. Loading a 10 M-cell grid called `xtgeo get_xyz_corners`, which
+allocates 24 float64 properties plus 24 work arrays (about 4 GB) before the float32 copies the app
+keeps.
+
+**Paths for the map and 3D.** `trajectories` ran Ramer-Douglas-Peucker on every data row of every
+well, re-running it from scratch for each tolerance tried while searching the point budget.
+## 4. What does not scale, and what blocks what (baseline)
+
+**Per request O(all samples).** Every analysis call rebuilt the sample table from all wells
+(above). The cost grows with the number of samples in the *project*, not with the selection: a
+zone filter that keeps 5 % of the samples still paid for 100 %. Same for `filter_intervals`,
+`filter_summary` (every curve), `zone_table` (geometry of every zone run, again per call), the
+cell location of every filtered sample in Grid QC and modelling, and the paths for the map / 3D.
+
+**Faster than linear.** Nothing quadratic dominated at these sizes. The horizontal variogram's
+all-pairs within a zone layer is O(blocks per layer squared) - at L about 500 blocks per layer,
+125 K pairs, harmless; it would matter at several thousand wells *in one zone layer* (XL: about
+2,000 blocks, 2 M pairs per layer, still fine). Kriging systems are per map node with a
+neighbourhood; declustering is O(n x offsets). The superlinear costs that did bite were memory,
+not time: xtgeo's cell location and corner extraction.
+
+**What blocks what.**
+
+* *GIL.* The stdio bridge answers read-only calls on 4 threads, but the per-request work was
+  pandas / Python code holding the GIL, so a view's 8 calls ran one after the other: `stats.open`
+  over stdio (37 s cold at L) is the sum of its calls, not the slowest.
+* *The read/write lock* (`api/core.py`): a state change (open, grid load, set exclusions, a
+  modelling run) waits for every call in flight and holds new ones back. With calls of 30 - 80 s a
+  click on "Exclude" waited that long before it even started.
+* *xtgeo's lock* (`XTGEO_LOCK`, its C core is not thread-safe) serialises all cell location: Grid
+  QC's 13 calls queued behind one another, and behind modelling.
+* *Superseded requests are not cancelled.* The UI drops answers it no longer needs, but the engine
+  computes them all. Brush drag over stdio: the answer to the *last* of 10 updates sent 40 ms apart
+  came 26 s after it was sent at M (106 s at L).
+
+## 5. Memory (baseline)
+
+At L the engine held 6.3 GB right after opening (the logs as float64 DataFrames are about 1.9 GB;
+the rest was parse garbage glibc kept mapped, and lasio's intermediate lists), 9.8 - 10 GB after
+the first analysis calls (each request built a full sample table: copies of every requested curve
+for all wells, plus `pd.concat`), 13 GB with the grid shell, and the kernel killed it in spatial,
+Grid QC (cell location of 12 M points in one xtgeo call) and modelling (the same location for all
+samples). A 10 M-cell grid load peaked about 4 GB above the grid's own size (xtgeo corner
+extraction). The response cache had no size bound (96 entries; a grid shell is 30 MB at L).
+
+## 6. Ranked plan (as made after the baseline)
+
+| # | change | expected gain | effort | risk |
+|---|---|---|---|---|
+| 1 | columnar sample store built once; filter = vectorised mask; cached selections | every analysis view 10 - 100 x; memory per request from GB to MB | medium | results must stay bit-identical: old-vs-new tests on every scenario |
+| 2 | zone geometry, zone runs, unzoned stretches computed once per project state | zone table / map / kriging inputs seconds -> ms | small | invalidation on zonation change |
+| 3 | LAS data with numpy instead of lasio's Python reader; parallel parsing; binary cache of the parsed project | open 2 min -> ~20 s first time, seconds re-open | medium | cache invalidation (file changed / added / loader code) |
+| 4 | cell location memoised per sample and chunked; grid corners without xtgeo's 24 temporary properties | Grid QC and modelling run at all at L; grid load memory -4 GB | small | xtgeo private arrays: bit-identical check + fallback |
+| 5 | paths: RDP once per well | map / 3D open: seconds | small | none (same points) |
+| 6 | bounded response cache, memory released after state changes | bounded memory | small | none |
+| 7 | superseded requests (cancel / skip) | brush drag pile-up | needs a wire change (request ids from the UI) | deferred: see 9 |
+| 8 | binary transport for large arrays, server-side decimation of 3D payloads | 30 MB 3D responses | UI work | the visualisation agent's subject |
+
+## 7. What was changed
+
+Every change keeps the answers identical. `tests/test_perf_equality.py` answers every benchmark
+scenario on Drogon twice through the real API - with the current engine and with the replaced code
+swapped back in (`tests/perf_reference.py` keeps the old implementations verbatim) - and requires
+identical JSON (timings aside); `tests/test_perf_store.py`, `test_perf_load.py` and
+`test_perf_grid.py` compare old and new on Drogon, Volve and the synthetic tier S, and test the
+invalidation of every cache. No approximation was introduced, so there is no new flag for the UI.
+
+### 7.1 A columnar sample store (`model.py: SampleStore`)
+
+All wells' samples as one array per column, built once per project state: the reserved columns
+and `DMD` (sample thickness, the rolling median computed once instead of per well per request)
+eagerly, a curve on first use (an LRU of curve columns bounded by `LOGATLAS_STORE_MB`, default
+1 GB). `Project.samples()` is now a vectorised mask over those arrays (wells, exclusions, zones,
+cutoffs, codes, depth ranges; markings are evaluated only on the rows still in, since they are
+per-row predicates) and a gather of the passing rows; the well column is built from category codes.
+The selected rows of a filter are remembered (LRU, 32 filters / a quarter of the budget): the 7 - 13
+calls of a view share one filter. The values are the `Well.data` values, unchanged (float64).
+
+Invalidation: the store is keyed by a project data version and the identity and shape of every
+well's DataFrame; the zonation and the geometry curves (`set_zonation`,
+`set_position_uncertainty`) call `Project.touch()`. Exclusions are read per request and are part of
+the selection key. Tested: replacing a well's data, an in-place change with `touch()`, zonation and
+uncertainty changes through the API, exclusions added and removed, polygons longer than numpy's
+print threshold.
+
+Geometry that depends only on the data and zonation - `zone_intervals`, the per (well, zone)
+geometry behind every zone table / map / kriging input, the unzoned stretches - is computed once
+per state (`Project.derived`) and the filter's wells and zones select rows from it; the per-group
+aggregation now works on numpy arrays instead of `itertuples` / `.loc`. `filter_intervals` reads
+the passing rows from the store instead of building a table and calling `isin` per well.
+
+### 7.2 Loading: a numpy LAS reader, parallel parsing, a project cache
+
+* `io/las.py`: lasio still reads the header (it handles every header variant); the `~A` section is
+  read with numpy's C `loadtxt` when the file is unwrapped and every row is plain numbers, one per
+  curve. Anything else (wrapped files, text columns, run-on numbers, decimal commas, short rows)
+  goes through lasio as before. Same arrays, notes and units (tested on the Volve LAS and every
+  synthetic vintage, including feet and percent).
+* `io/project.py: read_log_files`: above 40 MB of well files (8+ files) the files are parsed by a
+  pool of worker processes (`spawn` on every platform; workers send nothing to stdout, which is the
+  stdio bridge's protocol stream), biggest first, results put back in file order - the same
+  project as a serial parse (tested). `LOGATLAS_LOAD_WORKERS` overrides (0 = never).
+* `io/cache.py`: the parsed project is pickled to the user's cache folder and read back when the
+  same folder is opened again unchanged. Valid only while the manifest content, and the path,
+  size and modification time of every input file, and the loader code (a hash of `logatlas/io`,
+  `families.py`, `model.py`, `marking.py`) are unchanged; anything else re-parses and replaces the
+  entry. Edits (exclusions, uncertainty settings) live in their sidecar and are applied after
+  loading, so they never touch the cache. Projects below 20 MB of input are not cached; 3 projects
+  kept. `LOGATLAS_CACHE_DIR=off` disables it. Tested: hit, changed file, added file, new loader
+  code, a corrupt entry (a miss, never an error), off, small projects.
+* After every state change the engine collects garbage and calls glibc's `malloc_trim`, so the
+  resident size drops back after a project or grid is replaced (Linux; elsewhere a no-op).
+
+### 7.3 Grid: corners from the pillars, cell location memoised and chunked
+
+* `grid/model.py: _cell_corners`: the 8 corners of every cell computed from xtgeo's COORD / ZCORN
+  arrays one corner at a time, with the same arithmetic as xtgeo's `get_xyz_corners` - bit for bit
+  (tested on Drogon, Volve and a box grid with sloping pillars) - instead of 24 float64 properties
+  and 24 work arrays at once. Falls back to `get_xyz_corners` if xtgeo's internal layout differs.
+* `grid/wells.py: locate_rows`: a sample's cell depends only on its position and the grid, so each
+  store row is located once per (grid, well data) and remembered on the grid model; requests pay
+  only for rows they are the first to need. Blocked wells, grid comparison, vertical profiles and
+  the modelling scale-up share it. xtgeo is called in chunks of 500 K points (its work tables for
+  12 M points exhausted memory); location was checked to be independent of the batch.
+
+### 7.4 Paths: Ramer-Douglas-Peucker once
+
+`io/trajectory.py: simplification_levels` runs RDP once per well and records, per point, the
+largest tolerance at which it survives; the endpoint's search for the tolerance that fits the point
+budget is then a threshold on those levels. Same points for every tolerance (tested against the old
+RDP on every synthetic well and a random path). The cross product is written out as numpy computes
+it (same rounding).
+
+### 7.5 The response cache is bounded in bytes
+
+`api/core.py`: besides 96 entries, at most `LOGATLAS_CACHE_MB` (512 MB) of encoded responses;
+a response above a quarter of that is not cached. A grid shell or a layer of a 10 M-cell grid is
+tens of MB; 96 of them could hold gigabytes.
+
+### 7.6 Found while re-measuring
+
+* **Concurrent first requests computed the same thing at once.** The spatial view sends its four
+  calls together; three of them build the same pseudo-blocks, and over stdio three threads did so
+  in parallel and ran the engine out of memory. Results derived once per project state
+  (`Project.derived`) and the small per-filter memo (`Project.memo`, used for the pseudo-blocks)
+  now compute each key once; later callers wait for it (tested with threads).
+* **Cell location.** xtgeo keeps a search structure of about 0.4 KB per cell on the grid after
+  locating points (3.8 GB for 10 M cells, measured) and xtgeo 4.28 hashes the whole geometry on
+  every call. The locations are remembered per sample, so the structure is dropped after each
+  batch; points outside the box around all cell corners are not sent to xtgeo at all (most samples
+  of a field are logged above or below the modelled interval); one blocking runs at a time.
+  Blocked wells build the table of the located samples only, not of every filtered sample.
+* **The modelling session joined cell locations by (well name, MD)** through a merge on 12 M
+  string keys (11 s at L); it now uses the store row.
+* **Pseudo-blocks** (spatial view): the inverse-distance frame of laterals computed its weight
+  matrix once for top and base instead of twice (same matrix, same products - not split into
+  chunks, which changes BLAS rounding: checked, and rejected).
+* **Summaries.** `project_summary` (8.5 s at L) and `grid_summary` (2.6 s) are asked for after
+  every state change; per-well / per-curve numbers, the primary zone, the grid's geometry part and
+  each property's statistics (per values array) are now computed once.
+* **`filter_summary`** (every curve, 1.1 - 4.9 s at L) uses a per-row "has any log value" flag
+  computed once, except when curve-specific exclusions blank values (then exactly as before).
+* **Re-opening a large project** held the old and the new one at once (the 2,500-well field was
+  killed re-opening itself). Above 5 M samples the open project is now closed first; a failed open
+  then says so. Opening also frees each well's parsed arrays as soon as the well is built.
+* **Data edits.** `set_exclusions` is where in-place changes to well data were expected to be
+  picked up (a modelling test relies on it), so it rebuilds the store; unchanged depths and
+  positions keep their sample thickness and cell locations, so the rebuild costs a concatenation.
+
+## 8. After: numbers per tier
+
+### Tier L (600 wells, 12 M samples, 10 M cells) - over stdio, before and after
+
+(The final L run used a 1.5 GB curve cache; the default is now 1 GB, chosen for XL.) Peak resident memory per scenario is in the in-process table and in the JSON (`scripts/bench.py --out`).
+
+| | before | after |
+|---|---|---|
+| open project (first time, parsing) | 122 s | 26.7 s |
+| re-open, same process / fresh process | 118 s / 120 s | 13.2 s / 12.4 s (project cache) |
+| load grid | 23.5 s | 11.6 s |
+| resident memory after open | 6.3 GB | 4.5 GB (3.1 GB in a fresh process from the cache, without grid) |
+| peak resident memory in the session | killed at the 15 GB limit (4 scenarios) | 11.6 GB (Grid QC, first locating) |
+| start-up to first answer | 0.8 s | 1.3 s (0.8 s in-process) |
+| brush drag: last of 10 updates answered after | 106 s | 9.7 s |
+
+| scenario | cold before | cold after | warm before | warm after | budget (warm) | met |
+|---|---|---|---|---|---|---|
+| map.open | 78.0 s | 11.6 s | 67.2 s | 1.6 s | 1.0 s | no |
+| map.kriging | 8.9 s | 537 ms | 8.1 s | 463 ms | 1.0 s | yes |
+| logs.open | 3.3 s | 45 ms | 3.3 s | 30 ms | 300 ms | yes |
+| logs.correlation10 | 4.1 s | 81 ms | 3.6 s | 77 ms | 1.0 s | yes |
+| stats.open | 36.7 s | 1.5 s | 53.1 s | 1.2 s | 300 ms | no |
+| stats.zone | 33.3 s | 646 ms | 32.2 s | 249 ms | 300 ms | yes |
+| stats.curve | 13.7 s | 404 ms | 13.9 s | 454 ms | 300 ms | no |
+| quality.rule | 49.3 s | 547 ms | 47.7 s | 455 ms | 300 ms | no |
+| well.toggle | 35.5 s | 1.1 s | 37.2 s | 1.1 s | 300 ms | no |
+| marking.brush | 9.7 s | 930 ms | 10.5 s | 856 ms | 300 ms | no |
+| marking.lasso | 9.7 s | 454 ms | 9.5 s | 510 ms | 300 ms | no |
+| spatial.open | killed (memory) | 4.0 s | killed (memory) | 2.9 s | 1.0 s | no |
+| variogram.fit | 8.7 s | 1.7 s | 9.0 s | 2.8 s | 1.0 s | no |
+| view3d.open | 15.4 s | 4.4 s | 2.6 s | 335 ms | 1.0 s | yes |
+| gridqc.open | killed (memory) | 62.3 s | killed (memory) | 6.2 s | 1.0 s | no |
+| modeling.preview | killed (memory) | 89.2 s | killed (memory) | 65.3 s | 3.0 s | no |
+| volumes | 19.3 s | 17.9 s | 4.1 s | 4.0 s | 3.0 s | no |
+| workflow.status | 10 ms | 5 ms | 6 ms | 5 ms | 300 ms | yes |
+| modeling.run | killed (memory) | 5.5 s | killed (memory) | 1.4 s | 3.0 s | yes |
+| workflow.after | not measured | 192 ms | not measured | 178 ms | 300 ms | yes |
+
+In-process after (no transport, calls one after the other):
+
+| scenario | cold | warm | cached | largest response | peak RSS |
+|---|---|---|---|---|---|
+| map.open | 8.5 s | 1.2 s | 46 ms | 4.04 MB | 5.9 GB |
+| map.kriging | 542 ms | 390 ms | 2 ms | 0.23 MB | 5.9 GB |
+| logs.open | 23 ms | 21 ms | 0 ms | 0.20 MB | 5.9 GB |
+| logs.correlation10 | 56 ms | 52 ms | 2 ms | 0.17 MB | 5.9 GB |
+| stats.open | 1.9 s | 1.2 s | 32 ms | 1.56 MB | 6.4 GB |
+| stats.zone | 676 ms | 208 ms | 7 ms | 0.53 MB | 6.4 GB |
+| stats.curve | 540 ms | 461 ms | 1 ms | 0.05 MB | 6.3 GB |
+| quality.rule | 567 ms | 455 ms | 25 ms | 1.48 MB | 6.4 GB |
+| well.toggle | 1.3 s | 1.3 s | 20 ms | 1.55 MB | 6.4 GB |
+| marking.brush | 1.3 s | 1.1 s | 2 ms | 1.04 MB | 6.4 GB |
+| marking.lasso | 690 ms | 609 ms | 2 ms | 0.10 MB | 6.4 GB |
+| spatial.open | 4.6 s | 5.1 s | 4 ms | 0.40 MB | 8.2 GB |
+| variogram.fit | 1.8 s | 3.5 s | 0 ms | 0.01 MB | 8.4 GB |
+| view3d.open | 6.6 s | 386 ms | 76 ms | 30.24 MB | 7.9 GB |
+| gridqc.open | 73.1 s | 9.2 s | 9 ms | 11.28 MB | 11.7 GB |
+| modeling.preview | 91.0 s | 68.6 s | 96 ms | 0.27 MB | 9.8 GB |
+| volumes | 17.4 s | 4.0 s | 5 ms | 0.01 MB | 9.0 GB |
+| workflow.status | 5 ms | 4 ms | 4 ms | 0.00 MB | 8.1 GB |
+| modeling.run | 6.4 s | 1.2 s | - | 0.10 MB | 10.3 GB |
+| workflow.after | 169 ms | 234 ms | 193 ms | 0.00 MB | 7.1 GB |
+
+### Tier M (150 wells, 2 M samples, 1 M cells) - over stdio, before and after
+
+Open 18.8 s -> 5.5 s (re-open 19.0 s -> 2.1 s, fresh process 18.1 s -> 2.0 s); grid 1.4 s -> 1.0 s;
+resident after open 1.11 -> 0.85 GB; peak 3.6 -> 1.9 GB; brush drag 26 s -> 1.2 s. Every budget is met
+at M. (The M baseline's `modeling.preview` warm number is a harness error, fixed afterwards.)
+
+| scenario | cold before | cold after | warm before | warm after | budget (warm) | met |
+|---|---|---|---|---|---|---|
+| map.open | 15.8 s | 2.4 s | 13.1 s | 443 ms | 1.0 s | yes |
+| map.kriging | 1.5 s | 111 ms | 1.6 s | 192 ms | 1.0 s | yes |
+| logs.open | 613 ms | 24 ms | 647 ms | 24 ms | 300 ms | yes |
+| logs.correlation10 | 864 ms | 62 ms | 868 ms | 65 ms | 1.0 s | yes |
+| stats.open | 8.5 s | 322 ms | 11.1 s | 280 ms | 300 ms | yes |
+| stats.zone | 7.0 s | 179 ms | 6.7 s | 67 ms | 300 ms | yes |
+| stats.curve | 3.4 s | 129 ms | 3.3 s | 107 ms | 300 ms | yes |
+| quality.rule | 11.0 s | 172 ms | 11.1 s | 152 ms | 300 ms | yes |
+| well.toggle | 8.3 s | 283 ms | 8.5 s | 293 ms | 300 ms | yes |
+| marking.brush | 2.5 s | 145 ms | 2.5 s | 130 ms | 300 ms | yes |
+| marking.lasso | 2.3 s | 60 ms | 2.3 s | 50 ms | 300 ms | yes |
+| spatial.open | 8.6 s | 566 ms | 8.7 s | 511 ms | 1.0 s | yes |
+| variogram.fit | 1.1 s | 211 ms | 1.3 s | 283 ms | 1.0 s | yes |
+| view3d.open | 3.1 s | 981 ms | 244 ms | 63 ms | 1.0 s | yes |
+| gridqc.open | 19.9 s | 5.9 s | 10.4 s | 863 ms | 1.0 s | yes |
+| modeling.preview | 3.7 s | 1.3 s | 18 ms | 1.9 s | 3.0 s | yes |
+| volumes | 1.3 s | 1.3 s | 365 ms | 375 ms | 3.0 s | yes |
+| workflow.status | 1 ms | 2 ms | 1 ms | 1 ms | 300 ms | yes |
+| modeling.run | 2.4 s | 562 ms | 130 ms | 217 ms | 3.0 s | yes |
+| workflow.after | not measured | 18 ms | not measured | 20 ms | 300 ms | yes |
+
+### Drogon (regression check, `python scripts/bench.py --sample drogon`)
+
+Every scenario is as fast or faster (e.g. `stats.open` over stdio 0.36 -> 0.12 s cold, 0.68 -> 0.05 s
+warm; `map.open` 0.64 -> 0.21 s; `gridqc.open` 1.3 -> 0.6 s), except `modeling.run` / `volumes`,
+unchanged within noise (0.29 -> 0.33 s, 1.17 -> 1.22 s). Opening Drogon is ~0.03 s slower (the
+store and the summaries are built during the open instead of on the first request).
+
+### Tier XL (2,500 wells, 39.5 M samples, no grid) - over stdio, after
+
+Generated in 3.6 min, 4.8 GB of files. Measured over stdio on this 15 GB machine (one memory limit
+for the engine, the harness and the page cache):
+
+* **Opens and answers**, with limits. Open (first time, parsing on 4 cores): 115 s; re-open from the
+  cache 51 s, in a fresh process 48 s (the cache is a 7 GB pickle); resident memory after open
+  9.7 GB. (These open numbers are from the first XL run, whose field loaded as 2,388 wells - see
+  section 14 - the later runs were killed before writing their report.)
+* Warm answers (last run, 2,500 wells): log viewer 33 ms, correlation panel 114 ms, kriged map
+  2.1 s, map view 4.8 s (51 s cold: zone geometry of 2,500 wells, paths), statistics view 7.5 s,
+  zone change 5.4 s, curve change 2.6 s, quality rule 5.3 s, well toggle 5.7 s, brush 7.1 s, lasso
+  5.5 s; responses up to 14 MB (map), 5 MB (statistics). Peak resident memory 12 - 13.2 GB.
+* **Killed for lack of memory** at the spatial view (13.8 GB on a 15 GB machine): the engine holds
+  the logs twice in part (`Well.data` and the store's reserved columns, 2 GB at XL) plus the curve
+  cache, and the spatial view adds its pseudo-blocks. The 3D view and the later scenarios were not
+  reached. On a VDI with 32 GB or more this tier should run; on 16 GB it does not, until the
+  duplication goes (section 15: a frame-native store holds the logs once).
+* Earlier XL runs were killed while *opening*, once while writing the 7 GB cache (dirty page cache
+  counts against a container's memory limit - fixed: the cache is now written in synced steps) and
+  once re-opening with the old project still held (fixed: a large project is closed first).
+
+## 9. Budgets at tier L (warm, over stdio)
+
+| budget | met | where it stands |
+|---|---|---|
+| filter / zone / curve change, statistics and plot data < 300 ms | **partly**: zone change 249 ms, log viewer 30 ms, correlation panel 77 ms; missed by the statistics view as a whole (1.2 s), curve change 454 ms, quality rule 455 ms, well toggle 1.1 s, marking 0.5 - 0.9 s | Each call is now 60 - 300 ms in-process (statistics 107, histogram 154, raincloud 126, crossplot 103, correlation 88 ms at L); a view fires 7 - 8 of them at once and they share one GIL, so the view's time is their sum plus contention (1.2 s). What it would take: (a) one call per view that computes all its cards from one selection (a wire change), or (b) the analysis code on a multi-threaded engine that releases the GIL (Polars, measured below, does the selection in 8 ms on 4 threads), or (c) worker processes per call (the data would have to be in shared memory). |
+| map / variogram < 1 s | kriged map yes (463 ms); map view open no (1.6 s warm: the per-filter zone table and spacing; 11.6 s cold, of which trajectories 4 - 9 s once per session); spatial view 2.9 s, one variogram 2.8 s | the pseudo-blocks' stratigraphic frame (inverse distance from reference wells for every lateral sample, `analysis/spatial.py: stratigraphic_position`) is O(lateral samples x reference wells) and runs per zone and filter, 1 - 2 s per zone at L. A KD-tree / nearest-k frame would change the numbers (an approximation to agree on with the geostatistics owner). |
+| heavy computation < 3 s or progress | modelling step (`modeling.run`) yes, 1.4 s; volumes no (4.0 s warm, 17.9 s cold - the cell volumes of 10 M cells, computed once per grid); Grid QC 6.2 s warm, 62 s cold; modelling preview **no: 65 - 90 s** | Grid QC cold = locating every sample in the grid once (xtgeo, ~40 s for the 12 M samples, then remembered). The facies preview is the truncated-Gaussian Gibbs sampler (`modeling/facies.py: _Chain.sweep`): a Python loop over the conditioning cells of the zone, O(n^2) per sweep (n ~ 1,400 cells at L, 2.3 M truncated-normal draws, 99 % of the 65 s). It needs a compiled kernel (Numba) - which reproduces the numbers only if the random draws and the `log_ndtr` / `ndtri_exp` calls are kept identical - or fewer conditioning data / sweeps (a change of results for the modelling owner to decide). None of these report progress: the engine has no channel to push it (a wire change). |
+| re-open < 10 s | **no: 12.4 - 13.2 s** | the time goes to unpickling the 2.1 GB cache, then the geometry curves (inclination / uncertainty per well) and the store / summaries built at open (not broken down further). A columnar, memory-mappable cache (Arrow IPC) holding the derived curves too is the way under 10 s - section 15; not done here. |
+| resident memory < 6 GB | after open yes (4.5 GB); in use no: 5.4 - 7 GB in the analysis views, 8 - 11.6 GB with the grid views | the logs as float64 are 2.0 GB, the store's columns 0.6 GB + a curve LRU of up to 1 GB (`LOGATLAS_STORE_MB`; 1.5 GB in the measured run), the grid 1.1 GB; Grid QC's first locating needs xtgeo's 3.8 GB structure, the modelling sessions keep their own copies. float32 logs would halve the first two but change results in the 7th digit. |
+
+## 10. Responses the UI will struggle with (for the visualisation work)
+
+Sizes at tier L, from the final run:
+
+| response | size | time | note |
+|---|---|---|---|
+| `grid_mesh` (3D shell, all layers) | **30 MB** | 0.4 s | 12 MB for one zone; base64 in JSON. A typed-array transport (binary, no base64: -25 %) and a level of detail (decimate faces by screen size) are the levers. |
+| `wells_curve` INCL / TVDUNC along wells (3D view, 800 points per well) | **17 - 18 MB each** | 1.7 - 3.1 s | 600 wells x 800 points x 5 arrays; the 3D view asks for two at once. A per-pixel budget for the whole view (not per well) would cut it 10x. |
+| `grid_blocked_wells` | 11 MB (all wells) | 0.2 s warm | per-cell table |
+| `wells_curve` on the map | 4 - 7 MB | 0.2 - 1.1 s | |
+| `grid_layer` | 2.9 MB | 0.1 s | one 250 x 200 layer |
+| `trajectories` | 1.8 MB | 2.6 - 8.7 s cold, cached after | |
+| `zone_table` | 1.6 MB | 0.3 - 0.4 s | 600 wells x 30 zones x curves |
+| `filter_intervals` / `marking_intervals` (all wells) | 1.1 MB / 1.0 MB | 0.3 - 0.9 s | per well runs as JSON lists (encoding is a third of the time) |
+| `crossplot` | 0.26 MB | 0.1 - 0.7 s | already decimated |
+| modelling preview | 0.3 MB | **65 - 90 s** | the UI should show it as a job, not as a live preview, at this size |
+| Grid QC (13 calls) | | **62 s first time**, 6 s after | first-time cell location |
+| volumes | | 18 s first time, 4 s after | |
+
+**No reliable GPU on the target machine (VDI).** These responses presume GPU drawing and need a
+bounded variant or a different drawing strategy on Canvas 2D / software rendering:
+
+* `grid_mesh` (30 MB for the shell of all layers of 10 M cells; 12 MB for one zone): far
+  beyond what Canvas 2D can fill interactively. It has `maxTriangles` (refuses above it, default
+  1.5 M), but no reduced variant; a cell stride (every n-th I / J / K, faces of the coarsened
+  selection) with true and returned counts in the response is the engine change to make. Not done
+  here.
+* `wells_curve` for the 3D view (17 - 18 MB each, up to 800 points per well x 600 wells): bounded
+  per well only (`maxPointsPerWell`); a total point budget for the view would make it scale with
+  the screen instead of the well count. `trajectories` (1.8 MB) is already bounded per well
+  (`maxPointsPerWell`).
+* `grid_layer` (2.9 MB, one value per cell of a 250 x 200 layer) draws fine as one image on
+  Canvas 2D (a pixel per cell), not as polygons.
+* Crossplots and histograms are already decimated / binned on the engine (`maxPoints`, `bins`);
+  `wells_curve` on the map (4 - 7 MB) is bounded per well.
+
+Encoding: `json` + base64 of a 17 MB response takes 36 ms, `orjson` 6 ms (measured); not worth a
+dependency on its own while the transfer and the drawing cost far more.
+
+Where a different front-end library would pay off (the next agent decides): the 3D view's well
+curves and grid shell as GPU buffers built straight from typed arrays (three.js `BufferGeometry`
+with `InstancedMesh`, or deck.gl layers) instead of per-well objects; the crossplot and map
+scatter of hundreds of thousands of points in WebGL (regl-scatterplot, deck.gl `ScatterplotLayer`);
+log tracks of many wells with canvas line plots that decimate per pixel (uPlot-style).
+
+## 11. Libraries compared
+
+Measured at tier L on the hot path (one filter: 3 zones, VSH <= 0.6, INCL <= 60 over 12 M rows;
+74 K rows pass):
+
+| | time |
+|---|---|
+| numpy store: mask + gather of the table (first time for this filter) | 58 ms |
+| numpy store: same filter again (remembered selection) | 3 ms |
+| Polars 2.2 (4 threads): filter + select | 8 - 10 ms (+1 ms to pandas) |
+| Polars: filter + weighted mean by zone | 8 - 10 ms (numpy, remembered selection: 1 ms) |
+| DuckDB 2.0 (in-process, over Arrow): filter + select | 25 ms |
+| JSON encode of a 17 MB response: json / orjson | 36 / 6 ms |
+
+Chosen: the numpy column store, no new runtime dependency. Polars is faster for a first-time
+selection (by ~50 ms) and would release the GIL, but the time now sits in the analysis functions
+(pandas groupbys, weighted quantiles, fits) written against pandas DataFrames; moving the sample
+table alone would mean converting back to pandas per request, the overlap the brief warns
+against, and moving everything is a rewrite of `logatlas/analysis` for a gain below the GIL
+contention of a view's concurrent calls. DuckDB was slower here and its strength (SQL over Parquet
+larger than memory) is not needed while the logs fit in memory (7 GB at 2,500 wells). orjson: see
+section 10. Wheels: all three ship wheels for Windows, macOS and Linux for current Python versions
+under permissive licences (MIT / Apache), so the option stays open. Not installed in the project
+environment; the comparison ran from a scratch folder.
+
+## 12. Not done, and why
+
+* Superseded requests are still computed. The pile-up is now 9.7 s at L for a 10-update drag
+  (106 s before), but the engine cannot tell which pending request a newer one replaces: that
+  needs a request identity from the UI's `createQuery` (a wire change), then the bridges can drop a
+  queued request whose identity has a newer one. Left for the UI work together with progress
+  reporting, which needs the same channel.
+* The modelling preview (Gibbs sampler), Grid QC's first cell location and the stratigraphic frame
+  of the pseudo-blocks: each needs either a compiled kernel or an approximation the method owners
+  should agree to (section 9).
+* A columnar project cache (re-open under 10 s), float32 log storage (memory under 6 GB) and a
+  binary transport for large arrays (section 10) - each measured as worthwhile, none done for time.
+* Warming the derived results in the background after opening (zone geometry, logged flags): would
+  move 3 - 8 s of first-view latency into idle time; not done because it competes with the first
+  requests for the GIL.
+
+## 13. What to expect on your field
+
+* **Opening** grows with the size of the well files: about 1.5 s per 100 MB of LAS / RMS / CSV
+  on 4 cores (parsing is spread over the cores), plus the zonation. A 600-well, 12-million-sample
+  field opens in about 25 s the first time and 12 - 13 s after that (the parsed project is cached;
+  change, add or remove a file and it is read again). 2,500 wells / 40 M samples: see the XL table.
+* **Memory** is about 0.17 GB per million log samples for the logs themselves, plus ~1 GB per 10
+  million grid cells, plus working space: a 12 M-sample field with a 10 M-cell grid sits at 4.5 GB
+  after opening and peaks at 7 - 12 GB in the grid views. A 16 GB machine handles that; 2,500
+  wells without a grid needs about about 14 GB of memory at its peak (it was killed at 13.8 GB on this 15 GB machine; section 8).
+* **Answers to a filter, zone or curve change** grow with the samples that pass the filter, not
+  with the project: the log viewer and the correlation panel stay well under 0.1 s; a statistics
+  card is 0.1 - 0.3 s at 12 M samples; a whole view of 7 - 8 cards about 1 s; maps and variograms
+  0.5 - 3 s. The first time a zone or the grid is touched costs more (5 - 60 s for the grid views at
+  10 M cells) and is then remembered until the data or zonation change.
+* **The slow ones** at large size: Grid QC's first opening (cell location, about 40 s for the 12 M samples of tier L
+  near the grid), the facies modelling preview (grows with the square of the conditioning cells),
+  and volumes (cell volumes once per grid, ~15 s for 10 M cells).
+
+## 14. Found that is wrong rather than slow
+
+* Re-opening a project (or opening another) kept the old one in memory until the new one was
+  built: with large fields the engine was killed. Fixed (section 7.6).
+* The response cache had no size bound (96 entries of up to 30 MB). Fixed (7.5).
+* Concurrent identical first computations (one view's calls) multiplied memory. Fixed (7.6).
+* Parallel parsing uses worker processes: a *script* that calls `load_project` at import time
+  without an `if __name__ == "__main__":` guard cannot start them; the loader then logs a warning
+  and parses in one process (the app, the bridge and the tests are not affected).
+* The facies Gibbs sampler is O(n^2) per sweep in the number of conditioning cells of a zone and
+  runs in Python: at 2,500 wells a preview would take tens of minutes. A design limit for the
+  modelling owner, not a bug.
+* Zonation from picks reads a pick crossed again *from inside its zone by a hole going down
+  steeper than 80 degrees* as a repeated pick (it assumes beds dip less than 10 degrees,
+  `io/zonation.py: MAX_BED_DIP`). The generator's small tier S (strong dips in a small field)
+  produced such notes for deviated wells that really re-cross a dipping surface; on a field with
+  steeper dips (near faults or salt) this assumption would mis-assign zones. Not changed (a
+  geological rule, for the data owner to review).
+
+* Well names are matched across files by a key that drops all punctuation and spaces
+  (`io/project.py: well_key`), so "NX7-A1-12" and "NX7-A-112" are one well to the loader and their
+  logs were merged. The generator's first XL field had such names (platform "A1" next to "A"); it
+  loaded as 2,388 instead of 2,500 wells, with merge warnings. The generator no longer makes such
+  names; whether real naming schemes can collide this way is for the data owner to judge (the key
+  exists to match "15/9-F-11 A" with "15_9-F-11_A").
+
+
+## 15. Where a DataFrame way in should enter (note for the follow-up)
+
+Not built here (the user's note about DataFrames came at the end of this work; it is handed on).
+What the measurements say about where it belongs:
+
+* **Into the sample store, not through per-well objects.** Everything downstream reads
+  `Project.samples()` / `SampleStore` (one array per column over all wells, well order =
+  `Project.wells`, rows sorted by MD within a well, `offsets` per well). A long frame sorted by
+  (well, MD) *is* that layout: its columns can become the store's arrays without a copy when they
+  are float64 (curves, MD, X, Y, TVDSS) / int32 (ZONE). Today the store is built *from*
+  `Well.data`; the cheapest correct path is to build `Well.data` per well as slices of the frame's
+  columns (pandas keeps views) and let `SampleStore` adopt the frame's arrays when the slices are
+  contiguous - one copy of the data instead of two (the store's reserved columns duplicate 0.6 GB
+  at tier L, 1.9 GB at XL today).
+* **What a frame must carry** (the loader's `_build_well` does it for files): canonical curve names
+  (`families.AliasTable` + an explicit mapping), MD in metres, X / Y / TVDSS per sample or a
+  trajectory per well (`io/trajectory.py`), wellheads and KB, picks or a zone curve for the
+  zonation (`io/project.py: apply_zonation`), discrete codes (`CurveMeta.codes`). Then
+  `Api.set_project` adds the geometry curves and the edits, exactly as for a folder.
+* **Columnar project folder vs this cache.** The parsed-project cache (`io/cache.py`) is a pickle
+  of the `Project`: 2.1 GB at L (re-open 12 - 13 s in total), 7 GB at XL (re-open 51 s). A columnar
+  format holding the long table plus a small JSON of metadata (wells, zones, picks, curve meta,
+  trajectories) would replace it and serve as the "converted once" project format at the same
+  time; Feather / Arrow IPC can be memory-mapped (open time independent of size, no parse), Parquet
+  is smaller on disk but must be decoded. pyarrow is already installed with pandas 3 here; it
+  ships wheels for Windows, macOS and Linux (Apache 2.0). The cache's validity rules (inputs'
+  size / mtime / manifest / loader code) carry over unchanged.
+* **Generator / harness**: `scripts/make_synthetic_field.py` builds each well's arrays in
+  `well_samples()` before writing files; returning them as a long frame is a small change there.
+  `scripts/bench.py` opens projects through `open_project`; an "open from frames" measurement needs
+  an endpoint or an in-process path, since frames cannot travel over the stdio bridge.

@@ -18,7 +18,7 @@ import numpy as np
 from .. import __version__
 from ..encoding import nd
 from ..io import apply_zonation, import_files, load_project
-from ..io.trajectory import simplify_path
+from ..io.trajectory import simplification_levels
 from ..model import NO_ZONE, RESERVED_COLUMNS, Filter, Project, Well
 from ..samples import get_sample, list_samples
 from .core import ApiError, endpoint
@@ -54,6 +54,11 @@ def _zone_curves(project: Project) -> list[str]:
 
 
 def _well_info(project: Project, well: Well) -> dict:
+    """Summary of one well; computed once per project state (well data, zonation)."""
+    return project.derived(("well_info", well.name, id(well)), lambda: _well_info_now(project, well))
+
+
+def _well_info_now(project: Project, well: Well) -> dict:
     df = well.data
     hidden = set(_zone_curves(project))
     curves = [c for c in well.curve_names if c not in hidden]
@@ -82,7 +87,19 @@ def _well_info(project: Project, well: Well) -> dict:
 
 
 def _curve_info(project: Project, name: str) -> dict:
+    """Summary of one curve over all wells; the value statistics are computed once per project state."""
     meta = project.curves[name]
+    stats = project.derived(("curve_values", name), lambda: _curve_values(project, name))
+    return {
+        "name": name, "family": meta.family, "unit": meta.unit, "kind": meta.kind,
+        "scale": meta.scale, "displayMin": meta.display_min, "displayMax": meta.display_max,
+        "description": meta.description,
+        "codes": [{"code": int(k), "name": v} for k, v in sorted(meta.codes.items())],
+        **stats,
+    }
+
+
+def _curve_values(project: Project, name: str) -> dict:
     vals = []
     n_wells = 0
     for w in project.wells.values():
@@ -94,10 +111,6 @@ def _curve_info(project: Project, name: str) -> dict:
                 vals.append(v)
     allv = np.concatenate(vals) if vals else np.zeros(0)
     return {
-        "name": name, "family": meta.family, "unit": meta.unit, "kind": meta.kind,
-        "scale": meta.scale, "displayMin": meta.display_min, "displayMax": meta.display_max,
-        "description": meta.description,
-        "codes": [{"code": int(k), "name": v} for k, v in sorted(meta.codes.items())],
         "nWells": n_wells, "nSamples": int(allv.size),
         "min": _num(allv.min()) if allv.size else None,
         "max": _num(allv.max()) if allv.size else None,
@@ -106,6 +119,11 @@ def _curve_info(project: Project, name: str) -> dict:
 
 
 def _primary_zone(project: Project) -> str | None:
+    """See :func:`_primary_zone_now`; computed once per project state."""
+    return project.derived(("primary_zone", tuple(project.meta.get("focusZones") or [])), lambda: _primary_zone_now(project))
+
+
+def _primary_zone_now(project: Project) -> str | None:
     """The zone a view should open on: the focus zone (else any zone) holding the most
     valid porosity samples - the reservoir, rather than whatever happens to be shallowest.
     Falls back to the most logged samples of any curve, then to the first candidate."""
@@ -246,13 +264,32 @@ def open_project(api, path: str):
     return _open(api, str(p))
 
 
+# Above this many samples the open project is closed before another one is read: two large
+# fields side by side do not fit in memory (2,500 wells / 40 M samples hold about 7 GB). A
+# failed open then leaves no project open; the error says so.
+CLOSE_BEFORE_OPEN_SAMPLES = 5_000_000
+
+
 def _open(api, path: str) -> dict:
+    old = api.project
+    closed = False
+    if old is not None and sum(len(w.data) for w in old.wells.values()) > CLOSE_BEFORE_OPEN_SAMPLES:
+        from .core import release_memory
+
+        api.set_project(None)
+        for key in [k for k in api.state if k != "startup"]:  # per-project sessions (modelling ...) hold it too
+            del api.state[key]
+        old = None
+        release_memory()
+        closed = True
     try:
         project = load_project(path)
     except (OSError, ValueError) as exc:
-        raise ApiError(f"Could not open {path}: {exc}") from exc
+        note = ". The previous project was closed to make room." if closed else ""
+        raise ApiError(f"Could not open {path}: {exc}{note}") from exc
     if not project.wells:
-        raise ApiError(f"No wells found in {path}. " + " ".join(project.meta.get("warnings", [])[:5]))
+        raise ApiError(f"No wells found in {path}. " + " ".join(project.meta.get("warnings", [])[:5])
+                       + (" The previous project was closed to make room." if closed else ""))
     api.set_project(project)
     return project_summary_dict(project)
 
@@ -341,11 +378,21 @@ def filter_summary(api, filter: dict | None = None):
     curves = [c for c, m in project.curves.items() if c not in hidden and m.family != "geometry"]
     flt = Filter.from_dict(filter)
     extra = ["INCL"] if "INCL" in project.curves and "INCL" not in curves else []
-    s = project.samples(curves + extra, flt)
-    if curves:
-        s = s[s[curves].notna().any(axis=1).to_numpy()]
+    # the rows that pass, then the "logged" test (any valid log value) - from a per-row flag
+    # computed once, unless curve-specific exclusions blank values for this filter
+    store = project.sample_store()
+    idx, values = store.select(list(dict.fromkeys(curves + extra + flt.extra_columns)), flt)
+    if curves and idx.size:
+        if flt.apply_exclusions and any(ex.curves for ex in project.exclusions):
+            logged = np.zeros(idx.size, dtype=bool)
+            for c in curves:
+                logged |= ~np.isnan(values(c, idx))
+        else:
+            logged = project.derived(("logged", tuple(curves)), lambda: _logged_rows(store, curves))[idx]
+        idx = idx[logged]
     else:
-        s = s.iloc[:0]
+        idx = idx[:0]
+    s = store.build(idx, extra, flt, values)
     zones = set(np.unique(s["ZONE"].to_numpy()).tolist()) - {NO_ZONE}
     w = s["W"].to_numpy(dtype=float)
     total = float(w.sum())
@@ -366,6 +413,15 @@ def filter_summary(api, filter: dict | None = None):
         "highAngleDeg": HIGH_ANGLE_DEG,
         "dominanceWarning": DOMINANCE_WARNING,
     }
+
+
+def _logged_rows(store, curves: list[str]) -> np.ndarray:
+    """Per store row: has at least one of ``curves`` a value (well by well, no full columns)."""
+    parts = []
+    for f in store._frames:
+        have = [c for c in curves if c in f.columns]
+        parts.append(f[have].notna().any(axis=1).to_numpy() if have else np.zeros(len(f), dtype=bool))
+    return np.concatenate(parts) if parts else np.zeros(0, dtype=bool)
 
 
 def _well_path(project: Project, w: Well) -> tuple[np.ndarray, ...]:
@@ -404,11 +460,13 @@ def trajectories(api, maxPointsPerWell: int | None = DEFAULT_MAX_TRAJ_POINTS):
         md, x, y, z, zone = md[ok], x[ok], y[ok], z[ok], zone[ok]
         change = np.r_[False, zone[1:] != zone[:-1]]
         keep = change | np.r_[change[1:], False]
+        # RDP once; each tolerance of the search is then a threshold on the levels (same points)
         tol = 0.5
-        idx = simplify_path(x, y, z, tol, keep)
+        level = simplification_levels(x, y, z, keep, floor=tol) if md.size > 2 else np.full(md.size, np.inf)
+        idx = np.flatnonzero(level > tol)
         while maxPointsPerWell and idx.size > maxPointsPerWell and tol < 1e4:
             tol *= 2
-            idx = simplify_path(x, y, z, tol, keep)
+            idx = np.flatnonzero(level > tol)
         if maxPointsPerWell and idx.size > maxPointsPerWell:
             idx = idx[np.unique(np.linspace(0, idx.size - 1, maxPointsPerWell).round().astype(int))]
         out.append({"name": w.name, "md": nd(md[idx], "f4"), "x": nd(x[idx], "f8"), "y": nd(y[idx], "f8"),
