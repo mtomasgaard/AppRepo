@@ -218,3 +218,24 @@ def test_rebuild_keeps_what_did_not_change():
         assert grid.__dict__["_row_cells"][1] is not None
         np.testing.assert_array_equal(locate_rows(grid, p, np.arange(s1.n)), cells0)
         assert grid.__dict__["_row_cells"][0] is s1
+
+
+def test_concurrent_first_requests_compute_once(drogon):
+    import threading
+    import time
+
+    calls = []
+
+    def slow():
+        calls.append(1)
+        time.sleep(0.2)
+        return object()
+
+    out = []
+    threads = [threading.Thread(target=lambda: out.append(drogon.memo(("t", 1), slow))) for _ in range(4)]
+    threads += [threading.Thread(target=lambda: out.append(drogon.derived(("t", 2), slow))) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 2 and len({id(o) for o in out}) == 2

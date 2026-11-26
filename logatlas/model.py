@@ -24,6 +24,7 @@ Conventions (everything downstream relies on these):
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import pickle
@@ -500,9 +501,13 @@ class Project:
         with store._lock:
             if key in store.derived:
                 return store.derived[key]
-        value = compute()
-        with store._lock:
-            return store.derived.setdefault(key, value)
+        with store.computing(("derived", key)):  # concurrent first requests compute it once
+            with store._lock:
+                if key in store.derived:
+                    return store.derived[key]
+            value = compute()
+            with store._lock:
+                return store.derived.setdefault(key, value)
 
     def memo(self, key: tuple, compute, size: int = 8) -> Any:
         """``compute()`` remembered for the current project state, the ``size`` most recent keys.
@@ -511,16 +516,17 @@ class Project:
         (pseudo-blocks of the spatial view). Callers must not modify the returned object.
         """
         store = self.sample_store()
-        with store._lock:
-            if key in store.memo:
-                store.memo.move_to_end(key)
-                return store.memo[key]
-        value = compute()
-        with store._lock:
-            store.memo[key] = value
-            while len(store.memo) > size:
-                store.memo.popitem(last=False)
-        return value
+        with store.computing(("memo", key)):  # concurrent requests for the same key compute it once
+            with store._lock:
+                if key in store.memo:
+                    store.memo.move_to_end(key)
+                    return store.memo[key]
+            value = compute()
+            with store._lock:
+                store.memo[key] = value
+                while len(store.memo) > size:
+                    store.memo.popitem(last=False)
+            return value
 
     def sample_store(self) -> "SampleStore":
         """The columnar view of all wells' samples (built on first use, see :class:`SampleStore`)."""
@@ -826,6 +832,7 @@ class SampleStore:
         self._lock = threading.Lock()
         self.derived: dict[tuple, Any] = {}  # see Project.derived
         self.memo: OrderedDict[tuple, Any] = OrderedDict()  # see Project.memo
+        self._key_locks: dict[tuple, threading.Lock] = {}
         self._selections: OrderedDict[tuple, np.ndarray] = OrderedDict()  # filter -> selected rows
         self._budget = float(os.environ.get("LOGATLAS_STORE_MB", "1536")) * 1e6
 
@@ -833,6 +840,15 @@ class SampleStore:
     def key_of(project: "Project") -> tuple:
         return (getattr(project, "_data_version", 0),
                 tuple((n, id(w.data), w.data.shape) for n, w in project.wells.items()))
+
+    @contextlib.contextmanager
+    def computing(self, key: tuple):
+        """Hold the lock of ``key`` while computing it, so concurrent requests wait for one
+        computation instead of each doing it (and each holding its memory)."""
+        with self._lock:
+            lock = self._key_locks.setdefault(key, threading.Lock())
+        with lock:
+            yield
 
     def same_positions(self, other: "SampleStore") -> bool:
         """Whether ``other`` has the very same sample rows and positions (shared arrays)."""
