@@ -91,9 +91,11 @@ GPU configurations (Chromium flags):
 ### 1.1 The real desktop window
 
 `tests/desktop_smoke.py` drives the real pywebview window (QtWebEngine offscreen here). The key
-numbers in the desktop window come from the same kind of in-page timing - see section 10 for the
+numbers in the desktop window come from the same kind of in-page timing - `tests/desktop_perf.py <folder> [--no-gpu] [--out r.json]`; see section 8 for the
 run and what could not be measured there (no Playwright / CDP, so no frame recorder over a real
-pointer gesture, no heap metric).
+pointer gesture, no heap metric). On Windows the same script opens the WebView2 window (no QT_*
+variables): run it with and without `--no-gpu`; the JSON records the user agent and the WebGL
+renderer the window actually got.
 
 ## 2. Test machine and target - what differs
 
