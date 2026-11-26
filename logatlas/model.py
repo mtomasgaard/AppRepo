@@ -908,6 +908,15 @@ class SampleStore:
             res = pd.DataFrame({c: pd.Series(dtype=float) for c in columns})
             res["WELL"] = pd.Categorical([], categories=self.categories)
             return res[["WELL", *RESERVED_COLUMNS, "DMD", "W", *curves]], idx
+        res = self.build(idx, curves, flt, values)
+        if dropna and curves:
+            keep = res[curves].notna().all(axis=1) if dropna == "any" else res[curves].notna().any(axis=1)
+            res = res.dropna(subset=curves, how=dropna).reset_index(drop=True)
+            idx = idx[keep.to_numpy()]
+        return res, idx
+
+    def build(self, idx: np.ndarray, curves: list[str], flt: "Filter", values) -> pd.DataFrame:
+        """The sample table of store rows ``idx`` (as selected by :meth:`select` for ``flt``)."""
         dmd = self._cols["DMD"][idx]
         data: dict[str, Any] = {"WELL": pd.Categorical.from_codes(self.well[idx], categories=self.categories)}
         for c in RESERVED_COLUMNS:
@@ -916,12 +925,7 @@ class SampleStore:
         data["W"] = self._weight(flt.weighting, dmd, idx)
         for c in curves:
             data[c] = values(c, idx)
-        res = pd.DataFrame(data, copy=False)
-        if dropna and curves:
-            keep = res[curves].notna().all(axis=1) if dropna == "any" else res[curves].notna().any(axis=1)
-            res = res.dropna(subset=curves, how=dropna).reset_index(drop=True)
-            idx = idx[keep.to_numpy()]
-        return res, idx
+        return pd.DataFrame(data, copy=False)
 
     def select(self, needed: list[str], flt: "Filter"):
         """Global row indices passing ``flt`` (ascending) and ``values(curve, idx)``, the curve's

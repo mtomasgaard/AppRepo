@@ -173,16 +173,37 @@ def block_wells(
     """
     curves = [c for c in dict.fromkeys(curves) if c in project.curves]
     used = averaging_methods(project, curves, methods)
-    s, rows = project.sample_store().table_rows(curves, flt or Filter())
-    n_total = len(s)
+    flt = flt or Filter()
+    with _BLOCKING_LOCK:  # one at a time: each holds the located samples of a whole field
+        return _block_wells(model, project, curves, flt, used)
+
+
+_BLOCKING_LOCK = threading.Lock()
+
+
+def _block_wells(model: GridModel, project: Project, curves: list[str], flt: Filter, used: dict) -> Blocked:
+    store = project.sample_store()
+    rows, values = store.select(list(dict.fromkeys(curves + flt.extra_columns)), flt)
+    if rows.size == 0:
+        s, rows = store.table_rows(curves, flt)
+        sel = None
+    else:
+        sel = rows
+    n_total = rows.size
     ijk = locate_rows(model, project, rows)
-    no_xyz = ~np.isfinite(s[["X", "Y", "TVDSS"]].to_numpy(dtype=float)).all(axis=1)
+    xyz = np.column_stack([store.column(c)[rows] for c in ("X", "Y", "TVDSS")]).astype(float)
+    no_xyz = ~np.isfinite(xyz).all(axis=1)
     inside = ijk[:, 0] >= 0
     active = np.zeros(n_total, dtype=bool)
     active[inside] = model.active[ijk[inside, 0], ijk[inside, 1], ijk[inside, 2]]
     # counted in the filter bar's units (UX-17 / B-05): samples with a value of a blocked curve,
     # not every row of the well paths (rows without any log value were counted before)
-    has = s[curves].notna().any(axis=1).to_numpy() if curves else np.ones(n_total, dtype=bool)
+    if curves:
+        has = np.zeros(n_total, dtype=bool)
+        for c in curves:
+            has |= ~np.isnan(values(c, rows))
+    else:
+        has = np.ones(n_total, dtype=bool)
     location = {
         "nSamples": int(has.sum()),
         "nActive": int((active & has).sum()),
@@ -190,7 +211,8 @@ def block_wells(
         "nOutside": int((~inside & ~no_xyz & has).sum()),
         "nNoCoordinates": int((no_xyz & has).sum()),
     }
-    sc = s.loc[active].reset_index(drop=True)
+    # the table of the located samples only (not of every filtered sample of the field)
+    sc = store.build(rows[active], curves, flt, values) if sel is not None else s.loc[active].reset_index(drop=True)
     sc["I"], sc["J"], sc["K"] = (ijk[active, a] for a in range(3))
     sc["GRID_ZONE"] = _grid_zone_codes(model, sc["K"].to_numpy())
     agreement = _zone_agreement(model, project, sc)

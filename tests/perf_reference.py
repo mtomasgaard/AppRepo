@@ -10,6 +10,12 @@ import pandas as pd
 
 from logatlas.analysis.zones import _STATUS_PRIORITY, GEOMETRY_COLUMNS
 from logatlas.marking import Rows
+
+try:  # grid support is optional
+    from logatlas.grid.model import GridModel
+    from logatlas.grid.wells import Blocked, _aggregate, _grid_zone_codes, _zone_agreement, averaging_methods, locate
+except ImportError:  # pragma: no cover
+    pass
 from logatlas.model import MAX_THICKNESS_INCLINATION, RESERVED_COLUMNS, Filter, Project, path_geometry, sample_thickness
 
 
@@ -313,6 +319,47 @@ def reference_blocks(project, curve, flt, zone, transform, n_layers, horizontal_
     return _compute_blocks(project, curve, flt, zone, transform, n_layers, horizontal_step)
 
 
+def reference_block_wells(
+    model: GridModel, project: Project, curves: list[str], flt: Filter | None = None,
+    methods: dict[str, str] | None = None,
+) -> Blocked:
+    """(Old) Upscale log ``curves`` into the grid cells the wells penetrate.
+
+    Samples passing ``flt`` are located in the grid; samples in active cells are
+    grouped per (well, cell) and averaged (see :data:`BLOCKING_METHOD`), with
+    the per-curve averaging of :func:`averaging_methods` (``methods`` maps a
+    curve to "arithmetic" | "geometric" | "harmonic"; ``Blocked.methods``
+    reports what was used). A well that leaves and re-enters a cell
+    contributes one blocked value for that cell.
+    """
+    curves = [c for c in dict.fromkeys(curves) if c in project.curves]
+    used = averaging_methods(project, curves, methods)
+    s = project.samples(curves, flt or Filter())
+    n_total = len(s)
+    ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
+    no_xyz = ~np.isfinite(s[["X", "Y", "TVDSS"]].to_numpy(dtype=float)).all(axis=1)
+    inside = ijk[:, 0] >= 0
+    active = np.zeros(n_total, dtype=bool)
+    active[inside] = model.active[ijk[inside, 0], ijk[inside, 1], ijk[inside, 2]]
+    # counted in the filter bar's units (UX-17 / B-05): samples with a value of a blocked curve,
+    # not every row of the well paths (rows without any log value were counted before)
+    has = s[curves].notna().any(axis=1).to_numpy() if curves else np.ones(n_total, dtype=bool)
+    location = {
+        "nSamples": int(has.sum()),
+        "nActive": int((active & has).sum()),
+        "nInactive": int((inside & ~active & has).sum()),
+        "nOutside": int((~inside & ~no_xyz & has).sum()),
+        "nNoCoordinates": int((no_xyz & has).sum()),
+    }
+    sc = s.loc[active].reset_index(drop=True)
+    sc["I"], sc["J"], sc["K"] = (ijk[active, a] for a in range(3))
+    sc["GRID_ZONE"] = _grid_zone_codes(model, sc["K"].to_numpy())
+    agreement = _zone_agreement(model, project, sc)
+
+    cells = _aggregate(project, sc, curves, model.dims, used)
+    return Blocked(cells, location, agreement, sc, used)
+
+
 def REPLACED():
     """(module or class, attribute, old implementation) for everything replaced for speed."""
     from logatlas import model
@@ -324,7 +371,11 @@ def REPLACED():
 
     from logatlas.analysis import spatial
 
+    import logatlas.saturation.gridwells as sat_gridwells
+
     return [
+        (grid_wells, "block_wells", reference_block_wells),
+        (sat_gridwells, "block_wells", reference_block_wells),
         (spatial, "_blocks", reference_blocks),
         (modeling_engine, "locate_all", reference_locate_all),
         (modeling_engine, "located_samples", reference_located_samples),
