@@ -27,13 +27,13 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import numpy as np
 import pandas as pd
 
 from ..families import AliasTable, assign_canonical, curve_meta, normalise_units_checked
-from ..model import NO_ZONE, RESERVED_COLUMNS, CurveMeta, Project, Top, Well, Zone
+from ..model import NO_ZONE, RESERVED_COLUMNS, CurveMeta, Project, Top, Well, Zone, consolidate
 from .csvlogs import read_log_table
 from .las import read_las
 from .polylines import read_polylines
@@ -41,7 +41,7 @@ from .raw import RawCurve, RawWell, clean_well_name
 from .rmswell import read_rms_well
 from .surveys import TrajectoryRecord, classify_trajectory_columns, read_trajectory_table
 from .tables import find_column, numeric_columns, read_table
-from .tops import read_tops, read_wellheads
+from .tops import TOPS_COLUMNS, read_tops, read_wellheads
 from .trajectory import Trajectory, from_control_points, minimum_curvature, vertical
 from .zonation import (
     base_of, stratigraphic_order, unzoned_rank_from_log, zonation_from_picks, zone_names_from_logs, zones_from_log,
@@ -84,11 +84,51 @@ class Sources:
 
 # ---------------------------------------------------------------- well names
 def well_key(name: str) -> str:
-    """Matching key for well names across files: case/spacing/punctuation-insensitive,
-    country prefix ("NO ") dropped. '15/9-F-11 A' == 'NO 15/9-F-11A' == '15_9-F-11_A'."""
+    """Normalised well name: case/spacing/punctuation-insensitive, country prefix ("NO ")
+    dropped. '15/9-F-11 A' == 'NO 15/9-F-11A' == '15_9-F-11_A'. Used only to link a well
+    across different sources, and only when unambiguous (:func:`link_names`)."""
     s = str(name).strip().upper()
     s = re.sub(r"^(NO|NOR|UK|DK|NL)[\s_]+(?=\d)", "", s)
     return re.sub(r"[^A-Z0-9]", "", s)
+
+
+def link_names(known: Iterable[str], names: Iterable[str], source: str, warnings: list[str]) -> dict[str, str | None]:
+    """Which known well each well name of one source refers to.
+
+    The rule: an exact name match always wins. Otherwise the normalised name
+    (:func:`well_key`) links the name to a known well from another source - only when
+    exactly one known well has that key and no other name of this source claims it. Two
+    different names of the same source are never merged: a name whose only candidate is
+    claimed becomes a well of its own (with a warning). A name with several candidates is
+    not linked (``None``) and the warning names them. A name with no candidate is a new
+    well (mapped to itself).
+    """
+    known = list(dict.fromkeys(known))
+    known_set = set(known)
+    by_key: dict[str, list[str]] = {}
+    for k in known:
+        by_key.setdefault(well_key(k), []).append(k)
+    names = list(dict.fromkeys(names))
+    claimed = {n for n in names if n in known_set}
+    out: dict[str, str | None] = {}
+    for n in names:
+        if n in known_set:
+            out[n] = n
+            continue
+        cands = by_key.get(well_key(n), [])
+        if len(cands) > 1:
+            out[n] = None
+            warnings.append(f"{source}: well {n!r} matches {' and '.join(repr(k) for k in cands)} only by a normalised "
+                            "name (case, spaces and punctuation ignored); not linked - use the exact well name")
+        elif cands and cands[0] not in claimed:
+            out[n] = cands[0]
+            claimed.add(cands[0])
+        else:
+            out[n] = n
+            if cands:
+                warnings.append(f"{source}: well {n!r} differs from {' and '.join(repr(k) for k in cands)} only in case, "
+                                "spaces or punctuation; kept as a separate well (rename it if it is the same well)")
+    return out
 
 
 # ------------------------------------------------------------ classification
@@ -408,16 +448,22 @@ def load_project(path: str | Path) -> Project:
     (geometry + properties + optional zone layer ranges, stored resolved at
     ``project.meta["grid"]``).
 
-    A large project's parse is cached (``logatlas.io.cache``): re-opening an unchanged
-    folder reads it back instead of parsing every file again.
+    A columnar project folder (``<name>.logatlas``, see ``logatlas.io.columnar``) is read
+    as it is. A large project's parse is cached in that format (``logatlas.io.cache``):
+    re-opening an unchanged folder maps it back instead of parsing every file again. The
+    derived geometry curves (INCL / TVDUNC, default settings) are computed here, so the
+    cache holds them too.
     """
-    from . import cache
+    from . import cache, columnar
 
+    if columnar.is_columnar(path):
+        return columnar.load(path)
     src = discover(path)
     project, key = cache.load(src)
     if project is not None:
         return project
     project = build_project(src)
+    project.update_geometry_curves()
     cache.store(key, project)
     return project
 
@@ -427,7 +473,12 @@ def import_files(paths: Iterable[str | Path], base: Project | None = None) -> Pr
     extending ``base`` (its sources are re-read together with the new files)."""
     new = sources_from_files(paths)
     if base is not None and isinstance(base.meta.get("sources"), Sources):
-        src = base.meta["sources"].merged(new)
+        old = base.meta["sources"]
+        if base.wells and not (old.logs or old.tops or old.trajectories):
+            raise ValueError("This project was made from DataFrames or read from a converted (.logatlas) folder, so "
+                             "there are no source files to read again with the new ones. Open the files as a new "
+                             "project, or add them to the DataFrames and build the project again.")
+        src = old.merged(new)
     else:
         src = new
     if not (src.logs or src.tops or src.trajectories):
@@ -439,13 +490,13 @@ def import_files(paths: Iterable[str | Path], base: Project | None = None) -> Pr
 
 
 def build_project(src: Sources) -> Project:
+    """Read every file of ``src`` and assemble the project (see :func:`assemble_project`)."""
     root = Path(src.root) if src.root else None
     m = src.manifest
     warnings: list[str] = list(src.warnings)
-    aliases = AliasTable(m.get("aliases"))
 
     # ---- logs
-    raw_by_key: dict[str, RawWell] = {}
+    raws: list[RawWell] = []
     for f, wells in read_log_files(src.logs):
         if isinstance(wells, str):  # one bad file must not stop the project
             warnings.append(f"{Path(f).name}: could not be read ({wells})")
@@ -455,11 +506,7 @@ def build_project(src: Sources) -> Project:
             if rw.md.size == 0:
                 warnings.append(f"{Path(f).name}: well {rw.name} has no samples; skipped")
                 continue
-            k = well_key(rw.name)
-            if k in raw_by_key:
-                _merge_raw(raw_by_key[k], rw, warnings)
-            else:
-                raw_by_key[k] = rw
+            raws.append(rw)
 
     # ---- picks
     tops_frames = []
@@ -468,46 +515,115 @@ def build_project(src: Sources) -> Project:
             tops_frames.append(read_tops(f))
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"{Path(f).name}: picks could not be read ({exc})")
-    picks = pd.concat(tops_frames, ignore_index=True) if tops_frames else pd.DataFrame(columns=["well", "name", "md", "tvdss", "x", "y", "tvd"])
-    picks["key"] = picks["well"].map(well_key)
+    picks = pd.concat(tops_frames, ignore_index=True) if tops_frames else pd.DataFrame(columns=TOPS_COLUMNS)
 
     # ---- wellheads
-    heads: dict[str, dict] = {}
+    heads: list[dict] = []
     for f in src.wellheads:
         try:
-            for r in read_wellheads(f).itertuples():
-                heads[well_key(r.well)] = {"name": r.well, "x": r.x, "y": r.y, "kb": r.kb}
+            heads += [{"name": r.well, "x": r.x, "y": r.y, "kb": r.kb} for r in read_wellheads(f).itertuples()]
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"{Path(f).name}: wellheads could not be read ({exc})")
 
     # ---- trajectory files
-    traj_recs: dict[str, TrajectoryRecord] = {}
+    traj_recs: list[TrajectoryRecord] = []
     for f in src.trajectories:
         try:
-            for rec in read_trajectory_table(f):
-                traj_recs[well_key(rec.well)] = rec
+            traj_recs += read_trajectory_table(f)
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"{Path(f).name}: trajectory could not be read ({exc})")
 
-    # ---- well list (display name: logs, then picks, then trajectory files)
-    names: dict[str, str] = {}
-    for k, rw in raw_by_key.items():
-        names.setdefault(k, rw.name)
-    for k, w in zip(picks["key"], picks["well"]):
-        names.setdefault(k, w)
-    for k, rec in traj_recs.items():
-        names.setdefault(k, rec.well)
-    for k in set(heads) - set(names):
-        warnings.append(f"wellheads: {heads[k]['name']} has no logs, picks or trajectory; skipped")
+    return assemble_project(
+        raws, picks, heads, traj_recs, manifest=m, warnings=warnings,
+        name=m.get("name") or (root.name if root else "Imported data"), path=str(root) if root else None,
+        polylines=lambda: _load_polylines(src, warnings), grid=lambda: _resolve_grid(root, m, warnings), sources=src,
+    )
+
+
+def assemble_project(
+    raws: list[RawWell],
+    picks: pd.DataFrame,
+    heads: list[dict],
+    traj_recs: list[TrajectoryRecord],
+    *,
+    manifest: dict,
+    warnings: list[str],
+    name: str,
+    path: str | None,
+    polylines: list[dict] | Callable[[], list[dict]],
+    grid: dict | None | Callable[[], dict | None],
+    sources: Any,
+    shared: list | None = None,
+) -> Project:
+    """Build the project from what the sources hold (files or DataFrames alike).
+
+    ``raws``: the log wells (a well named twice, e.g. in a LAS and a CSV file, is merged
+    onto the first one's sampling); ``picks``: ``TOPS_COLUMNS``; ``heads``: dicts
+    ``name, x, y, kb``; ``traj_recs``: trajectories. Wells are named by their logs, then
+    picks, then trajectories; picks, wellheads and trajectories are linked to them by
+    :func:`link_names`. The zonation comes from ``manifest["zonation"]``, else the picks,
+    else a ``ZONELOG`` curve. The samples end up held once (:func:`~logatlas.model.consolidate`);
+    ``shared``: the caller's pandas Series whose arrays the wells use as they are.
+    """
+    m = manifest
+    aliases = AliasTable(m.get("aliases"))
+
+    # ---- logs: one well per exact name
+    raw_by_name: dict[str, RawWell] = {}
+    for rw in raws:
+        if rw.name in raw_by_name:
+            _merge_raw(raw_by_name[rw.name], rw, warnings)
+        else:
+            raw_by_name[rw.name] = rw
+    raws = []  # the merged wells only from here (their arrays are freed as each well is built)
+    similar: dict[str, list[str]] = {}
+    for n in raw_by_name:
+        similar.setdefault(well_key(n), []).append(n)
+    for group in similar.values():
+        if len(group) > 1:
+            warnings.append(f"logs: wells {' and '.join(repr(g) for g in group)} differ only in case, spaces or "
+                            "punctuation; kept as separate wells (rename one if they are the same well)")
+
+    # ---- well list (logs, then picks, then trajectories) and the links to it
+    names: list[str] = list(raw_by_name)
+    picks = picks.copy()
+    pick_link = link_names(names, picks["well"], "picks", warnings)
+    picks["target"] = picks["well"].map(pick_link)
+    names += [t for t in dict.fromkeys(picks["target"]) if isinstance(t, str) and t not in raw_by_name]
+    traj_link = link_names(names, [r.well for r in traj_recs], "trajectories", warnings)
+    traj_by_name: dict[str, TrajectoryRecord] = {}
+    for rec in traj_recs:
+        target = traj_link[rec.well]
+        if target is not None:
+            traj_by_name[target] = rec
+    known = set(names)
+    names += [t for t in traj_by_name if t not in known]
+    known = set(names)
+    head_link = link_names(names, [h["name"] for h in heads], "wellheads", warnings)
+    head_by_name: dict[str, dict] = {}
+    for h in heads:
+        target = head_link[h["name"]]
+        if target is None:
+            continue
+        if target not in known:
+            warnings.append(f"wellheads: {h['name']} has no logs, picks or trajectory; skipped")
+            continue
+        head_by_name[target] = h
+    unlinked = picks["target"].isna()
+    if unlinked.any():
+        warnings.append(f"picks: {int(unlinked.sum())} picks of {picks.loc[unlinked, 'well'].nunique()} ambiguous "
+                        "well name(s) not used (see above)")
+    groups = {k: g for k, g in picks[~unlinked].groupby("target", sort=False)}
+    no_picks = picks.iloc[0:0]
 
     wells: list[Well] = []
     trajectories: dict[str, Trajectory] = {}
     discrete_codes: dict[str, dict[str, int]] = {}  # curve -> label -> code (project-wide)
-    for k, wname in names.items():
+    for wname in names:
         try:
             well, traj = _build_well(
-                wname, raw_by_key.pop(k, None), picks[picks["key"] == k], heads.get(k), traj_recs.get(k),
-                aliases, discrete_codes, warnings,
+                wname, raw_by_name.pop(wname, None), groups.get(wname, no_picks), head_by_name.get(wname),
+                traj_by_name.get(wname), aliases, discrete_codes, warnings,
             )
         except Exception as exc:  # noqa: BLE001
             log.exception("well %s failed", wname)
@@ -553,8 +669,8 @@ def build_project(src: Sources) -> Project:
                 setattr(meta, attr, o[src_key])
 
     project = Project(
-        name=m.get("name") or (root.name if root else "Imported data"),
-        path=str(root) if root else None,
+        name=name,
+        path=path,
         wells=wells,
         curves=curves.values(),
         meta={
@@ -562,10 +678,10 @@ def build_project(src: Sources) -> Project:
             "attribution": m.get("attribution", ""),
             "crs": m.get("crs"),
             "warnings": warnings,
-            "sources": src,
+            "sources": sources,
             "trajectories": trajectories,
-            "polylines": _load_polylines(src, warnings),
-            "grid": _resolve_grid(root, m, warnings),
+            "polylines": polylines() if callable(polylines) else polylines,
+            "grid": grid() if callable(grid) else grid,
         },
     )
     spec = m.get("zonation") or {}
@@ -587,6 +703,7 @@ def build_project(src: Sources) -> Project:
     if missing:
         warnings.append(f"focusZones not found in the zonation: {missing}")
     project.meta.setdefault("focusZones", [])
+    consolidate(project, shared)
     return project
 
 
@@ -710,9 +827,10 @@ def _build_well(
     if raw is not None:
         md = raw.md
         if log_traj is not None:
-            px, py, pz = (np.array(v, dtype=float) for v in (raw.pos_x, raw.pos_y, raw.pos_tvdss - kb if raw.pos_is_tvd else raw.pos_tvdss))
+            px, py, pz = (np.asarray(v, dtype=float) for v in (raw.pos_x, raw.pos_y, raw.pos_tvdss - kb if raw.pos_is_tvd else raw.pos_tvdss))
             gaps = ~(np.isfinite(px) & np.isfinite(py) & np.isfinite(pz))
-            if gaps.any():
+            if gaps.any():  # filled on copies (the arrays may be views of the caller's table)
+                px, py, pz = px.copy(), py.copy(), pz.copy()
                 fx, fy, fz = log_traj.interpolate(md[gaps])
                 px[gaps], py[gaps], pz[gaps] = fx, fy, fz
         else:
@@ -725,7 +843,7 @@ def _build_well(
     else:
         md = np.zeros(0)
         px = py = pz = np.zeros(0)
-    data = pd.DataFrame({"MD": md, "X": px, "Y": py, "TVDSS": pz, "ZONE": np.full(md.size, NO_ZONE, dtype=np.int32)})
+    data: dict[str, np.ndarray] = {"MD": md, "X": px, "Y": py, "TVDSS": pz, "ZONE": np.full(md.size, NO_ZONE, dtype=np.int32)}
     if raw is not None:
         mapping = assign_canonical([c for c in raw.curves], aliases)
         cols = {}
@@ -743,8 +861,7 @@ def _build_well(
         renamed = {s: t for s, t in mapping.items() if s.upper() != t}
         if renamed:
             meta["curveSources"] = ", ".join(f"{t}<-{s}" for s, t in renamed.items())
-        if cols:
-            data = pd.concat([data, pd.DataFrame(cols)], axis=1)
+        data.update({c: v for c, v in cols.items() if c not in RESERVED_COLUMNS})
 
     # ---- tops: fill tvdss/x/y along the trajectory where missing
     tops = []
@@ -757,7 +874,9 @@ def _build_well(
             t.tvdss = t.tvdss if not math.isnan(t.tvdss) else float(tz[0])
         tops.append(t)
     meta["source"] = ", ".join(dict.fromkeys(sources)) if sources else "picks"
-    return Well(name=name, x=float(x0), y=float(y0), kb=float(kb), data=data, tops=tops, meta=meta), traj
+    # the arrays are used as they are (no copy): the samples of a long DataFrame stay views of it
+    frame = pd.DataFrame(data, copy=False)
+    return Well(name=name, x=float(x0), y=float(y0), kb=float(kb), data=frame, tops=tops, meta=meta), traj
 
 
 def _finite(v) -> float | None:
@@ -790,8 +909,10 @@ def apply_zonation(project: Project, source: str = "tops", curve: str | None = N
         picks = pd.DataFrame(rows, columns=["well", "name", "md"])
         picks = picks[~picks["name"].isin(exclude)]
         order = stratigraphic_order(picks)
+        by_well = {k: g for k, g in picks.groupby("well", sort=False)}  # the rows of each well, in order
+        none = picks.iloc[0:0]
         for w in project.wells.values():
-            p = picks[picks["well"] == w.name]
+            p = by_well.get(w.name, none)
             codes, rank, well_notes = zonation_from_picks(w.data["MD"].to_numpy(), p, order, w.data["TVDSS"].to_numpy())
             w.data["ZONE"] = codes.astype(np.int32)
             w.unzoned_rank = rank

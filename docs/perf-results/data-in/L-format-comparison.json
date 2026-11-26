@@ -1,0 +1,140 @@
+{
+ "what": "Arrow IPC (uncompressed, lz4, zstd) vs Parquet (snappy, zstd) for the tier-L sample table (11.97 M rows x 35 columns, 3.4 GB as float64)",
+ "how": "scratchpad formats.py: write each variant from L.logatlas/samples.arrow (fsync, then evicted from the page cache), then open in a fresh process twice: cold (posix_fadvise DONTNEED first) and warm; open = read_all (IPC memory-mapped, Parquet memory_map=True), numpy = every column to numpy, touch = a strided sample of every column, read_all = nansum over every column. One run each.",
+ "machine": {
+  "os": "Linux container (kernel 6.18), local disk",
+  "cpu": "Intel Xeon @ 2.10GHz, 4 cores",
+  "ram_gb": 15,
+  "python": "3.13",
+  "numpy": "2.5.5",
+  "pandas": "3.1.1",
+  "pyarrow": "26.0.1"
+ },
+ "results": [
+  {
+   "variant": "ipc",
+   "write_s": 6.6,
+   "size_gb": 3.16
+  },
+  {
+   "variant": "ipc",
+   "cold": true,
+   "open_s": 0.0,
+   "numpy_s": 0.3,
+   "touch_sample_s": 2.48,
+   "read_all_s": 4.35,
+   "rss_after_open_gb": 0.11,
+   "rss_after_reading_all_gb": 3.11
+  },
+  {
+   "variant": "ipc",
+   "cold": false,
+   "open_s": 0.0,
+   "numpy_s": 0.22,
+   "touch_sample_s": 0.33,
+   "read_all_s": 1.83,
+   "rss_after_open_gb": 0.11,
+   "rss_after_reading_all_gb": 3.11
+  },
+  {
+   "variant": "ipc-lz4",
+   "write_s": 3.7,
+   "size_gb": 0.99
+  },
+  {
+   "variant": "ipc-lz4",
+   "cold": true,
+   "open_s": 1.07,
+   "numpy_s": 1.27,
+   "touch_sample_s": 1.28,
+   "read_all_s": 2.97,
+   "rss_after_open_gb": 3.23,
+   "rss_after_reading_all_gb": 3.24
+  },
+  {
+   "variant": "ipc-lz4",
+   "cold": false,
+   "open_s": 0.44,
+   "numpy_s": 0.61,
+   "touch_sample_s": 0.61,
+   "read_all_s": 2.15,
+   "rss_after_open_gb": 3.23,
+   "rss_after_reading_all_gb": 3.24
+  },
+  {
+   "variant": "ipc-zstd",
+   "write_s": 2.8,
+   "size_gb": 0.86
+  },
+  {
+   "variant": "ipc-zstd",
+   "cold": true,
+   "open_s": 1.33,
+   "numpy_s": 1.52,
+   "touch_sample_s": 1.74,
+   "read_all_s": 3.44,
+   "rss_after_open_gb": 3.23,
+   "rss_after_reading_all_gb": 3.24
+  },
+  {
+   "variant": "ipc-zstd",
+   "cold": false,
+   "open_s": 0.71,
+   "numpy_s": 0.93,
+   "touch_sample_s": 0.94,
+   "read_all_s": 2.52,
+   "rss_after_open_gb": 3.23,
+   "rss_after_reading_all_gb": 3.24
+  },
+  {
+   "variant": "parquet-snappy",
+   "write_s": 10.1,
+   "size_gb": 0.87
+  },
+  {
+   "variant": "parquet-snappy",
+   "cold": true,
+   "open_s": 3.04,
+   "numpy_s": 10.57,
+   "touch_sample_s": 10.58,
+   "read_all_s": 12.34,
+   "rss_after_open_gb": 6.9,
+   "rss_after_reading_all_gb": 6.92
+  },
+  {
+   "variant": "parquet-snappy",
+   "cold": false,
+   "open_s": 1.09,
+   "numpy_s": 5.13,
+   "touch_sample_s": 5.17,
+   "read_all_s": 6.78,
+   "rss_after_open_gb": 6.9,
+   "rss_after_reading_all_gb": 6.91
+  },
+  {
+   "variant": "parquet-zstd",
+   "write_s": 11.4,
+   "size_gb": 0.74
+  },
+  {
+   "variant": "parquet-zstd",
+   "cold": true,
+   "open_s": 2.1,
+   "numpy_s": 9.24,
+   "touch_sample_s": 9.25,
+   "read_all_s": 11.07,
+   "rss_after_open_gb": 6.9,
+   "rss_after_reading_all_gb": 6.91
+  },
+  {
+   "variant": "parquet-zstd",
+   "cold": false,
+   "open_s": 1.3,
+   "numpy_s": 4.99,
+   "touch_sample_s": 5.05,
+   "read_all_s": 6.8,
+   "rss_after_open_gb": 6.91,
+   "rss_after_reading_all_gb": 6.92
+  }
+ ]
+}

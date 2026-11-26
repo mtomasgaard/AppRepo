@@ -7,11 +7,17 @@ import sys
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["convert"]:
+        from .desktop import convert
+
+        return convert(argv[1:])
     parser = argparse.ArgumentParser(
         prog="logatlas",
-        description="Geospatial analysis of well-log data. Opens a desktop window; no network port is used.",
+        description="Geospatial analysis of well-log data. Opens a desktop window; no network port is used. "
+                    "'logatlas convert <source> <destination>' converts a project folder to a columnar folder.",
     )
-    parser.add_argument("project", nargs="?", help="project folder to open at startup")
+    parser.add_argument("project", nargs="?", help="project folder (or columnar .logatlas folder) to open at startup")
     parser.add_argument("--sample", help="open a bundled sample project (e.g. volve, drogon)")
     parser.add_argument("--debug", action="store_true", help="enable the webview developer tools")
     parser.add_argument(

@@ -118,6 +118,13 @@ def test_store_memory_bound(drogon, monkeypatch):
     drogon.touch()
     store = drogon.sample_store()
     for c in ("PHIT", "KLOGH", "SW", "VSH"):
+        assert store.column(c) is drogon._columns.cols[c]  # the project's one copy: adopted, outside the budget
+    assert not store._lru
+    # columns that are not views of that copy are concatenated into the bounded LRU
+    monkeypatch.delitem(drogon.__dict__, "_columns")
+    drogon.touch()
+    store = drogon.sample_store()
+    for c in ("PHIT", "KLOGH", "SW", "VSH"):
         store.column(c)
     assert len(store._lru) == 1  # only the most recent curve is kept under a tiny budget
     pd.testing.assert_frame_equal(drogon.samples(["PHIT", "SW"], Filter()), reference_samples(drogon, ["PHIT", "SW"], Filter()))

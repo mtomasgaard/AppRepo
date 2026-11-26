@@ -23,6 +23,8 @@ from pathlib import Path
 
 import webview
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # the checkout this file is in, not an installed copy
+
 from logatlas.api import Api
 from logatlas.app import WEB_INDEX, create_window
 
@@ -187,8 +189,63 @@ def main() -> int:
         and ("ui" not in result or "skipped" in result["ui"] or (result["ui"]["wells"] > 0 and result["ui"]["failedCalls"] == 0))
     )
     print("DESKTOP SMOKE:", "PASS - JS->Python bridge works from file:// with no listening TCP socket" if ok else "FAIL")
+    if ok and WEB_INDEX.exists():  # logatlas.show() from a script, in its own process (one window per process)
+        import subprocess
+
+        shown = subprocess.run([sys.executable, __file__, "--show"], capture_output=True, text=True, timeout=240)
+        print(shown.stdout.strip()[-2000:])
+        ok = shown.returncode == 0
+    return 0 if ok else 1
+
+
+def show_main() -> int:
+    """``logatlas.show(project)`` from a plain script: a project built from DataFrames is saved and
+    the window opens on it in this process (blocking); the probe checks the UI shows its wells."""
+    import numpy as np
+    import pandas as pd
+
+    import logatlas
+    import logatlas.app as app
+
+    rows = []
+    for k in range(3):
+        md = 1000 + np.arange(200) * 0.5
+        rows.append(pd.DataFrame({"WELL": f"F-{k + 1}", "MD": md, "X": 100.0 * k + 0 * md, "Y": 0 * md, "TVDSS": md - 20,
+                                  "GR": 50 + 30 * np.sin(md / 7 + k), "PHIT": 0.2 + 0.05 * np.cos(md / 5)}))
+    tops = pd.DataFrame({"WELL": ["F-1", "F-2", "F-3"] * 2, "PICK": ["Upper"] * 3 + ["Lower"] * 3,
+                         "MD": [1000.0] * 3 + [1050.0] * 3})
+    project = logatlas.from_frames(pd.concat(rows), tops=tops, name="Show smoke")
+    result: dict = {}
+
+    def probe(window) -> None:
+        try:
+            deadline = time.time() + 150
+            while time.time() < deadline and not window.evaluate_js(
+                    "!!(window.__logatlas && window.__logatlas.ready && window.__logatlas.state().project)"):
+                time.sleep(0.25)
+            state = json.loads(window.evaluate_js("JSON.stringify(window.__logatlas.state())"))
+            result.update(project=state["project"], wells=state["wells"],
+                          failedCalls=window.evaluate_js("window.__logatlas.failedCalls()"),
+                          listening=listening_sockets(process_tree(os.getpid())))
+        except Exception as exc:  # noqa: BLE001
+            result["error"] = repr(exc)
+        finally:
+            window.destroy()
+
+    real_run = app.run
+    app.run = lambda **kw: real_run(**kw, on_start=probe)
+    watchdog = threading.Timer(200, lambda: os._exit(3))
+    watchdog.daemon = True
+    watchdog.start()
+    with tempfile.TemporaryDirectory() as tmp:
+        logatlas.show(project, path=Path(tmp) / "smoke", block=True)
+        saved = (Path(tmp) / "smoke.logatlas" / "manifest.json").is_file()
+    print(json.dumps({**result, "saved": saved}))
+    ok = "error" not in result and result.get("wells") == 3 and result.get("failedCalls") == 0 and saved \
+        and result.get("listening") == []
+    print("SHOW SMOKE:", "PASS - logatlas.show(project) from a script opens the window on it" if ok else "FAIL")
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(show_main() if sys.argv[1:] == ["--show"] else main())

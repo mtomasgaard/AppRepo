@@ -375,9 +375,9 @@ tens of MB; 96 of them could hold gigabytes.
 | | before | after |
 |---|---|---|
 | open project (first time, parsing) | 122 s | 26.7 s |
-| re-open, same process / fresh process | 118 s / 120 s | 13.2 s / 12.4 s (project cache) |
+| re-open, same process / fresh process | 118 s / 120 s | 13.2 s / 12.4 s (project cache); **section 16: 1.3 s (+0.9 s interpreter) from the columnar cache or a saved folder** |
 | load grid | 23.5 s | 11.6 s |
-| resident memory after open | 6.3 GB | 4.5 GB (3.1 GB in a fresh process from the cache, without grid) |
+| resident memory after open | 6.3 GB | 4.5 GB (3.1 GB in a fresh process from the cache, without grid); **section 16: 0.95 GB from a columnar folder** |
 | peak resident memory in the session | killed at the 15 GB limit (4 scenarios) | 11.6 GB (Grid QC, first locating) |
 | start-up to first answer | 0.8 s | 1.3 s (0.8 s in-process) |
 | brush drag: last of 10 updates answered after | 106 s | 9.7 s |
@@ -586,14 +586,21 @@ environment; the comparison ran from a scratch folder.
 
 ## 13. What to expect on your field
 
-* **Opening** grows with the size of the well files: about 1.5 s per 100 MB of LAS / RMS / CSV
-  on 4 cores (parsing is spread over the cores), plus the zonation. A 600-well, 12-million-sample
-  field opens in about 25 s the first time and 12 - 13 s after that (the parsed project is cached;
-  change, add or remove a file and it is read again). 2,500 wells / 40 M samples: see the XL table.
-* **Memory** is about 0.17 GB per million log samples for the logs themselves, plus ~1 GB per 10
-  million grid cells, plus working space: a 12 M-sample field with a 10 M-cell grid sits at 4.5 GB
-  after opening and peaks at 7 - 12 GB in the grid views. A 16 GB machine handles that; 2,500
-  wells without a grid needs about about 14 GB of memory at its peak (it was killed at 13.8 GB on this 15 GB machine; section 8).
+(Updated for section 16: the main way in is now DataFrames.)
+
+* **From your DataFrames** (`logatlas.from_frames`, section 16): a 600-well, 12-million-sample
+  long table already in memory becomes a project in about 9 s, and the window answers about 10 s
+  later (geometry curves and the summary, once). If the table comes sorted by well and MD in
+  float64, its columns are used as they are: the logs are not copied. Save it once with
+  `logatlas.save(project, "...logatlas")`; that folder then opens in about 2 s (1.3 s plus the
+  interpreter) in a fresh process, whatever the size, because nothing is read until a view needs it.
+* **From files** (LAS / RMS / CSV): about 1.5 s per 100 MB on 4 cores the first time (25 - 40 s for
+  12 M samples), then the cached copy opens like a saved folder (about 2 s).
+* **Memory** after opening a saved folder: under 1 GB at 12 M samples (the logs are read from the
+  file on use and the operating system can drop them again); in use 1.5 - 4 GB in the analysis
+  views. Held in memory, the logs take 8 bytes per sample per curve, NaN where a well lacks the
+  curve (3.4 GB at 12 M samples x 35 columns), plus about 1 GB per 10 million grid cells. From
+  DataFrames: your frames plus about 1.2 GB at 12 M samples. 2,500 wells / 40 M samples: section 16.
 * **Answers to a filter, zone or curve change** grow with the samples that pass the filter, not
   with the project: the log viewer and the correlation panel stay well under 0.1 s; a statistics
   card is 0.1 - 0.3 s at 12 M samples; a whole view of 7 - 8 cards about 1 s; maps and variograms
@@ -661,3 +668,241 @@ What the measurements say about where it belongs:
   `well_samples()` before writing files; returning them as a long frame is a small change there.
   `scripts/bench.py` opens projects through `open_project`; an "open from frames" measurement needs
   an endpoint or an in-process path, since frames cannot travel over the stdio bridge.
+
+
+## 16. DataFrames in, one columnar project format (data-in work)
+
+**In short.** The user's data now comes in as DataFrames: `logatlas.from_frames(...)` (pandas;
+Polars and PyArrow tables accepted), `logatlas.save(project, "x.logatlas")`, `logatlas.show(project)`.
+One on-disk format, a *columnar project folder* of Arrow IPC files, is both the converted
+project and the project cache (the pickle is gone). At tier L (600 wells, 12 M samples):
+
+| | before | after |
+|---|---|---|
+| re-open in a fresh process (to the first answer, interpreter excluded) | 11.7 s (pickle, 2.1 GB) | **1.3 s** (columnar folder, 3.4 GB on disk) |
+| resident memory after that open | 3.0 GB | **0.95 GB** |
+| `from_frames` on frames in memory | - | **8.9 s** (+9.5 s to the first answer: geometry curves, summary) |
+| frames + project in memory | - | 5.9 GB (frames alone 4.7 GB): the logs are not copied |
+| first open of the LAS folder (bench, stdio) | 26.7 s | 40.1 s (+ writing the columnar cache, once) |
+| first open of the LAS folder, resident after | 3.0 GB | 3.4 GB (one dense copy, see 16.4) |
+| tier XL (2,500 wells, 40 M samples) | killed in the spatial view | **not run** (16.8) |
+
+All answers are unchanged (16.6). What is held once and twice: 16.4.
+
+### 16.1 The way in
+
+```python
+import logatlas
+project = logatlas.from_frames(logs=df, wells=heads, trajectories=surveys, tops=picks,
+                               columns={"DEPTH_M": "MD"}, units={"depth": "ft"}, codes={"FACIES": {...}})
+logatlas.save(project, "D:/fields/myfield.logatlas")    # also: python -m logatlas convert <folder> <dst>
+logatlas.show(project)        # script: window in this process; IPython / Jupyter: a child process
+project = logatlas.load("D:/fields/myfield.logatlas")   # memory-mapped
+```
+
+* `logatlas/frames.py`: the tables are turned into the loader's own intermediate records
+  (`RawWell`, picks, wellheads, trajectories) and go through the same assembly as files
+  (`io/project.py: assemble_project`, split out of `build_project`): alias table, unit
+  conversions, trajectories, zonation, warnings are the same code. Long table or `{well: frame}`;
+  rows sorted by (well, MD) with a stable sort; wells in order of first appearance, names as given.
+* Tolerated, each with a warning in `project.meta["warnings"]` (also one `UserWarning`): float32,
+  nullable (`Float64`, `Int64`) and Arrow-backed dtypes; categorical / string well columns;
+  integer or text discrete codes (`codes=`, `discrete=`); text zone names (ordered by median depth);
+  null markers -999.25 / -999 / -9999 / -99999 plus `nulls=`; unsorted rows; repeated (well, MD)
+  rows (first kept); rows without well or MD; text curve columns (not used); TVDSS decreasing with
+  MD (flipped). Examples, verbatim:
+  * `logs: 3 rows repeat the depth of the row before in 2 well(s) (W-2, W-1); the first row of each depth was kept - give one row per (well, MD)`
+  * `logs: 2 rows without a well name (0) or a depth (2) not used - fill in the well and MD of every row`
+  * `logs: 1 values equal to a null marker (-999.25, -999, -9999, -99999) read as missing in GR`
+  * `logs: column 'NOTE' holds text; not used - list it in discrete=[...] or give its codes=... to read it as a discrete curve, or drop it`
+  * `logs: TVDSS decreases with MD in 1 well(s) (W-1): read as elevation (negative down) and flipped - give TVDSS positive down, in metres below sea level`
+  * no MD or well column: a `ValueError` saying which names are recognised and how to map one.
+* `show`: a Project is saved first (to `path`, or `<user cache>/logatlas/shown/<name>.logatlas`);
+  edits made in the window go to `logatlas.edits.json` inside that folder and are kept when the
+  same path is saved again. Non-blocking mode starts `python -m logatlas <folder>` with stdout to
+  `DEVNULL` (no port, no socket; the child is an ordinary app process).
+* Adding files to a project made from frames or read from a `.logatlas` folder is refused with a
+  message (there are no source files to re-read).
+
+### 16.2 One format: the columnar project folder (`logatlas/io/columnar.py`)
+
+`manifest.json` (format name and version, wells with their columns and metadata, curves, zones,
+zonation, focus zones, polylines, the declared grid by path, warnings, the summary results,
+provenance / cache key) + `samples.arrow` (one row per sample, wells in manifest order, MD-sorted:
+`_WELL`, every `Well.data` column, `_DMD`, `_UNZONED`) + `picks.arrow` + `trajectories.arrow`.
+One record batch per file, uncompressed by default.
+
+Stored derived data and its validity: `INCL` / `TVDUNC` with the position-uncertainty settings
+used (recomputed when the user's settings differ, `Project._geometry_token`); `_DMD` (a function of
+MD only, adopted while MD is the stored array); the project summary's per-state results
+(`Project.derived` entries `wells_info`, `curve_values`, `primary_zone`), used only while the store
+key (data version and the identity of every well frame) is the one at load time - any edit,
+zonation or geometry change recomputes them. Not stored: grids (they stay ROFF / GRDECL / EGRID,
+referenced by path), the zone geometry and cell locations (recomputed on first use).
+
+Version mismatch, a damaged or truncated table, a missing file or an inconsistent manifest is a
+`ColumnarError` with a sentence saying what to do (convert again); the API returns it as a user
+error, the cache treats it as a miss.
+
+### 16.3 Format comparison (test record F1)
+
+* WHAT: Arrow IPC uncompressed / lz4 / zstd against Parquet snappy / zstd, for the tier-L sample
+  table (11.97 M rows x 35 columns).
+* HOW: `docs/perf-results/data-in/formats.py write <samples.arrow> <dir>` then
+  `formats.py open <file> <variant> cold` (page cache dropped for the file with
+  `posix_fadvise(DONTNEED)`) and the same warm; fresh process each; this machine; one run each.
+* WHY: the format decision (open time, memory, size, behaviour on a network share).
+* RESULT (`docs/perf-results/data-in/L-format-comparison.json`):
+
+| variant | write | size | open + numpy, cold / warm | read every value, cold / warm | resident after open |
+|---|---|---|---|---|---|
+| Arrow IPC, uncompressed, memory-mapped | 6.6 s | 3.16 GB | 0.3 / 0.2 s | 4.4 / 1.8 s | **0.11 GB** |
+| Arrow IPC, lz4 | 3.7 s | 0.99 GB | 1.3 / 0.6 s | 3.0 / 2.2 s | 3.2 GB |
+| Arrow IPC, zstd | 2.8 s | 0.86 GB | 1.5 / 0.9 s | 3.4 / 2.5 s | 3.2 GB |
+| Parquet, snappy | 10.1 s | 0.87 GB | 10.6 / 5.1 s | 12.3 / 6.8 s | 6.9 GB |
+| Parquet, zstd | 11.4 s | 0.74 GB | 9.2 / 5.0 s | 11.1 / 6.8 s | 6.9 GB |
+
+Chosen: **Arrow IPC, uncompressed, memory-mapped**. Opening costs nothing and the columns become
+the engine's arrays without a copy (zero-copy numpy views); pages are read when a view needs them
+and stay reclaimable file cache. Parquet must decode and its row groups come back as chunks that
+numpy has to concatenate (a copy: 6.9 GB resident). Compressed IPC is 3x smaller but decompresses
+into anonymous memory on open. **Network share** (reasoned, not measured: no share here): mapping a
+file over SMB faults pages across the network on first touch, and a dropped connection can fault
+the process; there the folder is read fully into memory instead (automatic for `\\server\...`
+paths and mapped network drives on Windows, `LOGATLAS_MMAP=0` to force, `load(memory_map=False)`),
+and `save(..., compression="lz4")` cuts the bytes to move by 3 (read fully, decompressed on open;
+the reader handles both). Measured read-fully on local disk: open 8.7 s vs 4.5 s mapped (an earlier
+build that still read all data for the summary).
+
+### 16.4 Memory: what is held once and what twice (test record M1)
+
+* WHAT: resident memory (VmRSS) after open and after the first statistics call, tier L.
+* HOW: `docs/perf-results/data-in/open_probe.py <checkout> <folder>` in a fresh process, old engine
+  (commit 1ead923 extracted with `git archive`) and new; local disk, warm cache except where noted;
+  single runs, repeated runs agreed within 0.05 GB.
+* RESULT (`L-open-probe-before.json`, `L-open-probe-after.json`, `L-frames-after.json`):
+
+| opened from | after open | after a statistics call | held twice |
+|---|---|---|---|
+| pickle cache (before) | 3.0 GB | 3.5 GB | reserved columns (Well.data and the store: 0.6 GB), each curve used (Well.data and the store's LRU, up to 1 GB) |
+| columnar folder (after) | **0.95 GB** | 1.55 GB | nothing: the store adopts the mapped arrays, `Well.data` frames are slices of them |
+| LAS folder, first open (after) | 3.4 GB | 3.9 GB | nothing; but one dense array per column, NaN where a well lacks the curve (35 x 12 M x 8 B = 3.4 GB, vs 1.9 GB well by well before) |
+| from frames (after) | frames 4.66 GB, frames + project 5.89 GB | | nothing for sorted float64 columns (the caller's arrays are adopted); new: ZONE, INCL, TVDUNC, DMD, positions when recomputed |
+
+How it works (`model.py: SampleColumns`, `consolidate`): every float64 column of every well (and
+the int32 ZONE) is one array over all wells; each `Well.data` is a row slice of one pandas frame
+over those arrays, so pandas' copy-on-write protects them: writing into a well's frame copies that
+well's column first, and the store then sees it is no longer a view and falls back to
+concatenating (correct, then twice for that column). The caller's DataFrame columns are adopted
+the same way: the Series are kept, so a later edit of the caller's frame copies on their side.
+The arrays are read-only; replace a column and call `Project.touch()`, as before.
+
+### 16.5 Open times (test record O1) and frames (test record D1)
+
+* O1 WHAT: fresh process to the first answered request (`open_project` returns the summary).
+  HOW: `open_probe.py` as in M1; `L.logatlas` written by `python -m logatlas convert`; cold-ish
+  (just written, its pages evicted while writing) then warm. RESULT: 1.25 s / 1.4 s (+0.85 s
+  import), before 11.7 s / 11.6 s (two runs). The bench (`L-open-after.json`, 16.7) repeats it
+  over stdio. Steps that got it there (each measured, `L-open-probe-after.json`): 6.6 s with the
+  summary computed well by well from the mapped data; 4.5 s with the summary vectorised over the
+  store's columns; 1.3 s with the summary stored. WHY: re-open budget 10 s, target 5 s.
+* D1 WHAT: `from_frames` on tier-L frames already in memory. HOW:
+  `docs/perf-results/data-in/frames_probe.py <checkout> L` (frames from
+  `make_synthetic_field.make_frames`, a sorted long pandas table), single runs per code version.
+  RESULT (`L-frames-after.json`): 16.7 s (first version, every column copied) -> 14.2 s -> 8.9 s
+  (sorted float64 columns adopted). Of the 8.9 s: the per-well assembly (unit checks, discrete
+  codes) about 4 s, the zonation from 26 K picks about 3 s (`io/zonation.py`, unchanged code),
+  consolidation of the new columns 1 s. WHY: target under 10 s.
+* `convert` of the L files folder: 40.6 s, 3.4 GB written (`L-convert-after.json`, single run).
+* B1, the harness (WHAT: open, re-open, fresh process, frames, columnar folder and the log /
+  statistics / kriging scenarios over stdio; HOW: `flock $S/heavy.lock python scripts/bench.py
+  --project $S/perf/fields/L --transport stdio --no-grid --only logs.,stats.,map.kriging --out
+  docs/perf-results/data-in/L-open-after.json`, empty cache, single run, the machine shared with a
+  second agent that held the same lock between runs; RESULT `L-open-after.md`): first open
+  **40.1 s** (26.7 s before: the parse is the same, the extra is writing the 3.4 GB columnar cache
+  with the summary - once per changed folder); re-open in the same process 1.9 s (13.2 s), in a
+  fresh process **1.5 s** (12.4 s), the saved columnar folder 1.5 s, resident 0.96 GB;
+  `from_frames` 10.5 s (frames from `to_frames`); warm scenario times as before (stats.open 1.1 s,
+  stats.zone 0.26 s, logs.open 27 ms, kriging 0.7 s); cold ones read the mapped pages first
+  (stats.open 3.8 s cold vs 1.5 s before). Compare with `scripts/bench.py --compare`.
+
+### 16.6 Results do not change: the functional tests
+
+| test | proves |
+|---|---|
+| `tests/test_frames.py::test_frames_equal_files` | frames built from a loaded project (`to_frames`) give the same wells, zones, sample tables (every curve but TVDUNC, see below), zone runs and API answers (zone table, statistics by zone, histogram with an INCL cutoff) as the files - Drogon, Volve, synthetic tier S; and the store holds no second copy |
+| `test_long_and_per_well_layouts_and_libraries` | long table = `{well: frame}` = PyArrow table = Polars frame (Polars from a scratch install; skipped when absent) |
+| `test_tolerant_dtypes_and_warnings`, `test_units_and_orientation`, `test_wells_trajectories_tops_and_grid_from_frames` | the bad-input list of 16.1, feet / percent, column mapping, surveys, picks, wellheads |
+| `test_a_sorted_frame_is_used_without_a_copy` | zero copy of the caller's columns, and an edit of the caller's frame afterwards does not change the project |
+| `test_save_and_open_round_trip` (mapped, read fully, lz4) | save / open: bit-identical frames, wells, picks, trajectories, metadata, answers; stored INCL / TVDUNC and DMD used, not recomputed |
+| `test_columnar_edits_version_and_damage`, `test_convert_command` | edits sidecar kept on re-save, a non-columnar folder never overwritten, version mismatch and damage give clear messages (API: a user error), `convert` with no traceback on error |
+| `tests/test_perf_load.py::test_project_cache_hit_and_invalidation` | the cache (now columnar): hit equals a fresh parse; changed, added and removed input file, new loader code, a damaged entry and another format version are misses; no pickle written |
+| `test_well_name_rule`, `test_colliding_names_are_separate_wells`, `test_volve_names_still_link` | the well-name rule (16.9) |
+| `test_show_saves_and_starts_the_app`, `test_child_process_opens_the_folder`, `tests/desktop_smoke.py` (now also runs `logatlas.show()` from a script in a real offscreen window) | `show` in both modes, no listening socket |
+| `tests/test_perf_store.py`, `test_perf_equality.py` (unchanged, green) | the store over the consolidated columns gives the reference answers |
+
+TVDUNC is left out of the frames-vs-files comparison on purpose: a path rebuilt from its stations
+is a "position table", so the extra uncertainty term of paths approximated from picks does not
+apply (a difference of provenance, not of computation).
+
+### 16.7 Settings (speed and memory) and how to choose them
+
+| setting | default | trades | how to choose |
+|---|---|---|---|
+| `LOGATLAS_MMAP` / `load(memory_map=)` | map, except on a network share | open time and resident memory vs robustness on SMB | local SSD: map. Network share: read fully (default there), or copy the folder locally. Measure: `bench.py --project <folder>` "open the columnar folder" with `LOGATLAS_MMAP=0` and `1` |
+| `save(compression=)` | none | 3x smaller files vs decompressing into memory on open | none on local disk; `"lz4"` on a slow share |
+| `LOGATLAS_CACHE_DIR` | user cache folder | where parsed file projects are cached (3.4 GB at L) | a local SSD with room for `KEEP` projects; `off` to disable |
+| `LOGATLAS_CACHE_MIN_MB` | 20 | caching small projects is not worth the disk | leave |
+| `LOGATLAS_CACHE_KEEP` | 3 | disk space vs re-parsing | number of large fields opened in turn |
+| `LOGATLAS_STORE_MB` | 1024 | the store's LRU of concatenated curve columns; adopted (held-once) columns do not count | now matters only for columns that are not views (after in-place edits) - leave |
+| `LOGATLAS_CACHE_MB` (`api/core.py`) | 512 | encoded responses kept | larger with plenty of RAM; measure `cached` column of the bench |
+| `LOGATLAS_LOAD_WORKERS` | by size: 0 below 40 MB / 8 files, else min(cores, 8, files / 4) | parse time vs memory per worker | cores - 1 on a large VDI for LAS folders; irrelevant for frames / columnar |
+| `CLOSE_BEFORE_OPEN_SAMPLES` (`endpoints_project.py`) | 5 M samples | a failed open leaves nothing open vs two fields in memory | raise on a machine with RAM for two fields |
+| float64 everywhere | float64 | memory vs results | float32 halves the logs but changes results in the 7th digit (not done) |
+| dense columns (NaN where a well lacks a curve) | dense | one copy and zero-copy views vs memory for sparse curve sets | fine when most wells have most curves; a field with many rare curves pays 8 B per sample per curve (16.8) |
+
+### 16.8 What was not done, and why
+
+* **Tier XL was not run.** Building XL in memory, by any route, needs one dense copy (25 curves +
+  10 derived / reserved columns x 39.5 M x 8 B = 11 GB) plus the parsed wells or the user's frames
+  while it is built: more than this 15 GB machine, which a second agent shared during this work.
+  Opening an XL *folder* would map it (resident ~1 - 3 GB in the analysis views by the L numbers),
+  but writing one needs the dense copy first. Next step: write the columns into the folder well by
+  well (`np.memmap` / a streamed Arrow column), so convert and `from_frames` peak at one well, then
+  run `scripts/make_synthetic_field.py --tier XL` + `convert` + `bench.py --project XL.logatlas`.
+* `from_frames` to the first answer is 18 s at L: the geometry curves (4 s) and the summary (5 s)
+  are computed once; `save()` stores both, so a saved folder opens in 1.3 s.
+* Not measured: a network share; Windows; Polars at L (only at test size); frames that are not
+  sorted at L (one gather per column: expect +3 - 5 s).
+
+### 16.9 The well-name rule (fixed)
+
+`io/project.py: link_names`. An exact name always wins. The normalised key (case, spaces,
+punctuation, country prefix ignored) links a name of one source (picks, trajectories, wellheads)
+to a well of another only when exactly one well has that key and no other name of the same source
+claims it. Two different names in one source are never merged ("NX7-A1-12" and "NX7-A-112" stay
+two wells, with a warning); a name matching several wells is not linked and the warning names them
+all; frames take the well id per row as it is. Volve's `trajectories/15_9-F-12.csv` still links
+to `15/9-F-12`, and "15_9-F-11_A" to "15/9-F-11 A" (tests).
+
+### 16.10 This machine vs the target (for the agent on the VDI)
+
+This machine: 4 cores, 15 GB shared by everything, Linux container, local disk, no GPU, numpy 2.5,
+pandas 3.1, pyarrow 26. The target: Windows VDI, more RAM and cores, data possibly on a network
+share. Untested there, by design of this environment: memory-mapped files on Windows (a mapped
+file blocks a replace or delete: `save` over an open folder raises a clear error; the cache prunes
+what it can), network-drive detection (`GetDriveTypeW`), the child process of `show` on Windows
+(`CREATE_NEW_PROCESS_GROUP`), paths with drive letters and UNC prefixes, `fsync` speed on NTFS.
+Measure first, in this order: (1) `python -m logatlas convert` of a real export and
+`bench.py --project <that>.logatlas --transport stdio --only logs.,stats.` (open, memory); (2) the
+same with `LOGATLAS_MMAP=0` if the folder is on a share; (3) `from_frames` on the user's frame
+(`frames_probe.py`-style: time and resident memory) - whether it is sorted float64 decides whether
+the logs are copied; (4) `bench.py --compare` against `docs/perf-results/data-in/L-open-after.json`.
+
+### 16.11 Found that is wrong rather than slow
+
+* `tests/desktop_smoke.py`, run as a script, imported the *installed* package, not the checkout it
+  sits in (a worktree tested the main checkout's code). Fixed: it puts its checkout first.
+* The bench recorded an empty git commit in worktrees; it now records the commit (and "+changes").
+* `logatlas/web/index.html` is tracked although every build rewrites it: easy to commit by
+  accident (`git add -A logatlas`); worth untracking or ignoring.

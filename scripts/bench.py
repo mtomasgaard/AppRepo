@@ -23,8 +23,10 @@ response size; per scenario the wall time and the peak resident memory of the en
 (Linux: VmHWM, reset before each scenario; elsewhere the process peak).
 
 Also measured: interpreter start-up to the first answer, opening the project (first open,
-re-open in the same process, open in a fresh process) and, over stdio, a brush drag: a burst
-of marking updates 40 ms apart, as the plot dock sends them, timed until the last answer.
+re-open in the same process, open in a fresh process), opening from DataFrames in-process
+(the project's tables through ``logatlas.from_frames``) and opening the columnar folder
+saved from it in a fresh process, and, over stdio, a brush drag: a burst of marking updates
+40 ms apart, as the plot dock sends them, timed until the last answer.
 
 Output: ``--out`` JSON (all numbers) and ``--md`` Markdown table (also printed).
 State-changing scenarios (a modelling run) come last, as they invalidate caches.
@@ -476,6 +478,13 @@ def resolve(calls: list[Call], prev: list[list[Reply]]) -> list[tuple[str, Param
     return [(m, p(prev) if callable(p) else p) for m, p in calls]
 
 
+def _resolved(wave: list[Call], prev: list[list[Reply]]) -> list[tuple[str, Params]]:
+    try:
+        return resolve(wave, prev)
+    except Exception:  # noqa: BLE001 - shown as skipped in the calls
+        return []
+
+
 def run_scenario(t, sc: Scenario, ctx: dict, v: int) -> dict:
     waves = sc.waves(ctx, v)
     prev: list[list[Reply]] = []
@@ -493,6 +502,7 @@ def run_scenario(t, sc: Scenario, ctx: dict, v: int) -> dict:
         "wall_ms": round(wall, 1),
         "calls": [{"method": r.method, "ms": r.server_ms, "rtt_ms": round(r.rtt_ms, 1), "bytes": r.bytes, "ok": r.ok,
                    "error": r.error} for r in replies],
+        "sent": [[[m, p] for m, p in _resolved(w, prev)] for w in waves[:len(prev)]],  # what was asked, exactly
         "bytes": sum(r.bytes for r in replies),
         "max_bytes": max((r.bytes for r in replies), default=0),
         "errors": [f"{r.method}: {r.error}" for r in replies if not r.ok],
@@ -623,6 +633,157 @@ def fresh_reopen(args) -> dict:
         t.close()
 
 
+FRAMES_PROBE = r"""
+import json, sys, time, warnings
+sys.path.insert(0, sys.argv[1])
+import logatlas
+from logatlas.api import Api
+from logatlas.io.project import load_project
+
+def rss():
+    for line in open("/proc/self/status"):
+        if line.startswith("VmRSS"):
+            return int(line.split()[1]) * 1024
+    return None
+
+source = load_project(sys.argv[2]) if sys.argv[2] != "-" else None
+frames = logatlas.to_frames(source)
+del source
+import gc; gc.collect()
+before = rss()
+t0 = time.perf_counter()
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    project = logatlas.from_frames(**frames)
+t1 = time.perf_counter()
+api = Api()
+api.set_project(project)
+r = json.loads(api.call("project_summary", "{}"))
+t2 = time.perf_counter()
+del frames
+gc.collect()
+out = {"from_frames_ms": round((t1 - t0) * 1000, 1), "first_answer_ms": round((t2 - t0) * 1000, 1),
+       "rss_with_frames": before, "rss_after": rss(), "ok": r["ok"]}
+if len(sys.argv) > 3:
+    t3 = time.perf_counter()
+    logatlas.save(project, sys.argv[3])
+    out["save_ms"] = round((time.perf_counter() - t3) * 1000, 1)
+print(json.dumps(out))
+"""
+
+
+def frames_open(args, folder: str | None) -> dict:
+    """Open from DataFrames, in-process: the project's tables (``logatlas.to_frames``) through
+    ``from_frames`` and ``Api.set_project`` to the first answer; then, with ``folder``, saved
+    there as a columnar folder (run in a child process so this one stays small)."""
+    cmd = [args.python, "-c", FRAMES_PROBE, str(REPO), str(Path(args.project).resolve())] + ([folder] if folder else [])
+    r = subprocess.run(cmd, cwd=str(REPO), capture_output=True, text=True)
+    if r.returncode:
+        return {"error": r.stderr[-2000:]}
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def columnar_open(args, folder: str) -> dict:
+    """Open the columnar folder in a brand-new engine process (stdio), as ``fresh_reopen``."""
+    t = Stdio(args.python)
+    try:
+        t.wave([("ping", {})], keep=False)
+        r = t.wave([("open_project", {"path": folder})], keep=False)[0]
+        return {"open_ms": round(r.rtt_ms, 1), "rss": rss(t.pid), "ok": r.ok}
+    finally:
+        t.close()
+
+
+LOGATLAS_SETTINGS = {  # every setting that changes speed or memory, and its default (docs/performance.md, settings)
+    "LOGATLAS_STORE_MB": "1024", "LOGATLAS_CACHE_MB": "512", "LOGATLAS_CACHE_DIR": "(user cache folder)",
+    "LOGATLAS_CACHE_MIN_MB": "20", "LOGATLAS_CACHE_KEEP": "3", "LOGATLAS_LOAD_WORKERS": "(by size)",
+    "LOGATLAS_MMAP": "(map unless on a network share)", "LOGATLAS_DATA": "(data/ beside the package)",
+}
+
+
+def environment(python: str, project: str | None) -> dict:
+    """The machine, library versions, settings and project format a result was measured with
+    (asked of the engine's interpreter, which may differ from this one)."""
+    probe = r"""
+import json, os, platform, sys
+info = {"os": platform.platform(), "python": platform.python_version(), "logical_cpus": os.cpu_count()}
+try:
+    info["physical_cpus"] = len({(l.split(":")[1].strip()) for l in open("/proc/cpuinfo") if l.startswith("core id")}) or None
+    info["cpu"] = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), None)
+    mem = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in open("/proc/meminfo")}
+    info["ram_total"], info["ram_available"] = mem.get("MemTotal"), mem.get("MemAvailable")
+except OSError:
+    info["cpu"] = platform.processor()
+versions = {}
+for m in ("numpy", "pandas", "scipy", "pyarrow", "xtgeo", "lasio", "polars"):
+    try:
+        versions[m] = __import__(m).__version__
+    except Exception:
+        versions[m] = None
+info["versions"] = versions
+print(json.dumps(info))
+"""
+    try:
+        out = json.loads(subprocess.run([python, "-c", probe], capture_output=True, text=True, check=True).stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        out = {}
+    out["settings"] = {k: os.environ.get(k) for k in LOGATLAS_SETTINGS}
+    out["defaults"] = LOGATLAS_SETTINGS
+    fmt = None
+    if project:
+        pp = Path(project)
+        fmt = "columnar folder" if (pp / "manifest.json").is_file() else "files folder (LAS / CSV / RMS)"
+    out["source_format"] = fmt
+    return out
+
+
+def _git_rev() -> str:
+    for args in (["git", "rev-parse", "--short", "HEAD"], ["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"]):
+        try:
+            r = subprocess.run(args, cwd=str(REPO), capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=str(REPO),
+                                       capture_output=True, text=True).stdout.strip()
+                return r.stdout.strip() + ("+changes" if dirty else "")
+        except OSError:
+            pass
+    return "unknown (not a git checkout)"
+
+
+def compare(a_path: str, b_path: str) -> str:
+    """Side by side table of two result files: open numbers and per scenario wall times, with b / a."""
+    a, b = (json.loads(Path(x).read_text()) for x in (a_path, b_path))
+    lines = [f"a = {a_path} ({a['meta'].get('git')}, {a['meta'].get('when')}); b = {b_path} ({b['meta'].get('git')}, "
+             f"{b['meta'].get('when')})", "", "| | transport | a | b | b / a |", "|---|---|---|---|---|"]
+
+    def row(label, transport, x, y):
+        ratio = f"{y / x:.2f}" if x and y is not None else "-"
+        lines.append(f"| {label} | {transport} | {_fmt_ms(x)} | {_fmt_ms(y)} | {ratio} |")
+
+    runs_b = {r["transport"]: r for r in b["runs"]}
+    for ra in a["runs"]:
+        rb = runs_b.get(ra["transport"])
+        if rb is None:
+            continue
+        for key in ("startup_ms", "open_ms", "reopen_ms", "grid_load_ms"):
+            if ra.get(key) is not None or rb.get(key) is not None:
+                row(key, ra["transport"], ra.get(key), rb.get(key))
+        sb = {s["name"]: s for s in rb["scenarios"]}
+        for sa in ra["scenarios"]:
+            o = sb.get(sa["name"])
+            if o is None:
+                continue
+            for phase in ("cold", "warm", "cached"):
+                x, y = (sa.get(phase) or {}).get("wall_ms"), (o.get(phase) or {}).get("wall_ms")
+                if x is not None or y is not None:
+                    row(f"{sa['name']} {phase}", ra["transport"], x, y)
+    for key, sub in (("fresh", "open_ms"), ("columnar", "open_ms"), ("frames", "from_frames_ms")):
+        x, y = (a.get(key) or {}).get(sub), (b.get(key) or {}).get(sub)
+        if x is not None or y is not None:
+            row(f"{key} {sub}", "", x, y)
+    return "\n".join(lines)
+
+
 def import_time(python: str) -> float:
     t0 = time.perf_counter()
     subprocess.run([python, "-c", "import logatlas.api.core as c; c._discover()"], cwd=str(REPO), check=True)
@@ -652,6 +813,16 @@ def markdown(report: dict) -> str:
         f"{(r.get('rss_after_open') or 0) / 1e9:.2f}" for r in by.values()) + " |")
     if report.get("fresh"):
         lines.append(f"| open in a fresh process (ms) | {_fmt_ms(report['fresh']['open_ms'])} (stdio) | |")
+    fr = report.get("frames") or {}
+    if fr.get("from_frames_ms") is not None:
+        lines.append(f"| open from frames, in-process: from_frames / to the first answer (ms) | "
+                     f"{_fmt_ms(fr['from_frames_ms'])} / {_fmt_ms(fr['first_answer_ms'])} | |")
+        lines.append(f"| resident memory: frames alone / frames + project (GB) | "
+                     f"{(fr.get('rss_with_frames') or 0) / 1e9:.2f} / {(fr.get('rss_after') or 0) / 1e9:.2f} | |")
+    co = report.get("columnar") or {}
+    if co.get("open_ms") is not None:
+        lines.append(f"| open the columnar folder, fresh process (ms) | {_fmt_ms(co['open_ms'])} (stdio) | |")
+        lines.append(f"| resident memory after that open (GB) | {(co.get('rss') or 0) / 1e9:.2f} | |")
     if report.get("import_ms"):
         lines.append(f"| import engine + endpoints (ms, incl. interpreter) | {_fmt_ms(report['import_ms'])} | |")
     lines.append("")
@@ -701,7 +872,7 @@ def markdown(report: dict) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("--project", help="project folder")
+    src.add_argument("--project", help="project folder (files or a columnar .logatlas folder)")
     src.add_argument("--sample", help="bundled sample id (drogon, volve)")
     ap.add_argument("--transport", choices=["inproc", "stdio", "both"], default="both")
     ap.add_argument("--only", help="comma-separated scenario name prefixes")
@@ -712,8 +883,16 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="write all numbers as JSON")
     ap.add_argument("--md", help="write the Markdown table")
     ap.add_argument("--label", default="", help="free text stored with the results (e.g. 'baseline')")
+    ap.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"), help="print two result files side by side and exit")
+    ap.add_argument("--no-frames", dest="frames", action="store_false",
+                    help="skip 'open from frames (in-process)' and 'open the columnar folder (fresh process)'")
     ap.add_argument("--keep-cache", action="store_true",
                     help="use the user's project cache (default: a fresh, empty one, so 'open' is a first open)")
+    if argv is None and "--compare" in sys.argv or argv is not None and "--compare" in argv:
+        rest = (sys.argv[1:] if argv is None else argv)
+        i = rest.index("--compare")
+        print(compare(rest[i + 1], rest[i + 2]))
+        return 0
     args = ap.parse_args(argv)
     scenarios = SCENARIOS
     if args.only:
@@ -727,14 +906,15 @@ def main(argv=None) -> int:
 
         os.environ["LOGATLAS_CACHE_DIR"] = tempfile.mkdtemp(prefix="logatlas-bench-cache-")
     kinds = ["inproc", "stdio"] if args.transport == "both" else [args.transport]
-    try:
-        rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(REPO), capture_output=True, text=True).stdout.strip()
-    except OSError:
-        rev = ""
+    rev = _git_rev()
     report: dict[str, Any] = {
         "meta": {"when": time.strftime("%Y-%m-%d %H:%M"), "label": args.label, "git": rev,
                  "machine": f"{platform.system()} {platform.machine()}, {os.cpu_count()} cpu, Python {platform.python_version()}",
-                 "project": args.project or args.sample},
+                 "project": args.project or args.sample,
+                 "environment": environment(args.python, args.project),
+                 "command": " ".join(["scripts/bench.py", *(sys.argv[1:] if argv is None else argv)]),
+                 "scenarios": [{"name": sc.name, "view": sc.view, "user_action": sc.what, "budget_ms": sc.budget_ms,
+                                "needs_grid": sc.needs_grid, "mutates": sc.mutates} for sc in scenarios]},
         "import_ms": import_time(args.python),
         "runs": [],
     }
@@ -748,6 +928,17 @@ def main(argv=None) -> int:
         report["runs"].append(bench_transport(k, args, scenarios))
     if args.reopen:
         report["fresh"] = fresh_reopen(args)
+    if args.frames and args.project:
+        import shutil
+        import tempfile
+
+        tmp = tempfile.mkdtemp(prefix="logatlas-bench-columnar-")
+        folder = str(Path(tmp) / "project.logatlas")
+        print("== frames / columnar", file=sys.stderr, flush=True)
+        report["frames"] = frames_open(args, folder)
+        if Path(folder).is_dir():
+            report["columnar"] = columnar_open(args, folder)
+        shutil.rmtree(tmp, ignore_errors=True)
     if not args.keep_cache:
         import shutil
 

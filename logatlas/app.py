@@ -51,7 +51,10 @@ def create_window(api: Api, index: Path = WEB_INDEX):
     return window
 
 
-def run(project: str | None = None, sample: str | None = None, debug: bool = False) -> int:
+def run(project: str | None = None, sample: str | None = None, debug: bool = False, opened=None, on_start=None) -> int:
+    """Run the desktop window until it is closed. ``project``: a folder to open at start-up;
+    ``opened``: a :class:`~logatlas.model.Project` already in memory, shown as it is;
+    ``on_start(window)``: called in a thread once the window runs (tests drive it from there)."""
     try:
         import webview
     except ImportError:
@@ -70,9 +73,14 @@ def run(project: str | None = None, sample: str | None = None, debug: bool = Fal
 
     api = Api()
     api.state["startup"] = {"project": project, "sample": sample}
+    if opened is not None:
+        api.set_project(opened)
     warm_up()
-    create_window(api)
+    window = create_window(api)
     # debug=True enables the webview inspector, which on some backends listens on a local
     # debugging port - it is strictly opt-in.
-    webview.start(debug=debug, http_server=False, private_mode=False)
+    if on_start is not None:
+        webview.start(on_start, window, debug=debug, http_server=False, private_mode=False)
+    else:
+        webview.start(debug=debug, http_server=False, private_mode=False)
     return 0

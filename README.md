@@ -164,6 +164,38 @@ re-read. `LOGATLAS_CACHE_DIR=off` turns the cache off. Measurements on synthetic
 tested, how and why, and how to tune it for a given field and machine:
 [docs/performance-handover.md](docs/performance-handover.md).
 
+### From DataFrames
+
+```python
+import logatlas
+
+project = logatlas.from_frames(
+    logs=logs_df,                  # one row per sample (or {well: frame}); pandas, Polars or PyArrow
+    wells=heads_df,                # optional
+    trajectories=survey_df,        # optional: md, inc, azi  or  md, x, y, tvdss
+    tops=picks_df,                 # optional: zones from the picks
+    columns={"DEPTH_M": "MD", "UWI": "well"},   # rename what is not recognised
+    units={"depth": "ft", "PHIT": "%"},         # metres and fractions otherwise
+    codes={"FACIES": {0: "Shale", 1: "Sand"}},
+    name="My field",
+)
+print(project.meta["warnings"])                 # what could not be used, and what to change
+logatlas.save(project, "D:/fields/myfield.logatlas")
+logatlas.show(project)                          # the window; in Jupyter it does not block
+```
+
+| frame | needs | optional |
+|---|---|---|
+| `logs` | well, MD | X, Y, TVDSS (positive down) or TVD, ZONE (names or codes), any curves |
+| `wells` | well, X, Y | KB |
+| `trajectories` | well, MD + INC, AZI or X, Y, TVDSS | |
+| `tops` | well, pick name, MD | TVDSS, X, Y |
+
+A `.logatlas` folder is the columnar project format (Arrow files, memory-mapped): it opens in
+seconds, also as `python -m logatlas D:/fields/myfield.logatlas` or with *Open folder...*.
+`python -m logatlas convert <project folder> <new>.logatlas` converts a folder of LAS / CSV / RMS files.
+Install: `pip install -e ".[desktop,grid]"` (pyarrow is a dependency).
+
 ## Sample data and licences
 
 * **Volve** (real, Norwegian North Sea): 33 wellbores with the official well picks, 7 with public

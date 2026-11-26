@@ -10,6 +10,11 @@ three properties - so loading is measured on the app's own parsers, not on a sho
     python scripts/make_synthetic_field.py --tier L  --out $S/perf/fields/L
     python scripts/make_synthetic_field.py --tier XL --out $S/perf/fields/XL --no-grid
     python scripts/make_synthetic_field.py --wells 300 --samples 5e6 --zones 25 --out ...
+    python scripts/make_synthetic_field.py --tier L --format columnar --out $S/perf/fields/L.logatlas
+
+``--format columnar`` skips the files: the same wells go as DataFrames through
+``logatlas.from_frames`` into a columnar project folder (the grid, if any, is written as
+ROFF files beside it). :func:`make_frames` returns those DataFrames.
 
 Every size is a parameter; ``--tier`` only sets the defaults (``S`` is a tiny tier for
 tests). Output is deterministic for a given ``--seed`` and set of sizes, whatever
@@ -720,6 +725,88 @@ def build_well(args) -> dict:
     return res
 
 
+# ---------------------------------------------------------------------------- frames
+def frames_well(args) -> dict:
+    """Worker: one well's samples as a DataFrame (canonical curve names, metres, positions per
+    sample - as a database would hand them over) and its picks."""
+    geo, p, seed = args
+    md, x, y, z, zone, surf, vals = well_samples(geo, p, seed)
+    table = MNEMONICS[p.vintage]
+    cols = {"WELL": p.name, "MD": md, "X": x, "Y": y, "TVDSS": z}
+    for m in p.curves:
+        cols[table[m]] = vals[table[m]].astype(float)
+    return {"frame": pd.DataFrame(cols) if md.size else None, "picks": picks_of(geo, p)}
+
+
+def plan(tier: str = "M", seed: int = 20261126, **sizes):
+    """(sizes, curves, geology, well plans) of a field: ``sizes`` override the tier's wells,
+    samples, curves, zones and grid."""
+    t = dict(TIERS[tier])
+    t.update({k: v for k, v in sizes.items() if v is not None})
+    curves = CURVE_PRIORITY[: max(4, min(int(t["curves"]), len(CURVE_PRIORITY)))]
+    geo = make_geology(seed, int(t["wells"]), int(t["zones"]))
+    plans = plan_wells(geo, int(t["wells"]), curves, seed)
+    set_log_intervals(plans, float(t["samples"]), seed)
+    return t, curves, geo, plans
+
+
+def make_frames(tier: str = "M", seed: int = 20261126, jobs: int = 1, planned=None, **sizes) -> dict:
+    """The field as the keyword arguments of ``logatlas.from_frames``: a long log table (one
+    row per sample, sorted by well and MD), wellheads, picks, discrete codes, zonation and
+    focus zones. Same wells and values as the files ``main`` writes, before the files' unit
+    quirks (feet, percent, kg/m3) and text rounding."""
+    t, curves, geo, plans = planned or plan(tier, seed, **sizes)
+    work = [(geo, p, seed) for p in plans]
+    if jobs > 1:
+        with ProcessPoolExecutor(jobs) as pool:
+            results = list(pool.map(frames_well, work, chunksize=4))
+    else:
+        results = [frames_well(w) for w in work]
+    logs = pd.concat([r["frame"] for r in results if r["frame"] is not None], ignore_index=True)
+    k_n = len(geo.zone_names)
+    return {
+        "logs": logs,
+        "wells": pd.DataFrame({"WELL": [p.name for p in plans], "X": [p.x for p in plans], "Y": [p.y for p in plans],
+                               "KB": [p.kb for p in plans]}),
+        "tops": pd.DataFrame([r for res in results for r in res["picks"]], columns=["WELL", "PICK", "MD"]),
+        "codes": {"FACIES": dict(sorted(FACIES_CODES.items())),
+                  "ZONELOG": {0: "Above", **{i + 1: n for i, n in enumerate(geo.zone_names)}, k_n + 1: "Below"}},
+        "zonation": {"source": "tops", "exclude": ["Seabed", "Ash Marker", "Chalk"]},
+        "focus_zones": geo.zone_names[:3],
+        "name": f"Synthetic mature field ({tier}, from frames)",
+    }
+
+
+def write_columnar(a, t, curves, geo, plans, out: Path, t0: float) -> int:
+    """``--format columnar``: the wells as DataFrames through from_frames into a columnar folder."""
+    import warnings
+
+    import logatlas
+
+    frames = make_frames(a.tier, a.seed, jobs=a.jobs, planned=(t, curves, geo, plans))
+    print(f"frames of {len(plans)} wells, {len(frames['logs']):,} samples in {time.perf_counter() - t0:.1f} s",
+          file=sys.stderr)
+    grid = None
+    if t["grid"]:
+        gdir = out.with_name(out.name.removesuffix(".logatlas") + "_grid")
+        if gdir.exists():
+            shutil.rmtree(gdir)
+        gdir.mkdir(parents=True)
+        spec = write_grid(geo, t["grid"], gdir, a.seed)
+        grid = {**spec, "geometry": str(gdir / spec["geometry"]),
+                "properties": [{**q, "file": str(gdir / q["file"])} for q in spec["properties"]]}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # the load warnings stay in the project
+        project = logatlas.from_frames(**frames, grid=grid)
+    del frames
+    path = logatlas.save(project, out)
+    print(json.dumps({"tier": a.tier, "seed": a.seed, "wells": len(project.wells), "folder": str(path),
+                      "samples": int(sum(len(w.data) for w in project.wells.values())),
+                      "bytes": sum(f.stat().st_size for f in path.iterdir() if f.is_file()),
+                      "seconds": round(time.perf_counter() - t0, 1)}), file=sys.stderr)
+    return 0
+
+
 # ------------------------------------------------------------------------------ grid
 def write_grid(geo: Geology, dims: tuple[int, int, int], out: Path, seed: int) -> dict:
     """Corner-point grid over the field with one subgrid per zone, PHIT / KLOGH / FACIES properties."""
@@ -816,26 +903,25 @@ def main(argv=None) -> int:
     ap.add_argument("--no-grid", action="store_true")
     ap.add_argument("--seed", type=int, default=20261126)
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--format", choices=("files", "columnar"), default="files",
+                    help="files: a project folder of LAS / RMS / CSV files (default); columnar: the same wells as "
+                         "DataFrames through logatlas.from_frames into a columnar .logatlas folder")
     a = ap.parse_args(argv)
-    t = dict(TIERS[a.tier])
-    for k in ("wells", "samples", "curves", "zones"):
-        if getattr(a, k) is not None:
-            t[k] = int(getattr(a, k))
+    sizes = {k: int(getattr(a, k)) for k in ("wells", "samples", "curves", "zones") if getattr(a, k) is not None}
     if a.grid:
-        t["grid"] = tuple(int(v) for v in a.grid.lower().split("x"))
+        sizes["grid"] = tuple(int(v) for v in a.grid.lower().split("x"))
+    t0 = time.perf_counter()
+    t, curves, geo, plans = plan(a.tier, a.seed, **sizes)
     if a.no_grid:
         t["grid"] = None
-    curves = CURVE_PRIORITY[: max(4, min(t["curves"], len(CURVE_PRIORITY)))]
+    print(f"planned {len(plans)} wells in {time.perf_counter() - t0:.1f} s", file=sys.stderr)
     out = Path(a.out).resolve()
+    if a.format == "columnar":
+        return write_columnar(a, t, curves, geo, plans, out, t0)
     if out.exists():
         shutil.rmtree(out)
     for d in ("wells", "trajectories", "polylines"):
         (out / d).mkdir(parents=True)
-    t0 = time.perf_counter()
-    geo = make_geology(a.seed, t["wells"], t["zones"])
-    plans = plan_wells(geo, t["wells"], curves, a.seed)
-    set_log_intervals(plans, t["samples"], a.seed)
-    print(f"planned {len(plans)} wells in {time.perf_counter() - t0:.1f} s", file=sys.stderr)
 
     work = [(geo, p, a.seed, out) for p in plans]
     results = []

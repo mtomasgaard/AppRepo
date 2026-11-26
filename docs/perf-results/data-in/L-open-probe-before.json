@@ -1,0 +1,45 @@
+{
+ "what": "Fresh process, tier L folder of LAS / RMS / CSV files: open_project to its answer, then the first statistics call (3 curves by zone); engine before this work (commit 1ead923, pickle cache)",
+ "how": "scratchpad open_probe.py <old source tree> <L folder>, in-process Api.call; run 1 = first open (parse in ONE process - the probe script has no __main__ guard for worker processes - and write the 2.1 GB pickle), runs 2 and 3 = re-open from the pickle (warm page cache). Seconds and GB.",
+ "machine": {
+  "os": "Linux container (kernel 6.18), local disk",
+  "cpu": "Intel Xeon @ 2.10GHz, 4 cores",
+  "ram_gb": 15,
+  "python": "3.13",
+  "numpy": "2.5.5",
+  "pandas": "3.1.1",
+  "pyarrow": "26.0.1"
+ },
+ "runs": [
+  {
+   "import": 1.0,
+   "open": 87.21,
+   "stats": 7.89,
+   "rss_open": 2.97,
+   "rss_after": 3.45,
+   "peak": 4.99,
+   "wells": 600,
+   "samples": 11968614
+  },
+  {
+   "import": 0.99,
+   "open": 11.74,
+   "stats": 6.78,
+   "rss_open": 3.0,
+   "rss_after": 3.47,
+   "peak": 5.01,
+   "wells": 600,
+   "samples": 11968614
+  },
+  {
+   "import": 0.79,
+   "open": 11.64,
+   "stats": 8.09,
+   "rss_open": 3.0,
+   "rss_after": 3.5,
+   "peak": 5.04,
+   "wells": 600,
+   "samples": 11968614
+  }
+ ]
+}

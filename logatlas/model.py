@@ -29,6 +29,7 @@ import math
 import os
 import pickle
 import threading
+import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Iterable
@@ -413,15 +414,24 @@ class Project:
 
         Call after loading or changing trajectories, or after editing the
         position-uncertainty settings. Registers the two curves in ``self.curves``.
+
+        Skipped when the columns were computed with the same settings and the well data
+        have not changed since (``_geometry_token``, set here and by the columnar project
+        reader, which stores the two columns).
         """
         settings = self.position_uncertainty_settings()
+        token = (tuple(sorted(settings.items())), getattr(self, "_data_version", 0))
         n_approx = 0
+        fresh = self.__dict__.get("_geometry_token") == token and all(
+            "INCL" in w.data.columns and "TVDUNC" in w.data.columns for w in self.wells.values() if not w.data.empty)
         for well in self.wells.values():
             df = well.data
             if df.empty:
                 continue
             control = self.path_control_points(well)
             n_approx += control is not None
+            if fresh:
+                continue
             incl, unc = path_geometry(
                 df["MD"].to_numpy(), df["X"].to_numpy(), df["Y"].to_numpy(), df["TVDSS"].to_numpy(),
                 kb=well.kb if math.isfinite(well.kb) else 0.0,
@@ -433,7 +443,10 @@ class Project:
             )
             df["INCL"] = incl
             df["TVDUNC"] = unc
-        self.touch()
+        if not fresh:
+            self.touch()
+            consolidate(self)  # the two new columns join the one copy of the samples
+            self._geometry_token = (tuple(sorted(settings.items())), getattr(self, "_data_version", 0))
         self.curves["INCL"] = CurveMeta(
             "INCL", family="geometry", unit="deg", display_min=0.0, display_max=90.0,
             description="Hole inclination from vertical (derived from the well path): 0 = vertical, 90 = horizontal",
@@ -536,6 +549,11 @@ class Project:
             key = SampleStore.key_of(self)
             if store is None or store.key != key:
                 store = SampleStore(self, key, previous=store)
+                seed = self.__dict__.pop("_derived_seed", None)
+                if seed is not None and seed[0] == key:
+                    # results stored with this very state (a columnar folder): not recomputed
+                    store.derived.update(seed[1])
+                    self._derived_seed = seed
                 self._store = store
             return store
 
@@ -767,10 +785,13 @@ class Project:
             if w.data.empty:
                 xs.append(w.x)
                 ys.append(w.y)
-                continue
-            xs += [np.nanmin(w.data["X"]), np.nanmax(w.data["X"])]
-            ys += [np.nanmin(w.data["Y"]), np.nanmax(w.data["Y"])]
-            zs += [np.nanmin(w.data["TVDSS"]), np.nanmax(w.data["TVDSS"])]
+        store = self.sample_store()  # all wells' samples at once: the same extremes
+        if store.n:
+            with np.errstate(invalid="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)  # a column of NaN only
+                for c, out in (("X", xs), ("Y", ys), ("TVDSS", zs)):
+                    v = store.column(c)
+                    out += [np.nanmin(v), np.nanmax(v)]
         if not xs:
             return {k: math.nan for k in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")}
         return {
@@ -779,6 +800,145 @@ class Project:
             "zmin": float(np.nanmin(zs)) if zs else math.nan,
             "zmax": float(np.nanmax(zs)) if zs else math.nan,
         }
+
+
+class SampleColumns:
+    """The samples of all wells as one array per column: the one in-memory copy of the logs.
+
+    Rows are grouped by well in ``names`` order (rows ``offsets[i]:offsets[i+1]``), sorted
+    by MD within a well; a well without a column holds NaN there (``present[c]`` says which
+    wells have it). ``frame`` holds the columns as one DataFrame and every ``Well.data`` is
+    a row slice of it, so the sample store adopts these arrays instead of concatenating
+    copies, and pandas' copy-on-write protects them: writing into a well's frame copies
+    that well's column first (which the store then sees as no longer a view). ``dmd`` is
+    the sample thickness of ``cols["MD"]`` once computed (or read from a project folder),
+    valid as long as that array is the MD column.
+    """
+
+    def __init__(self, names: list[str], offsets: np.ndarray, cols: dict[str, np.ndarray],
+                 present: dict[str, np.ndarray], frame: pd.DataFrame, dmd: np.ndarray | None = None):
+        self.names, self.offsets, self.cols, self.present = names, offsets, cols, present
+        self.frame, self.dmd = frame, dmd
+        self.keep: list = []  # caller's pandas Series whose arrays are adopted (see consolidate)
+
+    def backs(self, name: str, frames: list[pd.DataFrame]) -> bool:
+        """Whether column ``name`` of every frame (the wells in ``names`` order) is a view of
+        its rows here, and a frame without it lacked it when the columns were made."""
+        base = self.cols.get(name)
+        if base is None or len(frames) != len(self.names):
+            return False
+        arrays = []
+        for i, f in enumerate(frames):
+            if name in f.columns:
+                arrays.append((i, f[name].to_numpy()))
+            elif self.present[name][i]:
+                return False
+        return _views_at(base, arrays, self.offsets)
+
+
+def _ptr(a: np.ndarray) -> int:
+    return a.__array_interface__["data"][0]
+
+
+def _views_at(base: np.ndarray, arrays: list[tuple[int, np.ndarray]], offsets: np.ndarray) -> bool:
+    """Whether every (well index, array) is the slice of ``base`` at that well's rows."""
+    start, step = _ptr(base), base.itemsize
+    for i, arr in arrays:
+        a, b = int(offsets[i]), int(offsets[i + 1])
+        if arr.dtype != base.dtype or arr.shape != (b - a,):
+            return False
+        if b > a and (_ptr(arr) != start + a * step or arr.strides != (step,)):
+            return False
+    return True
+
+
+def _root(a: np.ndarray) -> np.ndarray:
+    while isinstance(a.base, np.ndarray):
+        a = a.base
+    return a
+
+
+def consolidate(project: "Project", shared: list | None = None) -> SampleColumns:
+    """Hold the samples of all wells once, as :class:`SampleColumns`, with ``Well.data`` slices of it.
+
+    Every float64 column (and the int32 ``ZONE``) of the wells' frames becomes one array
+    over all wells. A column whose per-well arrays already are consecutive slices of one
+    array (a long DataFrame sorted by well and MD, a project folder, an earlier
+    consolidation) is adopted without a copy; any other is copied into a new array, well
+    by well, freeing the per-well copies as it goes. Values, column order, dtypes and
+    index of every frame are unchanged. The arrays are read-only; an in-place edit of a
+    ``Well.data`` copies that well's column first (copy-on-write), as before call
+    :meth:`Project.touch` after changing data. ``shared``: pandas Series (a caller's DataFrame
+    columns) whose arrays may be adopted; they are kept with the columns, so pandas'
+    copy-on-write keeps the caller's later edits away from them.
+    """
+    names = [n for n, w in project.wells.items() if not w.data.empty]
+    frames = [project.wells[n].data for n in names]
+    sizes = np.array([len(f) for f in frames], dtype=np.int64)
+    offsets = np.r_[0, np.cumsum(sizes)].astype(np.int64)
+    n = int(offsets[-1])
+    old = project.__dict__.get("_columns")
+    same_layout = old is not None and old.names == names and np.array_equal(old.offsets, offsets)
+    keep = list(old.keep) if old is not None else []
+    hints = {}
+    for series in shared or []:
+        arr = series.to_numpy()
+        if arr.ndim == 1 and arr.size == n:
+            hints[_ptr(arr)] = (arr, series)
+    order: dict[str, None] = {}
+    for f in frames:
+        order.update(dict.fromkeys(f.columns))
+    cols: dict[str, np.ndarray] = {}  # read-only arrays, one per column
+    present: dict[str, np.ndarray] = {}
+    fill: dict[str, np.ndarray] = {}  # new arrays to copy into (their writeable alias)
+    arrays: list = []
+    for c in order:
+        dtype = np.dtype(np.int32) if c == "ZONE" else np.dtype(np.float64)
+        arrays = [(i, f[c].to_numpy()) for i, f in enumerate(frames) if c in f.columns]
+        if any(a.dtype != dtype for _, a in arrays) or (c == "ZONE" and len(arrays) != len(frames)):
+            continue  # stays per well (an integer or text curve)
+        has = np.zeros(len(frames), dtype=bool)
+        has[[i for i, _ in arrays]] = True
+        present[c] = has
+        base = old.cols.get(c) if same_layout else None
+        if base is not None and _views_at(base, arrays, offsets) and not (~has & old.present[c]).any():
+            cols[c] = base
+            continue
+        hint = (hints.get(_ptr(arrays[0][1]) - int(offsets[arrays[0][0]]) * arrays[0][1].itemsize)
+                if arrays else None)
+        base = hint[0] if hint is not None else (_root(arrays[0][1]) if arrays else None)
+        ok = (base is not None and base.ndim == 1 and base.dtype == dtype and base.size == n
+              and base.flags.c_contiguous and _views_at(base, arrays, offsets))
+        if ok and not has.all():  # wells without the column must read as NaN
+            ok = all(np.isnan(base[offsets[i]:offsets[i + 1]]).all() for i in np.flatnonzero(~has))
+        if not ok:
+            base = fill[c] = np.empty(n, dtype=dtype)
+        elif hint is not None:
+            keep.append(hint[1])
+        ro = base.view()
+        ro.flags.writeable = False
+        cols[c] = ro
+    del arrays
+    parent = pd.DataFrame(cols, copy=False)
+    position = {c: i for i, c in enumerate(cols)}
+    for i, name in enumerate(names):
+        f = frames[i]
+        frames[i] = None  # type: ignore[call-overload]  # the per-well copy goes with the old frame
+        a, b = int(offsets[i]), int(offsets[i + 1])
+        for c, dest in fill.items():
+            dest[a:b] = f[c].to_numpy() if c in f.columns else np.nan
+        backed = [c for c in f.columns if c in cols]
+        child = parent.iloc[a:b, [position[c] for c in backed]]
+        child.index = f.index
+        for k, c in enumerate(f.columns):
+            if c not in cols:  # a column that is not held here keeps its own array, in place
+                child.insert(k, c, f[c])
+        project.wells[name].data = child
+    del fill
+    dmd = old.dmd if same_layout and old.dmd is not None and old.cols.get("MD") is cols.get("MD") else None
+    project._columns = SampleColumns(names, offsets, cols, present, parent, dmd)
+    project._columns.keep = keep
+    return project._columns
 
 
 class SampleStore:
@@ -813,18 +973,33 @@ class SampleStore:
         self.slot = {n: i for i, n in enumerate(self.names)}  # well name -> position in offsets
         self._frames = frames
         self._cols: dict[str, np.ndarray] = {}
+        # the project's one copy of the samples (`consolidate`): its columns are adopted, not copied
+        backing = project.__dict__.get("_columns")
+        if backing is not None and not (backing.names == self.names and np.array_equal(backing.offsets, self.offsets)):
+            backing = None
+        self._backing = backing
+        self._adopted: dict[str, np.ndarray | None] = {}  # curve -> backing array (None: not a view of it)
         same_rows = previous is not None and previous.n == self.n and np.array_equal(previous.well, self.well)
         for c in RESERVED_COLUMNS:
+            if backing is not None and backing.backs(c, frames):
+                arr = backing.cols[c]
+                old = previous._cols.get(c) if same_rows else None
+                self._cols[c] = old if old is arr else arr
+                continue
             arr = np.concatenate([f[c].to_numpy() for f in frames]) if frames else np.zeros(0)
             old = previous._cols.get(c) if same_rows else None
             # an unchanged column keeps its array object: what is keyed on it (the sample
             # thickness, grid-cell locations) stays valid across a rebuild
             self._cols[c] = old if old is not None and old.dtype == arr.dtype and np.array_equal(old, arr) else arr
-        if same_rows and self._cols["MD"] is previous._cols["MD"]:
+        if backing is not None and backing.dmd is not None and self._cols["MD"] is backing.cols.get("MD"):
+            self._cols["DMD"] = backing.dmd
+        elif same_rows and self._cols["MD"] is previous._cols["MD"]:
             self._cols["DMD"] = previous._cols["DMD"]
         else:
             self._cols["DMD"] = (np.concatenate([sample_thickness(f["MD"].to_numpy()) for f in frames])
                                  if frames else np.zeros(0))
+        if backing is not None and self._cols["MD"] is backing.cols.get("MD"):
+            backing.dmd = self._cols["DMD"]  # remembered with the samples (and saved with a project folder)
         for a in self._cols.values():
             if a.flags.writeable:
                 a.flags.writeable = False
@@ -862,6 +1037,14 @@ class SampleStore:
         """Float64 values of ``name`` over all stored rows (read-only; NaN where a well lacks it)."""
         if name in self._cols:
             return self._cols[name]
+        if self._backing is not None and name in self._backing.cols:
+            with self._lock:
+                if name not in self._adopted:
+                    self._adopted[name] = (self._backing.cols[name] if self._backing.backs(name, self._frames)
+                                           else None)
+                hit = self._adopted[name]
+            if hit is not None:
+                return hit
         with self._lock:
             hit = self._lru.get(name)
             if hit is not None:
