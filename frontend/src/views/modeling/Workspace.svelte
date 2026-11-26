@@ -61,7 +61,7 @@
   import ResultsDrawer from './ResultsDrawer.svelte';
   import RunMenu from './RunMenu.svelte';
   import ModelStrip from '$lib/workflow/ModelStrip.svelte';
-  import { chain } from '$lib/workflow/chain.svelte';
+  import { chain, downstreamOf } from '$lib/workflow/chain.svelte';
   import type { PropertyHeadline, WorkflowCall, WorkflowNode, WorkflowWhatIf } from '$lib/api/types.workflow';
   import type { ModelingParams } from '$lib/api/types.modeling';
   import { paramDiff } from './store.svelte';
@@ -362,6 +362,8 @@
   );
 
   const stepNode = $derived(chain.status && desc ? chainNode(stepId) : null);
+  /** every step downstream of this one (not only the direct dependants): what a run re-runs */
+  const dependents = $derived(stepNode ? [...downstreamOf(chain.nodes, stepNode.id)].filter((id) => id !== stepNode.id) : []);
   const recipeCall = $derived(stepNode && stepNode.id === cleanName(step.outName) ? callFor(stepNode) : null);
   const recipeJob = $derived(jobOf(recipeCall));
   const recipeDiff = $derived(recipeJob && job ? paramDiff(recipeJob, job) : []);
@@ -625,7 +627,7 @@
       {#if recipeDiff.length}
         <span class="rl">Changed since the stored run of {stepNode.id} in {recipeCall.key}:</span>
         <span class="rd" title={recipeDiff.join('\n')}>{recipeDiff.slice(0, 4).join(' · ')}{recipeDiff.length > 4 ? ` · and ${recipeDiff.length - 4} more` : ''}</span>
-        <span class="rh">Run {modeling.zone ?? 'grid'} to apply{stepNode.downstream.length ? (chain.autoUpdate ? ` — ${fmt.plural(stepNode.downstream.length, 'dependent step')} will update` : ` — ${fmt.plural(stepNode.downstream.length, 'dependent step')} will be marked out of date`) : ''}.</span>
+        <span class="rh" data-dependents={dependents.length} title={dependents.length ? `${chain.autoUpdate ? 'Re-run after this run' : 'Marked out of date by this run'}: ${dependents.join(', ')}` : undefined}>Run {modeling.zone ?? 'grid'} to apply{dependents.length ? ` · ${dependents.length} downstream ${chain.autoUpdate ? 'will update' : 'go out of date'}` : ''}</span>
         <Button size="sm" variant="ghost" onclick={revertToStored}>Revert to stored</Button>
         {#if stepNode.downstream.length}
           <Button size="sm" variant="ghost" icon="chart" disabled={whatIfBusy || !job} onclick={runWhatIf} title="Run this edit and everything after it on temporary copies, show the effect, store nothing" data-whatif>

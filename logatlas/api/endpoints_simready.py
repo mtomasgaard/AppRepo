@@ -67,8 +67,12 @@ _ROLE_NAMES = {
 }
 
 
-def default_roles(grid: GridModel) -> dict:
-    """A first guess of which grid property plays which simulator role, by property name."""
+def default_roles(grid: GridModel, project=None) -> dict:
+    """A first guess of which grid property plays which simulator role: the model chain's
+    porosity / permeability / N/G when it has them, else by property name."""
+    from ..workflow.chain import chain_properties
+
+    modelled = chain_properties(project) if project is not None else {}
     upper = {n.upper(): n for n in grid.props}
     roles = {}
     for role, names in _ROLE_NAMES.items():
@@ -76,6 +80,9 @@ def default_roles(grid: GridModel) -> dict:
         if hit is not None and (role in ("ACTNUM", "SATNUM", "EQLNUM", "FIPNUM")) != grid.props[hit].discrete:
             hit = None  # region roles need a discrete property, the others a continuous one
         roles[role] = hit
+    for role, key in (("PORO", "porosity"), ("PERMX", "permeability"), ("NTG", "ntg")):
+        if modelled.get(key):
+            roles[role] = modelled[key]
     return roles
 
 
@@ -86,7 +93,7 @@ def simready_defaults(api):
     calculator operations, check thresholds and the export keywords with their deck sections."""
     grid = _grid(api)
     return {
-        "properties": default_roles(grid),
+        "properties": default_roles(grid, api.require_project()),
         "roles": [{"role": r, "section": ex.SECTIONS[r], "description": ex.DESCRIPTIONS[r],
                    "kind": "discrete" if r in ex.INTEGER else "continuous"} for r in ex.ORDER],
         "operations": list(dv.OPERATIONS),
@@ -244,7 +251,7 @@ def simready_check(api, properties: dict | None = None, thresholds: dict | None 
     will write SWATINIT ('conserve' default, 'cellAverage', 'centre'); the simulator-equivalent
     items look at that array."""
     grid = _grid(api)
-    roles = properties if properties is not None else default_roles(grid)
+    roles = properties if properties is not None else default_roles(grid, api.require_project())
     return ck.run_checks(grid, _contacts(api, contacts), roles, thresholds, get_setup(api.require_project()).model,
                          swatinitMode, swKind)
 
@@ -285,7 +292,7 @@ def simready_export(api, folder: str, properties: dict | None = None, formats: l
             raise ApiError("This project has no folder; give an absolute export folder.")
         folder = os.path.join(project.path, folder)
     cm = _contacts(api, contacts)
-    roles = properties if properties is not None else default_roles(grid)
+    roles = properties if properties is not None else default_roles(grid, api.require_project())
     model = get_setup(project).model
     checks = ck.run_checks(grid, cm, roles, None, model, swatinitMode, swKind)
     failing = [i for i in checks["items"] if i["status"] == "fail"]

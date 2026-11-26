@@ -94,7 +94,7 @@ export function installTestHook() {
       chain: {
         busy: chain.busy,
         autoUpdate: chain.autoUpdate,
-        nodes: chain.nodes.map((n) => ({ id: n.id, stage: n.stage, state: n.state, reasons: n.reasons, missing: n.missing, headline: n.headline, previous: n.previous })),
+        nodes: chain.nodes.map((n) => ({ id: n.id, stage: n.stage, state: n.state, reasons: n.reasons, missing: n.missing, headline: n.headline, previous: n.previous, reads: n.reads })),
         round: chain.round && { trigger: chain.round.trigger, planned: chain.round.planned, ran: chain.round.ran.map((r) => ({ id: r.id, ok: r.ok, ms: r.ms, error: r.error })), skipped: chain.round.skipped, done: chain.round.finishedAt !== null },
       },
     }),

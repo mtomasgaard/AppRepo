@@ -520,8 +520,70 @@ def set_volumes(api, params: dict) -> dict:
     return {"changed": True, "volumes": run_volumes(api, params)}
 
 
+# ---------------------------------------------------------------- what the model reads
+# a role of a downstream input -> the stage of the chain that models it
+ROLE_STAGES = {"porosity": "porosity", "permeability": "permeability", "rockType": "facies", "ntg": "ntg"}
+# a modelled property is the model's for its role once it fills (almost) the whole grid: a porosity
+# run in one zone of three is not yet a porosity the volumes can read
+MIN_COVERAGE = 0.95
+
+
+def chain_properties(project) -> dict[str, str]:
+    """For each role (porosity, permeability, rockType, ntg) the grid property the model chain
+    made for it: the latest single-property step of that stage whose output is in the grid and
+    defined in at least 95 % of the active cells. Downstream inputs default to these, so editing
+    a modelling step moves what is computed from it (not an imported property beside it)."""
+    grid = project.grid
+    if grid is None:
+        return {}
+    n_active = int(grid.active.sum()) or 1
+    best: dict[str, tuple[str, str]] = {}
+    for node in get_workflow(project).node_list():
+        if node.set or node.method not in ("modeling_run", "modeling_net_to_gross") or not node.outputs:
+            continue
+        role = next((r for r, s in ROLE_STAGES.items() if s == node.stage), None)
+        p = grid.props.get(node.outputs[0])
+        if role is None or p is None:
+            continue
+        if (np.isfinite(p.values) & grid.active).sum() < MIN_COVERAGE * n_active:
+            continue
+        if role not in best or (node.updated or "") > best[role][0]:
+            best[role] = (node.updated or "", p.name)
+    return {r: name for r, (_, name) in best.items()}
+
+
+# recipe keys that name a property a downstream step reads, by method
+_READ_KEYS = {
+    "sat_grid_apply": (("porosity", "porosity"), ("permeability", "permeability"), ("rockTypeProperty", "rockType")),
+    "volumes": (("porosity", "porosity"), ("ntg", "ntg"), ("sw", "sw")),
+}
+
+
+def _reads(node: Node, producers: dict[str, str], modelled: dict[str, str]) -> list[dict]:
+    """What a Sw / volumes step reads: per role the property (or N/G constant), the step that
+    made it (None = imported or not from the chain), and the chain's own property for that role
+    when the step reads another one."""
+    keys = _READ_KEYS.get(node.method)
+    call = next(iter(node.calls.values()), None)
+    if not keys or call is None:
+        return []
+    out = []
+    for key, role in keys:
+        v = call.params.get(key)
+        if v is None and role not in ("ntg",):
+            continue
+        prop = v if isinstance(v, str) else None
+        alt = modelled.get(role)
+        out.append({
+            "role": role, "property": prop, "constant": float(v) if isinstance(v, (int, float)) else None,
+            "producer": producers.get(prop) if prop else None,
+            "alternative": alt if alt and alt != prop else None,
+        })
+    return out
+
+
 # ---------------------------------------------------------------- status and update
-def _node_dict(node: Node, st, model) -> dict:
+def _node_dict(node: Node, st, model, reads: list[dict] | None = None) -> dict:
     calls = []
     for c in node.ordered_calls():
         calls.append({"key": c.key, "method": c.method, "params": c.params, "ranAt": (c.ran or {}).get("at"),
@@ -535,7 +597,7 @@ def _node_dict(node: Node, st, model) -> dict:
         "missing": [o for o in node.outputs if model is None or o not in model.props],
         "state": st.state, "reasons": st.reasons, "upstream": st.upstream, "downstream": st.downstream,
         "calls": calls, "headline": node.headline, "previous": node.previous, "notes": node.notes,
-        "updated": node.updated, "ms": node.ms,
+        "updated": node.updated, "ms": node.ms, "reads": reads or [],
     }
 
 
@@ -548,8 +610,10 @@ def status(api, current_filter: dict | None = None) -> dict:
     counts = {s: 0 for s in ("current", "stale", "failed", "never")}
     for s in states.values():
         counts[s.state] += 1
+    producers = {o: n.id for n in nodes for o in n.outputs}
+    modelled = chain_properties(project)
     return {
-        "nodes": [_node_dict(n, states[n.id], project.grid) for n in nodes],
+        "nodes": [_node_dict(n, states[n.id], project.grid, _reads(n, producers, modelled)) for n in nodes],
         "counts": counts,
         "autoUpdate": wf.auto_update,
         "savedTo": wf.path,

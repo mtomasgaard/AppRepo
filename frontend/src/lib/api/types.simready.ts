@@ -34,7 +34,8 @@ export type SimRoles = Partial<Record<SimRole, string | number | null>>;
 
 /** `simready_defaults` result. */
 export interface SimreadyDefaults {
-  /** a first guess by property name (PORO / PHIT..., PERMX / KLOGH..., SW_SHF, SATNUM...) */
+  /** a first guess: PORO / PERMX / NTG = the model chain's porosity / permeability / N/G when it has
+   * them (see SatSetup.defaults.grid), else by property name (PORO / PHIT..., PERMX / KLOGH..., SW_SHF, SATNUM...) */
   properties: Record<SimRole, string | null>;
   roles: {
     role: SimRole;
