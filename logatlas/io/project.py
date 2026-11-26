@@ -815,9 +815,10 @@ def _build_well(
     if raw is not None:
         md = raw.md
         if log_traj is not None:
-            px, py, pz = (np.array(v, dtype=float) for v in (raw.pos_x, raw.pos_y, raw.pos_tvdss - kb if raw.pos_is_tvd else raw.pos_tvdss))
+            px, py, pz = (np.asarray(v, dtype=float) for v in (raw.pos_x, raw.pos_y, raw.pos_tvdss - kb if raw.pos_is_tvd else raw.pos_tvdss))
             gaps = ~(np.isfinite(px) & np.isfinite(py) & np.isfinite(pz))
-            if gaps.any():
+            if gaps.any():  # filled on copies (the arrays may be views of the caller's table)
+                px, py, pz = px.copy(), py.copy(), pz.copy()
                 fx, fy, fz = log_traj.interpolate(md[gaps])
                 px[gaps], py[gaps], pz[gaps] = fx, fy, fz
         else:
