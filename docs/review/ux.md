@@ -654,3 +654,109 @@ as slow, not broken.
 Leave alone: the filter / marking split and its rules, the marking colour, the honesty of the
 warnings (shorten where they sit, not what they say), the stepper structure of both modelling
 views, and the per-zone run model (add "all zones", do not replace it).
+
+## Resolution
+
+Fixed on branch `worktree-agent-af2204341689cced5`, one commit per group of section 6 (`56041ca`
+group 1 ... `1f66072` group 9), then `d4230a8` (text diet), `f0b1733` (an engine deadlock found on
+the way) and `be40ac4` (docs). The user's instruction during the work - "careful not to put too
+much info and text on the pages ... the visualisations is the key elements" - outranked the
+wording of individual recommendations: where a finding asked for a sentence, the fix is a short
+label, a chip, or an "i" with the explanation on hover (`lib/ui/Info.svelte`), and existing help
+text was folded the same way (per view below). After screenshots (real clicks, drags and keys in
+the harness; 1480x940 and 1100x700, dark for the screens whose colour or density changed) are in
+`$S/uxfix/shots/` and `$S/uxfix/chain/`.
+
+Tests: `pytest` 447 passed, 1 skipped; `npm run build`, `svelte-check` 0 / 0; `npm run e2e` smoke,
+linked views and chain all pass; desktop window check passes.
+
+| ID | Status | What changed, where |
+|---|---|---|
+| UX-01 | fixed | Grid saturation (porosity, permeability, rock type), Volumes (porosity, N/G) and the hand-over roles PORO / PERMX / NTG default to the model chain's own properties once they cover the grid (>= 95 % of active cells): `chain_properties` (`logatlas/workflow/chain.py`), `default_grid_properties` / `default_roles`. An input still on its automatic value follows a newer default; one the user set keeps it (`views/simready/store.svelte.ts`). `workflow_status` lists per Sw / volumes step what it reads (`reads`, wire type `WorkflowRead`); the strip shows it in the chip's details and tags the chip "← PHIT" in amber when the step reads an imported property while the model has its own. Regression: `test_downstream_inputs_default_to_the_models_own_properties` (box model: defaults, reads, PV and STOIIP move in proportion to porosity) and `tests/e2e/chain.mjs` (Drogon, inputs NOT chosen by hand: the defaults are the model's, the strip names what the volumes read, editing the Valysar porosity target moves φ +16.5 %, PV +2.2 %, STOIIP +1.8 %; before: φ +37 %, STOIIP -0.1 %). Why PV moves less than φ: see "missed by the review" 2. |
+| UX-02 | fixed | `MapCanvas` fits into the canvas part the top bar and legend leave free (above or left of the legend, whichever is larger), follows the canvas size (dock, window) until the user pans or zooms; the notice is one chip ("assumed variogram · std not calibrated · +1", full text on click); the full warnings are under a folded *Notes (n)* in the results panel - never twice on screen. |
+| UX-03 | fixed (partly disputed) | Discrete codes take the categorical slots no coloured zone holds, from the end of the order (`codeSlots` / `codeColorAt`, `lib/charts/colors.ts`), so Floodplain is no longer Valysar blue; comparison series (logs / blocked / grid in Grid QC; wells / target / model and the variogram axes in Modelling) are inks (light dashed, mid gray, full ink), not hues. Palette validated (dataviz validator): the order passes in light and dark; the zone + code subsets used together pass adjacent checks; all 8 at once fail all-pairs CVD as any 8-hue set does - zone bands carry text labels, codes have a legend. Disputed: log-track curves keep the petrophysical family colours (charting rule 5), so a facies band can share a hue with a curve line (e.g. Channel / KLOGH violet); lines with named headers are not fills. |
+| UX-04 | fixed | Map > Variogram has *Use Spatial analysis model* when that view has a horizontal model for the same curve and zone (type, range, anisotropy and nugget share; the sill of the zone values mapped, since zone means vary less than samples; tooltip says so); Map and Spatial analysis share curve and zone (each opens on the other's last choice). |
+| UX-05 | fixed | Dock histogram: *vs rest* (marked and the rest each normalised to 100 %), on by itself under 20 % marked, a chip to override; washed bars stronger in dark theme (`lib/plots/Histogram.svelte`). |
+| UX-06 | fixed | Dock height kept as a share of the window, clamped so the view keeps >= 320 px; below 230 px one plot at a time (the bar's plot names switch it); double-click resets; Log viewer overlay starts below its toolbar (`lib/link/dock.svelte.ts`, `PlotDock`, `PlotPanels`). |
+| UX-07 / B-01 | fixed | "from" compares a zone with the same zone, the all-zone mean only with the same zone set; otherwise "first run" (`ModelStrip.svelte`). |
+| UX-08 | fixed | Statistics' switch is now the global weighting (MD / TVD / Equal segmented, the filter bar follows); the private switch is gone. |
+| UX-09 | fixed | Zones per well drops columns empty in every row, numbers compact, the Note column wraps (`DataTable` `wrap`). Fits at 1480 px. |
+| UX-10 | fixed | The declared grid is read in the background on open: `grid_prefetch` (new, not state-changing, so other calls are not held back) then `grid_load` attaches it in a moment (`logatlas/api/endpoints_grid.py`, `project.loadGrid()`); "grid loading" chip in the filter bar; one name, *Load grid*, in Map / 3D / Grid QC / Modelling; Modelling says "A saved model with N steps is rebuilt after the grid loads". Without xtgeo or a declared grid nothing starts. e2e chain waits for the grid instead of clicking. Test `test_declared_grid_is_read_ahead_without_changing_the_project`. |
+| UX-11 | fixed | The fit takes the wells with a value in the mapped zone (and only their zone paths); *Fit* again shows every well (Volve: the 7 logged wells fill the frame). |
+| UX-12 | fixed (locator deferred) | *Log* panel in the dock (`lib/link/LogPanel.svelte`): focus well's zone track and the automatic tracks that fit, marking bands with flags, exclusions hatched, filter veil, via the log viewer's `drawSingle`; follows the well clicked on the map / in 3D; opens it in the Log viewer. Deferred: the locator map in the correlation header (not cheap: a second map renderer in a header; the Log panel answers the higher-rated question). |
+| UX-13 | fixed (changed) | *Run all zones* (`Workspace.svelte`): the zone shown with its parameters as edited, then each other zone as it opens (its stored recipe, else its own proposal) - not literally "the same parameters", since distributions and variograms are proposed per zone from that zone's data; one stored run per zone, one chain update at the end. Used by the e2e chain scenario. |
+| UX-14 | fixed | Escape cancels a brush being dragged, else clears the marking (not in fields or menus) (`marking.cancelLive`, `MarkingBar`). |
+| UX-15 | fixed | The interval of the open exclusion form is drawn hatched and follows its MD fields. |
+| UX-16 / B-06 | fixed | Map notes name the rule ("incl. ≤ 60° removes every PHIT sample here"); Statistics subtitles count contributing wells ("8 of 9 wells", from `filter_intervals` with the curve); the filter-rule recap on every card is gone (it is in the filter bar). |
+| UX-17 / B-05 | fixed | Grid QC counts samples with a value of the blocked curve - the filter bar's units (`logatlas/grid/wells.py`); the log header says "631 depth rows in view" with the well's sample count in its tooltip. |
+| UX-18 | fixed | Warning, grid chip and counts share one right-hand group that shrinks but never adds a row; the dominance chip reads "79 % from 55_33-A-4 · TVD weight". |
+| UX-19 | fixed | Popovers capped to the room below them (`use:keepInViewport`), Data quality's *Done* sticky. |
+| UX-20 | fixed (partly) | Track headers keep the curve name and shorten the unit (°, Ω·m); pick labels ellipsize inside the last track. Not done: the toolbar wrapping "as one group". |
+| UX-21 | fixed | 3D frames the zone part of the paths in *Context* mode and anchors labels where the path enters the selected zones. |
+| UX-22 | fixed (changed) | Instead of merging the two strips, the second (FWL · function · RMSE · grid Sw · STOIIP) is removed: the stepper beside the content already shows each step's state; the model strip's numbers sit on its chip row; the report line is an icon with the text on hover. Not done: stat-tile detail truncation and the contacts table's Rs column at 1100 px. |
+| UX-23 | fixed | Changed-since uses the panel's words ("Target distribution: declustered → normal", `paramLabel`); contacts / checks name the UI path, not `simready_derive`. |
+| UX-24 / B-07 | fixed | Output range refused with the parameter named: min ≥ max, outside the physical range ([0, 1] for porosity, Sw, Vsh, N/G; > 0 for permeability), or beyond all data (`_check_output_range`, `logatlas/modeling/transform.py`); test `test_an_impossible_output_range_names_the_parameter`. |
+| UX-25 / B-03 | fixed | Without an FWL steps 1 and 2 say "needs an FWL" (todo); step 2 says "not fitted" / "fit failed" instead of "fitting…" forever. |
+| UX-26 / B-04 | fixed | Wells without a location are not drawn at NaN; the map says "2 wells without location · add wellheads.csv" (format on hover) and keeps a ≥ 1 km frame; their table rows stay; the crossing note says "no location: crossing angle unknown"; load warnings end with their fix; the path-only chooser always shows the format line with the conventions on hover. Wire type `WellInfo.x/y` is now `number | null` (it was null in practice). |
+| UX-27 | fixed | Keep-only chips name what was kept ("PHIT 0.24–0.37 × KLOGH 8.2–2,828 (3 wells)"); pointing at a chip draws its map area on the map. |
+| UX-28 | fixed | Empty states name the rule with a remove button (`lib/ui/FilterRules.svelte`); the map says "PHIT ≥ 0.9 leaves no Mean PHIT in Valysar" (no lower-casing). |
+| UX-29 | fixed | "Map zone" select first; the chips are titled "Filter: zones" with their explanation on hover. |
+| UX-30 | fixed | Zone chips in the Statistics header row. |
+| UX-31 | fixed | Grip: double-click resets; Home / End; arrows 8 px, Page up / down 48 px. |
+| UX-32 / B-09 | fixed | "Valysar · 8 of 9 wells" when the filter leaves 8 (wells with a value). |
+| UX-33 | fixed | Contour labels rotated along their line with a halo, no box, spread apart; well labels keep their collision placement. |
+| UX-34 | fixed | "1 well here has"; whole-metre depths in the Overview table; *Max incl.* "0 (assumed)" for wells assumed vertical; "mean phit" no longer lower-cased. |
+| UX-35 | fixed | Zone labels drop "Fm." / "Gp." before cutting ("Hugin", not "Hugi…"); white labels on light fills get a dark halo. |
+| UX-36 | fixed | The sill label moves below the line or to the left end when a point is under it. |
+| UX-37 / B-08 | fixed | The dependent count is every step downstream (3), with their names on hover. |
+| UX-38 | fixed | The report is an icon on the strip (text on hover) and disappears when a step it did not touch goes out of date. |
+| B-02 | fixed | The coverage matrix leaves out INCL / TVDUNC (computed from the path for every sample; the subtitle says so). |
+
+**Timings (the reviewer's note).** Measured in the e2e chain scenario: rebuild of the three-zone
+Drogon model 12.8 s (facies 1.0, porosity 2.1, co-simulated permeability 8.9 = ~3 s per zone, N/G
+0.1, Sw 0.7 s); the update after a porosity edit 9-10 s. Per zone this is the documented 2.5-3 s;
+the docs' "about 5 s" was a one-zone model. Not a regression; `docs/model-chain.md` now says what
+each figure covers.
+
+**Missed by the review (found while fixing).**
+1. *Engine deadlock (fixed, `f0b1733`).* Grid QC's parallel reading calls could freeze the Python
+   engine for good: two threads inside xtgeo's compiled core deadlocked (one holding the GIL,
+   waiting for xtgeo's mutex). Hit twice while taking screenshots. Every xtgeo call now goes
+   through one lock (`XTGEO_LOCK`); test `test_concurrent_grid_calls_do_not_deadlock`.
+2. *Per-facies porosity with one target distribution (not changed, for the modelling owner).*
+   With porosity modelled per facies, a target "Normal 0.26 / 0.07" applies to every facies: coal
+   goes 0.02 → 0.21 and floodplain 0.11 → 0.22, while the net channels stay at 0.27. This is why the
+   volumes move only ~2 % for a +16 % cell-mean change, and it is probably not what a geomodeller
+   means by "raise the target mean". The per-facies overrides exist (`docs/modeling.md` 7.7); the
+   UI could say which facies a target applies to.
+3. The hand-over roles (PORO / PERMX / NTG) had the same imported-property default as UX-01 (fixed with it).
+4. The Simulation model's second status strip duplicated the stepper (removed, UX-22).
+5. `WellInfo.x / y` were typed `number` but arrive as `null` for wells without a location
+   (the correlation ordering assumed numbers; fixed with the type).
+
+**Text diet, per view (what was removed or folded).**
+* Map: help sentences under "Zones shown", "Colour paths along hole", "Selected zones only", grid
+  map type and the manual variogram → hover; the 3-4-line warning banner → one chip; warnings in
+  the results panel → *Notes (n)*; data-quality notes → folded; "Load 3D grid" + its sentence gone
+  (auto-load).
+* Plot dock / marking bar: "drag in a plot, or Shift-click wells here, to mark samples in every
+  view" → tooltip on "Nothing marked".
+* Log viewer: "click a band to zoom", "Hover the tracks", the empty "Excluded: nothing in this well
+  – use …" line removed (tooltips).
+* Statistics: the filter recap on six card subtitles → "8 of 9 wells"; raincloud key (two lines)
+  → "How to read ⓘ"; private weighting switch gone; empty states name the rule instead of a
+  paragraph.
+* Spatial analysis: warnings under each variogram fold to one line (first warning + "+2").
+* 3D view: three panel sentences → hover.
+* Modelling: the proposal's notes → *Notes (n)*; truncation and fractions explanations → hover;
+  the dependent-steps clause shortened.
+* Simulation model: the second strip removed; the report line → icon; "Where these numbers come
+  from" → first line + *Sources (n)*; the volumes' counting rule → hover (an outdated Sw stays visible).
+* Overview, Grid QC: unchanged apart from the coverage subtitle and counts; Grid QC's chart is the
+  largest element at both sizes.
+
+The largest element of every analysis view at 1480x940 and 1100x700 is now the visualisation
+(`P-*.png`); at 1100x700 the Map keeps ≥ 320 px with the dock open.
+
+**Deferred.** The correlation locator map (UX-12, see above); UX-20's toolbar wrapping; UX-22's
+tile truncation and Rs column; finding 2 above (modelling semantics, outside the UX scope).
