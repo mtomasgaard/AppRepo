@@ -116,8 +116,11 @@ def grid_unload(api):
 @_grid_errors
 def grid_property_remove(api, name: str):
     """Forget a grid property (files on disk are not touched). Returns the GridSummary."""
+    from ..workflow.chain import forget_properties
+
     model = _grid(api)
     model.remove_property(name)
+    forget_properties(api, [name])
     api.invalidate()
     return model.summary()
 

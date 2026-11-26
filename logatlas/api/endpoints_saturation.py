@@ -29,6 +29,7 @@ from ..saturation.functions import FitOptions, describe_functions, get_function
 from ..saturation.model import RockTyping, SaturationModel
 from ..saturation.store import Setup, get_setup, save_setup
 from ..simready.simulator import mark_stale
+from ..workflow.chain import recorded, setup_saved
 from .core import ApiError, endpoint
 
 
@@ -264,6 +265,7 @@ def sat_set_contacts(api, contacts: dict, notes: list | None = None):
     setup = Setup(new, setup.model, setup.origin, setup.path, list(notes) if notes is not None else setup.notes)
     save_setup(project, setup)
     mark_stale(project.grid, setup.contacts, setup.model)
+    setup_saved(api)
     api.invalidate()
     return _setup_dict(api, setup)
 
@@ -280,6 +282,7 @@ def sat_set_model(api, model: dict | None = None):
                   setup.origin, setup.path, setup.notes)
     save_setup(project, setup)
     mark_stale(project.grid, setup.contacts, setup.model)
+    setup_saved(api)
     api.invalidate()
     return _setup_dict(api, setup)
 
@@ -488,6 +491,7 @@ def sat_grid_preview(api, k: int | None = None, section: dict | None = None, out
 
 
 @endpoint(mutates=True)
+@recorded
 @_user_errors
 def sat_grid_apply(api, name: str = "SW_SHF", porosity: str | None = None, permeability: str | None = None,
                    rockTypeProperty: str | None = None, integration: str = "cell", outputs: dict | None = None,
