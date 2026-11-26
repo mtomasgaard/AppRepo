@@ -1,0 +1,41 @@
+{
+ "what": "from_frames on tier L frames already in memory (scripts/make_synthetic_field.py make_frames: one long pandas table sorted by well and MD, 11.97 M rows; wellheads; 26 K picks)",
+ "how": "scratchpad frames_probe.py: make_frames('L', jobs=4); then from_frames(**frames), Api.set_project, project_summary; RSS (VmRSS) with the frames alone, with frames + project, the project alone after deleting the frames and malloc_trim; single runs",
+ "machine": {
+  "os": "Linux container (kernel 6.18), local disk",
+  "cpu": "Intel Xeon @ 2.10GHz, 4 cores",
+  "ram_gb": 15,
+  "python": "3.13",
+  "numpy": "2.5.5",
+  "pandas": "3.1.1",
+  "pyarrow": "26.0.1"
+ },
+ "runs": [
+  {
+   "code": "first version (copies every column, picks filtered per well)",
+   "from_frames_s": 16.7,
+   "to_first_answer_s": 26.1,
+   "rss_frames_gb": 4.61,
+   "rss_frames_plus_project_gb": 8.18,
+   "peak_gb": 8.43
+  },
+  {
+   "code": "faster null markers, picks grouped once",
+   "from_frames_s": 14.2,
+   "to_first_answer_s": 24.2,
+   "rss_frames_gb": 4.6,
+   "rss_frames_plus_project_gb": 8.04,
+   "rss_project_gb": 3.7,
+   "peak_gb": 8.3
+  },
+  {
+   "code": "final: a sorted float64 frame is adopted without a copy",
+   "from_frames_s": 8.9,
+   "to_first_answer_s": 18.4,
+   "rss_frames_gb": 4.66,
+   "rss_frames_plus_project_gb": 5.89,
+   "rss_project_gb": 3.73,
+   "peak_gb": 6.15
+  }
+ ]
+}

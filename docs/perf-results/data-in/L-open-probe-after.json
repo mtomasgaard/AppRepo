@@ -1,0 +1,52 @@
+{
+ "what": "Fresh process open of tier L after this work (same probe as L-open-probe-before.json)",
+ "how": "scratchpad open_probe.py <worktree> <folder>; single runs unless noted",
+ "machine": {
+  "os": "Linux container (kernel 6.18), local disk",
+  "cpu": "Intel Xeon @ 2.10GHz, 4 cores",
+  "ram_gb": 15,
+  "python": "3.13",
+  "numpy": "2.5.5",
+  "pandas": "3.1.1",
+  "pyarrow": "26.0.1"
+ },
+ "runs": [
+  {
+   "run": "columnar folder, before the summary was stored (open = summary over the mapped columns)",
+   "open": 4.48,
+   "rss_open": 3.47
+  },
+  {
+   "run": "columnar folder L.logatlas, cold-ish (just written, pages evicted while writing)",
+   "import": 0.85,
+   "open": 1.25,
+   "stats": 6.71,
+   "rss_open": 0.95,
+   "rss_after": 1.55,
+   "peak": 3.1
+  },
+  {
+   "run": "same, warm",
+   "import": 0.86,
+   "open": 1.4,
+   "stats": 6.24,
+   "rss_open": 0.95,
+   "rss_after": 1.55,
+   "peak": 3.1
+  },
+  {
+   "run": "LAS folder, cache off (first open, serial parse: no __main__ guard)",
+   "import": 0.79,
+   "open": 81.12,
+   "stats": 7.67,
+   "rss_open": 3.44,
+   "rss_after": 3.93,
+   "peak": 6.34
+  },
+  {
+   "run": "columnar, LOGATLAS_MMAP=0 (read fully), earlier build without the stored summary",
+   "open": 8.69,
+   "rss_open": 3.62
+  }
+ ]
+}

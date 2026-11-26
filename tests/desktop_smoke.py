@@ -23,6 +23,8 @@ from pathlib import Path
 
 import webview
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # the checkout this file is in, not an installed copy
+
 from logatlas.api import Api
 from logatlas.app import WEB_INDEX, create_window
 
