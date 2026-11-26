@@ -5,6 +5,10 @@ measures it at the size of a large, old field, says where the time and the memor
 records what was changed, with numbers before and after. Engine side only (Python, loading, the
 wire); drawing in the browser is the next piece of work - section 9 lists what it starts from.
 
+Drawing and interaction in the browser: [performance-views.md](performance-views.md). The index of
+all performance tests, with settings and the procedure for a real field and machine:
+[performance-handover.md](performance-handover.md).
+
 
 **In short.** On a 600-well, 12-million-sample field with a 10-million-cell grid (tier L) the old
 engine needed 2 minutes to open the project every time, 10 - 80 s per view, and was killed for

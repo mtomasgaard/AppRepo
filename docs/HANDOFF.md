@@ -111,15 +111,16 @@ each must do is also summarised here.
    `docs/performance.md` section 16; raw results in `docs/perf-results/data-in/`.
    NOT done: tier XL through the new path (needs the columns written to disk well by well -
    section 16.8); folded into 4.
-3. Visualisation (running since 2026-11-26 20:35 UTC; it ran in parallel with 2 for one round -
-   the user: "you can run 2 parallel, but when one is done it is back to one at the time" - so
-   nothing else starts until it is merged; it branched BEFORE 2 was merged, expect small conflicts
-   in `logatlas/app.py`, `__main__.py`, `api/endpoints_project.py`; it writes
-   `docs/performance-views.md`): rendering and interaction cost of every view on tier L - map, log
-   viewer, plots, 3D, lists - measured with the GPU off first (request 18); also the wire changes
-   the engine could not make alone: superseded requests, progress, one call per view, bounded 3D
-   payloads (`docs/performance.md` sections 9, 10, 12).
-4. Compute kernels (after 3): the facies preview (Gibbs sampler, O(n^2) in Python: 65 - 90 s at
+3. Visualisation (done, merged): `tests/e2e/perf.mjs` (UI benchmark, GPU off first),
+   `docs/performance-views.md`, settings in `frontend/src/lib/perf.ts`; canvas paths in chunks,
+   the map's content as a cached layer, one request in flight per query (`createQuery`), the 3D
+   view under software rendering with context-loss recovery, `--no-gpu`, elapsed time on long
+   loads. Tier L: map pan 36.8 s -> 0.8 s, the 12 s Modelling freeze gone, 3D rotate 7.7 -> 14.8
+   fps. After the merge (by hand): the default 3D frame no longer depends on which answer arrives
+   first, the Overview folds and groups load warnings. NOT done (its section 13): a batch call for
+   Statistics, a coarse grid shell while the 3D camera moves (`grid_mesh` cell stride), the map's
+   marking as its own layer, progress / cancel for long jobs, the JS heap drift.
+4. Compute kernels (next): the facies preview (Gibbs sampler, O(n^2) in Python: 65 - 90 s at
    tier L), the stratigraphic frame behind the variograms, Grid QC's first cell location, cell
    volumes - compiled kernels or approximations to be agreed. Plus what 2 left: a streamed write
    of the columnar folder so tier XL can be built and measured, and the per-view memory peaks

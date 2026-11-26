@@ -5,8 +5,8 @@ machine. It is the index of the performance work: every test, the command that r
 question it answers, where the numbers are, which settings exist and how to choose them. The
 detailed write-ups are linked, not repeated.
 
-**Status of this document:** engine and data-in parts complete; the parts marked *pending* are
-filled in when the work they describe is merged (see `docs/HANDOFF.md` for what is running).
+**Status of this document:** engine, data-in and views parts complete; the compute-kernel part is
+*pending* and filled in when that work is merged (see `docs/HANDOFF.md` for what is running).
 
 **The short route for the user's data** (details in `README.md` "From DataFrames" and
 `docs/performance.md` section 16):
@@ -174,17 +174,58 @@ Things the data-in work established that matter on the real data:
 * Bad input becomes warnings in `project.meta["warnings"]`, never a traceback or a silent drop
   (examples in section 16.1). Read them after every `from_frames`.
 
-### 4.6 Views: drawing and interaction (*pending - agent running*)
+### 4.6 Views: drawing and interaction (done)
 
-To come in `docs/performance-views.md` and `docs/perf-results/views/`: `tests/e2e/perf.mjs` -
-time to first paint and to the settled frame per view and interaction, frame times while panning /
-rotating / brushing, DOM size, heap, requests per interaction - measured with the GPU off first.
+Write-up with test records (what / how / why / result), things tried and rejected, and which check
+proves what: `docs/performance-views.md`. Raw files: `docs/perf-results/views/` (per tier and GPU
+configuration, before and after, plus `*-compare.md`).
 
-### 4.7 Compute kernels (*not started*)
+Harness: `tests/e2e/perf.mjs` - the real UI bundle in headless Chromium with the real engine over
+stdio; `--project <dir>`, `--gpu off|on|both`, `--views`, `--interactions`, `--out r.json --md r.md`,
+`--compare a.json b.json`. Per view and interaction: time to the settled frame (no request in
+flight, then the frame that shows the result), frame times while the pointer moves (frames over
+50 ms, the worst frame = main thread blocked), requests sent and how many were already superseded,
+bytes, DOM nodes, JS heap. `tests/desktop_perf.py <folder> [--no-gpu]` takes the key timings in the
+real desktop window.
 
-The facies preview (65 - 90 s at tier L: a Python loop, O(n^2) in the conditioning cells), the
-frame behind the variograms (3 s), Grid QC's first cell location (62 s), cell volumes (18 s first
-time). `docs/performance.md` sections 9 and 12 say what each needs.
+| scenario | the user action | budget (tier L, GPU off) | why |
+|---|---|---|---|
+| open (every view) | clicking the view in the sidebar | usable < 1 s | the wait the user notices first |
+| zone / rule / well toggle / curve | a filter or property change | result < 0.3 s where the engine answers in that time | the most frequent interactions |
+| pan / zoom / hover (map, logs) | moving around a display | 30 fps, no frame > 100 ms | jank is felt at once, and worse over a remote display |
+| brush, lasso, dock | linked views: marking in a plot or on the map | settles < 0.5 s after the pointer stops | a request per pointer move piles up |
+| well list, search, well picker | finding one of 600 wells | no frame > 100 ms while typing | lists that render every row block typing |
+| rotate (3D) | orbiting | 15 fps under software rendering | the one display that needs WebGL |
+| heap over 20 view switches | a working session | stable | leaks show after hours of use |
+
+Why GPU off is the primary configuration: the target's GPU is unreliable, so the bad day is the
+design case. Note that the test machine has no GPU at all - "GPU on" there only exercises
+Chromium's GPU code path on a software renderer. **A real GPU has never been measured.**
+
+Result at tier L, GPU off (single runs; differences under about 30 % are noise): map pan 36.8 s ->
+0.8 s, zoom 5.5 -> 0.6 s, hover 23 -> 0.7 s (worst frame 33 ms); a brush sends 10 requests instead
+of 60; the 12 s frozen frame in Modelling is gone (167 ms); 3D rotate 7.7 -> 14.8 fps. What is
+left is engine time: map open 12.8 s cold, statistics 2.1 s, spatial 6 s, Grid QC first open 74 s,
+Modelling open about 4 minutes (section 4.7). Lists of 600 wells needed no virtualisation.
+JS heap over 20 view switches grew 15.8 -> 43 MB and the drift was not traced.
+
+What decided the outcome (so nobody repeats the search): the 2D cost was not the number of marks
+but (a) Skia's CPU rasteriser being far worse than linear in the shapes per canvas path - paths
+are now cut into chunks of 128 - and (b) redrawing everything on every pointer move - the map now
+moves a cached layer and redraws at rest. No chart library and no WebGL for 2D was needed.
+
+Functional checks (`tests/e2e/perfchecks.mjs`, part of `npm run e2e`): request coalescing, a lost
+WebGL context restored in place (camera and marking kept), the 3D view without WebGL, the default
+3D frame independent of loading order. `tests/test_no_gpu.py`, `tests/test_views_payloads.py`.
+
+### 4.7 Compute kernels (*pending - agent running*)
+
+What the views still wait for at tier L, all of it engine time: opening Modelling (about 4
+minutes; the facies preview is a Python loop, O(n^2) in the conditioning cells), Grid QC's first
+open (74 s: every sample located in the grid once), the map's first open (13 s), volumes the first
+time (17 - 18 s), the frame behind the variograms (3 - 6 s), the Statistics view's 7 - 8 requests
+sharing Python's GIL (2 s). `docs/performance.md` sections 9 and 12 and `docs/performance-views.md`
+section 9 say what stands in the way of each.
 
 ## 5. What the numbers say, in short (tier L, warm, engine + transport, before -> after)
 
@@ -227,8 +268,13 @@ Choices that are not settings but decide speed and memory: float64 everywhere (f
 the logs and change results in the 7th digit - not done); dense columns (above); which curves are
 passed in at all. The full table with every data-in setting: `docs/performance.md` section 16.7.
 
-*Pending:* the settings of the views (thinning thresholds, point and triangle budgets, `--no-gpu`)
-are added here when that work is merged.
+Launch options and view settings:
+
+| setting | default | what it does | how to choose |
+|---|---|---|---|
+| `--no-gpu` / `LOGATLAS_NO_GPU=1` | off | keeps the webview off the GPU (Qt: `QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu`; WebView2: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--disable-gpu`, untested) | on when the VDI's GPU misbehaves (black or flickering views, a lost 3D view). The 2D views are drawn on the CPU either way; only 3D gets slower. `logatlas.show()` honours the environment variable |
+| `frontend/src/lib/perf.ts` | (constants; rebuild with `npm run build`) | every threshold of the views in one module: request debounce (120 ms), live brush interval (140 ms), canvas path chunk (128), when the map moves a cached layer instead of redrawing (a draw slower than 12 ms), how soon the sharp picture returns (140 / 180 ms), smallest along-hole segment (1.5 px), 3D pixel ratio at rest / while moving under software rendering (1 / 0.5), 3D along-hole point budget (240,000) | table with what each trades and how to choose it: `docs/performance-views.md` section 10. Over a slow remote display raise the "rest" times and the debounce; with a working GPU raise the 3D budgets |
+| Windows "show animations" off | follows the OS | removes every animation the app has (`prefers-reduced-motion`) | recommended on a remote display |
 
 How to reason from machine and data to settings (the engine part):
 
@@ -243,8 +289,10 @@ How to reason from machine and data to settings (the engine part):
   per-view analysis calls (GIL). A very large core count is not a reason to expect faster filters.
 * **Disk.** Project cache and columnar folder on local SSD. A network share is acceptable as the
   source that is converted once.
-* **GPU.** Assume none: the 2D views do not use it; the 3D view is the only one that does
-  (*pending*: its fallback and the `--no-gpu` switch).
+* **GPU.** Assume none: the 2D views do not use it. The 3D view is the only one that does; it
+  says "Software 3D" when WebGL runs on the CPU, recovers from a lost context without a reload,
+  and shows one message when there is no WebGL at all. Whether to start with `--no-gpu` is decided
+  by looking: `edge://gpu` in Edge on the VDI, then the 3D view with and without the switch.
 
 ## 7. Procedure on the real machine with the real field
 
@@ -269,7 +317,13 @@ How to reason from machine and data to settings (the engine part):
    (`--only stats.,map.`), and keep every result file with a `--label`. Result files describe
    themselves (machine, library versions, settings in effect, scenario definitions);
    `python scripts/bench.py --compare a.json b.json` prints two of them side by side with ratios.
-7. Report to the user in their terms: how long the field takes to open, what a zone or filter
+7. The views: `node tests/e2e/perf.mjs --project <that folder> --gpu both --out views.json --md
+   views.md` (Node 22 and Playwright's Chromium; `LOGATLAS_PYTHON` points at the environment's
+   `python.exe`), compare with `docs/perf-results/views/L-gpu-off-after.json`; then
+   `python tests/desktop_perf.py <folder>` with and without `--no-gpu` - that is the real WebView2
+   window, which headless Chromium is not. Last, by hand over the remote display: pan the map,
+   brush in the plot dock, rotate the 3D view - repaint traffic cannot be measured from inside.
+8. Report to the user in their terms: how long the field takes to open, what a zone or filter
    change costs, what does not fit - with the result files beside it.
 
 ## 8. Facts still to be collected (asked on 2026-11-26, not yet answered)
