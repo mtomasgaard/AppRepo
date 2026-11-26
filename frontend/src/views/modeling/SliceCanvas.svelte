@@ -26,6 +26,7 @@
   import { modeling, paramDiff, type Axis } from './store.svelte';
   import { faciesColor } from './palette';
   import { placeLabels, type LabelItem } from '../map/geo';
+  import Elapsed from '$lib/ui/Elapsed.svelte';
   import { drawQuads, fitMap, inQuad, mx, my, rasterCanvas, rgbaOf, type MapView, type Pane } from './sliceDraw';
 
   interface Props {
@@ -576,7 +577,7 @@
         <span class="tag">stored property</span>
       {:else if preview}
         <span class="tag preview" title="the slice a run would write with these parameters - nothing is stored until you run">preview · not stored</span>
-        <span class="muted">{fmt.duration(preview.ms.total)}{previewLoading ? ' · updating…' : ''}</span>
+        <span class="muted">{fmt.duration(preview.ms.total)}{previewLoading ? ' · updating…' : ''}<Elapsed active={previewLoading} /></span>
       {/if}
     </span>
   </div>
@@ -618,7 +619,7 @@
     {:else if !layerMode && !preview && !modelsHere(modeling.step)}
       <div class="over"><EmptyState compact icon="info" title="Nothing to preview" message="Choose a property or a facies model for this step." /></div>
     {:else if !layerMode && !preview}
-      <div class="over"><EmptyState compact icon="modeling" title={s.defaultsLoading || previewLoading ? 'Simulating the first preview…' : 'Waiting for parameters'} /></div>
+      <div class="over"><EmptyState compact icon="modeling" title={s.defaultsLoading || previewLoading ? 'Simulating the first preview…' : 'Waiting for parameters'} /><span class="muted"><Elapsed active={s.defaultsLoading || previewLoading} /></span></div>
     {/if}
     {#if previewError && preview && !layerMode}
       <div class="err"><ErrorNotice compact error={previewError} title="The latest parameters failed; the last good preview is shown" /></div>

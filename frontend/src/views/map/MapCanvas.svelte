@@ -828,58 +828,109 @@
   }
 
   /** Curve values painted along the zone part of each path (same colour scale as the markers). */
+  /**
+   * The segments of a lateral as drawn, decimated to the screen: points closer than
+   * PERF.mapSegmentMinPx to the last kept point are merged into the next segment (it takes the
+   * colour of its end sample) - at field scale hundreds of thousands of sub-pixel segments cost
+   * seconds to rasterise and show nothing more. Flat [x0, y0, x1, y1, i, continues, ...].
+   */
+  function lodSegments(L: Lateral, v: View): number[] {
+    const out: number[] = [];
+    const n = L.x.length;
+    const valid = (i: number) => !(L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]);
+    let px = 0;
+    let py = 0;
+    let have = false;
+    let cont = 0;
+    for (let i = 1; i < n; i++) {
+      if (!valid(i)) {
+        have = false;
+        continue;
+      }
+      if (!have) {
+        px = toX(v, L.x[i - 1]);
+        py = toY(v, L.y[i - 1]);
+        have = true;
+        cont = 0;
+      }
+      const x = toX(v, L.x[i]);
+      const y = toY(v, L.y[i]);
+      const last = i === n - 1 || !valid(i + 1);
+      if (!last && Math.abs(x - px) + Math.abs(y - py) < PERF.mapSegmentMinPx) continue;
+      out.push(px, py, x, y, i, cont);
+      px = x;
+      py = y;
+      cont = 1;
+    }
+    return out;
+  }
+  /** stroke the segments `pick` selects as polylines (a sub-path per run), PERF.canvasPathChunk runs per stroke */
+  function strokeRuns(ctx: CanvasRenderingContext2D, seg: number[], pick: (i: number) => boolean) {
+    let n = 0;
+    let prevIn = false;
+    ctx.beginPath();
+    for (let o = 0; o < seg.length; o += 6) {
+      const inside = pick(seg[o + 4]);
+      if (!inside) {
+        prevIn = false;
+        continue;
+      }
+      if (!(prevIn && seg[o + 5])) {
+        if (++n > PERF.canvasPathChunk) {
+          ctx.stroke();
+          ctx.beginPath();
+          n = 1;
+        }
+        ctx.moveTo(seg[o], seg[o + 1]);
+      }
+      ctx.lineTo(seg[o + 2], seg[o + 3]);
+      prevIn = true;
+    }
+    ctx.stroke();
+  }
+
   function drawLaterals(ctx: CanvasRenderingContext2D, v: View) {
     const t = chartTheme();
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     for (const L of laterals) {
       const hi = L.name === highlighted;
       const mk = marking ? (L.mark ?? null) : null;
       const on = (i: number) => !!mk && mk[i] === 1 && mk[i - 1] === 1;
+      const seg = lodSegments(L, v);
       // halo under the whole painted run
       ctx.strokeStyle = hi ? t.highlight : withAlpha(t.surface, 0.9);
       ctx.lineWidth = hi ? 9 : 7.5;
-      ctx.beginPath();
-      for (let i = 1; i < L.x.length; i++) {
-        if (L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
-        ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
-        ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
-      }
-      ctx.stroke();
+      strokeRuns(ctx, seg, () => true);
       if (mk) {
         // linked views: marked stretches of the painted run get the marking-colour casing
         for (const [style, width] of [[t.mark, 11.5], [t.surface, 8]] as const) {
           ctx.strokeStyle = style;
           ctx.lineWidth = width;
-          ctx.beginPath();
-          for (let i = 1; i < L.x.length; i++) {
-            if (!on(i) || L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
-            ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
-            ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
-          }
-          ctx.stroke();
+          strokeRuns(ctx, seg, on);
         }
       }
       // one path per colour (a stroke per segment cost seconds per frame at hundreds of wells);
       // while something is marked, the unmarked values are painted thinner and paler
       const byColor = new Map<string, number[]>();
-      for (let i = 1; i < L.x.length; i++) {
-        if (L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
+      for (let o = 0; o < seg.length; o += 6) {
+        const i = seg[o + 4];
         const key = (mk && !on(i) ? '0' : '1') + L.color[i];
         let list = byColor.get(key);
         if (!list) byColor.set(key, (list = []));
-        list.push(i);
+        list.push(o);
       }
-      for (const [key, idx] of byColor) {
+      for (const [key, offs] of byColor) {
         const thin = key[0] === '0';
         ctx.lineWidth = thin ? 2.5 : 5;
         ctx.globalAlpha = thin ? 0.55 : 1;
         ctx.strokeStyle = key.slice(1);
-        for (let s = 0; s < idx.length; s += PERF.canvasPathChunk) {
+        for (let s = 0; s < offs.length; s += PERF.canvasPathChunk) {
           ctx.beginPath();
-          for (let k = s, e = Math.min(idx.length, s + PERF.canvasPathChunk); k < e; k++) {
-            const i = idx[k];
-            ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
-            ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
+          for (let k = s, e = Math.min(offs.length, s + PERF.canvasPathChunk); k < e; k++) {
+            const o = offs[k];
+            ctx.moveTo(seg[o], seg[o + 1]);
+            ctx.lineTo(seg[o + 2], seg[o + 3]);
           }
           ctx.stroke();
         }

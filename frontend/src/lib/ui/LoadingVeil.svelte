@@ -6,6 +6,7 @@
   </div>
 -->
 <script lang="ts">
+  import Elapsed from './Elapsed.svelte';
   interface Props {
     show: boolean;
     label?: string;
@@ -16,7 +17,7 @@
 {#if show}
   <div class="veil" role="status" aria-live="polite">
     <span class="spinner" aria-hidden="true"></span>
-    <span class="lbl">{label}…</span>
+    <span class="lbl">{label}…<Elapsed active={show} /></span>
   </div>
 {/if}
 
@@ -41,6 +42,11 @@
     border: 2px solid var(--grid);
     border-top-color: var(--accent);
     animation: spin 0.8s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
+    }
   }
   @keyframes spin {
     to {

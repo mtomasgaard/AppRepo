@@ -62,9 +62,9 @@ export const SCENARIOS = {
   pan: { action: 'mouse drag across the centre of the canvas, 3 legs of 15 steps', user: 'pans the map / log tracks', budget: { frameMs: 100, fps: 30 } },
   zoom: { action: '8 wheel steps of 240 px (4 in, 4 out), 30 ms apart', user: 'zooms', budget: { frameMs: 100, fps: 30 } },
   hover: { action: 'pointer moved across the canvas in 40 steps (no button)', user: 'reads tooltips', budget: { frameMs: 50 } },
-  lasso: { action: 'Shift-drag a square lasso over the middle of the map', user: 'marks wells by area', budget: { settleMs: 500, frameMs: 100 } },
+  lasso: { action: 'Shift-drag a square lasso over the middle of the map; budget counted from mouse-up', user: 'marks wells by area', budget: { settleMs: 500, frameMs: 100, afterInput: true } },
   dockOpen: { action: 'open the plot dock (setDock open)', user: 'opens the plots under the view', budget: { settleMs: 1000 } },
-  brush: { action: 'drag on the docked histogram across 4 positions, 10 steps each; settled = after mouse-up', user: 'brushes a value range (linked views)', budget: { settleMs: 500, frameMs: 100 } },
+  brush: { action: 'drag on the docked histogram across 4 positions, 10 steps each; settled = after mouse-up', user: 'brushes a value range (linked views)', budget: { settleMs: 500, frameMs: 100, afterInput: true } },
   switchWell: { action: 'log viewer well -> the next of 5 logged wells, one after the other (mean, worst kept)', user: 'steps through wells', budget: { settleMs: 300 } },
   wellList: { action: '12 wheel steps of 400 px over the log viewer well list', user: 'scrolls the well list', budget: { frameMs: 100 } },
   search: { action: 'type "NX7-A-1" in the log viewer well search, 60 ms/key', user: 'searches a well', budget: { frameMs: 100 } },
@@ -154,6 +154,9 @@ function instrument() {
     const q1 = window.__logatlas.queryStats();
     return {
       settleMs: Math.round(settledAt - mark),
+      // from the end of the input (mouse-up, last key) to the settled frame: what the user waits for after acting
+      afterInputMs: P.inputEnd ? Math.round(settledAt - P.inputEnd) : null,
+      inputMs: P.inputEnd ? Math.round(P.inputEnd - mark) : null,
       lastAnswerMs: calls.length ? Math.round(Math.max(...calls.map((c) => c.t1)) - mark) : 0,
       calls: calls.length,
       methods: [...new Set(calls.map((c) => c.m))].join(' '),
@@ -492,7 +495,8 @@ const fmtMB = (b) => (b >= 1e5 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b 
 function verdict(name, x) {
   const b = SCENARIOS[name]?.budget;
   if (!b) return '';
-  const ok = (b.settleMs == null || x.settleMs <= b.settleMs) && (b.frameMs == null || x.worstFrame <= b.frameMs);
+  const settle = b.afterInput && x.afterInputMs != null ? x.afterInputMs : x.settleMs;
+  const ok = (b.settleMs == null || settle <= b.settleMs) && (b.frameMs == null || x.worstFrame <= b.frameMs);
   return ok ? ' ✓' : ' ✗';
 }
 export function markdown(result) {
@@ -516,7 +520,7 @@ export function markdown(result) {
           continue;
         }
         if (x.typeSettleMs != null) lines.push(`| ${v}.${name}: type 3 chars / toggle a well | ${fmtMs(x.typeSettleMs)} / ${fmtMs(x.toggleSettleMs)} | ${x.toggleCalls ?? ''} | | | ${x.typeLong50} | ${fmtMs(x.typeWorstFrame)} | | |`);
-        lines.push(`| ${v}.${name}${verdict(name, x)} | ${fmtMs(x.settleMs)}${x.worstSettleMs ? ` (worst ${fmtMs(x.worstSettleMs)})` : ''}${x.timedOut ? ' (timeout)' : ''} | ${x.calls} | ${fmtMB(x.bytes)} | ${x.superseded} | ${x.long50} / ${x.frames} | ${fmtMs(x.worstFrame)} | ${x.nodes} | |`);
+        lines.push(`| ${v}.${name}${verdict(name, x)} | ${fmtMs(x.settleMs)}${x.worstSettleMs ? ` (worst ${fmtMs(x.worstSettleMs)})` : ''}${x.timedOut ? " (timeout)" : ""}${x.afterInputMs != null && x.inputMs > 200 ? ` (${fmtMs(x.afterInputMs)} after the input)` : ""} | ${x.calls} | ${fmtMB(x.bytes)} | ${x.superseded} | ${x.long50} / ${x.frames} | ${fmtMs(x.worstFrame)} | ${x.nodes} | |`);
       }
     }
     if (r.memory) lines.push('', `JS heap over ${r.memory.switches} view switches (${r.memory.cycle.join(', ')}; after GC): ${r.memory.before.heapMB} -> ${r.memory.after.heapMB} MB; DOM nodes ${r.memory.before.domNodes} -> ${r.memory.after.domNodes}.`);

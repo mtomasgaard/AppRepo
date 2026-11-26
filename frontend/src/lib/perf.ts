@@ -17,6 +17,9 @@ export const PERF = {
   /** while a brush is dragged, the marking is updated at most this often (ms) */
   brushLiveMs: 140,
 
+  /** a loading veil adds the elapsed seconds once a first load has taken this long (ms) */
+  elapsedAfterMs: 2000,
+
   // ------------------------------------------------------------------ Canvas 2D
   /**
    * Sub-paths per fill / stroke call when many shapes share a style (grid cells, coloured path
@@ -30,6 +33,8 @@ export const PERF = {
   mapSlowDrawMs: 12,
   /** the full map is redrawn this long (ms) after the view stopped moving */
   mapMotionRestMs: 140,
+  /** curve values along hole: points closer than this (px) to the last drawn one are merged */
+  mapSegmentMinPx: 1.5,
 
   // ------------------------------------------------------------------ 3D view (WebGL)
   /** drawing-buffer pixel ratio at rest when WebGL runs in software (no MSAA either) */
