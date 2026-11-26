@@ -90,19 +90,30 @@ smoke): all four review-fix branches (every report in `docs/review/` ends with a
 section) and request 9, linked views (`docs/linked-views.md`: filter vs marking, the marking bar,
 the plot dock, brushable plots in `frontend/src/lib/plots/`).
 
-Requests 1 - 15 are implemented and merged. Request 16 (performance at the scale of a large
-mature field) is in progress, one Opus agent at a time on `worktree-agent-*` branches:
+Requests 1 - 15 are implemented and merged. Requests 16 - 18 (performance at the scale of a large
+mature field, data arriving as DataFrames, no reliable GPU) are in progress, ONE Opus agent at a
+time on `worktree-agent-*` branches. The briefs are in the session scratchpad (`perf_*.md`); what
+each must do is also summarised here.
 
-1. Engine and data (running): a seeded generator of a synthetic large field
+1. Engine (done, merged): a seeded generator of a synthetic large field
    (`scripts/make_synthetic_field.py`, tiers M 150 wells / 2 M samples, L 600 / 12 M, XL 2,500 /
    40 M - assumed sizes until the user gives real ones), a benchmark harness (`scripts/bench.py`),
-   the baseline and the fixes in `docs/performance.md`. It was also given request 18's DataFrame
-   way in and columnar folder as a last deliverable (it may hand that back; then it is a follow-up
-   agent's job before 2). If it was cut off: commit what is in its worktree and resume it with a
-   message.
-2. Visualisation (next, after 1 is merged): rendering and interaction cost of every view on the
-   L tier - map, log viewer, plots, 3D, lists - using the same generator and harness, measured
-   with the GPU off first (request 18).
+   and `docs/performance.md`: baseline, what was changed (columnar sample store, cached geometry,
+   numpy LAS reader, parallel parsing, project cache, grid memory), before / after per tier, budgets
+   met and missed, libraries compared. At tier L most interactions went from 10 - 70 s to
+   0.03 - 1.6 s and nothing is killed for memory any more; results are identical
+   (`tests/test_perf_equality.py`).
+2. Data in (next): `logatlas.from_frames(...)` / `save` / `show`, ONE columnar project folder
+   (Arrow IPC or Parquet, measured) that also replaces the pickle cache, a store that holds the
+   logs once, the well-name collision fix (`well_key` merges "NX7-A1-12" with "NX7-A-112").
+   `docs/performance.md` section 15 is the previous agent's hand-over note for it.
+3. Visualisation (after 2): rendering and interaction cost of every view on tier L - map, log
+   viewer, plots, 3D, lists - measured with the GPU off first (request 18); also the wire changes
+   the engine could not make alone: superseded requests, progress, one call per view, bounded 3D
+   payloads (`docs/performance.md` sections 9, 10, 12).
+4. Compute kernels (after 3): the facies preview (Gibbs sampler, O(n^2) in Python: 65 - 90 s at
+   tier L), the stratigraphic frame behind the variograms, Grid QC's first cell location, cell
+   volumes - compiled kernels or approximations to be agreed.
 
 After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -m pytest -q`,
 `npm run e2e`, desktop smoke, commit the rebuilt bundle, push.
@@ -144,6 +155,9 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
    `scripts/fetch_sample_grids.py`). The Volve grid comes via a CC BY-NC-SA repository - see
    `data/volve/NOTICE.md`.
 
+7. Found by the performance work, not changed: zonation from picks assumes beds dip less than 10
+   degrees (`io/zonation.py: MAX_BED_DIP`) and reads a genuine re-crossing of a steeper surface as
+   a repeated pick (`docs/performance.md` section 14) - a geological rule for the user to review.
 6. Facts about the user's data and machine, asked on 2026-11-26 and not answered yet ("not able to
    do it now"): dataframe library and layout (one long table or a frame per well), column names /
    units / null values, how zones and trajectories come, well and row counts, the grid's source and
