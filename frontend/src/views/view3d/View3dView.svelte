@@ -882,15 +882,28 @@
 
   // camera: frame the content on first data, new project and full-path toggle
   let fittedKey = '';
+  let fittedOn = '';
+  let fittedMoves = 0;
   let lastVe = 0;
   $effect(() => {
     const key = `${project.generation}|${pathScope}|${showGrid}|${filter.activeZones.join(',')}`;
+    // the box the camera frames; it grows as the paths and the grid arrive
+    const c = core;
+    const on = c ? [c.xmin, c.xmax, c.ymin, c.ymax, c.ztop, c.zbase].map(Math.round).join(',') : '';
     if (!scene || !extent || !stageSize.width) return;
-    if (key === fittedKey) return;
+    if (key === fittedKey && on === fittedOn) return;
     const first = fittedKey === '' || !fittedKey.startsWith(`${project.generation}|`);
+    // Content arriving later (the grid after the paths, or the other way round) re-frames, so the
+    // default view is the same whichever answer comes first - unless the user has moved the camera
+    // meanwhile: then it stays where they put it.
+    const sourceOnly = key === fittedKey;
+    const late = sourceOnly && untrack(() => scene!.userMoves !== fittedMoves);
     fittedKey = key;
+    fittedOn = on;
+    if (late) return;
     untrack(() => {
-      scene!.preset('home', first);
+      scene!.preset('home', first || sourceOnly);
+      fittedMoves = scene!.userMoves;
       lastVe = ve; // the fit already uses the current exaggeration
     });
   });

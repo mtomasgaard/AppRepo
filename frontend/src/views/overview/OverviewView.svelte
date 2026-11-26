@@ -52,6 +52,27 @@
     { key: 'zoneList', label: 'Zones penetrated', sortValue: (r: WellRow) => r.zones.length },
   ];
   type WellRow = WellInfo & { nCurves: number; zoneList: string };
+
+  /**
+   * Load warnings grouped by what they say: "NX7-1.las: depth unit F converted to metres" x 180
+   * files is one line with a count, not 180 lines. A large field has hundreds of them.
+   */
+  const warningGroups = $derived.by(() => {
+    const groups = new Map<string, string[]>();
+    for (const w of s?.warnings ?? []) {
+      const i = w.indexOf(': ');
+      const subject = i > 0 && i <= 80 ? w.slice(0, i) : '';
+      const text = subject ? w.slice(i + 2) : w;
+      const g = groups.get(text);
+      if (g) g.push(subject);
+      else groups.set(text, [subject]);
+    }
+    return [...groups]
+      .map(([text, subjects]) => ({ text, subjects }))
+      .sort((x, y) => y.subjects.length - x.subjects.length);
+  });
+  const subjectList = (subjects: string[]) =>
+    subjects.slice(0, 12).join(', ') + (subjects.length > 12 ? ` and ${fmt.int(subjects.length - 12)} more` : '');
   const wellRows = $derived<WellRow[]>(
     (s?.wells ?? []).map((w) => ({ ...w, nCurves: w.curves.length, zoneList: w.zones.join(', ') || '–' })),
   );
@@ -84,16 +105,22 @@
     </div>
 
     {#if s.warnings.length}
-      <section class="warnings" aria-label="Load warnings">
-        <div class="w-head">
+      <details class="warnings" aria-label="Load warnings" open={warningGroups.length <= 3} data-load-warnings>
+        <summary class="w-head">
           <span class="w-ic"><Icon name="warning" size={15} /></span>
           <span class="w-title">{fmt.plural(s.warnings.length, 'load warning')}</span>
-          <span class="w-sub">The project opened; these items were skipped or adjusted.</span>
-        </div>
+          <span class="w-sub">skipped or adjusted while opening</span>
+        </summary>
         <ul>
-          {#each s.warnings as w, i (i)}<li>{w}</li>{/each}
+          {#each warningGroups as g (g.text)}
+            {#if g.subjects.length > 1}
+              <li title={subjectList(g.subjects)}>{g.text} <span class="w-n">× {fmt.int(g.subjects.length)}</span></li>
+            {:else}
+              <li>{g.subjects[0] ? `${g.subjects[0]}: ` : ''}{g.text}</li>
+            {/if}
+          {/each}
         </ul>
-      </section>
+      </details>
     {/if}
 
     <div class="view-grid">
@@ -174,6 +201,25 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    cursor: pointer;
+    list-style: none;
+  }
+  .w-head::-webkit-details-marker {
+    display: none;
+  }
+  .w-head::after {
+    content: 'Show';
+    margin-left: auto;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+  }
+  .warnings[open] .w-head::after {
+    content: 'Hide';
+  }
+  .w-n {
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .w-ic {
     color: var(--status-warning);
@@ -191,7 +237,7 @@
     padding-left: 24px;
     color: var(--ink);
     font-size: var(--fs-sm);
-    max-height: 140px;
+    max-height: 180px;
     overflow: auto;
   }
   li + li {

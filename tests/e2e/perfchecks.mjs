@@ -109,28 +109,58 @@ const inked = (page, sel) =>
     const gl = await page.evaluate(() => window.__view3d?.gl());
     check(gl && gl.software, `WebGL is software here (${gl?.renderer})`);
     check(await page.getByText('Software 3D', { exact: true }).isVisible(), 'the 3D view shows the "Software 3D" chip');
-    const cam0 = await page.evaluate(() => window.__view3d.scene.camera.position.toArray().map((x) => Math.round(x)));
+    // the camera may still be gliding to its home position (longer on a busy machine): read it at rest
+    const camera = async () => {
+      let prev = '';
+      for (let i = 0; i < 40; i++) {
+        const now = JSON.stringify(await page.evaluate(() => window.__view3d.scene.camera.position.toArray().map((x) => Math.round(x))));
+        if (now === prev) return now;
+        prev = now;
+        await page.waitForTimeout(150);
+      }
+      return prev;
+    };
+    await app.idle();
+    // a camera the user chose (not the default frame), so "kept" is not trivially true
+    await page.evaluate(() => window.__view3d.preset('top'));
+    const cam0 = await camera();
     await page.evaluate((w) => window.__logatlas.setMarking({ groups: [{ key: 'wells', include: [{ kind: 'wells', wells: [w] }], exclude: [] }] }), wells[0]);
     await app.idle();
     const label0 = (await app.state()).marking.label;
-    await page.evaluate(() => {
-      window.__lose = window.__view3d.scene.renderer.getContext().getExtension('WEBGL_lose_context');
-      window.__lose.loseContext();
-    });
+    const lose = () =>
+      page.evaluate(() => {
+        window.__lose = window.__view3d.scene.renderer.getContext().getExtension('WEBGL_lose_context');
+        window.__lose.loseContext();
+      });
+    // (a) lost and restored while the 3D view stays open: the same scene carries on
+    await lose();
     await page.waitForTimeout(300);
     check((await page.evaluate(() => window.__view3d.gl().lost)) === true, 'a lost context is noticed (veil shown)');
-    await app.view('map');
-    check((await inked(page, MAP)) > 500 && app.problems().length === 0, 'the map works while the 3D context is lost');
-    await app.view('view3d');
     await page.evaluate(() => window.__lose.restoreContext());
     await page.waitForTimeout(800);
     await app.idle();
     const gl2 = await page.evaluate(() => window.__view3d?.gl());
-    const cam1 = await page.evaluate(() => window.__view3d.scene.camera.position.toArray().map((x) => Math.round(x)));
+    const cam1 = await camera();
     check(gl2 && !gl2.lost, 'the context is restored without a reload');
-    check(JSON.stringify(cam0) === JSON.stringify(cam1), 'the camera is kept across the loss');
+    check(cam0 === cam1, `the camera is kept across the loss (${cam0} / ${cam1})`);
     check((await app.state()).marking.label === label0, 'the marking is kept across the loss');
     check((await inked(page, '.v3d .stage canvas')) > 500, 'the scene draws again after the restore');
+    // (b) lost, then the user goes elsewhere and comes back: the other views work, the 3D view draws anew
+    await lose();
+    await page.waitForTimeout(300);
+    await app.view('map');
+    check((await inked(page, MAP)) > 500 && app.problems().length === 0, 'the map works while the 3D context is lost');
+    await app.view('view3d');
+    await app.idle();
+    const home1 = await camera();
+    check((await inked(page, '.v3d .stage canvas')) > 500, 'the 3D view draws again after leaving it with a lost context');
+    check((await app.state()).marking.label === label0, 'the marking is still there');
+    // the default frame does not depend on which answer (wells or grid) arrives first
+    await app.view('map');
+    await app.view('view3d');
+    await app.idle();
+    const home2 = await camera();
+    check(home1 === home2, `the default 3D frame is the same on every visit (${home1} / ${home2})`);
     await page.evaluate(() => window.__logatlas.setMarking(null));
     await app.idle();
     const p = app.problems();

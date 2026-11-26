@@ -106,7 +106,10 @@ export class Scene3D {
     this.controls.maxPolarAngle = Math.PI * 0.98;
     this.controls.addEventListener('change', () => this.requestRender());
     // a coarser frame while the camera is being moved (software rendering), the full one at rest
-    this.controls.addEventListener('start', () => this.#setMoving(true));
+    this.controls.addEventListener('start', () => {
+      this.userMoves++;
+      this.#setMoving(true);
+    });
     this.controls.addEventListener('end', () => this.#setMoving(false));
 
     // calm lighting: soft sky/ground fill plus one key light from the upper south-west
@@ -119,6 +122,9 @@ export class Scene3D {
     canvas.addEventListener('webglcontextlost', this.#onLost, false);
     canvas.addEventListener('webglcontextrestored', this.#onRestored, false);
   }
+
+  /** how often the user has started moving the camera (orbit, pan, zoom) - a later automatic fit must not undo that */
+  userMoves = 0;
 
   #onLost = (e: Event) => {
     e.preventDefault(); // allow restoration

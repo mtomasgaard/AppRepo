@@ -50,6 +50,12 @@ const app = await launch({ fake: !!args.fake, width, height, theme, scale: Numbe
 let code = 0;
 try {
   if (args.sample) await app.openSample(args.sample);
+  if (args.project) {
+    // any project folder (a large field takes its time: no default timeout on the open)
+    const ok = await app.page.evaluate((p) => window.__logatlas.openProject(p), resolve(String(args.project)));
+    if (!ok) throw new Error(`could not open ${args.project}`);
+    await app.idle();
+  }
   if (args.well) await app.page.evaluate((w) => window.__logatlas.highlight(w), args.well);
   await app.view(view);
   if (args.eval) {
