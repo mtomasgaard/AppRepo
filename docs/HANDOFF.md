@@ -103,7 +103,7 @@ each must do is also summarised here.
    met and missed, libraries compared. At tier L most interactions went from 10 - 70 s to
    0.03 - 1.6 s and nothing is killed for memory any more; results are identical
    (`tests/test_perf_equality.py`).
-2. Data in (next): `logatlas.from_frames(...)` / `save` / `show`, ONE columnar project folder
+2. Data in (running since 2026-11-26 20:15 UTC; if cut off, commit what is in its worktree and resume it): `logatlas.from_frames(...)` / `save` / `show`, ONE columnar project folder
    (Arrow IPC or Parquet, measured) that also replaces the pickle cache, a store that holds the
    logs once, the well-name collision fix (`well_key` merges "NX7-A1-12" with "NX7-A-112").
    `docs/performance.md` section 15 is the previous agent's hand-over note for it.
