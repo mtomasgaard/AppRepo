@@ -7,6 +7,13 @@ behind it - and **no network port anywhere**.
 
 ![Map view](docs/img/map.png)
 
+| | |
+|---|---|
+| ![Log viewer](docs/img/logs.png) Log viewer | ![Statistics](docs/img/statistics.png) Statistics with raincloud plots |
+| ![Spatial analysis](docs/img/spatial.png) Variograms and trends | ![3D view](docs/img/view3d.png) Wells and grid in 3D |
+| ![Linked views](docs/img/linked.png) Mark in a plot, see it on the map | ![Grid QC](docs/img/gridqc.png) Logs, blocked wells and grid |
+| ![Modelling](docs/img/modelling.png) Property modelling per zone | ![Simulation model](docs/img/simulation-model.png) Contacts, saturation and volumes |
+
 ## Quick start
 
 ```sh
