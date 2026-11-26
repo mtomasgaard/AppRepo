@@ -277,7 +277,7 @@ def reference_locate_all(model, project) -> pd.DataFrame:
     from logatlas.grid.wells import locate
 
     s = project.samples([], Filter(apply_exclusions=False))
-    ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
+    ijk = reference_locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
     out = pd.DataFrame({"WELL": s["WELL"].astype(str).to_numpy(), "MD": s["MD"].to_numpy(), "I": ijk[:, 0], "J": ijk[:, 1], "K": ijk[:, 2]})
     return out.drop_duplicates(["WELL", "MD"])
 
@@ -336,7 +336,7 @@ def reference_block_wells(
     used = averaging_methods(project, curves, methods)
     s = project.samples(curves, flt or Filter())
     n_total = len(s)
-    ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
+    ijk = reference_locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
     no_xyz = ~np.isfinite(s[["X", "Y", "TVDSS"]].to_numpy(dtype=float)).all(axis=1)
     inside = ijk[:, 0] >= 0
     active = np.zeros(n_total, dtype=bool)
@@ -406,6 +406,33 @@ def reference_filter_summary(api, filter: dict | None = None):
 
 
 # ------------------------------------------------------------------ compute kernels (section 17)
+def reference_locate(model, x, y, z):
+    """``grid/wells.py: locate`` before the compiled locator: xtgeo, in chunks (verbatim)."""
+    import pandas as pd
+
+    from logatlas.grid.model import XTGEO_LOCK, require_xtgeo
+    from logatlas.grid.wells import LOCATE_CHUNK
+
+    xtgeo = require_xtgeo()
+    x, y, z = (np.asarray(a, dtype=np.float64) for a in (x, y, z))
+    out = np.full((x.size, 3), -1, dtype=np.int64)
+    ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+    if not ok.any():
+        return out
+    sel = np.flatnonzero(ok)
+    for a in range(0, sel.size, LOCATE_CHUNK):
+        part = sel[a : a + LOCATE_CHUNK]
+        with XTGEO_LOCK:
+            pts = xtgeo.Points(pd.DataFrame({"X_UTME": x[part], "Y_UTMN": y[part], "Z_TVDSS": z[part]}))
+            res = model.xgrid.get_ijk_from_points(
+                pts, activeonly=False, zerobased=True, dataframe=True, includepoints=False, method="spatial"
+            )
+        ijk = np.array(res[["IX", "JY", "KZ"]].to_numpy(), dtype=np.int64)
+        ijk[(ijk < 0).any(axis=1)] = -1
+        out[part] = ijk
+    return out
+
+
 class ReferenceChain:
     """``modeling/facies.py: _Chain`` before the compiled sweeps (verbatim)."""
 
@@ -515,6 +542,7 @@ def REPLACED():
     return [
         (modeling_facies, "sample_truncated", reference_sample_truncated),
         (modeling_engine, "_facies_fields", reference_facies_fields),
+        (grid_wells, "locate", reference_locate),
         (grid_wells, "block_wells", reference_block_wells),
         (sat_gridwells, "block_wells", reference_block_wells),
         (spatial, "_blocks", reference_blocks),

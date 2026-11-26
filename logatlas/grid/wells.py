@@ -8,6 +8,7 @@ inside an inactive cell are counted and reported, never silently dropped.
 
 from __future__ import annotations
 
+import os
 import threading
 import warnings
 from contextlib import contextmanager
@@ -42,6 +43,10 @@ def locate(model: GridModel, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.
     if not ok.any():
         return out
     sel = np.flatnonzero(ok)
+    fast = _locate_compiled(model, x[sel], y[sel], z[sel])
+    if fast is not None:
+        out[sel] = fast
+        return out
     # In chunks: xtgeo builds several full-size work tables per call, which for all samples of a
     # large field (tens of millions) exhausted memory. Each point is located independently.
     for a in range(0, sel.size, LOCATE_CHUNK):
@@ -60,6 +65,105 @@ def locate(model: GridModel, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.
 LOCATE_CHUNK = 2_000_000
 
 
+def _compiled_locator() -> bool:
+    from .. import kernels
+
+    return kernels.get("cells") is not None
+
+
+def _locate_compiled(model: GridModel, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray | None:
+    """xtgeo's cells from the compiled locator (:mod:`logatlas.kernels.cells`), or None when the
+    kernels are off / not ready or the grid's arrays are not in the expected layout. Points the
+    kernel leaves undecided (within 1e-6 of a face in trilinear coordinates, or in an unusual
+    cell) are decided by xtgeo's own point-in-cell test, cell by cell in xtgeo's order."""
+    from .. import kernels
+
+    fns = kernels.get("cells")
+    if fns is None:
+        return None
+    from ..kernels.cells import Index
+
+    ix = model.__dict__.get("_cell_index")
+    if ix is None:
+        xg = model.xgrid
+        with XTGEO_LOCK:
+            try:
+                xg._set_xtgformat2()
+                coords = np.ascontiguousarray(xg._coordsv, dtype=np.float64)
+                zcorn = np.ascontiguousarray(xg._zcornsv, dtype=np.float32)
+            except AttributeError:
+                return None
+        ncol, nrow, nlay = int(xg.ncol), int(xg.nrow), int(xg.nlay)
+        if coords.shape != (ncol + 1, nrow + 1, 6) or zcorn.shape != (ncol + 1, nrow + 1, nlay + 1, 4):
+            return None
+        ix = (coords, zcorn, Index(coords, zcorn, (fns["column_boxes"], fns["bucket"])))
+        model.__dict__["_cell_index"] = ix
+    coords, zcorn, index = ix
+    nrow, nlay = zcorn.shape[1] - 1, zcorn.shape[2] - 1
+    lin = np.empty(x.size, dtype=np.int64)
+    fns["locate"](coords, zcorn, index.colbox, index.monotone, index.bins, index.binstart, index.bincols,
+                  np.ascontiguousarray(x), np.ascontiguousarray(y), np.ascontiguousarray(z), lin)
+    undecided = np.flatnonzero(lin == -2)
+    if undecided.size:
+        _decide_with_xtgeo(model, fns, ix, x, y, z, lin, undecided)
+    ijk = np.full((x.size, 3), -1, dtype=np.int64)
+    hit = lin >= 0
+    ijk[hit, 0] = lin[hit] // (nrow * nlay)
+    ijk[hit, 1] = (lin[hit] // nlay) % nrow
+    ijk[hit, 2] = lin[hit] % nlay
+    model.__dict__["_cell_undecided"] = model.__dict__.get("_cell_undecided", 0) + int(undecided.size)
+    return ijk
+
+
+def _decide_with_xtgeo(model, fns, ix, x, y, z, lin, undecided) -> None:
+    """Points the compiled locator left undecided (``lin == -2``), in place, in batch order, as
+    xtgeo's locator decides them: it tries the cell of the last point it placed first (within one
+    xtgeo call: a chunk of ``LOCATE_CHUNK`` points), then the candidate cells in (i, j, k) order;
+    each candidate the kernel could not decide is put to xtgeo's own point-in-hexahedron test
+    (``Optimized``, the one its locator uses). This is what makes a point on a face shared by two
+    cells get the same one of the two as before."""
+    import xtgeo._internal as xi
+
+    coords, zcorn, index = ix
+    nrow, nlay = zcorn.shape[1] - 1, zcorn.shape[2] - 1
+    cap = 4096
+    ccell, cstat, cn = np.empty(cap, dtype=np.int64), np.empty(cap, dtype=np.int8), np.empty((8, 3))
+    found = lin >= 0
+    last_found = np.where(found, np.arange(lin.size), -1)
+    np.maximum.accumulate(last_found, out=last_found)  # index of the last placed point up to each point
+    recent = -1  # the last undecided point resolved into a cell
+    with XTGEO_LOCK:
+        method = xi.geometry.Optimized
+
+        def inside(pt, c):
+            # the corners as xtgeo computes them (bit for bit: tests/test_kernels.py)
+            fns["corners"](coords, zcorn, c // (nrow * nlay), (c // nlay) % nrow, c % nlay, cn)
+            return xi.grid3d.is_point_in_cell(pt, xi.grid3d.CellCorners(cn.ravel().copy()), method)
+
+        for p in undecided:
+            m = fns["candidates"](coords, zcorn, index.colbox, index.monotone, index.bins, index.binstart, index.bincols,
+                                  float(x[p]), float(y[p]), float(z[p]), ccell, cstat, cn, True)
+            if m > cap:
+                raise RuntimeError("too many candidate cells")  # never seen
+            cand = {int(ccell[q]): int(cstat[q]) for q in range(m)}
+            pt = xi.xyz.Point(float(x[p]), float(y[p]), float(z[p]))
+            prev = last_found[p - 1] if p > 0 else -1
+            if recent > prev:
+                prev = recent
+            hint = int(lin[prev]) if prev >= 0 and prev // LOCATE_CHUNK == p // LOCATE_CHUNK else -1
+            res = -1
+            if hint in cand and (cand[hint] == 1 or inside(pt, hint)):
+                res = hint
+            else:
+                for c in (int(ccell[q]) for q in range(m)):
+                    if c != hint and (cand[c] == 1 or inside(pt, c)):
+                        res = c
+                        break
+            lin[p] = res
+            if res >= 0:
+                recent = p
+
+
 def locate_rows(model: GridModel, project: Project, rows: np.ndarray) -> np.ndarray:
     """:func:`locate` for rows of the project's sample store (global row indices), memoised.
 
@@ -75,13 +179,22 @@ def locate_rows(model: GridModel, project: Project, rows: np.ndarray) -> np.ndar
             memo = (store, memo[1])  # rebuilt store, same sample positions: locations still hold
             model.__dict__["_row_cells"] = memo
         if memo is None or memo[0] is not store:
-            memo = (store, np.full((store.n, 3), -2, dtype=np.int32))
+            stored = _cell_cache_load(model, store)
+            memo = (store, stored if stored is not None else np.full((store.n, 3), -2, dtype=np.int32))
             model.__dict__["_row_cells"] = memo
+            if stored is not None:
+                model.__dict__["_row_cells_saved"] = stored
         cells = memo[1]
         rows = np.asarray(rows, dtype=np.int64)
         todo = rows[cells[rows, 0] == -2]
+        if todo.size and _compiled_locator():
+            # the compiled locator places every row in one batch (a few seconds at 12 M samples):
+            # the batch, and with it the cell a point on a shared face gets, then never depends on
+            # which view asked first
+            todo = np.flatnonzero(cells[:, 0] == -2)
         if todo.size:
-            todo = np.unique(todo)
+            if todo.size > 1 and not (todo[1:] > todo[:-1]).all():  # usually sorted and unique already
+                todo = np.unique(todo)  # (numpy's hash-based unique: ~5 s for 12 M rows)
             x, y, z = store.column("X")[todo], store.column("Y")[todo], store.column("TVDSS")[todo]
             # a point outside the box around every cell corner is in no cell: only the rest go to
             # xtgeo (most samples of a field are logged above or below the modelled interval)
@@ -99,6 +212,103 @@ def locate_rows(model: GridModel, project: Project, rows: np.ndarray) -> np.ndar
 
 
 _LOCATE_LOCK = threading.Lock()
+
+
+# ----------------------------------------------- cell locations kept on disk, located ahead
+CELL_CACHE_VERSION = 1  # bump when locating changes
+CELL_CACHE_KEEP = 4
+
+
+def _cell_cache_key(model: GridModel, store) -> str | None:
+    """Validity of stored locations: the grid file (path, size, modification time), the grid's
+    dimensions, the locator version and every sample position (a digest of X, Y, TVDSS)."""
+    import hashlib
+    import os
+
+    path = model.geometry_file
+    if not path or not os.path.isfile(path):
+        return None
+    st = os.stat(path)
+    digest = store.__dict__.get("_position_digest")
+    if digest is None:
+        h = hashlib.blake2b(digest_size=16)
+        h.update(np.int64(store.n).tobytes())
+        for c in ("X", "Y", "TVDSS"):
+            h.update(np.ascontiguousarray(store.column(c), dtype=np.float64).tobytes())
+        digest = store.__dict__["_position_digest"] = h.hexdigest()
+    raw = f"{CELL_CACHE_VERSION}|{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{model.dims}|{digest}"
+    return hashlib.blake2b(raw.encode(), digest_size=16).hexdigest()
+
+
+def _cell_cache_dir():
+    from ..io.cache import cache_dir
+
+    d = cache_dir()
+    return None if d is None else d.parent / "cells" if d.name == "projects" else d / "cells"
+
+
+def _cell_cache_load(model: GridModel, store) -> np.ndarray | None:
+    """Locations of every store row from an earlier session (a miss is None, never an error)."""
+    d = _cell_cache_dir()
+    if d is None:
+        return None
+    try:
+        key = _cell_cache_key(model, store)
+        f = d / f"{key}.npy"
+        if key is None or not f.is_file():
+            return None
+        cells = np.load(f, allow_pickle=False)
+        if cells.shape != (store.n, 3) or cells.dtype != np.int32:
+            return None
+        os.utime(f)
+        return np.array(cells)  # writable (rows located later are filled in)
+    except Exception:  # noqa: BLE001 - a damaged entry is a miss
+        return None
+
+
+def _cell_cache_store(model: GridModel, store, cells: np.ndarray) -> None:
+    d = _cell_cache_dir()
+    if d is None or (cells == -2).any():
+        return
+    try:
+        key = _cell_cache_key(model, store)
+        if key is None:
+            return
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / f"{key}.tmp.npy"
+        np.save(tmp, cells, allow_pickle=False)
+        os.replace(tmp, d / f"{key}.npy")
+        old = sorted(d.glob("*.npy"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in old[CELL_CACHE_KEEP:]:
+            p.unlink(missing_ok=True)
+    except Exception as exc:  # noqa: BLE001 - caching is an optimisation
+        import logging
+
+        logging.getLogger(__name__).info("cell locations not cached: %s", exc)
+
+
+def prelocate(model: GridModel, project: Project) -> bool:
+    """Locate every sample of the project in the grid (or read the locations kept from an
+    earlier session) and keep them on disk: run in the background after a grid is loaded, so
+    Grid QC and modelling find them ready. Only with the compiled locator (xtgeo's needs GB of
+    memory for a large grid); ``LOGATLAS_PRELOCATE=0`` turns it off. Returns whether it ran."""
+    import os
+
+    from .. import kernels
+
+    if os.environ.get("LOGATLAS_PRELOCATE", "1").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    if kernels.get("cells") is None and not kernels.wait_ready(120):
+        return False
+    if project.grid is not model:
+        return False
+    store = project.sample_store()
+    locate_rows(model, project, np.arange(store.n))
+    memo = model.__dict__.get("_row_cells")
+    if memo is not None and memo[0] is store and model.__dict__.get("_row_cells_saved") is not memo[1]:
+        _cell_cache_store(model, store, memo[1])
+        model.__dict__["_row_cells_saved"] = memo[1]
+    return True
 
 
 def _inside_bounds(model: GridModel, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:

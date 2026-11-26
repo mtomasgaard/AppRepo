@@ -88,9 +88,9 @@ def available() -> bool:
 
 
 def _builders() -> dict[str, Callable[[], Callable]]:
-    from . import gibbs
+    from . import cells, gibbs
 
-    return {"gibbs_sweeps": gibbs.build}
+    return {"gibbs_sweeps": gibbs.build, "cells": cells.build}
 
 
 def _build(name: str) -> Callable | None:

@@ -181,3 +181,93 @@ def test_scenarios_identical_kernels_on_and_off(monkeypatch, which, request):
     assert on.keys() == off.keys()
     differ = [k for k in on if on[k] != off[k]]
     assert not differ, f"{len(differ)} of {len(on)} responses differ, e.g. {differ[:5]}"
+
+
+# ------------------------------------------------------------------ cell location
+def _grid_api(source: dict):
+    from logatlas.api.endpoints_grid import _grid
+
+    api = Api()
+    api.call("open_sample" if "id" in source else "open_project", json.dumps(source))
+    assert json.loads(api.call("grid_load", "{}"))["ok"]
+    return api, _grid(api)
+
+
+@needs_numba
+@pytest.mark.parametrize("which", ["drogon", "volve", "S"])
+def test_locator_same_cells_as_xtgeo(which, request):
+    """Every sample, random points in the grid's box, and points on faces / edges / corners."""
+    import xtgeo._internal as xi
+
+    from logatlas.grid import wells as gw
+    from logatlas.samples import data_dir
+
+    if which == "S":
+        source = {"path": str(request.getfixturevalue("tier_s"))}
+    elif (data_dir() / which / "grid").is_dir():
+        source = {"id": which}
+    else:
+        pytest.skip(f"no grid for {which}")
+    fns = kernels.require("cells")
+    api, model = _grid_api(source)
+    store = api.project.sample_store()
+    x, y, z = (np.asarray(store.column(c), dtype=np.float64) for c in ("X", "Y", "TVDSS"))
+    near = gw._inside_bounds(model, x, y, z)
+    pts = np.column_stack([x[near], y[near], z[near]])
+    rng = np.random.default_rng(3)
+    lo = np.array([np.nanmin(model.X) + model.origin[0], np.nanmin(model.Y) + model.origin[1], np.nanmin(model.Z)])
+    hi = np.array([np.nanmax(model.X) + model.origin[0], np.nanmax(model.Y) + model.origin[1], np.nanmax(model.Z)])
+    pts = np.vstack([pts, lo + rng.random((5000, 3)) * (hi - lo)])
+    new = gw.locate(model, pts[:, 0], pts[:, 1], pts[:, 2])
+    old = ref.reference_locate(model, pts[:, 0], pts[:, 1], pts[:, 2])
+    assert np.array_equal(new, old), f"{int((new != old).any(axis=1).sum())} of {len(pts)} points in other cells"
+    # on faces, edges and corners a point is in several cells: the compiled locator's cell is one
+    # that xtgeo's own test says contains it, and "in no cell" agrees with xtgeo
+    xg = model.xgrid
+    coords, zcorn = np.ascontiguousarray(xg._coordsv), np.ascontiguousarray(xg._zcornsv)
+    gcpp = xg._get_grid_cpp()
+    cn = np.empty((8, 3))
+    face = []
+    for _ in range(300):
+        i, j, k = (int(rng.integers(d)) for d in (xg.ncol, xg.nrow, xg.nlay))
+        fns["corners"](coords, zcorn, i, j, k, cn)
+        ref_corners = np.asarray(gcpp.get_cell_corners_from_ijk(i, j, k).to_numpy()).reshape(8, 3)
+        assert np.array_equal(cn, ref_corners, equal_nan=True)  # the corners bit for bit as xtgeo's
+        c = cn.copy()
+        face += [c[rng.integers(8)], c[[0, 1, 2, 3]].mean(0), c[[0, 1, 4, 5]].mean(0), (c[0] + c[4]) / 2]
+    face = np.array(face)
+    new = gw.locate(model, face[:, 0], face[:, 1], face[:, 2])
+    old = ref.reference_locate(model, face[:, 0], face[:, 1], face[:, 2])
+    assert np.array_equal(new[:, 0] < 0, old[:, 0] < 0)
+    for p, c in zip(face, new):
+        if c[0] >= 0:
+            corners = xi.grid3d.CellCorners(np.asarray(gcpp.get_cell_corners_from_ijk(*map(int, c)).to_numpy()).ravel().copy())
+            assert xi.grid3d.is_point_in_cell(xi.xyz.Point(*map(float, p)), corners, xi.geometry.Optimized)
+
+
+@needs_numba
+def test_cell_locations_kept_on_disk(tmp_path, monkeypatch, request):
+    import os
+
+    from logatlas.grid import wells as gw
+
+    monkeypatch.setenv("LOGATLAS_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOGATLAS_PRELOCATE", "0")  # the test runs it itself
+    kernels.require("cells")
+    src = {"path": str(request.getfixturevalue("tier_s"))}
+    api, model = _grid_api(src)
+    store = api.project.sample_store()
+    monkeypatch.setenv("LOGATLAS_PRELOCATE", "1")
+    assert gw.prelocate(model, api.project)
+    first = model.__dict__["_row_cells"][1].copy()
+    assert len(list((tmp_path / "cache" / "cells").glob("*.npy"))) == 1
+    monkeypatch.setenv("LOGATLAS_PRELOCATE", "0")
+    api2, model2 = _grid_api(src)
+    cells = gw._cell_cache_load(model2, api2.project.sample_store())
+    assert cells is not None and np.array_equal(cells, first)  # a hit equals locating
+    assert np.array_equal(gw.locate_rows(model2, api2.project, np.arange(store.n)).astype(np.int32), first)
+    os.utime(model2.geometry_file, ns=(1, 1))  # the grid file changed: a miss
+    assert gw._cell_cache_load(model2, api2.project.sample_store()) is None
+    for f in (tmp_path / "cache" / "cells").glob("*.npy"):
+        f.write_bytes(b"garbage")  # a damaged entry: a miss, never an error
+    assert gw._cell_cache_load(model, store) is None
