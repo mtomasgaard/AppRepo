@@ -94,3 +94,27 @@ def test_every_scenario_answers_as_before(monkeypatch):
     assert not differ, f"{len(differ)} of {len(new)} responses differ, e.g. {differ[:5]}"
     failed = [k for k, v in new.items() if not json.loads(v)["ok"]]
     assert len(failed) <= 2, failed
+
+
+@pytest.mark.parametrize("exclusions", [[], [{"well": "55_33-A-4", "mdMin": 1700, "mdMax": 1760, "curves": ["PHIT", "KLOGH"]},
+                                         {"well": "55_33-2", "mdMin": 1600, "mdMax": 1650}]])
+def test_filter_summary_and_intervals_with_exclusions(monkeypatch, exclusions, tmp_path):
+    """The per-row "logged" flag and the selection cache under manual exclusions."""
+    import shutil
+
+    from logatlas.samples import data_dir
+
+    proj = tmp_path / "drogon"
+    shutil.copytree(data_dir() / "drogon", proj, ignore=shutil.ignore_patterns("grid"))
+    filters = [{}, {"zones": ["Therys"], "cutoffs": [{"curve": "VSH", "max": 0.5}]}, {"applyExclusions": False}]
+    answers = []
+    for reference in (False, True):
+        with monkeypatch.context() as m:
+            if reference:
+                reference_engine(m)
+            api = Api()
+            api.call("open_project", json.dumps({"path": str(proj)}))
+            api.call("set_exclusions", json.dumps({"exclusions": exclusions}))
+            answers.append([_without_timings(api.call(meth, json.dumps({"filter": f, **extra})))
+                            for f in filters for meth, extra in (("filter_summary", {}), ("filter_intervals", {"curve": "PHIT"}))])
+    assert answers[0] == answers[1]

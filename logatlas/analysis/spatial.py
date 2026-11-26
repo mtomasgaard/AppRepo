@@ -278,6 +278,16 @@ def _idw_surface(px, py, pv, qx, qy, power: float = 2.0) -> np.ndarray:
     return (w @ pv) / w.sum(axis=1)
 
 
+def _idw_surfaces(px, py, values, qx, qy, power: float = 2.0) -> list[np.ndarray]:
+    """:func:`_idw_surface` of several value sets at the same query points, with the distance
+    weights computed once (the same weight matrix and products, so the same numbers; not
+    split into chunks, since the matrix product's rounding depends on the matrix shape)."""
+    d = np.hypot(qx[:, None] - px[None, :], qy[:, None] - py[None, :])
+    w = 1.0 / np.maximum(d, 1.0) ** power
+    ws = w.sum(axis=1)
+    return [(w @ pv) / ws for pv in values]
+
+
 def stratigraphic_position(prep: PreparedSamples) -> tuple[np.ndarray, int]:
     """Proportional position (0 = zone top, 1 = zone base) of each sample, and the
     number of samples that got no defensible position.
@@ -313,8 +323,7 @@ def stratigraphic_position(prep: PreparedSamples) -> tuple[np.ndarray, int]:
             continue
         rx, ry = r["x"].to_numpy(), r["y"].to_numpy()
         qx, qy = f["X"].to_numpy(float)[sel], f["Y"].to_numpy(float)[sel]
-        top[sel] = _idw_surface(rx, ry, r["top_tvdss"].to_numpy(), qx, qy)
-        base[sel] = _idw_surface(rx, ry, r["base_tvdss"].to_numpy(), qx, qy)
+        top[sel], base[sel] = _idw_surfaces(rx, ry, [r["top_tvdss"].to_numpy(), r["base_tvdss"].to_numpy()], qx, qy)
         # tie each run's frame to its own boundary crossing (constant shift, isochore kept)
         for rid in np.unique(run[sel]):
             a = runs.iloc[rid]

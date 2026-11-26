@@ -349,21 +349,34 @@ class GridModel:
 
     def summary(self) -> dict:
         """Everything the UI needs to build grid controls (matches ``GridSummary`` in types.grid.ts)."""
-        a = self.active
-        n_layer_active = a.sum(axis=(0, 1))
-        cell = self._typical_cell_size()
+        # geometry and zone parts: the geometry never changes, the zones are part of the key
+        key = (tuple((z.name, z.code, z.k0, z.k1) for z in self.zones), tuple((z.name, z.code, z.k0, z.k1) for z in self.subgrids))
+        memo = self.__dict__.get("_summary_memo")
+        if memo is None or memo[0] != key:
+            a = self.active
+            n_layer_active = a.sum(axis=(0, 1))
+            memo = (key, {
+                "nActive": int(a.sum()),
+                "bounds": self.bounds(),
+                "cellSize": self._typical_cell_size(),
+                "layers": {"nActive": [int(v) for v in n_layer_active]},
+                "zones": [self._zone_info(z) for z in self.zones],
+                "subgrids": [self._zone_info(z) for z in self.subgrids],
+            })
+            self.__dict__["_summary_memo"] = memo
+        g = memo[1]
         return {
             "name": self.name,
             "dimensions": list(self.dims),
             "nCells": int(np.prod(self.dims)),
-            "nActive": int(a.sum()),
+            "nActive": g["nActive"],
             "origin": list(self.origin),
-            "bounds": self.bounds(),
-            "cellSize": cell,
-            "layers": {"nActive": [int(v) for v in n_layer_active]},
-            "zones": [self._zone_info(z) for z in self.zones],
+            "bounds": dict(g["bounds"]),
+            "cellSize": dict(g["cellSize"]),
+            "layers": {"nActive": list(g["layers"]["nActive"])},
+            "zones": [dict(z) for z in g["zones"]],
             "zoneSource": self.zone_source,
-            "subgrids": [self._zone_info(z) for z in self.subgrids],
+            "subgrids": [dict(z) for z in g["subgrids"]],
             "properties": [self._prop_info(p) for p in self.props.values()],
             "files": {
                 "geometry": self.geometry_file,

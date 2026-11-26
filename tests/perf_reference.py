@@ -360,6 +360,51 @@ def reference_block_wells(
     return Blocked(cells, location, agreement, sc, used)
 
 
+from logatlas.api.endpoints_project import DOMINANCE_WARNING, HIGH_ANGLE_DEG, NO_ZONE, _zone_curves  # noqa: E402
+
+
+def reference_filter_summary(api, filter: dict | None = None):
+    """How much log data passes ``filter``: logged samples (rows with at least one valid
+    log value), wells and zones they fall in, and their along-hole length (sum of DMD, m).
+
+    It also says who carries the statistical weight of those samples under the filter's
+    ``weighting`` (the ``W`` column every statistic uses): ``highAngleShare`` = share from
+    hole steeper than ``HIGH_ANGLE_DEG`` (60) degrees, ``topWell`` = the single heaviest
+    well and its share. With the default along-hole weighting one lateral can carry most
+    of the weight of a pooled statistic; the UI warns above ``DOMINANCE_WARNING`` (50 %)."""
+    project = api.require_project()
+    hidden = set(_zone_curves(project))
+    # derived geometry curves exist in every well, so they do not make a sample "logged"
+    curves = [c for c, m in project.curves.items() if c not in hidden and m.family != "geometry"]
+    flt = Filter.from_dict(filter)
+    extra = ["INCL"] if "INCL" in project.curves and "INCL" not in curves else []
+    s = project.samples(curves + extra, flt)
+    if curves:
+        s = s[s[curves].notna().any(axis=1).to_numpy()]
+    else:
+        s = s.iloc[:0]
+    zones = set(np.unique(s["ZONE"].to_numpy()).tolist()) - {NO_ZONE}
+    w = s["W"].to_numpy(dtype=float)
+    total = float(w.sum())
+    high = top = None
+    if total > 0:
+        if "INCL" in s.columns:
+            high = float(w[s["INCL"].to_numpy(dtype=float) > HIGH_ANGLE_DEG].sum() / total)
+        by_well = s.groupby("WELL", observed=True)["W"].sum()
+        top = {"well": str(by_well.idxmax()), "share": float(by_well.max() / total)}
+    return {
+        "nSamples": int(len(s)),
+        "nWells": int(s["WELL"].nunique()),
+        "nZones": len(zones),
+        "loggedMetres": float(s["DMD"].sum()),
+        "weighting": flt.weighting,
+        "highAngleShare": high,
+        "topWell": top,
+        "highAngleDeg": HIGH_ANGLE_DEG,
+        "dominanceWarning": DOMINANCE_WARNING,
+    }
+
+
 def REPLACED():
     """(module or class, attribute, old implementation) for everything replaced for speed."""
     from logatlas import model
@@ -390,4 +435,5 @@ def REPLACED():
 
 def REPLACED_ENDPOINTS():
     """API method -> old endpoint function."""
-    return {"filter_intervals": reference_filter_intervals, "trajectories": reference_trajectories}
+    return {"filter_intervals": reference_filter_intervals, "trajectories": reference_trajectories,
+            "filter_summary": reference_filter_summary}

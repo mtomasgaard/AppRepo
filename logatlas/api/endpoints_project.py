@@ -359,11 +359,21 @@ def filter_summary(api, filter: dict | None = None):
     curves = [c for c, m in project.curves.items() if c not in hidden and m.family != "geometry"]
     flt = Filter.from_dict(filter)
     extra = ["INCL"] if "INCL" in project.curves and "INCL" not in curves else []
-    s = project.samples(curves + extra, flt)
-    if curves:
-        s = s[s[curves].notna().any(axis=1).to_numpy()]
+    # the rows that pass, then the "logged" test (any valid log value) - from a per-row flag
+    # computed once, unless curve-specific exclusions blank values for this filter
+    store = project.sample_store()
+    idx, values = store.select(list(dict.fromkeys(curves + extra + flt.extra_columns)), flt)
+    if curves and idx.size:
+        if flt.apply_exclusions and any(ex.curves for ex in project.exclusions):
+            logged = np.zeros(idx.size, dtype=bool)
+            for c in curves:
+                logged |= ~np.isnan(values(c, idx))
+        else:
+            logged = project.derived(("logged", tuple(curves)), lambda: _logged_rows(store, curves))[idx]
+        idx = idx[logged]
     else:
-        s = s.iloc[:0]
+        idx = idx[:0]
+    s = store.build(idx, extra, flt, values)
     zones = set(np.unique(s["ZONE"].to_numpy()).tolist()) - {NO_ZONE}
     w = s["W"].to_numpy(dtype=float)
     total = float(w.sum())
@@ -384,6 +394,15 @@ def filter_summary(api, filter: dict | None = None):
         "highAngleDeg": HIGH_ANGLE_DEG,
         "dominanceWarning": DOMINANCE_WARNING,
     }
+
+
+def _logged_rows(store, curves: list[str]) -> np.ndarray:
+    """Per store row: has at least one of ``curves`` a value (well by well, no full columns)."""
+    parts = []
+    for f in store._frames:
+        have = [c for c in curves if c in f.columns]
+        parts.append(f[have].notna().any(axis=1).to_numpy() if have else np.zeros(len(f), dtype=bool))
+    return np.concatenate(parts) if parts else np.zeros(0, dtype=bool)
 
 
 def _well_path(project: Project, w: Well) -> tuple[np.ndarray, ...]:
