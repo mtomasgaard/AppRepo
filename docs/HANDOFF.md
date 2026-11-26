@@ -40,6 +40,10 @@ of the work and what is left. Delete it when the list at the bottom is empty.
     starts until about 01:15 UTC on 2026-11-26 (a scheduled message resumes the session then).
 14. "And run a ui/ux reviewer as well at a logical place, to evaluate how the analysis would work -
     clicking, and viewing different parts of the app together etc etc."
+15. "Careful not to put too much info and text on the pages! At least for the analysis parts, the
+    visualisations is the key elements!!" - applies to all UI work: explanations into tooltips /
+    popovers, warnings as one chip with details on demand, the chart / map / tracks the largest
+    thing on screen.
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 
