@@ -156,6 +156,12 @@ opens (the views that need it say "grid loading" meanwhile). Files that cannot b
 as warnings, each with what to add to fix it (e.g. a `wellheads.csv` with `well, x, y, kb` for wells
 without a location); the rest still loads.
 
+Large projects: well files are parsed by several processes, and the parsed project is cached in
+your user cache folder (`~/.cache/logatlas`, `%LOCALAPPDATA%\logatlas`, `~/Library/Caches/logatlas`)
+so re-opening an unchanged folder takes seconds; a changed, added or removed file is noticed and
+re-read. `LOGATLAS_CACHE_DIR=off` turns the cache off. Measurements on synthetic fields of up to
+2,500 wells and what to expect on yours: [docs/performance.md](docs/performance.md).
+
 ## Sample data and licences
 
 * **Volve** (real, Norwegian North Sea): 33 wellbores with the official well picks, 7 with public
@@ -182,6 +188,8 @@ npm run check                         # svelte-check
 npm run e2e                           # headless browser + stdio bridge: all views on both samples, then linked views with real gestures
 QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox \
   python tests/desktop_smoke.py       # the real pywebview window, headless
+python scripts/bench.py --sample drogon   # engine timings per view (docs/performance.md)
+python scripts/make_synthetic_field.py --tier L --out /tmp/L   # a 600-well synthetic field to bench on
 ```
 
 Layout: `logatlas/model.py` (data model and conventions), `logatlas/io/` (loaders),
