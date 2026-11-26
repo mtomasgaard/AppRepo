@@ -81,6 +81,9 @@
     <ErrorNotice {error} {onretry} compact />
   {:else if data}
     <div class="stack">
+      <!-- the map is the result; how it was made is one click away -->
+      <details class="notes" data-map-details>
+      <summary>{method}{data.model ? ` · ${data.model.type}, range ${fmt.metres(data.model.range)}` : ''}</summary>
       <dl class="kv">
         <dt>Method</dt><dd>{method}</dd>
         {#if data.model}
@@ -101,6 +104,7 @@
           {fv(data.range.min)} – {fv(data.range.max)}, mean {fv(data.range.mean)}{data.bounds?.clipped ? ' (clipped to physical limits)' : ''}
         </dd>
       </dl>
+      </details>
       {#if data.warnings.length || (data.modelNote && data.modelSource !== 'fallback')}
         <!-- the notes in full, on demand: the map carries a one-line chip for them -->
         <details class="notes" data-map-notes>
@@ -116,7 +120,7 @@
 </Card>
 
 {#if data && cv}
-  <Card title="Cross-validation" subtitle="Leave-one-out · n = {fmt.int(sum?.n)} locations · error = predicted − observed" {stale}>
+  <Card title="Cross-validation" subtitle="Leave-one-out · n = {fmt.int(sum?.n)}" {stale}>
     {#snippet table()}
       <DataTable rows={cvRows} columns={cvColumns} rowKey="well" dense maxHeight="320px" exportName="map-cross-validation"
         selectedKey={cvRows.find((p) => p.well.split(' + ').includes(ui.highlightedWell ?? ''))?.well ?? null}

@@ -346,7 +346,8 @@
 
     // grid outline
     if (gridOutline.length) {
-      ctx.strokeStyle = t.ink2;
+      // quiet: the outline follows cell edges, which reads as a heavy band at field scale
+      ctx.strokeStyle = withAlpha(t.ink3, 0.55);
       ctx.lineWidth = 1;
       ctx.setLineDash([]);
       for (const ring of gridOutline) {

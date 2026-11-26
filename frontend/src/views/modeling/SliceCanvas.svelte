@@ -535,10 +535,6 @@
   );
   /** engine notes of the preview not already shown with the data analysis (left panel) */
   const previewNotes = $derived(layerMode || !preview ? [] : preview.notes.filter((n) => !data?.notes.includes(n)));
-  const fractions = $derived.by(() => {
-    if (!preview || preview.kind !== 'facies' || !preview.fractions) return null;
-    return preview.codes.map((c, i) => ({ code: c, result: preview.fractions!.result[i], target: preview.fractions!.target?.[i] ?? null }));
-  });
 </script>
 
 <div class="sc">
@@ -626,10 +622,7 @@
     <span class="meta">
       {#if preview && !layerMode}
         slice n = {fmt.int(preview.stats.n)}{#if preview.stats.mean !== null}{" · "}mean {fmt.unit(preview.stats.mean, curveInfo?.unit)} · std {fmt.num(preview.stats.std)}{/if}
-        · {fmt.int(preview.wellCells.a.length)} conditioning cells in the slice, {fmt.int(preview.conditioning.n)} in the zone
-      {/if}
-      {#if fractions}
-        · {fractions.map((f) => `${f.code.name} ${fmt.pct(f.result)}${f.target !== null ? ` (target ${fmt.pct(f.target)})` : ''}`).join(', ')}
+        · <span title="Conditioning cells in the slice, of those in the zone">{fmt.int(preview.wellCells.a.length)} of {fmt.int(preview.conditioning.n)} well cells</span>
       {/if}
       {#if exaggeration}{" · "}vertical exaggeration ×{fmt.int(exaggeration)}{/if}
       {#if mapMode && zoom !== 1}{" · "}<button class="link" onclick={resetView}>fit</button>{/if}

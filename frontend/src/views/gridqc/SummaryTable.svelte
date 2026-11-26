@@ -13,6 +13,7 @@
   import { project } from '$lib/state/project.svelte';
   import Button from '$lib/ui/Button.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
+  import Info from '$lib/ui/Info.svelte';
   import { POPS, POP_SHORT, popColor, deltaFill, finite, signed, fmtDelta, type Pop } from './qc.svelte';
 
   interface Group {
@@ -156,9 +157,8 @@
 <div class="toolbar">
   <span class="legend">
     <span class="sw" style:background={deltaFill(-1, 1)}></span>lower
-    <span class="sw" style:background={deltaFill(1, 1)}></span>higher than the population before it
-    {#if !discrete}<span class="muted">· Δ on Blocked rows = Blocked − Logs (upscaling), on Grid rows = Grid − Blocked (modelling) · shade saturates at one log standard deviation of the zone</span>
-    {:else}<span class="muted">· shade saturates at 10 percentage points</span>{/if}
+    <span class="sw" style:background={deltaFill(1, 1)}></span>higher than the step before
+    <Info text={discrete ? 'Δ on Blocked rows = Blocked − Logs (upscaling), on Grid rows = Grid − Blocked (modelling). The shade saturates at 10 percentage points.' : 'Δ on Blocked rows = Blocked − Logs (upscaling), on Grid rows = Grid − Blocked (modelling). The shade saturates at one log standard deviation of the zone.'} />
   </span>
   <span class="right">
     {#if msg}<span class="msg">{msg}</span>{/if}

@@ -1004,7 +1004,7 @@
     min-height: 0;
   }
   .results {
-    width: 360px;
+    width: 328px;
     overflow-y: auto;
     min-height: 0;
     padding: 12px;

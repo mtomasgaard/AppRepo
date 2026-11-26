@@ -53,6 +53,8 @@ export class StepState {
   /** N/G route */
   ntgRoute = $state<NtgRoute>('facies');
   netCodes = $state<number[] | null>(null);
+  /** the facies codes that were on offer when the net codes were last decided (null: a stored run decides) */
+  netCodesSeen = $state<number[] | null>(null);
   netCutoffs = $state<Cutoff[]>([]);
   /** the editable job (zone and filter are added when it is sent) */
   params = $state<ModelingParams | null>(null);

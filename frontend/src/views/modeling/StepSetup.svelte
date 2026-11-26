@@ -12,6 +12,7 @@
   import Toggle from '$lib/ui/Toggle.svelte';
   import NumberField from '$lib/ui/NumberField.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
+  import Info from '$lib/ui/Info.svelte';
   import Button from '$lib/ui/Button.svelte';
   import {
     candidateCurves,
@@ -87,6 +88,7 @@
     if (cur.has(code)) cur.delete(code);
     else cur.add(code);
     s.netCodes = faciesCodes.map((c) => c.code).filter((c) => cur.has(c));
+    s.netCodesSeen = faciesCodes.map((c) => c.code);
   }
   function addCutoff() {
     const vsh = desc.curves.find((c) => c.family === 'vsh')?.name;
@@ -128,7 +130,7 @@
     <Segmented label="N/G from" bind:value={s.ntgRoute} options={ntgRoutes} size="sm" />
     {#if s.ntgRoute === 'facies'}
       {#if faciesOut}
-        <div class="lbl">Net facies of <span class="strong">{faciesOut}</span></div>
+        <div class="lbl">Net facies of <span class="strong">{faciesOut}</span> <Info text="N/G = 1 in cells of a net facies, 0 elsewhere, over the whole grid (no simulation, no preview of its own)." /></div>
         <div class="codes" role="group" aria-label="Net facies codes">
           {#each faciesCodes as c (c.code)}
             {@const on = (s.netCodes ?? []).includes(c.code)}
@@ -137,7 +139,6 @@
             </button>
           {/each}
         </div>
-        <p class="hint">N/G = 1 in cells of a net facies, 0 elsewhere, over the whole grid (no simulation, no preview of its own).</p>
       {:else}
         <p class="hint warn">Step 1 has no facies property yet: run it, or point it at an existing one.</p>
       {/if}

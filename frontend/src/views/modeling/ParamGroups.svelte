@@ -315,9 +315,10 @@
       <p class="hint">
         {#if (p.truncation?.rule ?? 'hierarchical') === 'hierarchical' && data?.facies?.background}
           {@const bg = data.facies.background}
-          Background: {bg.name} ({bg.rule === 'name' ? 'its name denotes the non-reservoir matrix' : bg.rule === 'abundance' ? 'most abundant; no facies name denotes a matrix' : bg.rule === 'user' ? 'chosen' : 'last in the order'}) - move another facies to the bottom to change it.
+          Background: {bg.name}
+          <Info text={`${bg.rule === 'name' ? 'Its name denotes the non-reservoir matrix' : bg.rule === 'abundance' ? 'The most abundant facies; no facies name denotes a matrix' : bg.rule === 'user' ? 'Chosen here' : 'Last in the order'}. Move another facies to the bottom to change it. An empty target is the wells' declustered fraction (the placeholder).`} />
         {/if}
-        Empty = the wells' declustered fraction (placeholder). {#if targetSum !== null && Math.abs(targetSum - 1) > 0.005}Targets sum to {fmt.pct(targetSum)}: they are rescaled.{/if}
+        {#if targetSum !== null && Math.abs(targetSum - 1) > 0.005}Targets sum to {fmt.pct(targetSum)}: rescaled.{/if}
       </p>
     {/if}
     <Select

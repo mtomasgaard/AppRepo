@@ -176,7 +176,7 @@ try {
   await page.getByLabel('Zone', { exact: true }).first().selectOption((await gridZones())[0]); // the top zone holds most of the oil
   await settle(600);
   const line = await page.locator('[data-recipe-line]').innerText();
-  check(/run with/.test(line), `the step opens with the parameters it was run with ("${line.replace(/\s+/g, ' ').slice(0, 90)}")`);
+  check(/as run/.test(line) && /current/.test(line), `the step opens with the parameters it was run with ("${line.replace(/\s+/g, ' ').slice(0, 90)}")`);
   await fill('Major range', 3000);
   await page.getByLabel('Target distribution', { exact: true }).selectOption('normal');
   await fill('Mean', 0.26);

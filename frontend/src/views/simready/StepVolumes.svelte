@@ -129,12 +129,16 @@
           {@const st = v.simulator.total}
           {@const u = volUnit('hcpv', sr.unit)}
           <p class="note">
-            Simulator-equivalent (this Sw exported unchanged as SWATINIT, honoured at cell centres above the FWL):
-            HCPV {fmt.num(st.hcpvSimulator * u.factor)} {u.label}{st.relative != null ? ` (${(st.relative * 100).toFixed(2)} % against the volumes above)` : ''}.
-            {#if st.relative != null && Math.abs(st.relative) > 1e-3}The export's default SWATINIT ('conserve') makes the simulator match the volumes above.{/if}
+            In the simulator: HCPV {fmt.num(st.hcpvSimulator * u.factor)} {u.label}{st.relative != null ? ` (${(st.relative * 100).toFixed(2)} %)` : ''}
+            <Info text="The hydrocarbon pore volume a simulator holds when this Sw is exported unchanged as SWATINIT and honoured at cell centres above the FWL, against the volumes above. The export's default SWATINIT ('conserve') makes the simulator match the volumes above." />
           </p>
         {/if}
-        {#each v.notes as n, i (i)}<p class="note">{n}</p>{/each}
+        {#if v.notes.length}
+          <details class="fold">
+            <summary>Notes ({v.notes.length})</summary>
+            {#each v.notes as n, i (i)}<p class="note">{n}</p>{/each}
+          </details>
+        {/if}
       </Card>
       <Card title="Volumes" subtitle="Rock volumes in {volUnit('grv', sr.unit).label}, pore volumes in {volUnit('pv', sr.unit).label} (reservoir)" stale={q.vol.stale} class="span-12" flush>
         <DataTable
@@ -282,5 +286,11 @@
     .tiles {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
+  }
+  .fold summary {
+    cursor: pointer;
+    color: var(--ink-3);
+    font-size: 12px;
+    margin-top: 6px;
   }
 </style>

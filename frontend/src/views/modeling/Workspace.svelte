@@ -29,6 +29,7 @@
   import IconButton from '$lib/ui/IconButton.svelte';
   import Select from '$lib/ui/Select.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
+  import Info from '$lib/ui/Info.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
   import {
     buildJob,
@@ -175,10 +176,27 @@
 
   // N/G from facies: default net codes once the facies output is known
   const faciesOut = $derived(stepOutput('facies', desc));
+  // (a facies property gains codes as more zones are modelled: a code that was not on offer before
+  // gets its default too, otherwise a zone modelled later would silently end up with N/G = 0)
   $effect(() => {
     const codes = propertyCodes(desc, faciesOut);
     const s = modeling.steps.ntg;
-    if (codes.length && s.netCodes === null) untrack(() => (s.netCodes = guessNetCodes(codes)));
+    if (!codes.length) return;
+    untrack(() => {
+      const all = codes.map((c) => c.code);
+      if (s.netCodes === null) {
+        s.netCodes = guessNetCodes(codes);
+        s.netCodesSeen = all;
+        return;
+      }
+      if (s.netCodesSeen === null) return;
+      const seen = new Set(s.netCodesSeen);
+      const fresh = codes.filter((c) => !seen.has(c.code));
+      if (!fresh.length) return;
+      s.netCodesSeen = all;
+      const net = new Set([...s.netCodes, ...guessNetCodes(fresh)]);
+      if (net.size !== s.netCodes.length) s.netCodes = all.filter((c) => net.has(c));
+    });
   });
 
   // ------------------------------------------------------------ defaults (proposal from the data)
@@ -272,6 +290,10 @@
     if (c.method === 'modeling_net_to_gross') {
       s.ntgRoute = 'facies';
       s.netCodes = (c.params.netCodes as number[]) ?? s.netCodes;
+      // codes the facies property has now were on offer for that run; without the property (a
+      // reopened project before its rebuild) the stored run decides and nothing is added
+      const known = propertyCodes(desc, String(c.params.facies ?? '')).map((k) => k.code);
+      s.netCodesSeen = known.length ? known : null;
       return;
     }
     const job = jobOf(c);
@@ -462,6 +484,8 @@
   let actionError = $state.raw<ApiCallError | null>(null);
   let actionSeq = 0;
   let runNotice = $state<string | null>(null);
+  /** the long form of the run notice (per zone against the facies log), on hover */
+  let runNoticeDetail = $state<string | null>(null);
 
   const outName = $derived(cleanName(step.outName));
   const outExists = $derived(!!desc?.properties.some((p) => p.name === outName));
@@ -489,7 +513,9 @@
           .filter((z) => z.model !== null)
           .map((z) => `${z.zone} ${fmt.pct(z.model)}${z.log !== null ? ` (facies log ${fmt.pct(z.log)}, model at the wells ${fmt.pct(z.modelAtWells)})` : ''}`)
           .join('; ');
-        runNotice = `${r.property}: net fraction ${fmt.pct(r.netFraction)} of ${fmt.int(r.nDefined)} cells (whole grid, from ${faciesOut})${zq ? ` - by zone: ${zq}` : ''}`;
+        const short = r.qc.zones.filter((z) => z.model !== null).map((z) => `${z.zone} ${fmt.pct(z.model)}`).join(' · ');
+        runNotice = `${r.property} · net ${fmt.pct(r.netFraction)}${short ? ` · ${short}` : ''}`;
+        runNoticeDetail = `Net fraction of ${fmt.int(r.nDefined)} cells (whole grid, from ${faciesOut})${zq ? `\nBy zone: ${zq}` : ''}`;
         await changed();
         void chain.ran(r.property, `${stepMeta.label} was written`);
         return;
@@ -682,10 +708,10 @@
           </Button>
         {/if}
       {:else}
-        <span class="rl">These are the parameters {stepNode.id} was run with in {recipeCall.key}</span>
-        <span class="rh">
-          (seed {recipeJob?.seed ?? 1}{recipeCall.ranAt ? `, ${new Date(recipeCall.ranAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : ''})
-          {#if stepNode.state === 'current'}· current{:else}· <b>{stepNode.state === 'failed' ? 'failed' : 'out of date'}</b>: {stepNode.reasons[0] ?? ''}{/if}
+        <span class="rl">{stepNode.id} · {recipeCall.key} as run</span>
+        <span class="rh" title={stepNode.state === 'current' ? undefined : stepNode.reasons.join('\n')}>
+          seed {recipeJob?.seed ?? 1}{recipeCall.ranAt ? ` · ${new Date(recipeCall.ranAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : ''}
+          {#if stepNode.state === 'current'}· current{:else}· <b>{stepNode.state === 'failed' ? 'failed' : 'out of date'}</b> <Info text={stepNode.reasons.join(' ') || 'Run the step again.'} />{/if}
         </span>
       {/if}
     </div>
@@ -732,7 +758,7 @@
       {#if actionError}
         <div class="pad-s"><ErrorNotice compact error={actionError} title="The run failed" /></div>
       {/if}
-      {#if runNotice}<p class="notice-line">{runNotice}</p>{/if}
+      {#if runNotice}<p class="notice-line" title={runNoticeDetail}>{runNotice}</p>{/if}
       {#if zoneOutsideFilter || missingZones.length}
         <p class="notice-line">
           {#if zoneOutsideFilter}{modeling.zone} is outside the global zone filter; it is modelled because it is the zone chosen here.{/if}

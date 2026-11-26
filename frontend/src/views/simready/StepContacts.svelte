@@ -14,6 +14,7 @@
   import DataTable from '$lib/ui/DataTable.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
+  import Info from '$lib/ui/Info.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
@@ -162,7 +163,7 @@
 
 <div class="view-page">
   <div class="view-grid">
-    <Card title="Fluid contacts" subtitle="Depths in m TVDSS, positive down. Heights and capillary pressure count from the free-water level (FWL)." class="span-8">
+    <Card title="Fluid contacts" subtitle="m TVDSS · heights count from the FWL" class="span-12">
       {#snippet actions()}
         {#if sr.contactsDirty}
           <Button variant="ghost" size="sm" onclick={() => sr.revertContacts()}>Revert</Button>
@@ -224,29 +225,21 @@
       </table></div>
       <div class="row foot">
         <Button size="sm" icon="plus" onclick={addRegion}>Add region</Button>
-        <span class="hint">
-          Empty fields inherit the default. OWC (optional, not deeper than the FWL) forces Sw = 1 below it and is the depth
-          volumes count from; the GOC switches buoyancy to the gas-water contrast above it. Bo in rm³/Sm³, Rs in Sm³/Sm³.
-        </span>
+        <Info text="Empty fields inherit the default. OWC (optional, not deeper than the FWL) forces Sw = 1 below it and is the depth volumes count from; the GOC switches buoyancy to the gas-water contrast above it. Depths in m TVDSS, positive down; Bo in rm³/Sm³, Rs in Sm³/Sm³." />
+        <!-- where the numbers come from: a badge, the sourcing one click away -->
+        <span class="origin"><span class="badge">{ORIGIN[setup.origin]}</span>{#if setup.savedTo}<span class="path" title={setup.savedTo}>{setup.savedTo}</span>{/if}</span>
+        {#if !setup.notes.length}<span class="muted">no source recorded</span>{/if}
       </div>
-      {#if sr.actionError}<ErrorNotice error={sr.actionError} compact />{/if}
-    </Card>
-
-    <Card title="Where these numbers come from" class="span-4">
-      <div class="origin"><span class="badge">{ORIGIN[setup.origin]}</span>{#if setup.savedTo}<span class="path" title={setup.savedTo}>{setup.savedTo}</span>{/if}</div>
       {#if setup.notes.length}
-        <!-- the first source line shows; the rest of the sourcing is one click away -->
-        <p class="lead-note">{setup.notes[0].split(': ')[0]}</p>
         <details class="fold">
           <summary>Sources ({setup.notes.length})</summary>
           <ul class="notes">
             {#each setup.notes as n, i (i)}<li>{n}</li>{/each}
           </ul>
         </details>
-      {:else}
-        <p class="muted">No source is recorded for these contacts. Use the FWL scan below to check them against the logs.</p>
       {/if}
       {#each setup.warnings as w, i (i)}<p class="warn">{w}</p>{/each}
+      {#if sr.actionError}<ErrorNotice error={sr.actionError} compact />{/if}
     </Card>
 
     <Card
@@ -335,10 +328,8 @@
 </div>
 
 <style>
-  .lead-note {
-    font-size: var(--fs-sm);
-    color: var(--ink-2);
-    margin: 6px 0;
+  .fold {
+    margin-top: var(--space-2);
   }
   .fold summary {
     cursor: pointer;
@@ -353,11 +344,9 @@
     margin-bottom: var(--space-3);
   }
   .row.foot {
-    align-items: flex-start;
+    align-items: center;
     margin: var(--space-3) 0 0;
-    flex-wrap: nowrap;
   }
-  .hint,
   .muted,
   .explain {
     color: var(--ink-2);

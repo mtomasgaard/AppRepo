@@ -607,7 +607,7 @@
       <div class="span-12">
         <Card
           title="Statistics by zone"
-          subtitle="n, mean, spread and percentiles of each population · Δ = difference to the population before it in the chain"
+          subtitle="Logs → blocked wells → grid"
           stale={cmp.stale || perZone.stale}
         >
           <div class="plotbox">
