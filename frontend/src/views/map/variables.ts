@@ -86,6 +86,7 @@ export function thicknessReason(r: ZoneTableRow): string {
     case 'partial':
       return `lateral: enters and leaves through the same boundary${off}`;
     case 'high_angle':
+      if (!Number.isFinite(r.apparentIncl)) return 'no location: crossing angle unknown';
       return `high-angle crossing (${fmt.num(r.apparentIncl)}° apparent inclination${off})`;
     case 'multiple_crossings':
       return 'several crossings of the zone (repeated section): no single thickness';
@@ -93,8 +94,12 @@ export function thicknessReason(r: ZoneTableRow): string {
   return 'no valid crossing';
 }
 
-/** Value of `variable` for one (well, zone) row, following zone_values' rules. */
-export function rowValue(r: ZoneTableRow, variable: ZoneVariable, curve: string, cutoffsInFilter: boolean): WellValue {
+/**
+ * Value of `variable` for one (well, zone) row, following zone_values' rules. `rules`: the filter
+ * rules that can remove samples, in a few words ("incl. ≤ 60°, PHIT ≥ 0.1"), named when they left
+ * a well without samples (UX-16); null when none is active.
+ */
+export function rowValue(r: ZoneTableRow, variable: ZoneVariable, curve: string, rules: string | null): WellValue {
   const base = { well: r.well, x: r.x, y: r.y, complete: r.complete, row: r };
   const fin = (v: number | null | undefined) => (v != null && Number.isFinite(v) ? v : null);
   if (variableDef(variable).curve) {
@@ -103,7 +108,7 @@ export function rowValue(r: ZoneTableRow, variable: ZoneVariable, curve: string,
     const value = fin(variable === 'mean_net' ? cs?.meanNet : cs?.[variable as 'mean' | 'std' | 'min' | 'max']);
     let reason: string | null = null;
     if (value == null) {
-      if (!n) reason = `no ${curve} samples in the zone${cutoffsInFilter ? ' passing the cutoffs' : ''}`;
+      if (!n) reason = rules ? `${rules} removes every ${curve} sample here` : `no ${curve} samples in the zone`;
       else if (variable === 'mean_net') reason = 'no net samples in the zone';
       else reason = 'no value';
     } else if (!r.complete) {

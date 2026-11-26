@@ -29,7 +29,7 @@
   let { data, loading, stale, error, onretry, curve }: Props = $props();
 
   const ALGO: Record<string, string> = { kriging: 'Kriging', idw: 'Inverse distance', trend: 'Polynomial trend', nearest: 'Nearest well' };
-  const SOURCE: Record<string, string> = { fitted: 'auto-fitted', given: 'manual', fallback: 'assumed – no variogram could be fitted' };
+  const SOURCE: Record<string, string> = { fitted: 'auto-fitted', given: 'manual', fallback: 'assumed (not fitted)' };
   /** how far off the kriging std is, from MSSE (std ratio = sqrt(MSSE)) */
   const stdOff = (r: number | null | undefined) =>
     r == null ? '' : r > 1.41 ? `std ~${fmt.fixed(r, 1)}× too small` : r < 0.71 ? `std ~${fmt.fixed(1 / r, 1)}× too large` : 'std consistent';
@@ -81,7 +81,6 @@
     <ErrorNotice {error} {onretry} compact />
   {:else if data}
     <div class="stack">
-      <Warnings items={data.warnings} />
       <dl class="kv">
         <dt>Method</dt><dd>{method}</dd>
         {#if data.model}
@@ -91,7 +90,7 @@
             {#if data.model.ratio < 1}· anisotropy {fmt.deg(data.model.azimuth)}, ratio {fmt.fixed(data.model.ratio, 2)}{/if}
           </dd>
           <dt>Model source</dt><dd class:warn={data.modelSource === 'fallback'}>{SOURCE[data.modelSource ?? ''] ?? '–'}</dd>
-          {#if data.stdNote}<dt>Kriging std</dt><dd class:warn={data.stdCalibrated === false}>{data.stdNote}</dd>{/if}
+          {#if data.stdNote}<dt>Kriging std</dt><dd class:warn={data.stdCalibrated === false} title={data.stdNote}>{data.stdCalibrated === false ? 'not calibrated' : data.stdCalibrated ? 'consistent with cross-validation' : data.stdNote}</dd>{/if}
         {/if}
         <dt>Locations</dt>
         <dd>{fmt.int(data.nLocations)}{data.merged.length ? ` (${data.merged.length} merged: ${data.merged.map((m) => m.wells.join(' + ')).join('; ')})` : ''}</dd>
@@ -102,8 +101,14 @@
           {fv(data.range.min)} – {fv(data.range.max)}, mean {fv(data.range.mean)}{data.bounds?.clipped ? ' (clipped to physical limits)' : ''}
         </dd>
       </dl>
-      <!-- a fallback model is already explained in the warnings above -->
-      {#if data.modelNote && data.modelSource !== 'fallback'}<Warnings tone="info" items={[data.modelNote]} />{/if}
+      {#if data.warnings.length || (data.modelNote && data.modelSource !== 'fallback')}
+        <!-- the notes in full, on demand: the map carries a one-line chip for them -->
+        <details class="notes" data-map-notes>
+          <summary>Notes ({data.warnings.length + (data.modelNote && data.modelSource !== 'fallback' ? 1 : 0)})</summary>
+          <Warnings items={data.warnings} />
+          {#if data.modelNote && data.modelSource !== 'fallback'}<Warnings tone="info" items={[data.modelNote]} />{/if}
+        </details>
+      {/if}
     </div>
   {:else}
     <div class="ph"><LoadingVeil show={loading} label="Interpolating" /></div>
@@ -166,6 +171,12 @@
 {/if}
 
 <style>
+  .notes summary {
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
+    margin-bottom: 6px;
+  }
   .stack {
     display: flex;
     flex-direction: column;

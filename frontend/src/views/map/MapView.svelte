@@ -42,6 +42,7 @@
   import SpacingCard from './SpacingCard.svelte';
   import Warnings from './Warnings.svelte';
   import { settings } from './mapState.svelte';
+  import { sv } from '$views/spatial/state.svelte';
   import { buildRaster, contourSegments, sampleGrid, type Raster } from './geo';
   import { formatValue, rowValue, variableDef, variableTitle, variableUnit, type WellValue } from './variables';
 
@@ -49,6 +50,20 @@
   $effect(() => {
     void project.generation;
     settings.ensureDefaults();
+  });
+  // UX-04: the Map and Spatial analysis look at the same curve and zone (each opens on the other's last choice)
+  untrack(() => {
+    const sm = project.summary!;
+    if (sv.zone && sm.zones.some((z) => z.name === sv.zone)) settings.zone = sv.zone;
+    if (sv.curve && project.curve(sv.curve)?.kind === 'continuous') settings.curve = sv.curve;
+  });
+  $effect(() => {
+    const z = settings.zone;
+    const c = settings.curve;
+    untrack(() => {
+      if (z) sv.zone = z;
+      if (c) sv.curve = c;
+    });
   });
 
   const s = $derived(project.summary!);
@@ -165,14 +180,31 @@
   );
 
   // --------------------------------------------------------------- well values
-  const cutoffsInFilter = $derived(!!baseFilter.cutoffs?.length);
+  /** the active rules that remove samples, in a few words (named where they empty a well, UX-16) */
+  const rules = $derived.by(() => {
+    const out: string[] = [];
+    if (filter.maxInclination != null) out.push(`incl. ≤ ${fmt.deg(filter.maxInclination)}`);
+    if (filter.maxTvdUncertainty != null) out.push(`TVDUNC ≤ ${fmt.num(filter.maxTvdUncertainty)} m`);
+    for (const c of baseFilter.cutoffs ?? []) {
+      if (GEOMETRY.has(c.curve)) continue;
+      if (c.min != null) out.push(`${c.curve} ≥ ${fmt.num(c.min)}`);
+      if (c.max != null) out.push(`${c.curve} ≤ ${fmt.num(c.max)}`);
+    }
+    if (filter.applyExclusions && quality.exclusions.length) out.push('exclusions');
+    return out.length ? out.join(', ') : null;
+  });
+  /** wells without a surface location cannot be placed (own data without wellheads, UX-26) */
+  const unlocated = $derived(s.wells.filter((w) => w.x == null || w.y == null || !Number.isFinite(w.x) || !Number.isFinite(w.y)).map((w) => w.name));
   const wellValues = $derived<WellValue[]>(
     zt.data
-      ? zt.data.rows.filter((r) => r.zone === settings.zone).map((r) => rowValue(r, settings.variable, settings.curve, cutoffsInFilter))
+      ? zt.data.rows
+          .filter((r) => r.zone === settings.zone)
+          .map((r) => rowValue(r, settings.variable, settings.curve, rules))
       : [],
   );
   const valueByWell = $derived(new Map(wellValues.map((v) => [v.well, v])));
-  const valued = $derived(wellValues.filter((v) => v.value != null));
+  /** values that can be drawn and mapped: wells with a location */
+  const valued = $derived(wellValues.filter((v) => v.value != null && Number.isFinite(v.x) && Number.isFinite(v.y)));
   const valuedCount = $derived(valued.length);
 
   /** a surface from fewer wells is not a map: the request is not even sent (counted from zone_table) */
@@ -181,7 +213,7 @@
 
   const manualModel = $derived(
     settings.algorithm === 'kriging' && settings.variogramMode === 'manual' && settings.model.sill != null && settings.model.range != null
-      ? { type: settings.model.type, nugget: settings.model.nugget ?? 0, sill: settings.model.sill, range: settings.model.range }
+      ? { type: settings.model.type, nugget: settings.model.nugget ?? 0, sill: settings.model.sill, range: settings.model.range, ...(settings.model.ratio != null ? { azimuth: settings.model.azimuth ?? 0, ratio: settings.model.ratio } : {}) }
       : null,
   );
   /** orientation of the last map grid (plain variable, deliberately not reactive) */
@@ -439,7 +471,7 @@
     const t = chartTheme();
     const seq = sequential('blue');
     const div = diverging();
-    return wellValues.map((v) => {
+    return wellValues.filter((v) => Number.isFinite(v.x) && Number.isFinite(v.y)).map((v) => {
       let fill: string | null = null;
       let text: string | null = null;
       if (v.value != null) {
@@ -558,15 +590,19 @@
   function dataExtent() {
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
     const add = (x: number, y: number) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       xmin = Math.min(xmin, x);
       xmax = Math.max(xmax, x);
       ymin = Math.min(ymin, y);
       ymax = Math.max(ymax, y);
     };
     for (const v of valued) add(v.x, v.y);
-    if (zonesOnly) {
+    const withValue = new Set(valued.map((v) => v.well));
+    if (zonesOnly || withValue.size >= 2) {
+      // the zone part of the paths; with two or more wells carrying a value only theirs (Volve: the
+      // 7 logged wells, not the 26 picks-only wellbores around them)
       for (const t of trajectories) {
-        if (!activeWells.has(t.name)) continue;
+        if (!activeWells.has(t.name) || (withValue.size >= 2 && !withValue.has(t.name))) continue;
         for (let i = 0; i < t.zone.length; i++) if (zoneCodes.has(t.zone[i])) add(t.x[i] + origin[0], t.y[i] + origin[1]);
       }
     }
@@ -579,16 +615,40 @@
       add(b.xmax, b.ymax);
       for (const pl of s.polylines) for (let i = 0; i < pl.x.length; i++) add(pl.x[i], pl.y[i]);
     }
-    return { xmin: xmin - origin[0], xmax: xmax - origin[0], ymin: ymin - origin[1], ymax: ymax - origin[1] };
+    return minSpan({ xmin: xmin - origin[0], xmax: xmax - origin[0], ymin: ymin - origin[1], ymax: ymax - origin[1] });
   }
-  let extent = $state(untrack(dataExtent));
+  /** at least 1 km across (one located well, or wells at one spot): never a frame of "0 m / 1 m" */
+  function minSpan(e: { xmin: number; xmax: number; ymin: number; ymax: number }) {
+    if (!Number.isFinite(e.xmin) || !Number.isFinite(e.ymin)) return { xmin: -500, xmax: 500, ymin: -500, ymax: 500 };
+    const MIN = 1000;
+    const cx = (e.xmin + e.xmax) / 2, cy = (e.ymin + e.ymax) / 2;
+    const hx = Math.max(MIN, e.xmax - e.xmin) / 2, hy = Math.max(MIN, e.ymax - e.ymin) / 2;
+    return { xmin: cx - hx, xmax: cx + hx, ymin: cy - hy, ymax: cy + hy };
+  }
+  /** every well and outline of the project: the second "fit" */
+  function allExtent() {
+    const b = s.bounds;
+    let xmin = b.xmin, xmax = b.xmax, ymin = b.ymin, ymax = b.ymax;
+    for (const t of trajectories) for (let i = 0; i < t.x.length; i++) {
+      if (!Number.isFinite(t.x[i]) || !Number.isFinite(t.y[i])) continue;
+      xmin = Math.min(xmin, t.x[i] + origin[0]); xmax = Math.max(xmax, t.x[i] + origin[0]);
+      ymin = Math.min(ymin, t.y[i] + origin[1]); ymax = Math.max(ymax, t.y[i] + origin[1]);
+    }
+    return minSpan({ xmin: xmin - origin[0], xmax: xmax - origin[0], ymin: ymin - origin[1], ymax: ymax - origin[1] });
+  }
+  let dataFit = $state(untrack(dataExtent));
+  let fitAll = $state(false);
+  const extent = $derived(fitAll ? allExtent() : dataFit);
   let extentKey = '';
   $effect(() => {
     const key = `${project.generation}|${settings.zone}|${zonesOnly ? filter.activeZones.join(',') : 'all'}`;
-    if (zonesOnly && !traj.data) return;
+    if (!traj.data) return;
     if (key === extentKey || !zt.data || zt.loading) return;
     extentKey = key;
-    extent = untrack(dataExtent);
+    untrack(() => {
+      fitAll = false;
+      dataFit = dataExtent();
+    });
   });
   const arrow = $derived.by(() => {
     const d = trend.data;
@@ -703,7 +763,7 @@
   }
 
   // -------------------------------------------------------------- notices
-  const notice = $derived.by<{ text: string; tone: 'warn' | 'info' } | null>(() => {
+  const notice = $derived.by<{ text: string; tone: 'warn' | 'info'; short?: string } | null>(() => {
     if (zoneSwitchNote) return { text: zoneSwitchNote, tone: 'info' };
     if (netMissing) return { text: 'Define net (a cutoff in the panel or in the filter bar) to map a net variable.', tone: 'info' };
     if (!settings.zone) return { text: 'The project has no zones: zone values cannot be mapped.', tone: 'info' };
@@ -713,10 +773,23 @@
     if (zt.data && valued.length && tooFew && (bg === 'interp' || bg === 'trend'))
       return { text: `A ${bg === 'trend' ? 'trend surface' : 'map'} needs at least ${MIN_WELLS} wells with a value in ${settings.zone}; ${fmt.plural(valued.length, 'well')} ${valued.length === 1 ? 'has' : 'have'} one.`, tone: 'info' };
     if (zt.data && !valued.length) return { text: `No well has a value for ${title.toLowerCase()} in ${settings.zone}${wellValues[0]?.reason ? ` (e.g. ${wellValues[0].reason})` : ''}.`, tone: 'info' };
-    if (bg === 'interp' && surf.data && (surf.data.warnings.length || surf.data.modelSource === 'fallback'))
-      return { text: surf.data.warnings[0] ?? `Few wells: ${surf.data.modelNote ?? 'fallback variogram'}`, tone: 'warn' };
-    if (bg === 'trend' && trend.data?.warnings.length) return { text: trend.data.warnings[0], tone: 'warn' };
+    if (bg === 'interp' && surf.data && (surf.data.warnings.length || surf.data.modelSource === 'fallback')) {
+      const d = surf.data;
+      const parts = [d.modelSource === 'fallback' ? 'assumed variogram' : null, d.stdCalibrated === false ? 'std not calibrated' : null].filter(Boolean);
+      const extra = d.warnings.length - parts.length;
+      return {
+        text: d.warnings.join('\n') || `Few wells: ${d.modelNote ?? 'fallback variogram'}`,
+        short: (parts.length ? parts.join(' · ') : `${fmt.plural(d.warnings.length, 'note')}`) + (parts.length && extra > 0 ? ` · +${extra}` : ''),
+        tone: 'warn',
+      };
+    }
+    if (bg === 'trend' && trend.data?.warnings.length) return { text: trend.data.warnings.join('\n'), short: fmt.plural(trend.data.warnings.length, 'trend note'), tone: 'warn' };
     return null;
+  });
+  let noticeOpen = $state(false);
+  $effect(() => {
+    void notice?.text;
+    noticeOpen = false;
   });
   const busy = $derived(
     (bg === 'interp' && surf.loading) || (bg === 'trend' && trend.loading) || (bg === 'grid' && gridLayer.loading) || zt.loading || traj.loading,
@@ -759,14 +832,23 @@
   });
 
   // -------------------------------------------------------------- layout
+  let topbarH = $state(0);
+  let legendW = $state(0);
+  let legendH = $state(0);
+  /** px the overlays take from the canvas edges (top bar from 10 px, legend 10 px from the right and
+   *  32 px from the bottom, i.e. 10 px above the 22 px tick band); rounded so a one-pixel change of
+   *  a legend line does not move the map */
+  const insets = $derived({
+    top: Math.ceil((topbarH + 10) / 8) * 8,
+    right: legendW ? Math.ceil((legendW + 14) / 8) * 8 : 0,
+    bottom: legendH ? Math.ceil((legendH + 14) / 8) * 8 : 0,
+  });
   let rootW = $state(0);
   let rootH = $state(0);
   const narrow = $derived(rootW > 0 && rootW < 1180);
   /** little height (plot dock open): the legend keeps to what the map needs to be read. The limit
    *  sits below the height of the view in a 1100x700 window with the dock closed (about 590 px). */
   const short = $derived(rootH > 0 && rootH < 570);
-  /** very little height (plot dock open in a small window): the notice is one line, its full text on hover */
-  const brief = $derived(rootH > 0 && rootH < 440);
   const resultsOpen = $derived(settings.resultsOpen ?? !narrow);
   const highlight = (w: string | null) => (ui.highlightedWell = w);
 </script>
@@ -783,12 +865,15 @@
     {zonesOnly}
     {zonesNarrow}
     {wellheads}
+    contributing={zt.data ? valuedCount : null}
   />
 
   <div class="canvaswrap">
     <MapCanvas
       {origin}
       {extent}
+      {insets}
+      onfitagain={() => (fitAll = !fitAll)}
       polylines={settings.showPolylines ? s.polylines : []}
       trajectories={shownTrajectories}
       {activeWells}
@@ -816,20 +901,26 @@
       onlasso={onLasso}
       onclearmark={clearMapMarks}
     >
-      <div class="topbar">
+      <div class="topbar" bind:clientHeight={topbarH}>
         <div class="headline">
           <span class="ttl">{title}</span>
           <span class="sub">{settings.zone} · {fmt.int(valued.length)} of {fmt.plural(wellValues.length, 'well')} with a value{busy ? ' · updating…' : ''}</span>
         </div>
+        {#if unlocated.length}
+          <span class="notice info" title="These wells have no surface location: add them to a wellheads.csv in the project folder (columns well, x, y, kb)." data-map-unlocated>
+            <Icon name="info" size={14} /><span>{fmt.plural(unlocated.length, 'well')} without location · add wellheads.csv</span>
+          </span>
+        {/if}
         {#if notice}
-          <div class="notice {notice.tone}" class:brief role="status" title={brief ? notice.text : undefined}>
+          <button class="notice {notice.tone}" class:open={noticeOpen} title={noticeOpen ? undefined : notice.text}
+            onclick={() => (noticeOpen = !noticeOpen)} aria-expanded={noticeOpen} data-map-notice>
             <Icon name={notice.tone === 'warn' ? 'warning' : 'info'} size={14} />
-            <span>{notice.text}</span>
-          </div>
+            <span>{noticeOpen ? notice.text : (notice.short ?? notice.text)}</span>
+          </button>
         {/if}
       </div>
 
-      <div class="legend">
+      <div class="legend" bind:clientWidth={legendW} bind:clientHeight={legendH}>
         {#if colourbar && domain}
           <Colorbar label={colourbar.unit ? `${colourbar.label} (${colourbar.unit})` : colourbar.label} domain={domain} interpolator={sequential('blue')}
             scale={logScale ? 'log' : 'linear'} length={170} format={shortFmt} />
@@ -889,10 +980,10 @@
         </div>
       {/if}
       {#if qualityNotes.length}
-        <section class="qnotes" aria-label="Data-quality filter in force">
-          <h4>Data-quality filter</h4>
+        <details class="qnotes" aria-label="Data-quality filter in force">
+          <summary>Data-quality filter ({qualityNotes.length})</summary>
           <Warnings tone="info" items={qualityNotes} />
-        </section>
+        </details>
       {/if}
       {#if bg === 'interp'}
         <InterpolationCards data={surf.data} loading={surf.loading} stale={surf.stale} error={surf.error} onretry={surf.refetch} curve={curveInfo} />
@@ -929,9 +1020,10 @@
     background: var(--page);
     border-left: 1px solid var(--border);
   }
-  .qnotes h4 {
+  .qnotes summary {
     font-size: var(--fs-sm);
     font-weight: 600;
+    cursor: pointer;
     margin: 0 0 6px;
   }
   .rhead {
@@ -980,15 +1072,32 @@
     display: flex;
     gap: 6px;
     align-items: flex-start;
-    max-width: 560px;
-    padding: 6px 10px;
-    border-radius: var(--radius-sm);
+    max-width: min(560px, 100%);
+    padding: 3px 10px;
+    border-radius: 999px;
+    font: inherit;
     font-size: var(--fs-sm);
     line-height: 1.4;
+    text-align: left;
+    color: var(--ink);
     background: var(--surface);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-pop);
     pointer-events: auto;
+    cursor: pointer;
+  }
+  .notice span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .notice.open {
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+  }
+  .notice.open span {
+    white-space: pre-line;
   }
   .notice.warn {
     border-color: color-mix(in srgb, var(--status-warning) 70%, transparent);
@@ -998,15 +1107,6 @@
     margin-top: 2px;
     color: var(--ink-2);
     flex: none;
-  }
-  .notice.brief {
-    max-width: min(560px, 100%);
-  }
-  .notice.brief span {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .legend {
     position: absolute;

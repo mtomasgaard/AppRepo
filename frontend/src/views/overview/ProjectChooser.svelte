@@ -3,6 +3,7 @@
   that always works.
 -->
 <script lang="ts">
+  import Info from '$lib/ui/Info.svelte';
   import { project } from '$lib/state/project.svelte';
   import { toApiError, type ApiCallError } from '$lib/api/client';
   import Button from '$lib/ui/Button.svelte';
@@ -94,7 +95,6 @@
         <div class="dlg">
           <Button icon="folder" onclick={() => pick('folder')} disabled={project.opening}>Open folder…</Button>
           <Button icon="file" onclick={() => pick('files')} disabled={project.opening}>Import files…</Button>
-          <span class="muted small">A project folder, or LAS / CSV / RMS well files plus a tops table.</span>
         </div>
         {#if pickError}<ErrorNotice error={pickError} compact />{/if}
       {/if}
@@ -120,6 +120,11 @@
           {project.opening && !busyId ? 'Opening…' : 'Open'}
         </Button>
       </form>
+      <!-- the format line under the path field always (also without native dialogs, UX-26) -->
+      <span class="muted small" data-formats>
+        A project folder, or LAS / CSV / RMS well files plus a tops table.
+        <Info text="Conventions: depths in metres; TVDSS positive down. Tops table: well, pick name, md (tvdss optional); comma, semicolon or tab separated. Locations: wellheads.csv with well, x, y, kb (else from the LAS header). Paths: a deviation survey (md, incl, azi) or a position table (md, x, y, tvdss); else vertical. A project.json manifest can name the files and a 3D grid." />
+      </span>
     </div>
   </section>
 </div>

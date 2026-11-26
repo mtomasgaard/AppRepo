@@ -9,6 +9,8 @@
   import { project } from '$lib/state/project.svelte';
   import { filter } from '$lib/state/filter.svelte';
   import ZoneChips from '$lib/ui/ZoneChips.svelte';
+  import Info from '$lib/ui/Info.svelte';
+  import { horizontalModel } from '$views/spatial/horizontalModel.svelte';
   import { fmt } from '$lib/charts/fmt';
   import Select from '$lib/ui/Select.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
@@ -35,13 +37,41 @@
     zonesOnly: boolean;
     zonesNarrow: boolean;
     wellheads: boolean;
+    /** wells with a value in the mapped zone (after the filter) - "8 of 9 wells" (UX-32) */
+    contributing: number | null;
   }
-  let { globalCuts, grid, gridLoadable, gridLoading, gridError, onloadgrid, surface, zonesOnly, zonesNarrow, wellheads }: Props = $props();
+  let { globalCuts, grid, gridLoadable, gridLoading, gridError, onloadgrid, surface, zonesOnly, zonesNarrow, wellheads, contributing }: Props = $props();
 
   const s = $derived(project.summary!);
   const def = $derived(variableDef(settings.variable));
   const curves = $derived(s.curves.filter((c) => c.kind === 'continuous').map((c) => ({ value: c.name, label: c.unit ? `${c.name} (${c.unit})` : c.name })));
-  const zoneOpts = $derived(s.zones.map((z) => ({ value: z.name, label: `${z.name} · ${z.nWells} wells` })));
+  const zoneOpts = $derived(
+    s.zones.map((z) => ({
+      value: z.name,
+      label: z.name === settings.zone && contributing != null && contributing !== z.nWells ? `${z.name} · ${contributing} of ${z.nWells} wells` : `${z.name} · ${z.nWells} wells`,
+    })),
+  );
+
+  // ---- UX-04: the Spatial analysis view's horizontal model for the same curve and zone
+  const spatial = $derived.by(() => {
+    const c = horizontalModel.current;
+    if (!c || c.transform !== 'none' || c.curve !== settings.curve || c.zone !== settings.zone || settings.variable !== 'mean') return null;
+    return c;
+  });
+  /** Spatial analysis fits the samples (pseudo-block); the map krigs zone means, whose variance is
+   *  smaller: keep its type, range, anisotropy and nugget share, take the sill of the values mapped. */
+  function useSpatial() {
+    const c = spatial;
+    const m = horizontalModel.forKriging();
+    if (!c || !m) return;
+    const sill = surface?.model?.sill ?? m.sill;
+    const share = m.sill > 0 ? m.nugget / m.sill : 0;
+    settings.variogramMode = 'manual';
+    settings.model = {
+      type: m.type, nugget: round3(share * sill), sill: round3(sill), range: Math.round(m.range),
+      azimuth: (m.ratio ?? 1) < 1 ? Math.round(m.azimuth ?? 0) : null, ratio: (m.ratio ?? 1) < 1 ? round3(m.ratio ?? 1) : null,
+    };
+  }
 
   const bgOpts = $derived<{ value: Background; label: string }[]>([
     { value: 'none', label: 'None' },
@@ -69,7 +99,7 @@
     // prefill the manual model with the one used last, so "manual" starts from something sane
     const used = surface?.model;
     if (m === 'manual' && used && settings.model.sill == null) {
-      settings.model = { type: used.type, nugget: round3(used.nugget), sill: round3(used.sill), range: Math.round(used.range) };
+      settings.model = { type: used.type, nugget: round3(used.nugget), sill: round3(used.sill), range: Math.round(used.range), azimuth: null, ratio: null };
     }
   }
   function round3(v: number) {
@@ -114,16 +144,9 @@
 
 <aside class="panel" aria-label="Map controls">
   <section>
-    <h4>Zones shown <span class="h4note">· the global zone filter</span></h4>
-    <ZoneChips compact label="" />
-    <p class="note">Click toggles a zone; Alt-click or double-click keeps only that zone.</p>
-  </section>
-
-  <section>
-    <h4>Zone value</h4>
     <div class="fld">
-      <span class="fl">Zone</span>
-      <Select label="Zone" hideLabel bind:value={settings.zone} options={zoneOpts} width="100%" />
+      <span class="fl">Map zone <Info text="The zone whose values are mapped." /></span>
+      <Select label="Map zone" hideLabel bind:value={settings.zone} options={zoneOpts} width="100%" />
     </div>
     <div class="fld">
       <span class="fl">Variable</span>
@@ -159,9 +182,13 @@
     {/if}
     <Toggle label="Values next to markers" bind:checked={settings.valueLabels} />
     {#if def.curve}
-      <Toggle label="Colour paths along hole" bind:checked={settings.colourLaterals} />
-      <p class="note">Paints the zone part of each path with {settings.curve || 'the curve'} values along hole: the variation along a lateral that a single marker averages away.</p>
+      <span class="tl"><Toggle label="Colour paths along hole" bind:checked={settings.colourLaterals} /><Info text="Paints the zone part of each path with {settings.curve || 'the curve'} values along hole: the variation along a lateral that a single marker averages away." /></span>
     {/if}
+  </section>
+
+  <section>
+    <h4>Filter: zones <Info text="The global zone filter (every view). Click toggles a zone; Alt-click or double-click keeps only that zone." /></h4>
+    <ZoneChips compact label="" />
   </section>
 
   <section>
@@ -187,6 +214,12 @@
           <span class="fl">Variogram</span>
           <Segmented label="Variogram" value={settings.variogramMode} onchange={setVariogramMode}
             options={[{ value: 'auto', label: 'Auto-fit' }, { value: 'manual', label: 'Manual' }]} size="sm" />
+          {#if spatial}
+            <Button size="sm" variant="ghost" icon="spatial" onclick={useSpatial} data-map-use-spatial
+              title="Spatial analysis {spatial.source === 'manual' ? 'set' : 'fitted'} a {spatial.model.type} model for {spatial.curve} in {spatial.zone}: range {fmt.metres(spatial.model.range)}. Its type, range, anisotropy and nugget share are used; the sill is that of the zone values mapped here (zone means vary less than samples).">
+              Use Spatial analysis model
+            </Button>
+          {/if}
         </div>
         {#if settings.variogramMode === 'manual'}
           <div class="grid2">
@@ -199,7 +232,9 @@
             <div class="fld span2"><span class="fl">Range (practical)</span><NumberField label="Range" hideLabel bind:value={settings.model.range} unit="m" width="100%" /></div>
           </div>
           {#if settings.model.sill == null || settings.model.range == null}
-            <p class="note">Give at least the sill and range; until then the auto-fitted model is used.</p>
+            <p class="note">Needs sill and range (auto-fit until then).</p>
+          {:else if settings.model.ratio != null}
+            <p class="note">Anisotropic: azimuth {settings.model.azimuth}°, minor/major {settings.model.ratio}</p>
           {/if}
         {/if}
         <Toggle label="Calibrate std to cross-validation" bind:checked={settings.calibrateStd} />
@@ -266,11 +301,7 @@
           <input class="range" type="range" min="1" max={nLayers} step="1" bind:value={settings.gridK} aria-label="Grid layer K" />
         </div>
       {/if}
-      {#if settings.gridStat !== 'top'}
-        <p class="note">{settings.gridStat === 'isochore'
-          ? 'Isochore = summed vertical thickness of the active cells; compare with the wells\' thickness (TVD).'
-          : 'Single layer: cell values; a range: thickness-weighted mean per column.'}</p>
-      {/if}
+
     {/if}
 
     {#if !grid && gridLoadable}
@@ -291,11 +322,8 @@
 
   <section>
     <h4>Display</h4>
-    <Toggle label="Selected zones only" checked={zonesOnly} disabled={!zonesNarrow}
-      onchange={(v) => (settings.zonesOnly = v)} />
-    {#if zonesNarrow}
-      <p class="note">{zonesOnly ? 'Only path parts inside the selected zones are drawn; a small ring marks where each well enters them.' : 'Full paths, gray outside the selected zones.'}</p>
-    {/if}
+    <span class="tl"><Toggle label="Selected zones only" checked={zonesOnly} disabled={!zonesNarrow}
+      onchange={(v) => (settings.zonesOnly = v)} /><Info text="On: only path parts inside the filter's zones are drawn, a small ring where each well enters them. Off: full paths, gray outside the zones." /></span>
     <Toggle label="Wellheads / platform" checked={wellheads} onchange={(v) => (settings.wellheads = v)} />
     <Toggle label="Well paths" bind:checked={settings.showTrajectories} />
     <Toggle label="Well labels" bind:checked={settings.showLabels} />
@@ -330,10 +358,6 @@
     color: var(--ink);
     text-transform: none;
   }
-  .h4note {
-    font-weight: 400;
-    color: var(--ink-2);
-  }
   .fld {
     display: flex;
     flex-direction: column;
@@ -362,6 +386,11 @@
     display: flex;
     gap: 4px;
     align-items: center;
+  }
+  .tl {
+    display: flex;
+    align-items: center;
+    gap: 2px;
   }
   .note {
     color: var(--ink-2);

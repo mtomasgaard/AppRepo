@@ -155,7 +155,8 @@ def _add_classified(src: Sources, path: Path, kind: str) -> None:
     elif kind == "grid":
         src.warnings.append(f"{path.name}: grid files are loaded through the project manifest's \"grid\" section, not by import")
     elif kind != "project":
-        src.warnings.append(f"{path.name}: not recognised as well data; skipped")
+        src.warnings.append(f"{path.name}: not recognised as well data; skipped (expected LAS, CSV or RMS well files, a tops "
+                            "table, wellheads.csv or a trajectory file)")
 
 
 def sources_from_files(paths: Iterable[str | Path]) -> Sources:
@@ -580,7 +581,8 @@ def _build_well(
         kb_src = "unknown (0 assumed)"
     meta["kbSource"] = kb_src
     if x0 is None:
-        warnings.append(f"{name}: no wellhead location found (no wellheads.csv entry, header or coordinates)")
+        warnings.append(f"{name}: no wellhead location found (no wellheads.csv entry, header or coordinates) - "
+                        "add the well to a wellheads.csv (columns well, x, y, kb)")
         x0 = y0 = math.nan
 
     # ---- trajectory
@@ -589,7 +591,7 @@ def _build_well(
         sources.append(Path(rec.source).name)
         if rec.kind == "survey":
             if math.isnan(x0):
-                warnings.append(f"{name}: survey ignored - wellhead location unknown")
+                warnings.append(f"{name}: survey ignored - wellhead location unknown (add it to wellheads.csv)")
             else:
                 traj = minimum_curvature(rec.md, rec.a, rec.b, x0, y0, kb)
         else:
@@ -613,7 +615,8 @@ def _build_well(
     if traj is None:
         traj = vertical(x0, y0, kb)
         if raw is not None or not pk.empty:
-            warnings.append(f"{name}: no trajectory information; assumed vertical below the wellhead")
+            warnings.append(f"{name}: no trajectory information; assumed vertical below the wellhead - add a deviation "
+                            "survey or a position table (md, x, y, tvdss) to place the path")
     meta["trajectory"] = (log_traj or traj).method
 
     # ---- samples
