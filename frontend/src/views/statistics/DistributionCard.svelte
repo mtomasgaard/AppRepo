@@ -14,6 +14,7 @@
   import Card from '$lib/ui/Card.svelte';
   import DataTable from '$lib/ui/DataTable.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
+  import FilterRules from '$lib/ui/FilterRules.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
@@ -117,7 +118,7 @@
   {#if query.error && !h}
     <ErrorNotice error={query.error} onretry={query.refetch} />
   {:else if empty}
-    <EmptyState title="No {curve} values in the current selection" message="Widen the global filter (wells, zones, cutoffs) or pick another curve." icon="filter" />
+    <EmptyState title="The filter leaves no {curve} values" icon="filter"><FilterRules /></EmptyState>
   {:else if hc}
     <Histogram data={hc} {marked} {mode} layout={st.distLayout} />
   {:else if hd}

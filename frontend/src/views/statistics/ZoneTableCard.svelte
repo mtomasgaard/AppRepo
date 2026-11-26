@@ -88,7 +88,7 @@
       { key: 'mdThickness', label: 'Along hole', unit: 'm', format: (v) => fmt.fixed(v as number, 1), title: 'length of hole inside the zone, summed over re-entries - not a thickness of rock' },
       { key: 'tvdThickness', label: 'TVD thick.', unit: 'm', format: (v) => fmt.fixed(v as number, 1), title: `vertical zone thickness, only from a single crossing top to base at ≤ ${d?.maxInclination ?? 60}° apparent inclination; measured along the well path, not corrected for dip (error ≈ entry-exit offset × tan dip)` },
       { key: 'offset', label: 'Offset', unit: 'm', format: (v) => fmt.fixed(v as number, 0), title: 'horizontal distance between where the well enters and leaves the zone' },
-      { key: 'status', label: 'No thickness', format: (v, r) => (r.complete ? '' : `⚠ ${v}`), sortValue: (r) => (r.complete ? 1 : 0), title: 'why the well gives no zone thickness: partial penetration, lateral, high-angle or repeated crossing' },
+      { key: 'status', label: 'Note', wrap: true, width: '200px', format: (v, r) => (r.complete ? '' : `⚠ ${v}`), sortValue: (r) => (r.complete ? 1 : 0), title: 'why the well gives no zone thickness: partial penetration, lateral, high-angle or repeated crossing' },
     ];
     if (net.length) {
       cols.push(
@@ -98,10 +98,12 @@
     }
     for (const c of d?.curves ?? []) {
       const unit = c.unit && c.unit !== 'v/v' ? c.unit : undefined;
-      cols.push({ key: `m_${c.name}`, label: `${c.name} mean`, unit, title: `thickness-weighted mean ${c.name} of the filtered samples in the zone` });
-      if (net.length) cols.push({ key: `mn_${c.name}`, label: `${c.name} net`, unit, title: `mean ${c.name} over net samples` });
+      cols.push({ key: `m_${c.name}`, label: `${c.name} mean`, unit, format: (v) => fmt.num(v as number), title: `thickness-weighted mean ${c.name} of the filtered samples in the zone` });
+      if (net.length) cols.push({ key: `mn_${c.name}`, label: `${c.name} net`, unit, format: (v) => fmt.num(v as number), title: `mean ${c.name} over net samples` });
     }
-    return cols;
+    // a column empty in every row only takes width (UX-09): drop it
+    const empty = (k: string) => k === 'status' ? rows.every((r) => r.complete) : rows.every((r) => r[k] == null || r[k] === '' || (typeof r[k] === 'number' && !Number.isFinite(r[k] as number)));
+    return cols.filter((c) => c.key === 'well' || c.key === 'zone' || !empty(c.key));
   });
 
   // selected row follows the highlighted well

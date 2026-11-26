@@ -13,6 +13,7 @@
   import Colorbar from '$lib/ui/Colorbar.svelte';
   import DataTable from '$lib/ui/DataTable.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
+  import FilterRules from '$lib/ui/FilterRules.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
@@ -32,7 +33,7 @@
 
   const q = createQuery<CorrelationMatrixResult>(() =>
     curves.length >= 2
-      ? { method: 'correlation_matrix', params: { curves, coefficient: st.coefficient, log: logCurves, weighted: st.weighted, filter: filter.value } }
+      ? { method: 'correlation_matrix', params: { curves, coefficient: st.coefficient, log: logCurves, weighted: true, filter: filter.value } }
       : null,
   );
   const d = $derived(q.data);
@@ -108,7 +109,7 @@
   {:else if q.error && !d}
     <ErrorNotice error={q.error} onretry={q.refetch} />
   {:else if d && d.n.every((row, i) => row[i] < 3)}
-    <EmptyState compact title="No values of these curves in the current selection" message="Widen the global filter or pick other curves." icon="filter" />
+    <EmptyState compact title="The filter leaves no values of these curves" icon="filter"><FilterRules /></EmptyState>
   {:else if d}
     <div class="wrap" bind:clientWidth={width} role="presentation" onpointerleave={() => (hover = null)}>
       {#if width > 0 && cell > 0}

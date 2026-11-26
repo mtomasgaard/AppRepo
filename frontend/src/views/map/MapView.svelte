@@ -776,7 +776,7 @@
     if (err) return { text: err.message, tone: err.kind === 'user' ? 'info' : 'warn' };
     if (zt.data && valued.length && tooFew && (bg === 'interp' || bg === 'trend'))
       return { text: `A ${bg === 'trend' ? 'trend surface' : 'map'} needs at least ${MIN_WELLS} wells with a value in ${settings.zone}; ${fmt.plural(valued.length, 'well')} ${valued.length === 1 ? 'has' : 'have'} one.`, tone: 'info' };
-    if (zt.data && !valued.length) return { text: `No well has a value for ${title.toLowerCase()} in ${settings.zone}${wellValues[0]?.reason ? ` (e.g. ${wellValues[0].reason})` : ''}.`, tone: 'info' };
+    if (zt.data && !valued.length) return { text: rules ? `${rules} leaves no ${title} in ${settings.zone}` : `No well has a value for ${title} in ${settings.zone}${wellValues[0]?.reason ? ` (e.g. ${wellValues[0].reason})` : ''}.`, tone: 'info' };
     if (bg === 'interp' && surf.data && (surf.data.warnings.length || surf.data.modelSource === 'fallback')) {
       const d = surf.data;
       const parts = [d.modelSource === 'fallback' ? 'assumed variogram' : null, d.stdCalibrated === false ? 'std not calibrated' : null].filter(Boolean);

@@ -19,6 +19,7 @@
   import Card from '$lib/ui/Card.svelte';
   import DataTable from '$lib/ui/DataTable.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
+  import FilterRules from '$lib/ui/FilterRules.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
@@ -37,7 +38,7 @@
     curve && !discrete
       ? {
           method: 'raincloud',
-          params: { curve, groupBy: st.groupBy, log, weighted: st.weighted, maxPoints: st.rcPoints, filter: filter.value },
+          params: { curve, groupBy: st.groupBy, log, weighted: true, maxPoints: st.rcPoints, filter: filter.value },
         }
       : null,
   );
@@ -226,7 +227,7 @@
     {#if q.error && !d}
       <ErrorNotice error={q.error} onretry={q.refetch} />
     {:else if d && d.overall.stats.n === 0}
-      <EmptyState compact title="No {curve} values in the current selection" message="Widen the global filter or pick another curve." icon="filter" />
+      <EmptyState compact title="The filter leaves no {curve} values" icon="filter"><FilterRules /></EmptyState>
     {:else if d}
       <div bind:clientWidth={width}>
         <Raincloud bind:this={chart} data={d} {mode} rain={st.rcRain} scaling={st.rcScaling} />
