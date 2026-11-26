@@ -288,7 +288,7 @@ only), the JS heap, detached DOM nodes.
 
 | budget | met | where it stands |
 |---|---|---|
-| every view usable within 1 s, data arriving progressively | **partly**: overview, log viewer; the other views' first frame comes when the engine answers (map 12.8 s cold, statistics 2.1 s, 3D 5 s, spatial 6 s, Grid QC 74 s, modelling 4 min); the shell stays responsive and long loads count up | engine time (`docs/performance.md` 9; the compute-kernel agent) |
+| every view usable within 1 s, data arriving progressively | **partly**: overview, log viewer; the other views' first frame comes when the engine answers (map 12.8 s cold, statistics 2.1 s, 3D 5 s, spatial 6 s, Grid QC 74 s, modelling 4 min); the shell stays responsive and long loads count up. **After the compute kernels** (`docs/performance.md` 17, K3): modelling 4 min -> 14.1 s, Grid QC 74 -> 29.6 s, spatial 6.3 -> 1.7 s, simulation model 17.3 -> 2.2 s (map, statistics unchanged) | engine time (`docs/performance.md` 9 and 17.8) |
 | pan / zoom / brush on 2D at 30 fps, no frame over 100 ms | **yes** for pan, zoom, hover (worst 33 ms); a brush drag's worst frame 234 ms (the map's content redrawn for each marking update) | drawing the marking as its own layer is the next step |
 | 3D rotate >= 15 fps under software rendering | **borderline**: 14.8 fps mean, worst frame 183 ms | the grid shell is half of a frame (record 6) |
 | an interaction's result within 300 ms where the engine answers in that time | log viewer yes (0.17 - 0.36 s); map / statistics no (1.3 - 2.3 s: their engine calls take 0.5 - 1.6 s at L) | engine |
@@ -399,7 +399,7 @@ stated in the answer (`maxPointsPerWell`, `nReturned`, `n`).
 * **3D**: a coarse grid shell while moving (`grid_mesh` cell stride with true and returned counts
   - engine), merged / instanced well tubes (606 draw calls), a binary transport for `grid_mesh`.
 * **Brush on the map**: the marking as its own overlay layer (worst frame 234 ms at L).
-* **Long jobs**: elapsed time shown; no progress or cancel channel (the modelling preview's 4 min
+* **Long jobs** (numbers before `docs/performance.md` 17: the modelling view now opens in 14 s, Grid QC in 30 s): elapsed time shown; no progress or cancel channel (the modelling preview's 4 min
   and Grid QC's first open belong to the compute-kernel agent).
 * **Grid QC "blocked vs grid"**: 10,687 points overplot into a block (density marks).
 * **Heap drift**: ~0.35 MB per cycle of 6 views, not traced.

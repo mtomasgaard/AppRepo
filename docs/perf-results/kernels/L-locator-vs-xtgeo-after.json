@@ -1,0 +1,43 @@
+{
+ "source": "/tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/perf/fields/L.logatlas",
+ "grid": [
+  250,
+  200,
+  200
+ ],
+ "sets": [
+  {
+   "set": "samples",
+   "points": 6151382,
+   "in_cells": 5008696,
+   "mismatch": 0,
+   "mismatch_checked_alone": 0,
+   "of_which_xtgeo_alone_agrees": 0,
+   "undecided_to_xtgeo": 218,
+   "compiled_s": 5.938,
+   "xtgeo_s": 17.448
+  },
+  {
+   "set": "faces/edges/corners/centres",
+   "points": 24000,
+   "in_cells": 24000,
+   "mismatch": 43,
+   "mismatch_checked_alone": 43,
+   "of_which_xtgeo_alone_agrees": 9,
+   "undecided_to_xtgeo": 21025,
+   "compiled_s": 0.638,
+   "xtgeo_s": 0.319
+  },
+  {
+   "set": "random in box",
+   "points": 20000,
+   "in_cells": 11596,
+   "mismatch": 0,
+   "mismatch_checked_alone": 0,
+   "of_which_xtgeo_alone_agrees": 0,
+   "undecided_to_xtgeo": 0,
+   "compiled_s": 0.024,
+   "xtgeo_s": 0.567
+  }
+ ]
+}

@@ -1,0 +1,1229 @@
+{
+ "meta": {
+  "when": "2026-11-26 23:15",
+  "label": "",
+  "git": "e72edde",
+  "machine": "Linux x86_64, 4 cpu, Python 3.13.18",
+  "project": "/tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/perf/fields/L.logatlas",
+  "environment": {
+   "os": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+   "ram_total": 16868675584,
+   "ram_available": 16141328384,
+   "versions": {
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "scipy": "1.18.1",
+    "pyarrow": "26.0.1",
+    "xtgeo": "4.28.0",
+    "lasio": "0.34",
+    "polars": null
+   },
+   "settings": {
+    "LOGATLAS_STORE_MB": null,
+    "LOGATLAS_CACHE_MB": null,
+    "LOGATLAS_CACHE_DIR": "/tmp/logatlas-bench-cache-ayy7ulbr",
+    "LOGATLAS_CACHE_MIN_MB": null,
+    "LOGATLAS_CACHE_KEEP": null,
+    "LOGATLAS_LOAD_WORKERS": null,
+    "LOGATLAS_MMAP": null,
+    "LOGATLAS_DATA": "/tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/kernels/data"
+   },
+   "defaults": {
+    "LOGATLAS_STORE_MB": "1024",
+    "LOGATLAS_CACHE_MB": "512",
+    "LOGATLAS_CACHE_DIR": "(user cache folder)",
+    "LOGATLAS_CACHE_MIN_MB": "20",
+    "LOGATLAS_CACHE_KEEP": "3",
+    "LOGATLAS_LOAD_WORKERS": "(by size)",
+    "LOGATLAS_MMAP": "(map unless on a network share)",
+    "LOGATLAS_DATA": "(data/ beside the package)"
+   },
+   "source_format": "columnar folder"
+  },
+  "command": "scripts/bench.py --project /tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/perf/fields/L.logatlas --transport inproc --only gridqc.,volumes --no-reopen --no-frames --out /tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/kernels/runs/L-gridqc-inproc.json",
+  "kernels": {
+   "wanted": true,
+   "numba": "0.68.1",
+   "error": null,
+   "ready": [
+    "cells",
+    "gibbs_sweeps",
+    "idw",
+    "volumes"
+   ],
+   "failed": {},
+   "compileSeconds": {
+    "gibbs_sweeps": 0.82,
+    "cells": 3.116,
+    "volumes": 0.004,
+    "idw": 1.192
+   },
+   "cacheDir": "/tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/kernels/cache/numba",
+   "LOGATLAS_NUMBA": null
+  },
+  "scenarios": [
+   {
+    "name": "gridqc.open",
+    "view": "gridqc",
+    "user_action": "Grid QC: compare, blocked wells, profiles, a layer, vertical trends",
+    "budget_ms": 1000,
+    "needs_grid": true,
+    "mutates": false
+   },
+   {
+    "name": "volumes",
+    "view": "simready",
+    "user_action": "Volumetrics with the saturation set-up (FWL what-if)",
+    "budget_ms": 3000,
+    "needs_grid": true,
+    "mutates": false
+   }
+  ]
+ },
+ "import_ms": 938.4,
+ "runs": [
+  {
+   "transport": "inproc",
+   "scenarios": [
+    {
+     "name": "gridqc.open",
+     "view": "gridqc",
+     "what": "Grid QC: compare, blocked wells, profiles, a layer, vertical trends",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 49614.9,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.4,
+        "rtt_ms": 0.4,
+        "bytes": 7444,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 6912.1,
+        "rtt_ms": 6912.2,
+        "bytes": 54026,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 4116.2,
+        "rtt_ms": 4116.3,
+        "bytes": 98712,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 3682.7,
+        "rtt_ms": 3682.8,
+        "bytes": 15636,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 3414.8,
+        "rtt_ms": 3421.4,
+        "bytes": 11278598,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 3881.2,
+        "rtt_ms": 3881.3,
+        "bytes": 155943,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 120.4,
+        "rtt_ms": 120.7,
+        "bytes": 2933731,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 5189.5,
+        "rtt_ms": 5189.6,
+        "bytes": 929,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 5971.2,
+        "rtt_ms": 5971.3,
+        "bytes": 85194,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 4767.0,
+        "rtt_ms": 4767.0,
+        "bytes": 1275,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 6144.2,
+        "rtt_ms": 6144.2,
+        "bytes": 97156,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 5029.6,
+        "rtt_ms": 5029.6,
+        "bytes": 675,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 354.2,
+        "rtt_ms": 354.3,
+        "bytes": 105276,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "grid_summary",
+         {}
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Alder"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Birch"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Cedar"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_blocked_wells",
+         {
+          "curves": [
+           "PHIT"
+          ],
+          "filter": {}
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ]
+          },
+          "bins": 40
+         }
+        ],
+        [
+         "grid_layer",
+         {
+          "property": "PHIT",
+          "k": 11
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Alder",
+          "filter": {}
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Alder",
+          "filter": {},
+          "nLayers": 6
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Birch",
+          "filter": {}
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Birch",
+          "filter": {},
+          "nLayers": 12
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Cedar",
+          "filter": {}
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Cedar",
+          "filter": {},
+          "nLayers": 1
+         }
+        ]
+       ]
+      ],
+      "bytes": 14834595,
+      "max_bytes": 11278598,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 8464.1,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.5,
+        "rtt_ms": 0.5,
+        "bytes": 7444,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 6912.1,
+        "rtt_ms": 0.0,
+        "bytes": 54026,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 4116.2,
+        "rtt_ms": 0.0,
+        "bytes": 98712,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 3682.7,
+        "rtt_ms": 0.0,
+        "bytes": 15636,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 229.1,
+        "rtt_ms": 229.2,
+        "bytes": 1009020,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 2117.8,
+        "rtt_ms": 2117.9,
+        "bytes": 153948,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 132.5,
+        "rtt_ms": 132.8,
+        "bytes": 2933731,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 171.2,
+        "rtt_ms": 171.3,
+        "bytes": 928,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 1917.5,
+        "rtt_ms": 1917.5,
+        "bytes": 83047,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 182.3,
+        "rtt_ms": 182.3,
+        "bytes": 1274,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 3163.6,
+        "rtt_ms": 3163.7,
+        "bytes": 95350,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 189.3,
+        "rtt_ms": 189.3,
+        "bytes": 674,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 353.0,
+        "rtt_ms": 353.0,
+        "bytes": 94808,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "grid_summary",
+         {}
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Alder"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Birch"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Cedar"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_blocked_wells",
+         {
+          "curves": [
+           "PHIT"
+          ],
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          }
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          },
+          "bins": 40
+         }
+        ],
+        [
+         "grid_layer",
+         {
+          "property": "PHIT",
+          "k": 18
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Alder",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          }
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Alder",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          },
+          "nLayers": 6
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Birch",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          }
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Birch",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          },
+          "nLayers": 12
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Cedar",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          }
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Cedar",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          },
+          "nLayers": 1
+         }
+        ]
+       ]
+      ],
+      "bytes": 4548598,
+      "max_bytes": 2933731,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 9.3,
+      "calls": [
+       {
+        "method": "grid_summary",
+        "ms": 0.4,
+        "rtt_ms": 0.4,
+        "bytes": 7444,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 6912.1,
+        "rtt_ms": 0.0,
+        "bytes": 54026,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 4116.2,
+        "rtt_ms": 0.0,
+        "bytes": 98712,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 3682.7,
+        "rtt_ms": 0.0,
+        "bytes": 15636,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_blocked_wells",
+        "ms": 229.1,
+        "rtt_ms": 0.0,
+        "bytes": 1009020,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_compare",
+        "ms": 2117.8,
+        "rtt_ms": 0.1,
+        "bytes": 153948,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_layer",
+        "ms": 132.5,
+        "rtt_ms": 0.0,
+        "bytes": 2933731,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 171.2,
+        "rtt_ms": 0.1,
+        "bytes": 928,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 1917.5,
+        "rtt_ms": 0.0,
+        "bytes": 83047,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 182.3,
+        "rtt_ms": 0.0,
+        "bytes": 1274,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 3163.6,
+        "rtt_ms": 0.0,
+        "bytes": 95350,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "grid_vertical_profile",
+        "ms": 189.3,
+        "rtt_ms": 0.0,
+        "bytes": 674,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "vertical_trend",
+        "ms": 353.0,
+        "rtt_ms": 0.0,
+        "bytes": 94808,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "grid_summary",
+         {}
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Alder"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Birch"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Cedar"
+           ]
+          },
+          "bins": 5
+         }
+        ],
+        [
+         "grid_blocked_wells",
+         {
+          "curves": [
+           "PHIT"
+          ],
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          }
+         }
+        ],
+        [
+         "grid_compare",
+         {
+          "property": "PHIT",
+          "curve": "PHIT",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          },
+          "bins": 40
+         }
+        ],
+        [
+         "grid_layer",
+         {
+          "property": "PHIT",
+          "k": 18
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Alder",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          }
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Alder",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          },
+          "nLayers": 6
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Birch",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          }
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Birch",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          },
+          "nLayers": 12
+         }
+        ],
+        [
+         "grid_vertical_profile",
+         {
+          "property": "PHIT",
+          "zone": "Cedar",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          }
+         }
+        ],
+        [
+         "vertical_trend",
+         {
+          "curve": "PHIT",
+          "zone": "Cedar",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ],
+           "cutoffs": [
+            {
+             "curve": "VSH",
+             "max": 0.6
+            }
+           ]
+          },
+          "nLayers": 1
+         }
+        ]
+       ]
+      ],
+      "bytes": 4548598,
+      "max_bytes": 2933731,
+      "errors": []
+     },
+     "peak_rss": 4683137024,
+     "peak_rss_delta": 599232512
+    },
+    {
+     "name": "volumes",
+     "view": "simready",
+     "what": "Volumetrics with the saturation set-up (FWL what-if)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 5046.6,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 5.2,
+        "rtt_ms": 5.2,
+        "bytes": 4124,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 5041.0,
+        "rtt_ms": 5041.1,
+        "bytes": 9210,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "sat_setup",
+         {}
+        ]
+       ],
+       [
+        [
+         "simready_volumetrics",
+         {
+          "porosity": "PHIT",
+          "contactRule": "partial",
+          "contacts": {
+           "regionBy": "all",
+           "property": null,
+           "gasCapSw": "oilWater",
+           "default": {
+            "fwl": 2385.0387480069367,
+            "owc": null,
+            "goc": null,
+            "hydrocarbon": "oil",
+            "rhoWater": 1025.0,
+            "rhoOil": 750.0,
+            "rhoGas": 200.0,
+            "sigmaCosOw": 26.0,
+            "sigmaCosGw": 50.0,
+            "bo": 1.3,
+            "bg": 0.005,
+            "rs": null,
+            "rv": null
+           },
+           "regions": []
+          },
+          "groupBy": [
+           "zone"
+          ]
+         }
+        ]
+       ]
+      ],
+      "bytes": 13334,
+      "max_bytes": 9210,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 4796.2,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 5.2,
+        "rtt_ms": 5.2,
+        "bytes": 4124,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 4790.7,
+        "rtt_ms": 4790.7,
+        "bytes": 9210,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "sat_setup",
+         {}
+        ]
+       ],
+       [
+        [
+         "simready_volumetrics",
+         {
+          "porosity": "PHIT",
+          "contactRule": "partial",
+          "contacts": {
+           "regionBy": "all",
+           "property": null,
+           "gasCapSw": "oilWater",
+           "default": {
+            "fwl": 2390.0387480069367,
+            "owc": null,
+            "goc": null,
+            "hydrocarbon": "oil",
+            "rhoWater": 1025.0,
+            "rhoOil": 750.0,
+            "rhoGas": 200.0,
+            "sigmaCosOw": 26.0,
+            "sigmaCosGw": 50.0,
+            "bo": 1.3,
+            "bg": 0.005,
+            "rs": null,
+            "rv": null
+           },
+           "regions": []
+          },
+          "groupBy": [
+           "zone"
+          ]
+         }
+        ]
+       ]
+      ],
+      "bytes": 13334,
+      "max_bytes": 9210,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 3.8,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 3.6,
+        "rtt_ms": 3.6,
+        "bytes": 4124,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 4790.7,
+        "rtt_ms": 0.0,
+        "bytes": 9210,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "sat_setup",
+         {}
+        ]
+       ],
+       [
+        [
+         "simready_volumetrics",
+         {
+          "porosity": "PHIT",
+          "contactRule": "partial",
+          "contacts": {
+           "regionBy": "all",
+           "property": null,
+           "gasCapSw": "oilWater",
+           "default": {
+            "fwl": 2390.0387480069367,
+            "owc": null,
+            "goc": null,
+            "hydrocarbon": "oil",
+            "rhoWater": 1025.0,
+            "rhoOil": 750.0,
+            "rhoGas": 200.0,
+            "sigmaCosOw": 26.0,
+            "sigmaCosGw": 50.0,
+            "bo": 1.3,
+            "bg": 0.005,
+            "rs": null,
+            "rv": null
+           },
+           "regions": []
+          },
+          "groupBy": [
+           "zone"
+          ]
+         }
+        ]
+       ]
+      ],
+      "bytes": 13334,
+      "max_bytes": 9210,
+      "errors": []
+     },
+     "peak_rss": 4517130240,
+     "peak_rss_delta": 1040101376
+    }
+   ],
+   "startup_ms": 717.1,
+   "open_ms": 1173.8,
+   "open_bytes": 2473688,
+   "grid_load_ms": 15453.0,
+   "grid_error": null,
+   "rss_after_open": 3696029696,
+   "peak_rss_open": 4371955712,
+   "project": {
+    "name": "Synthetic mature field (L)",
+    "wells": 600,
+    "samples": 11968614,
+    "zones": 30,
+    "curves": 25,
+    "grid": [
+     250,
+     200,
+     200
+    ]
+   },
+   "rss_end": 3507634176
+  }
+ ]
+}

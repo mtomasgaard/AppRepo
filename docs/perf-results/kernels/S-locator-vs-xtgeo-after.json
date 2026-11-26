@@ -1,0 +1,43 @@
+{
+ "source": "/tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/perf/fields/S",
+ "grid": [
+  30,
+  24,
+  20
+ ],
+ "sets": [
+  {
+   "set": "samples",
+   "points": 39831,
+   "in_cells": 28313,
+   "mismatch": 0,
+   "mismatch_checked_alone": 0,
+   "of_which_xtgeo_alone_agrees": 0,
+   "undecided_to_xtgeo": 0,
+   "compiled_s": 0.04,
+   "xtgeo_s": 0.025
+  },
+  {
+   "set": "faces/edges/corners/centres",
+   "points": 24000,
+   "in_cells": 24000,
+   "mismatch": 24,
+   "mismatch_checked_alone": 24,
+   "of_which_xtgeo_alone_agrees": 23,
+   "undecided_to_xtgeo": 21000,
+   "compiled_s": 0.285,
+   "xtgeo_s": 0.018
+  },
+  {
+   "set": "random in box",
+   "points": 20000,
+   "in_cells": 9793,
+   "mismatch": 0,
+   "mismatch_checked_alone": 0,
+   "of_which_xtgeo_alone_agrees": 0,
+   "undecided_to_xtgeo": 0,
+   "compiled_s": 0.014,
+   "xtgeo_s": 0.021
+  }
+ ]
+}

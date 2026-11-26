@@ -1,0 +1,43 @@
+{
+ "source": "drogon",
+ "grid": [
+  92,
+  146,
+  67
+ ],
+ "sets": [
+  {
+   "set": "samples",
+   "points": 14164,
+   "in_cells": 11345,
+   "mismatch": 0,
+   "mismatch_checked_alone": 0,
+   "of_which_xtgeo_alone_agrees": 0,
+   "undecided_to_xtgeo": 123,
+   "compiled_s": 0.06,
+   "xtgeo_s": 0.301
+  },
+  {
+   "set": "faces/edges/corners/centres",
+   "points": 24000,
+   "in_cells": 23939,
+   "mismatch": 1295,
+   "mismatch_checked_alone": 300,
+   "of_which_xtgeo_alone_agrees": 168,
+   "undecided_to_xtgeo": 21841,
+   "compiled_s": 0.72,
+   "xtgeo_s": 0.095
+  },
+  {
+   "set": "random in box",
+   "points": 20000,
+   "in_cells": 901,
+   "mismatch": 0,
+   "mismatch_checked_alone": 0,
+   "of_which_xtgeo_alone_agrees": 0,
+   "undecided_to_xtgeo": 20,
+   "compiled_s": 0.01,
+   "xtgeo_s": 0.036
+  }
+ ]
+}

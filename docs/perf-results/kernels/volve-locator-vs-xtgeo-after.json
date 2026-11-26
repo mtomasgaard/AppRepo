@@ -1,0 +1,43 @@
+{
+ "source": "volve",
+ "grid": [
+  108,
+  100,
+  63
+ ],
+ "sets": [
+  {
+   "set": "samples",
+   "points": 49033,
+   "in_cells": 24754,
+   "mismatch": 0,
+   "mismatch_checked_alone": 0,
+   "of_which_xtgeo_alone_agrees": 0,
+   "undecided_to_xtgeo": 136,
+   "compiled_s": 0.216,
+   "xtgeo_s": 0.256
+  },
+  {
+   "set": "faces/edges/corners/centres",
+   "points": 24000,
+   "in_cells": 21153,
+   "mismatch": 3786,
+   "mismatch_checked_alone": 300,
+   "of_which_xtgeo_alone_agrees": 5,
+   "undecided_to_xtgeo": 21645,
+   "compiled_s": 2.099,
+   "xtgeo_s": 0.487
+  },
+  {
+   "set": "random in box",
+   "points": 20000,
+   "in_cells": 1588,
+   "mismatch": 0,
+   "mismatch_checked_alone": 0,
+   "of_which_xtgeo_alone_agrees": 0,
+   "undecided_to_xtgeo": 91,
+   "compiled_s": 0.035,
+   "xtgeo_s": 0.088
+  }
+ ]
+}
