@@ -15,6 +15,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sample", help="open a bundled sample project (e.g. volve, drogon)")
     parser.add_argument("--debug", action="store_true", help="enable the webview developer tools")
     parser.add_argument(
+        "--no-gpu",
+        action="store_true",
+        help="draw without the GPU (unstable GPU drivers, remote desktops); also LOGATLAS_NO_GPU=1",
+    )
+    parser.add_argument(
         "--stdio",
         action="store_true",
         help="serve the API as newline-delimited JSON on stdin/stdout instead of opening a window",
@@ -32,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from .app import run
 
-    return run(project=args.project, sample=args.sample, debug=args.debug)
+    return run(project=args.project, sample=args.sample, debug=args.debug, no_gpu=args.no_gpu)
 
 
 if __name__ == "__main__":
