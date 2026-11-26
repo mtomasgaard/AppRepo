@@ -66,13 +66,16 @@ Modelling and Simulation model views; four expert reviews (`docs/review/*.md`); 
 **geostatistics** and **saturation / volumetrics / hand-over** (each report ends with a
 "## Resolution" section listing what was fixed, deferred or disputed).
 
-All four review-fix branches are merged (every report in `docs/review/` ends with a
-"## Resolution" section). One agent at a time from now on (request 12):
+Merged and verified (pytest, svelte-check, `npm run e2e` incl. the linked-views scenario, desktop
+smoke): all four review-fix branches (every report in `docs/review/` ends with a "## Resolution"
+section) and request 9, linked views (`docs/linked-views.md`: filter vs marking, the marking bar,
+the plot dock, brushable plots in `frontend/src/lib/plots/`).
 
-* `worktree-agent-ada68b8e6a65e4a9d` - request 9, linked views (Fable): running. Merge it when it
-  reports (or resume it with a message if it was cut off); then PAUSE (request 13).
-* After the pause: request 11, the live workflow chain - one Opus agent, brief summarised in
-  request 11: a recipe + dependency graph per computed grid property
+One agent at a time (request 12). Order of the remaining work:
+
+* Running: request 11, the live workflow chain - one Opus agent on a `worktree-agent-*` branch,
+  committing as it goes (merge that branch if it has commits not on this one; resume the agent with
+  a message if it was cut off). Brief: a recipe + dependency graph per computed grid property
   (facies -> porosity -> permeability -> N/G -> Sw -> derived -> volumes), `workflow_status` /
   `workflow_update`, recipes persisted in a sidecar so the model can be rebuilt after reopening, and a
   model summary strip shared by the Modelling and Simulation model views showing headline numbers
