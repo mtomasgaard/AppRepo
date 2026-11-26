@@ -51,10 +51,29 @@ def create_window(api: Api, index: Path = WEB_INDEX):
     return window
 
 
-def run(project: str | None = None, sample: str | None = None, debug: bool = False, opened=None, on_start=None) -> int:
+def disable_gpu() -> None:
+    """Keep the webview off the GPU (``--no-gpu`` / ``LOGATLAS_NO_GPU=1``): for machines whose
+    GPU or driver misbehaves (remote desktops). Must run before the webview starts. Qt:
+    QtWebEngine reads ``QTWEBENGINE_CHROMIUM_FLAGS``; Windows: the WebView2 runtime reads
+    ``WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`` (untested here - no Windows machine)."""
+    import os
+
+    for var in ("QTWEBENGINE_CHROMIUM_FLAGS", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"):
+        flags = os.environ.get(var, "")
+        if "--disable-gpu" not in flags.split():
+            os.environ[var] = (flags + " --disable-gpu").strip()
+
+
+def run(project: str | None = None, sample: str | None = None, debug: bool = False, opened=None, on_start=None,
+        no_gpu: bool = False) -> int:
     """Run the desktop window until it is closed. ``project``: a folder to open at start-up;
     ``opened``: a :class:`~logatlas.model.Project` already in memory, shown as it is;
-    ``on_start(window)``: called in a thread once the window runs (tests drive it from there)."""
+    ``on_start(window)``: called in a thread once the window runs (tests drive it from there);
+    ``no_gpu``: keep the webview off the GPU (also ``LOGATLAS_NO_GPU=1``)."""
+    import os
+
+    if no_gpu or os.environ.get("LOGATLAS_NO_GPU", "").strip().lower() in ("1", "true", "yes", "on"):
+        disable_gpu()
     try:
         import webview
     except ImportError:

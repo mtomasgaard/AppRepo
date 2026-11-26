@@ -563,18 +563,27 @@ def trajectories(api, maxPointsPerWell: int | None = DEFAULT_MAX_TRAJ_POINTS):
 
 
 @endpoint(cache=True)
-def wells_curve(api, curve: str, filter: dict | None = None, maxPointsPerWell: int | None = DEFAULT_MAX_CURVE_POINTS):
+def wells_curve(api, curve: str, filter: dict | None = None, maxPointsPerWell: int | None = DEFAULT_MAX_CURVE_POINTS,
+                maxPoints: int | None = None):
     """One curve sampled along every well path (samples passing ``filter``, curve not missing).
 
     Wells with more than ``maxPointsPerWell`` such samples are reduced to the
     min- and max-valued sample of each depth bucket (actual samples, so
     extremes survive). ``min``/``max`` are over all passing samples.
+    ``maxPoints`` bounds the whole answer instead (a view's budget that scales with the
+    screen, not the well count): the per-well budget becomes ``maxPoints / wells`` (at least
+    100, never above ``maxPointsPerWell``). ``maxPointsPerWell`` in the answer is the budget
+    applied, ``nReturned`` the points sent, ``n`` the passing samples.
     """
     project = api.require_project()
     if curve not in project.curves:
         raise ApiError(f"Curve {curve!r} is not in the project.")
     s = project.samples([curve], Filter.from_dict(filter), dropna="any")
     vals = s[curve].to_numpy(dtype=float)
+    if maxPoints:
+        n_wells = max(1, int(s["WELL"].nunique()))
+        per = max(100, int(maxPoints) // n_wells)
+        maxPointsPerWell = min(maxPointsPerWell, per) if maxPointsPerWell else per
     out = []
     for wn, g in s.groupby("WELL", observed=True, sort=False):
         v = g[curve].to_numpy(dtype=float)
@@ -598,6 +607,8 @@ def wells_curve(api, curve: str, filter: dict | None = None, maxPointsPerWell: i
         "min": _num(vals.min()) if vals.size else None,
         "max": _num(vals.max()) if vals.size else None,
         "n": int(vals.size),
+        "nReturned": int(sum(w["value"].array.size for w in out)),
+        "maxPointsPerWell": maxPointsPerWell,
         "wells": out,
     }
 

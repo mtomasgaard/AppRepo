@@ -15,6 +15,7 @@
   import * as THREE from 'three';
   import { untrack } from 'svelte';
   import { call, toApiError } from '$lib/api/client';
+  import { PERF } from '$lib/perf';
   import { createQuery } from '$lib/api/query.svelte';
   import type { Trajectories, WellsCurve } from '$lib/api/types';
   import type { FilterIntervals } from '$lib/api/types.quality';
@@ -47,7 +48,7 @@
   import Legend from '$lib/ui/Legend.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
-  import { Scene3D, type CameraPreset } from './scene';
+  import { probeWebGL, Scene3D, type CameraPreset } from './scene';
   import { clipPath, linearLUT, linearRGB, splitPiece, sx, sy, sz, tvdssOf, valueAtMd, type Frame, type PathPiece } from './geometry';
   import {
     buildFrame,
@@ -96,7 +97,7 @@
   const curveInfo = $derived(project.curve(curveName));
   const curveMode = $derived(prefs.colorMode === 'curve' && !!curveName);
   const logQ = createQuery<WellsCurve>(() =>
-    curveMode ? { method: 'wells_curve', params: { curve: curveName, filter: filter.value, maxPointsPerWell: 2000 } } : null,
+    curveMode ? { method: 'wells_curve', params: { curve: curveName, filter: filter.value, maxPointsPerWell: 2000, maxPoints: PERF.view3dCurvePoints } } : null,
   );
 
   const gridCapable = $derived(project.info?.capabilities.grid ?? false);
@@ -269,10 +270,10 @@
   /** INCL / TVDUNC along every well (geometry curves; hover read-out, ribbons, look-along) */
   const hasGeometryCurves = $derived(!!project.curve('INCL') && !!project.curve('TVDUNC'));
   const inclQ = createQuery<WellsCurve>(() =>
-    hasGeometryCurves ? { method: 'wells_curve', params: { curve: 'INCL', maxPointsPerWell: 800 } } : null,
+    hasGeometryCurves ? { method: 'wells_curve', params: { curve: 'INCL', maxPointsPerWell: 800, maxPoints: PERF.view3dCurvePoints } } : null,
   );
   const uncQ = createQuery<WellsCurve>(() =>
-    hasGeometryCurves ? { method: 'wells_curve', params: { curve: 'TVDUNC', maxPointsPerWell: 800 } } : null,
+    hasGeometryCurves ? { method: 'wells_curve', params: { curve: 'TVDUNC', maxPointsPerWell: 800, maxPoints: PERF.view3dCurvePoints } } : null,
   );
   const byWell = (d: WellsCurve | undefined) => new Map((d?.wells ?? []).map((w) => [w.name, w]));
   const inclByWell = $derived(byWell(inclQ.data));
@@ -566,11 +567,17 @@
   let scene = $state.raw<Scene3D | null>(null);
   let glError = $state<string | null>(null);
   let contextLost = $state(false);
+  /** WebGL renderer string when it runs on the CPU (software rendering), else null */
+  let softwareGl = $state<string | null>(null);
   let stageSize = $state({ width: 0, height: 0 });
 
   $effect(() => {
     if (!canvas) return;
     let s: Scene3D;
+    if (probeWebGL().kind === 'none') {
+      glError = 'WebGL is not available'; // known before three.js tries (and logs errors)
+      return;
+    }
     try {
       s = new Scene3D(canvas, {
         afterRender: () => updateOverlay(),
@@ -581,9 +588,11 @@
       return;
     }
     scene = s;
+    softwareGl = s.software ? s.glRenderer : null;
     const hook = {
       prefs,
       scene: s,
+      gl: () => ({ software: s.software, renderer: s.glRenderer, lost: contextLost }),
       preset: (p: CameraPreset) => s.preset(p, true),
       /** e2e: fit the camera to one well's drawn path */
       frameWell: (name: string) => {
@@ -1322,6 +1331,7 @@
       </div>
 
       <div class="status num" style:max-width="calc(100% - {tbW + 32}px)" bind:offsetWidth={stW} bind:offsetHeight={stH}>
+        {#if softwareGl}<span class="glchip" title="WebGL runs on the CPU ({softwareGl}): no GPU in use, so the view draws at a lower resolution while the camera moves">Software 3D</span>{/if}
         {statusLine}
         {#if nNoPath > 0}<span class="warn"> · {fmt.plural(nNoPath, 'well')} without a path</span>{/if}
         {#if showGrid && meshQ.loading}<span> · loading grid…</span>{/if}
@@ -1539,6 +1549,14 @@
   }
   .more {
     margin-left: 4px;
+    color: var(--ink-2);
+  }
+  .glchip {
+    display: inline-block;
+    margin-right: 6px;
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
     color: var(--ink-2);
   }
   .toolbar {

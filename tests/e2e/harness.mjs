@@ -155,6 +155,8 @@ export function listeningTcpSockets(pid) {
  *   startupSample  sample id passed as --sample to the backend (opened at startup)
  *   bridgeDelayMs  install the bridge late, like pywebview does (default 0)
  *   noBridge     do not install a bridge at all (tests the "open in a browser" page)
+ *   chromiumArgs extra Chromium command-line flags (e.g. ['--disable-gpu'] - tests/e2e/perf.mjs)
+ *   pythonArgs   extra arguments for `python -m logatlas --stdio`
  */
 export async function launch({
   fake = false,
@@ -166,16 +168,18 @@ export async function launch({
   bridgeDelayMs = 0,
   noBridge = false,
   python,
+  chromiumArgs = [],
+  pythonArgs = [],
 } = {}) {
   if (!existsSync(INDEX)) throw new Error(`UI bundle missing: ${INDEX} - run \`npm run build\` in frontend/`);
   const backend = noBridge
     ? null
     : fake
       ? createFakeBridge({ startupSample })
-      : startPythonBridge({ python, args: startupSample ? ['--sample', startupSample] : [] });
+      : startPythonBridge({ python, args: [...(startupSample ? ['--sample', startupSample] : []), ...pythonArgs] });
 
   const { chromium } = loadPlaywright();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: chromiumArgs });
   const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: scale,

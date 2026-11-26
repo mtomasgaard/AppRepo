@@ -28,6 +28,7 @@ import type { Filter } from '$lib/api/types';
 import type { MarkClause, MarkedWell, MarkGroup, Marking, MarkingIntervals, SelectionRule } from '$lib/api/types.marking';
 import type { Exclusion } from '$lib/api/types.quality';
 import { createQuery, type Query } from '$lib/api/query.svelte';
+import { PERF } from '$lib/perf';
 import { fmt } from '$lib/charts/fmt';
 import { filter } from './filter.svelte';
 import { project } from './project.svelte';
@@ -51,7 +52,7 @@ export const codesKey = (curve: string) => `codes:${curve}`;
 /** Marked runs are turned into this many exclude-intervals at most; beyond it a filter rule is the right tool. */
 export const MAX_EXCLUDE_INTERVALS = 400;
 /** while a brush is being dragged the marking is updated at most this often, ms */
-const LIVE_MS = 140;
+const LIVE_MS = PERF.brushLiveMs;
 
 export interface LiveBrush {
   /** the brush as it is now (throttled) */
@@ -169,7 +170,7 @@ class MarkingState {
           this.value && project.summary && project.has('marking_intervals')
             ? { method: 'marking_intervals', params: { marking: this.value, filter: filter.value } }
             : null,
-        { debounceMs: 40 },
+        { debounceMs: PERF.markingDebounceMs },
       );
     });
   }

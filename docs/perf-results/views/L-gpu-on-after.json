@@ -1,0 +1,753 @@
+{
+ "label": "L",
+ "date": "2026-11-26T21:47:22.822Z",
+ "project": "/tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/views/fields/L",
+ "command": "node tests/e2e/perf.mjs --project /tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/views/fields/L --label L --gpu on --views overview,map,logs,statistics,view3d --switches 0 --out /tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/views/runs/L-gpuon-after.json",
+ "machine": {
+  "os": "Linux 6.18.44-fc-v880 (linux x64)",
+  "cpus": 4,
+  "cpuModel": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "ramGB": 16.9,
+  "node": "v22.23.5",
+  "commit": "ead0e4d",
+  "uncommittedChanges": true,
+  "bundleBytes": 2090403
+ },
+ "settled": "no API call in flight and none started or answered for 300 ms (500 ms after a navigation), then the second animation frame after the last answer or the last input event",
+ "scenarios": {
+  "open": {
+   "action": "setView(<view>) through the test hook, as a sidebar click",
+   "user": "opens the view",
+   "budget": {
+    "settleMs": 1000
+   }
+  },
+  "scroll": {
+   "action": "10 mouse-wheel steps of 500 px over the content pane, 20 ms apart",
+   "user": "scrolls the page of cards / tables",
+   "budget": {
+    "frameMs": 100
+   }
+  },
+  "wellPicker": {
+   "action": "click the filter bar Wells picker; then type \"A-1\" (60 ms/key); then tick the first listed well",
+   "user": "picks wells from a long list",
+   "budget": {
+    "settleMs": 300,
+    "frameMs": 100
+   }
+  },
+  "zone": {
+   "action": "filter zones = the 4th-6th zone (global filter), then reset",
+   "user": "changes the zone filter",
+   "budget": {
+    "settleMs": 300
+   }
+  },
+  "rule": {
+   "action": "data-quality rule max inclination 60 deg, then reset",
+   "user": "adds a filter rule",
+   "budget": {
+    "settleMs": 300
+   }
+  },
+  "wellToggle": {
+   "action": "filter wells = all logged wells but the first, then reset",
+   "user": "switches one well off",
+   "budget": {
+    "settleMs": 300
+   }
+  },
+  "curve": {
+   "action": "view's curve setting -> another continuous curve (PHI/VSH/SW/GR first), then back",
+   "user": "changes the property shown",
+   "budget": {
+    "settleMs": 300
+   }
+  },
+  "pan": {
+   "action": "mouse drag across the centre of the canvas, 3 legs of 15 steps",
+   "user": "pans the map / log tracks",
+   "budget": {
+    "frameMs": 100,
+    "fps": 30
+   }
+  },
+  "zoom": {
+   "action": "8 wheel steps of 240 px (4 in, 4 out), 30 ms apart",
+   "user": "zooms",
+   "budget": {
+    "frameMs": 100,
+    "fps": 30
+   }
+  },
+  "hover": {
+   "action": "pointer moved across the canvas in 40 steps (no button)",
+   "user": "reads tooltips",
+   "budget": {
+    "frameMs": 50
+   }
+  },
+  "lasso": {
+   "action": "Shift-drag a square lasso over the middle of the map; budget counted from mouse-up",
+   "user": "marks wells by area",
+   "budget": {
+    "settleMs": 500,
+    "frameMs": 100,
+    "afterInput": true
+   }
+  },
+  "dockOpen": {
+   "action": "open the plot dock (setDock open)",
+   "user": "opens the plots under the view",
+   "budget": {
+    "settleMs": 1000
+   }
+  },
+  "brush": {
+   "action": "drag on the docked histogram across 4 positions, 10 steps each; settled = after mouse-up",
+   "user": "brushes a value range (linked views)",
+   "budget": {
+    "settleMs": 500,
+    "frameMs": 100,
+    "afterInput": true
+   }
+  },
+  "switchWell": {
+   "action": "log viewer well -> the next of 5 logged wells, one after the other (mean, worst kept)",
+   "user": "steps through wells",
+   "budget": {
+    "settleMs": 300
+   }
+  },
+  "wellList": {
+   "action": "12 wheel steps of 400 px over the log viewer well list",
+   "user": "scrolls the well list",
+   "budget": {
+    "frameMs": 100
+   }
+  },
+  "search": {
+   "action": "type \"NX7-A-1\" in the log viewer well search, 60 ms/key",
+   "user": "searches a well",
+   "budget": {
+    "frameMs": 100
+   }
+  },
+  "correlation": {
+   "action": "log viewer mode -> correlation, then back",
+   "user": "opens the correlation panel",
+   "budget": {
+    "settleMs": 1000
+   }
+  },
+  "rotate": {
+   "action": "drag on the 3D canvas, 3 legs of 20 steps",
+   "user": "orbits the 3D scene",
+   "budget": {
+    "frameMs": 67,
+    "fps": 15
+   }
+  }
+ },
+ "runs": [
+  {
+   "gpu": "on",
+   "flags": [],
+   "browser": "chromium 158.0.8127.36",
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.36 Safari/537.36",
+   "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+   "softwareRendering": true,
+   "size": "1480x940",
+   "deviceScaleFactor": 1,
+   "reducedMotion": false,
+   "uiSettings": {
+    "queryDebounceMs": 120,
+    "markingDebounceMs": 40,
+    "queryMaxInFlight": 1,
+    "brushLiveMs": 140,
+    "elapsedAfterMs": 2000,
+    "canvasPathChunk": 128,
+    "mapSlowDrawMs": 12,
+    "mapMotionRestMs": 140,
+    "mapSegmentMinPx": 1.5,
+    "view3dSoftwarePixelRatio": 1,
+    "view3dMotionPixelRatio": 0.5,
+    "view3dMotionRestMs": 180,
+    "view3dCurvePoints": 240000
+   },
+   "open": {
+    "ms": 42062,
+    "heapMB": 53,
+    "domNodes": 65361
+   },
+   "views": {
+    "overview": {
+     "nav": {
+      "settleMs": 47,
+      "afterInputMs": 44,
+      "inputMs": 3,
+      "lastAnswerMs": 0,
+      "calls": 0,
+      "methods": "",
+      "bytes": 0,
+      "superseded": 0,
+      "frames": 29,
+      "long50": 0,
+      "long100": 0,
+      "worstFrame": 17,
+      "nodes": 29033,
+      "heapMB": 71.8,
+      "domNodes": 65361
+     },
+     "interactions": {
+      "scroll": {
+       "settleMs": 421,
+       "afterInputMs": 21,
+       "inputMs": 400,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 42,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 33,
+       "nodes": 29033
+      }
+     }
+    },
+    "map": {
+     "nav": {
+      "settleMs": 12197,
+      "afterInputMs": 12125,
+      "inputMs": 72,
+      "lastAnswerMs": 12020,
+      "calls": 9,
+      "methods": "filter_summary trajectories zone_table wells_curve interpolate_map well_spacing grid_summary grid_outline",
+      "bytes": 10132610,
+      "superseded": 0,
+      "frames": 698,
+      "long50": 4,
+      "long100": 3,
+      "worstFrame": 433,
+      "nodes": 3956,
+      "heapMB": 111.1,
+      "domNodes": 11239
+     },
+     "interactions": {
+      "wellPicker": {
+       "settleMs": 125,
+       "afterInputMs": 30,
+       "inputMs": 95,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 22,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 33,
+       "nodes": 8766,
+       "typeSettleMs": 221,
+       "typeWorstFrame": 33,
+       "typeLong50": 0,
+       "toggleSettleMs": 2366,
+       "toggleCalls": 6
+      },
+      "zone": {
+       "settleMs": 1414,
+       "afterInputMs": 1250,
+       "inputMs": 164,
+       "lastAnswerMs": 1305,
+       "calls": 6,
+       "methods": "filter_summary zone_table wells_curve interpolate_map well_spacing",
+       "bytes": 2407027,
+       "superseded": 0,
+       "frames": 64,
+       "long50": 4,
+       "long100": 2,
+       "worstFrame": 183,
+       "nodes": 3754
+      },
+      "rule": {
+       "settleMs": 1514,
+       "afterInputMs": 1370,
+       "inputMs": 144,
+       "lastAnswerMs": 1398,
+       "calls": 7,
+       "methods": "filter_intervals filter_summary zone_table wells_curve interpolate_map well_spacing",
+       "bytes": 3245524,
+       "superseded": 0,
+       "frames": 73,
+       "long50": 3,
+       "long100": 3,
+       "worstFrame": 150,
+       "nodes": 3798
+      },
+      "wellToggle": {
+       "settleMs": 2144,
+       "afterInputMs": 1926,
+       "inputMs": 218,
+       "lastAnswerMs": 1978,
+       "calls": 6,
+       "methods": "filter_summary zone_table wells_curve interpolate_map well_spacing",
+       "bytes": 8281356,
+       "superseded": 0,
+       "frames": 85,
+       "long50": 5,
+       "long100": 3,
+       "worstFrame": 367,
+       "nodes": 3955
+      },
+      "curve": {
+       "settleMs": 1945,
+       "afterInputMs": 1748,
+       "inputMs": 198,
+       "lastAnswerMs": 1773,
+       "calls": 3,
+       "methods": "zone_table wells_curve interpolate_map",
+       "bytes": 8429751,
+       "superseded": 0,
+       "frames": 67,
+       "long50": 4,
+       "long100": 3,
+       "worstFrame": 450,
+       "nodes": 4055
+      },
+      "pan": {
+       "settleMs": 785,
+       "afterInputMs": 27,
+       "inputMs": 758,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 63,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 33,
+       "nodes": 4005
+      },
+      "zoom": {
+       "settleMs": 612,
+       "afterInputMs": 33,
+       "inputMs": 579,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 51,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 33,
+       "nodes": 4005
+      },
+      "hover": {
+       "settleMs": 709,
+       "afterInputMs": 28,
+       "inputMs": 681,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 58,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 17,
+       "nodes": 3956
+      },
+      "lasso": {
+       "settleMs": 1370,
+       "afterInputMs": 824,
+       "inputMs": 546,
+       "lastAnswerMs": 1204,
+       "calls": 1,
+       "methods": "marking_intervals",
+       "bytes": 105861,
+       "superseded": 0,
+       "frames": 76,
+       "long50": 2,
+       "long100": 2,
+       "worstFrame": 150,
+       "nodes": 3984
+      },
+      "dockOpen": {
+       "settleMs": 414,
+       "afterInputMs": 391,
+       "inputMs": 23,
+       "lastAnswerMs": 382,
+       "calls": 2,
+       "methods": "crossplot histogram",
+       "bytes": 213419,
+       "superseded": 0,
+       "frames": 38,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 50,
+       "nodes": 4221
+      },
+      "brush": {
+       "settleMs": 2834,
+       "afterInputMs": 1676,
+       "inputMs": 1159,
+       "lastAnswerMs": 2631,
+       "calls": 12,
+       "methods": "histogram marking_intervals",
+       "bytes": 1078407,
+       "superseded": 8,
+       "frames": 141,
+       "long50": 3,
+       "long100": 2,
+       "worstFrame": 200,
+       "nodes": 4251
+      }
+     }
+    },
+    "logs": {
+     "nav": {
+      "settleMs": 313,
+      "afterInputMs": 238,
+      "inputMs": 75,
+      "lastAnswerMs": 286,
+      "calls": 2,
+      "methods": "well_logs",
+      "bytes": 194720,
+      "superseded": 0,
+      "frames": 45,
+      "long50": 0,
+      "long100": 0,
+      "worstFrame": 17,
+      "nodes": 2867,
+      "heapMB": 283.2,
+      "domNodes": 23164
+     },
+     "interactions": {
+      "switchWell": {
+       "settleMs": 354,
+       "afterInputMs": 373,
+       "inputMs": 9,
+       "lastAnswerMs": 364,
+       "calls": 2,
+       "methods": "well_logs",
+       "bytes": 407678,
+       "superseded": 0,
+       "frames": 38,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 33,
+       "nodes": 2891,
+       "worstSettleMs": 382,
+       "n": 5
+      },
+      "wellList": {
+       "settleMs": 633,
+       "afterInputMs": 10,
+       "inputMs": 624,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 167,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 17,
+       "nodes": 2877
+      },
+      "search": {
+       "settleMs": 488,
+       "afterInputMs": 27,
+       "inputMs": 461,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 45,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 17,
+       "nodes": 629
+      },
+      "pan": {
+       "settleMs": 861,
+       "afterInputMs": 22,
+       "inputMs": 839,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 69,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 17,
+       "nodes": 2954
+      },
+      "zoom": {
+       "settleMs": 603,
+       "afterInputMs": 16,
+       "inputMs": 587,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 107,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 17,
+       "nodes": 2954
+      },
+      "zone": {
+       "settleMs": 175,
+       "afterInputMs": 171,
+       "inputMs": 4,
+       "lastAnswerMs": 174,
+       "calls": 2,
+       "methods": "filter_summary well_logs",
+       "bytes": 32959,
+       "superseded": 0,
+       "frames": 86,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 17,
+       "nodes": 2958
+      },
+      "correlation": {
+       "settleMs": 229,
+       "afterInputMs": 212,
+       "inputMs": 17,
+       "lastAnswerMs": 202,
+       "calls": 8,
+       "methods": "well_logs",
+       "bytes": 1020503,
+       "superseded": 0,
+       "frames": 29,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 17,
+       "nodes": 439
+      }
+     }
+    },
+    "statistics": {
+     "nav": {
+      "settleMs": 2130,
+      "afterInputMs": 2098,
+      "inputMs": 32,
+      "lastAnswerMs": 2098,
+      "calls": 7,
+      "methods": "raincloud crossplot correlation_matrix zone_table histogram statistics filter_intervals",
+      "bytes": 1954057,
+      "superseded": 0,
+      "frames": 130,
+      "long50": 1,
+      "long100": 1,
+      "worstFrame": 450,
+      "nodes": 14299,
+      "heapMB": 247.8,
+      "domNodes": 44161
+     },
+     "interactions": {
+      "zone": {
+       "settleMs": 1291,
+       "afterInputMs": 1287,
+       "inputMs": 5,
+       "lastAnswerMs": 1286,
+       "calls": 8,
+       "methods": "filter_summary raincloud crossplot correlation_matrix zone_table histogram statistics filter_intervals",
+       "bytes": 1906073,
+       "superseded": 0,
+       "frames": 125,
+       "long50": 1,
+       "long100": 1,
+       "worstFrame": 483,
+       "nodes": 14333
+      },
+      "curve": {
+       "settleMs": 625,
+       "afterInputMs": 622,
+       "inputMs": 4,
+       "lastAnswerMs": 589,
+       "calls": 4,
+       "methods": "raincloud histogram statistics filter_intervals",
+       "bytes": 135410,
+       "superseded": 0,
+       "frames": 50,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 33,
+       "nodes": 14318
+      },
+      "rule": {
+       "settleMs": 981,
+       "afterInputMs": 978,
+       "inputMs": 4,
+       "lastAnswerMs": 961,
+       "calls": 8,
+       "methods": "filter_summary raincloud crossplot correlation_matrix zone_table histogram statistics filter_intervals",
+       "bytes": 1866361,
+       "superseded": 0,
+       "frames": 63,
+       "long50": 1,
+       "long100": 1,
+       "worstFrame": 183,
+       "nodes": 14203
+      },
+      "wellToggle": {
+       "settleMs": 1710,
+       "afterInputMs": 1658,
+       "inputMs": 52,
+       "lastAnswerMs": 1688,
+       "calls": 8,
+       "methods": "filter_summary raincloud crossplot correlation_matrix zone_table histogram statistics filter_intervals",
+       "bytes": 1951767,
+       "superseded": 0,
+       "frames": 104,
+       "long50": 2,
+       "long100": 1,
+       "worstFrame": 217,
+       "nodes": 14303
+      },
+      "scroll": {
+       "settleMs": 558,
+       "afterInputMs": 19,
+       "inputMs": 539,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 49,
+       "long50": 0,
+       "long100": 0,
+       "worstFrame": 33,
+       "nodes": 14299
+      }
+     }
+    },
+    "view3d": {
+     "nav": {
+      "settleMs": 7011,
+      "afterInputMs": 6892,
+      "inputMs": 119,
+      "lastAnswerMs": 6979,
+      "calls": 5,
+      "methods": "trajectories grid_summary grid_mesh wells_curve",
+      "bytes": 32356970,
+      "superseded": 0,
+      "frames": 333,
+      "long50": 6,
+      "long100": 5,
+      "worstFrame": 650,
+      "nodes": 531,
+      "heapMB": 453.4,
+      "domNodes": 128021
+     },
+     "interactions": {
+      "rotate": {
+       "settleMs": 13901,
+       "afterInputMs": 54,
+       "inputMs": 13847,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 377,
+       "long50": 163,
+       "long100": 17,
+       "worstFrame": 167,
+       "nodes": 527
+      },
+      "zoom": {
+       "settleMs": 2129,
+       "afterInputMs": 128,
+       "inputMs": 2002,
+       "lastAnswerMs": 0,
+       "calls": 0,
+       "methods": "",
+       "bytes": 0,
+       "superseded": 0,
+       "frames": 32,
+       "long50": 31,
+       "long100": 0,
+       "worstFrame": 100,
+       "nodes": 547
+      },
+      "zone": {
+       "settleMs": 1906,
+       "afterInputMs": 1614,
+       "inputMs": 292,
+       "lastAnswerMs": 1484,
+       "calls": 2,
+       "methods": "filter_summary grid_mesh",
+       "bytes": 11870056,
+       "superseded": 0,
+       "frames": 13,
+       "long50": 13,
+       "long100": 4,
+       "worstFrame": 683,
+       "nodes": 547
+      },
+      "dockOpen": {
+       "settleMs": 223,
+       "afterInputMs": 196,
+       "inputMs": 27,
+       "lastAnswerMs": 128,
+       "calls": 2,
+       "methods": "crossplot histogram",
+       "bytes": 213421,
+       "superseded": 0,
+       "frames": 16,
+       "long50": 2,
+       "long100": 1,
+       "worstFrame": 117,
+       "nodes": 768
+      },
+      "brush": {
+       "settleMs": 2922,
+       "afterInputMs": 1106,
+       "inputMs": 1816,
+       "lastAnswerMs": 2202,
+       "calls": 9,
+       "methods": "histogram marking_intervals",
+       "bytes": 754757,
+       "superseded": 2,
+       "frames": 60,
+       "long50": 4,
+       "long100": 4,
+       "worstFrame": 717,
+       "nodes": 772
+      }
+     }
+    }
+   },
+   "memory": null,
+   "problems": [],
+   "project": {
+    "name": "Synthetic mature field (L)",
+    "wells": 600,
+    "loggedWells": 600,
+    "samples": 11968614,
+    "zones": 30,
+    "curves": 25,
+    "grid": true,
+    "gridCells": 10000000,
+    "gridDimensions": [
+     250,
+     200,
+     200
+    ]
+   },
+   "calls": 197
+  }
+ ]
+}

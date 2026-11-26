@@ -25,6 +25,8 @@
   import { faciesLog, modelsHere, propertyCodes, stepOutput } from './job';
   import { modeling, paramDiff, type Axis } from './store.svelte';
   import { faciesColor } from './palette';
+  import { placeLabels, type LabelItem } from '../map/geo';
+  import Elapsed from '$lib/ui/Elapsed.svelte';
   import { drawQuads, fitMap, inQuad, mx, my, rasterCanvas, rgbaOf, type MapView, type Pane } from './sliceDraw';
 
   interface Props {
@@ -362,25 +364,39 @@
     if (!data || sliceIndex === null) return;
     const c = data.cells;
     const acc = new Map<number, { x: number; y: number; n: number }>();
+    /** the conditioning-cell markers: labels keep clear of them */
+    const cellsAt: { x: number; y: number; w: number; h: number }[] = [];
     for (let n = 0; n < c.i.length; n++) {
       const onSlice = axis === 'k' ? c.k[n] === sliceIndex : axis === 'i' ? c.i[n] === sliceIndex : c.j[n] === sliceIndex;
       if (!onSlice) continue;
       const p = at(c.i[n], c.j[n], c.k[n]);
       if (!p) continue;
+      cellsAt.push({ x: p[0] - 5, y: p[1] - 5, w: 10, h: 10 });
       const a = acc.get(c.well[n]) ?? { x: 0, y: 0, n: 0 };
       a.x += p[0];
       a.y += p[1];
       a.n++;
       acc.set(c.well[n], a);
     }
-    ctx.font = `11px ${t.fontFamily}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
+    // collision-free (the map's placement): where wells crowd, the labels that fit are drawn -
+    // the highlighted well first, then the wells with the most cells on the slice
+    const items: LabelItem[] = [];
     for (const [w, a] of acc) {
       const name = data.wells[w];
       const hi = ui.highlightedWell === name;
-      const x = a.x / a.n + 9;
-      const y = a.y / a.n;
+      ctx.font = `${hi ? 600 : 400} 11px ${t.fontFamily}`;
+      items.push({ id: String(w), x: a.x / a.n, y: a.y / a.n, r: 7, w: ctx.measureText(name).width + 4, h: 14, priority: hi ? 1e9 : a.n });
+    }
+    const placed = placeLabels(items, cellsAt, { x: 0, y: 0, w: size.width, h: size.height });
+    for (const [w] of acc) {
+      const box = placed.get(String(w));
+      if (!box) continue;
+      const name = data.wells[w];
+      const hi = ui.highlightedWell === name;
+      const x = box.x + 2;
+      const y = box.y + box.h / 2;
       ctx.lineWidth = 3;
       ctx.strokeStyle = withAlpha(t.surface, 0.9);
       ctx.font = `${hi ? 600 : 400} 11px ${t.fontFamily}`;
@@ -564,7 +580,7 @@
         <span class="tag">stored property</span>
       {:else if preview}
         <span class="tag preview" title="the slice a run would write with these parameters - nothing is stored until you run">preview · not stored</span>
-        <span class="muted">{fmt.duration(preview.ms.total)}{previewLoading ? ' · updating…' : ''}</span>
+        <span class="muted">{fmt.duration(preview.ms.total)}{previewLoading ? ' · updating…' : ''}<Elapsed active={previewLoading} /></span>
       {/if}
     </span>
   </div>
@@ -606,7 +622,7 @@
     {:else if !layerMode && !preview && !modelsHere(modeling.step)}
       <div class="over"><EmptyState compact icon="info" title="Nothing to preview" message="Choose a property or a facies model for this step." /></div>
     {:else if !layerMode && !preview}
-      <div class="over"><EmptyState compact icon="modeling" title={s.defaultsLoading || previewLoading ? 'Simulating the first preview…' : 'Waiting for parameters'} /></div>
+      <div class="over"><EmptyState compact icon="modeling" title={s.defaultsLoading || previewLoading ? 'Simulating the first preview…' : 'Waiting for parameters'} /><span class="muted"><Elapsed active={s.defaultsLoading || previewLoading} /></span></div>
     {/if}
     {#if previewError && preview && !layerMode}
       <div class="err"><ErrorNotice compact error={previewError} title="The latest parameters failed; the last good preview is shown" /></div>

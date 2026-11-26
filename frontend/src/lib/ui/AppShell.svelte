@@ -35,6 +35,14 @@
 
   /** width of the view area: plots beside a view lie over it when the window is too narrow to share */
   let workW = $state(0);
+
+  // each view starts at its top: the content pane is shared, and a scroll position left by a
+  // long page (the overview's tables) showed the next view cut off
+  let contentEl = $state<HTMLElement>();
+  $effect(() => {
+    void ui.view;
+    if (contentEl) contentEl.scrollTop = 0;
+  });
 </script>
 
 <div class="shell">
@@ -89,7 +97,7 @@
       <FilterBar />
     {/if}
     <div class="work" bind:clientWidth={workW}>
-      <main class="content" id="content">
+      <main class="content" id="content" bind:this={contentEl}>
         {@render children()}
       </main>
       {#if linked === 'dock-right' && project.summary && dock.open}

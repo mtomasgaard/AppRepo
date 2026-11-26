@@ -100,6 +100,7 @@
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
   import { splitByRuns } from '$lib/link/runs';
   import { simplify } from '$lib/plots/lasso';
+  import { PERF } from '$lib/perf';
   import { brushMode, type BrushMode } from '$lib/state/marking.svelte';
   import {
     coordLabel, fitView, fromX, fromY, inQuad, niceStep, placeLabels, scaleBar, segDist, ticks, toX, toY,
@@ -289,7 +290,7 @@
       const sy = toY(v, a.y);
       items.push({
         id: well, x: sx, y: sy, r: a.marker ? R + 4 : 5, w: textWidth(text, isHi) + 4, h: 14,
-        priority: isHi ? 1e6 : (hover?.hit.kind === 'well' && hover.hit.well === well ? 1e5 : 0) + (m?.fill ? 2 : m ? 1 : 0),
+        priority: isHi ? 1e6 : m?.fill ? 2 : m ? 1 : 0,
         text, bold: isHi,
       });
     }
@@ -308,20 +309,147 @@
   }
   $effect(() => () => cancelAnimationFrame(frame));
 
+  /*
+   * Two layers. The map content (everything but the pointer's hover marks, the lasso being drawn
+   * and the frame) is drawn into an offscreen canvas only when what it shows changes; a frame is
+   * that bitmap plus the overlay. While the view moves (pan / zoom) and the content takes long to
+   * draw (many wells), the bitmap is moved / scaled with the view and the content is redrawn
+   * once the view has rested for MOTION_REST ms - the map follows the pointer at the frame rate
+   * whatever the field size. Small maps that draw quickly are redrawn on every move, as before.
+   */
+  let layer: HTMLCanvasElement | null = null;
+  let baseView: View | null = null;
+  let baseDirty = true;
+  let baseMs = 0;
+  let restTimer: ReturnType<typeof setTimeout> | undefined;
+  const MOTION_REST = PERF.mapMotionRestMs;
+  /** a full content draw slower than this moves the bitmap while the view moves */
+  const SLOW_DRAW_MS = PERF.mapSlowDrawMs;
+  $effect(() => () => clearTimeout(restTimer));
+
   $effect(() => {
-    // dependencies of a frame
-    void [view, size, raster, laterals, rasterOpacity, contours, grid, gridOutline, polylines, trajectories, activeWells,
-      zoneCodes, markers, arrow, highlighted, showTrajectories, showLabels, hover, zonesOnly, entries, heads, chartTheme(),
-      marking, markShare, markAreas, lasso];
+    // dependencies of the content layer
+    void [size, raster, laterals, rasterOpacity, contours, grid, gridOutline, polylines, trajectories, activeWells,
+      zoneCodes, markers, arrow, highlighted, showTrajectories, showLabels, zonesOnly, entries, heads, chartTheme(),
+      marking, markShare, markAreas];
+    untrack(() => {
+      baseDirty = true;
+      requestDraw();
+    });
+  });
+  $effect(() => {
+    // dependencies of a frame only
+    void [view, hover, lasso];
     untrack(requestDraw);
   });
+
+  const sameView = (a: View | null, b: View) => !!a && a.s === b.s && a.x0 === b.x0 && a.y0 === b.y0;
 
   function draw() {
     const { width, height } = size;
     if (!canvas || width < 20 || height < 20) return;
+    const v = view;
+    if (baseDirty || !layer || (!sameView(baseView, v) && baseMs < SLOW_DRAW_MS)) drawBase(v, width, height);
+    else if (!sameView(baseView, v)) {
+      clearTimeout(restTimer);
+      restTimer = setTimeout(() => {
+        restTimer = undefined;
+        baseDirty = true;
+        requestDraw();
+      }, MOTION_REST);
+    }
+    compose(v, width, height);
+  }
+
+  /** the frame: the content bitmap (moved / scaled if the view moved since), hover marks, lasso, frame */
+  function compose(v: View, width: number, height: number) {
     const ctx = setupCanvas(canvas, width, height);
     const t = chartTheme();
-    const v = view;
+    const bv = baseView!;
+    if (sameView(bv, v)) ctx.drawImage(layer!, 0, 0, width, height);
+    else {
+      ctx.fillStyle = t.surface;
+      ctx.fillRect(0, 0, width, height);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(inner.x, inner.y, inner.w, inner.h);
+      ctx.clip();
+      const k = v.s / bv.s;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(layer!, v.x0 - k * bv.x0, v.y0 - k * bv.y0, width * k, height * k);
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(inner.x, inner.y, inner.w, inner.h);
+    ctx.clip();
+    drawHover(ctx, v, t);
+    drawLasso(ctx, t);
+    ctx.restore();
+    drawFrame(ctx, v, t, width, height);
+  }
+
+  /** what the pointer is over: a ring on the well's marker (its label if it had no room), the grid cell */
+  function drawHover(ctx: CanvasRenderingContext2D, v: View, t: ReturnType<typeof chartTheme>) {
+    const h = hover?.hit;
+    if (!h) return;
+    if (h.kind === 'grid' && grid) {
+      const q = grid.quads;
+      const o = h.index * 8;
+      ctx.beginPath();
+      ctx.moveTo(toX(v, q[o]), toY(v, q[o + 1]));
+      for (let k = 1; k < 4; k++) ctx.lineTo(toX(v, q[o + 2 * k]), toY(v, q[o + 2 * k + 1]));
+      ctx.closePath();
+      ctx.strokeStyle = t.ink;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      return;
+    }
+    if (h.kind !== 'well' || h.well === highlighted) return;
+    const m = markerByWell.get(h.well);
+    if (m) {
+      ctx.beginPath();
+      ctx.arc(toX(v, m.x), toY(v, m.y), R + (marking && (markShare?.get(m.well) ?? 0) > 0 ? 7.5 : 3.5), 0, Math.PI * 2);
+      ctx.strokeStyle = t.ink2;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    }
+    const a = anchors.get(h.well);
+    if (showLabels && a && sameView(baseView, v) && !lastLabels.some((l) => l.well === h.well)) {
+      const text = m?.text ? `${h.well}  ${m.text}` : h.well;
+      const x = toX(v, a.x) + (a.marker ? R + 6 : 7);
+      const y = toY(v, a.y);
+      ctx.font = `400 11px ${t.fontFamily}`;
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = withAlpha(t.surface, 0.9);
+      ctx.lineWidth = 3;
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = activeWells.has(h.well) ? t.ink : t.ink2;
+      ctx.fillText(text, x, y);
+    }
+  }
+
+  function drawLasso(ctx: CanvasRenderingContext2D, t: ReturnType<typeof chartTheme>) {
+    if (!lasso || !lasso.moved) return;
+    ctx.beginPath();
+    lasso.pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+    ctx.closePath();
+    ctx.fillStyle = lasso.mode === 'subtract' ? withAlpha(t.surface, 0.5) : withAlpha(t.mark, 0.12);
+    ctx.fill();
+    ctx.strokeStyle = t.mark;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash(lasso.mode === 'subtract' ? [4, 3] : []);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  /** the content layer, drawn into the offscreen bitmap for view `v` */
+  function drawBase(v: View, width: number, height: number) {
+    const t0 = performance.now();
+    layer ??= document.createElement('canvas');
+    const ctx = setupCanvas(layer, width, height);
+    const t = chartTheme();
     ctx.fillStyle = t.surface;
     ctx.fillRect(0, 0, width, height);
 
@@ -439,7 +567,6 @@
       const sx = toX(v, m.x);
       const sy = toY(v, m.y);
       const hi = m.well === highlighted;
-      const hov = hover?.hit.kind === 'well' && hover.hit.well === m.well;
       const r = m.fill ? R : R - 1.5;
       ctx.beginPath();
       ctx.arc(sx, sy, r + 2, 0, Math.PI * 2);
@@ -468,11 +595,11 @@
         ctx.fillStyle = withAlpha(t.surface, 0.62);
         ctx.fill();
       }
-      if (hi || hov) {
+      if (hi) {
         ctx.beginPath();
         ctx.arc(sx, sy, R + (marking && (markShare?.get(m.well) ?? 0) > 0 ? 7.5 : 3.5), 0, Math.PI * 2);
-        ctx.strokeStyle = hi ? t.highlight : t.ink2;
-        ctx.lineWidth = hi ? 2 : 1.25;
+        ctx.strokeStyle = t.highlight;
+        ctx.lineWidth = 2;
         ctx.stroke();
       }
     }
@@ -516,22 +643,10 @@
       ctx.fillStyle = activeWells.has(l.well) ? t.ink : t.ink2;
       ctx.fillText(l.text, l.box.x + 2, ty);
     }
-    // the lasso being drawn
-    if (lasso && lasso.moved) {
-      ctx.beginPath();
-      lasso.pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
-      ctx.closePath();
-      ctx.fillStyle = lasso.mode === 'subtract' ? withAlpha(t.surface, 0.5) : withAlpha(t.mark, 0.12);
-      ctx.fill();
-      ctx.strokeStyle = t.mark;
-      ctx.lineWidth = 1.25;
-      ctx.setLineDash(lasso.mode === 'subtract' ? [4, 3] : []);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
     ctx.restore();
-
-    drawFrame(ctx, v, t, width, height);
+    baseView = v;
+    baseDirty = false;
+    baseMs = performance.now() - t0;
   }
 
   function drawTrajectory(ctx: CanvasRenderingContext2D, v: View, tr: TrajectoryPath, hi: boolean) {
@@ -713,47 +828,112 @@
   }
 
   /** Curve values painted along the zone part of each path (same colour scale as the markers). */
+  /**
+   * The segments of a lateral as drawn, decimated to the screen: points closer than
+   * PERF.mapSegmentMinPx to the last kept point are merged into the next segment (it takes the
+   * colour of its end sample) - at field scale hundreds of thousands of sub-pixel segments cost
+   * seconds to rasterise and show nothing more. Flat [x0, y0, x1, y1, i, continues, ...].
+   */
+  function lodSegments(L: Lateral, v: View): number[] {
+    const out: number[] = [];
+    const n = L.x.length;
+    const valid = (i: number) => !(L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]);
+    let px = 0;
+    let py = 0;
+    let have = false;
+    let cont = 0;
+    for (let i = 1; i < n; i++) {
+      if (!valid(i)) {
+        have = false;
+        continue;
+      }
+      if (!have) {
+        px = toX(v, L.x[i - 1]);
+        py = toY(v, L.y[i - 1]);
+        have = true;
+        cont = 0;
+      }
+      const x = toX(v, L.x[i]);
+      const y = toY(v, L.y[i]);
+      const last = i === n - 1 || !valid(i + 1);
+      if (!last && Math.abs(x - px) + Math.abs(y - py) < PERF.mapSegmentMinPx) continue;
+      out.push(px, py, x, y, i, cont);
+      px = x;
+      py = y;
+      cont = 1;
+    }
+    return out;
+  }
+  /** stroke the segments `pick` selects as polylines (a sub-path per run), PERF.canvasPathChunk runs per stroke */
+  function strokeRuns(ctx: CanvasRenderingContext2D, seg: number[], pick: (i: number) => boolean) {
+    let n = 0;
+    let prevIn = false;
+    ctx.beginPath();
+    for (let o = 0; o < seg.length; o += 6) {
+      const inside = pick(seg[o + 4]);
+      if (!inside) {
+        prevIn = false;
+        continue;
+      }
+      if (!(prevIn && seg[o + 5])) {
+        if (++n > PERF.canvasPathChunk) {
+          ctx.stroke();
+          ctx.beginPath();
+          n = 1;
+        }
+        ctx.moveTo(seg[o], seg[o + 1]);
+      }
+      ctx.lineTo(seg[o + 2], seg[o + 3]);
+      prevIn = true;
+    }
+    ctx.stroke();
+  }
+
   function drawLaterals(ctx: CanvasRenderingContext2D, v: View) {
     const t = chartTheme();
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     for (const L of laterals) {
       const hi = L.name === highlighted;
       const mk = marking ? (L.mark ?? null) : null;
       const on = (i: number) => !!mk && mk[i] === 1 && mk[i - 1] === 1;
+      const seg = lodSegments(L, v);
       // halo under the whole painted run
       ctx.strokeStyle = hi ? t.highlight : withAlpha(t.surface, 0.9);
       ctx.lineWidth = hi ? 9 : 7.5;
-      ctx.beginPath();
-      for (let i = 1; i < L.x.length; i++) {
-        if (L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
-        ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
-        ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
-      }
-      ctx.stroke();
+      strokeRuns(ctx, seg, () => true);
       if (mk) {
         // linked views: marked stretches of the painted run get the marking-colour casing
         for (const [style, width] of [[t.mark, 11.5], [t.surface, 8]] as const) {
           ctx.strokeStyle = style;
           ctx.lineWidth = width;
+          strokeRuns(ctx, seg, on);
+        }
+      }
+      // one path per colour (a stroke per segment cost seconds per frame at hundreds of wells);
+      // while something is marked, the unmarked values are painted thinner and paler
+      const byColor = new Map<string, number[]>();
+      for (let o = 0; o < seg.length; o += 6) {
+        const i = seg[o + 4];
+        const key = (mk && !on(i) ? '0' : '1') + L.color[i];
+        let list = byColor.get(key);
+        if (!list) byColor.set(key, (list = []));
+        list.push(o);
+      }
+      for (const [key, offs] of byColor) {
+        const thin = key[0] === '0';
+        ctx.lineWidth = thin ? 2.5 : 5;
+        ctx.globalAlpha = thin ? 0.55 : 1;
+        ctx.strokeStyle = key.slice(1);
+        for (let s = 0; s < offs.length; s += PERF.canvasPathChunk) {
           ctx.beginPath();
-          for (let i = 1; i < L.x.length; i++) {
-            if (!on(i) || L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
-            ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
-            ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
+          for (let k = s, e = Math.min(offs.length, s + PERF.canvasPathChunk); k < e; k++) {
+            const o = offs[k];
+            ctx.moveTo(seg[o], seg[o + 1]);
+            ctx.lineTo(seg[o + 2], seg[o + 3]);
           }
           ctx.stroke();
         }
-      }
-      for (let i = 1; i < L.x.length; i++) {
-        if (L.md[i] - L.md[i - 1] > L.maxGap || !L.color[i] || !L.color[i - 1]) continue;
-        // while something is marked, the unmarked values are painted thinner and paler
-        ctx.lineWidth = mk && !on(i) ? 2.5 : 5;
-        ctx.globalAlpha = mk && !on(i) ? 0.55 : 1;
-        ctx.strokeStyle = L.color[i];
-        ctx.beginPath();
-        ctx.moveTo(toX(v, L.x[i - 1]), toY(v, L.y[i - 1]));
-        ctx.lineTo(toX(v, L.x[i]), toY(v, L.y[i]));
-        ctx.stroke();
       }
       ctx.globalAlpha = 1;
     }
@@ -766,32 +946,25 @@
     const q = g.quads;
     groups.forEach((idx, c) => {
       if (!idx.length) return;
-      ctx.beginPath();
-      for (const i of idx) {
-        const o = i * 8;
-        ctx.moveTo(toX(v, q[o]), toY(v, q[o + 1]));
-        ctx.lineTo(toX(v, q[o + 2]), toY(v, q[o + 3]));
-        ctx.lineTo(toX(v, q[o + 4]), toY(v, q[o + 5]));
-        ctx.lineTo(toX(v, q[o + 6]), toY(v, q[o + 7]));
-        ctx.closePath();
-      }
       ctx.fillStyle = g.palette[c];
-      ctx.fill();
       // hairline in the same colour closes the anti-aliasing seams between cells
       ctx.strokeStyle = g.palette[c];
       ctx.lineWidth = 0.6;
-      ctx.stroke();
+      // in paths of PERF.canvasPathChunk cells (one path of 50,000 cells: 6 s on the CPU rasteriser)
+      for (let s = 0; s < idx.length; s += PERF.canvasPathChunk) {
+        ctx.beginPath();
+        for (let k = s, e = Math.min(idx.length, s + PERF.canvasPathChunk); k < e; k++) {
+          const o = idx[k] * 8;
+          ctx.moveTo(toX(v, q[o]), toY(v, q[o + 1]));
+          ctx.lineTo(toX(v, q[o + 2]), toY(v, q[o + 3]));
+          ctx.lineTo(toX(v, q[o + 4]), toY(v, q[o + 5]));
+          ctx.lineTo(toX(v, q[o + 6]), toY(v, q[o + 7]));
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.stroke();
+      }
     });
-    if (hover?.hit.kind === 'grid') {
-      const o = hover.hit.index * 8;
-      ctx.beginPath();
-      ctx.moveTo(toX(v, q[o]), toY(v, q[o + 1]));
-      for (let k = 1; k < 4; k++) ctx.lineTo(toX(v, q[o + 2 * k]), toY(v, q[o + 2 * k + 1]));
-      ctx.closePath();
-      ctx.strokeStyle = chartTheme().ink;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
   }
 
   function drawContourLines(ctx: CanvasRenderingContext2D, v: View, ink: string) {
