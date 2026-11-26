@@ -364,12 +364,29 @@ class GridModel:
             "zones": [self._zone_info(z) for z in self.zones],
             "zoneSource": self.zone_source,
             "subgrids": [self._zone_info(z) for z in self.subgrids],
-            "properties": [prop_info(p, a) for p in self.props.values()],
+            "properties": [self._prop_info(p) for p in self.props.values()],
             "files": {
                 "geometry": self.geometry_file,
                 "properties": {p.name: p.file for p in self.props.values()},
             },
         }
+
+    def _prop_info(self, p: GridProp) -> dict:
+        """:func:`prop_info`, remembered per values array (percentiles of 10 M cells take a while
+        and the summary is asked for after every grid change). Property arrays are replaced,
+        never changed in place, so the array object identifies its statistics."""
+        import weakref
+
+        memo = self.__dict__.setdefault("_prop_info_memo", {})
+        key = (id(p.values), p.name, p.discrete, p.curve, p.file, p.origin, tuple(sorted(p.codes.items())))
+        hit = memo.get(key)
+        if hit is not None and hit[0]() is p.values:
+            return dict(hit[1])
+        info = prop_info(p, self.active)
+        memo[key] = (weakref.ref(p.values), info)
+        for k in [k for k, (ref, _) in memo.items() if ref() is None]:
+            del memo[k]
+        return dict(info)
 
     def _zone_info(self, z: GridZone) -> dict:
         return {

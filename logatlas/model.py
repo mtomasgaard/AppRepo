@@ -504,6 +504,24 @@ class Project:
         with store._lock:
             return store.derived.setdefault(key, value)
 
+    def memo(self, key: tuple, compute, size: int = 8) -> Any:
+        """``compute()`` remembered for the current project state, the ``size`` most recent keys.
+
+        For filter-dependent intermediate results that several calls of one view share
+        (pseudo-blocks of the spatial view). Callers must not modify the returned object.
+        """
+        store = self.sample_store()
+        with store._lock:
+            if key in store.memo:
+                store.memo.move_to_end(key)
+                return store.memo[key]
+        value = compute()
+        with store._lock:
+            store.memo[key] = value
+            while len(store.memo) > size:
+                store.memo.popitem(last=False)
+        return value
+
     def sample_store(self) -> "SampleStore":
         """The columnar view of all wells' samples (built on first use, see :class:`SampleStore`)."""
         lock = self.__dict__.setdefault("_store_lock", threading.Lock())
@@ -807,6 +825,7 @@ class SampleStore:
         self._lru: OrderedDict[str, np.ndarray] = OrderedDict()
         self._lock = threading.Lock()
         self.derived: dict[tuple, Any] = {}  # see Project.derived
+        self.memo: OrderedDict[tuple, Any] = OrderedDict()  # see Project.memo
         self._selections: OrderedDict[tuple, np.ndarray] = OrderedDict()  # filter -> selected rows
         self._budget = float(os.environ.get("LOGATLAS_STORE_MB", "1536")) * 1e6
 

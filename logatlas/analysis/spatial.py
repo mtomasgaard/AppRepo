@@ -786,6 +786,23 @@ def vertical_variogram(
 
 
 def _blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
+    """Prepared samples and pseudo-blocks of a zone (see :func:`_compute_blocks`).
+
+    The spatial view asks for the same blocks three times at once (variogram map, horizontal
+    variogram, anisotropy); they are remembered per project state and arguments (a few at a
+    time) and handed out as copies.
+    """
+    import copy
+    import pickle
+
+    key = ("blocks", pickle.dumps((curve, flt, zone, transform, int(n_layers), float(horizontal_step))))
+    prep, blocks = project.memo(key, lambda: _compute_blocks(project, curve, flt, zone, transform, n_layers, horizontal_step))
+    prep = copy.copy(prep)
+    prep.warnings = list(prep.warnings)
+    return prep, blocks.copy()
+
+
+def _compute_blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
     if n_layers < 1:
         raise ValueError("nLayers must be at least 1")
     prep = prepare_samples(project, curve, _zone_filter(flt, zone), transform, zoned_only=True)

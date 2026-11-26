@@ -306,6 +306,13 @@ def reference_located_samples(model, project, curves: list[str], flt: Filter, lo
     return s, stats
 
 
+def reference_blocks(project, curve, flt, zone, transform, n_layers, horizontal_step):
+    """Pseudo-blocks computed per call, as before they were remembered."""
+    from logatlas.analysis.spatial import _compute_blocks
+
+    return _compute_blocks(project, curve, flt, zone, transform, n_layers, horizontal_step)
+
+
 def REPLACED():
     """(module or class, attribute, old implementation) for everything replaced for speed."""
     from logatlas import model
@@ -315,7 +322,10 @@ def REPLACED():
     from logatlas.grid import wells as grid_wells
     from logatlas.modeling import engine as modeling_engine
 
+    from logatlas.analysis import spatial
+
     return [
+        (spatial, "_blocks", reference_blocks),
         (modeling_engine, "locate_all", reference_locate_all),
         (modeling_engine, "located_samples", reference_located_samples),
         (grid_wells, "locate_rows", reference_locate_rows),

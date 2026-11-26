@@ -57,7 +57,7 @@ def locate(model: GridModel, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.
     return out
 
 
-LOCATE_CHUNK = 500_000
+LOCATE_CHUNK = 2_000_000
 
 
 def locate_rows(model: GridModel, project: Project, rows: np.ndarray) -> np.ndarray:
@@ -89,6 +89,12 @@ def locate_rows(model: GridModel, project: Project, rows: np.ndarray) -> np.ndar
             cells[todo[~near]] = -1
             if near.any():
                 cells[todo[near]] = locate(model, x[near], y[near], z[near])
+                # xtgeo keeps a search structure of several GB (about 0.4 KB per cell) on the grid
+                # after locating; the locations are remembered here, so let it go (rebuilt, ~5 s
+                # for 10 M cells, only when new samples need locating)
+                with XTGEO_LOCK:
+                    if getattr(model.xgrid, "_grid_cpp", None) is not None:
+                        model.xgrid._grid_cpp = None
         return cells[rows].astype(np.int64)
 
 
