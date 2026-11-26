@@ -120,7 +120,9 @@ each must do is also summarised here.
    first, the Overview folds and groups load warnings. NOT done (its section 13): a batch call for
    Statistics, a coarse grid shell while the 3D camera moves (`grid_mesh` cell stride), the map's
    marking as its own layer, progress / cancel for long jobs, the JS heap drift.
-4. Compute kernels (next): the facies preview (Gibbs sampler, O(n^2) in Python: 65 - 90 s at
+4. Compute kernels (running since 2026-11-26 22:45 UTC, the only agent; brief `perf_kernels.md`;
+   numba 0.68 was installed into `.venv` for it - an optional `fast` extra is to come; if cut off,
+   commit what is in its worktree and resume it): the facies preview (Gibbs sampler, O(n^2) in Python: 65 - 90 s at
    tier L), the stratigraphic frame behind the variograms, Grid QC's first cell location, cell
    volumes - compiled kernels or approximations to be agreed. Plus what 2 left: a streamed write
    of the columnar folder so tier XL can be built and measured, and the per-view memory peaks
