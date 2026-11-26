@@ -255,3 +255,18 @@ def test_a_large_project_is_closed_before_the_next_is_read(monkeypatch, tmp_path
     assert api.project is None
     assert json.loads(api.call("open_project", json.dumps({"path": str(DROGON)})))["ok"]
     assert json.loads(api.call("open_project", json.dumps({"path": str(DROGON)})))["ok"]  # re-open works
+
+
+def test_idw_frame_weights_once_and_in_chunks_only_when_huge(monkeypatch):
+    from logatlas.analysis import spatial
+
+    rng = np.random.default_rng(5)
+    px, py, top, base = rng.uniform(0, 5000, (4, 300))
+    qx, qy = rng.uniform(0, 5000, (2, 4000))
+    new = spatial._idw_surfaces(px, py, [top, base], qx, qy)
+    np.testing.assert_array_equal(new[0], spatial._idw_surface(px, py, top, qx, qy))
+    np.testing.assert_array_equal(new[1], spatial._idw_surface(px, py, base, qx, qy))
+    monkeypatch.setattr(spatial, "IDW_MATRIX_BYTES", 300 * 8 * 100)  # force chunks of 25 rows
+    chunked = spatial._idw_surfaces(px, py, [top, base], qx, qy)
+    np.testing.assert_allclose(chunked[0], new[0], rtol=1e-13, atol=0)
+    np.testing.assert_allclose(chunked[1], new[1], rtol=1e-13, atol=0)

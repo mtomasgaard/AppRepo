@@ -390,7 +390,8 @@ def plan_wells(geo: Geology, n_wells: int, curves: list[str], seed: int) -> list
             j = int(rs.integers(n_platforms))
             slot = counters.get(f"slot{j}", 0) + 1
             counters[f"slot{j}"] = slot
-            letter = "ABCDEFGHJKLMNPQRSTUVWXYZ"[j % 24] + ("" if j < 24 else str(j // 24))
+            # platform letters A..Z, then AA, AB ... (never digits: "A1-12" and "A-112" are one well to the loader)
+            letter = "ABCDEFGHJKLMNPQRSTUVWXYZ"[j % 24] if j < 24 else "ABCDEFGHJKLMNPQRSTUVWXYZ"[j // 24 - 1] + "ABCDEFGHJKLMNPQRSTUVWXYZ"[j % 24]
             x, y = plat[j][0] + 2.0 * (slot % 6), plat[j][1] + 2.0 * (slot // 6)
             if vintage == "modern" and rs.random() < 0.5:  # subsea template near the platform
                 x += rs.uniform(-2500, 2500)

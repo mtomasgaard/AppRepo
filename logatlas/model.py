@@ -791,7 +791,7 @@ class SampleStore:
       per well - its rolling median was the costliest part of every table) are
       concatenated when the store is built;
     * a curve column is concatenated on first use and kept in an LRU bounded by
-      ``LOGATLAS_STORE_MB`` (default 1536 MB); a well that lacks the curve is NaN there.
+      ``LOGATLAS_STORE_MB`` (default 1024 MB); a well that lacks the curve is NaN there.
 
     The values are exactly the ``Well.data`` values, so a table built here is identical to
     one built well by well. The store is keyed by the project's data version
@@ -834,7 +834,7 @@ class SampleStore:
         self.memo: OrderedDict[tuple, Any] = OrderedDict()  # see Project.memo
         self._key_locks: dict[tuple, threading.Lock] = {}
         self._selections: OrderedDict[tuple, np.ndarray] = OrderedDict()  # filter -> selected rows
-        self._budget = float(os.environ.get("LOGATLAS_STORE_MB", "1536")) * 1e6
+        self._budget = float(os.environ.get("LOGATLAS_STORE_MB", "1024")) * 1e6
 
     @staticmethod
     def key_of(project: "Project") -> tuple:
