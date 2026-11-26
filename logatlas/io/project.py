@@ -449,16 +449,22 @@ def load_project(path: str | Path) -> Project:
     (geometry + properties + optional zone layer ranges, stored resolved at
     ``project.meta["grid"]``).
 
-    A large project's parse is cached (``logatlas.io.cache``): re-opening an unchanged
-    folder reads it back instead of parsing every file again.
+    A columnar project folder (``<name>.logatlas``, see ``logatlas.io.columnar``) is read
+    as it is. A large project's parse is cached in that format (``logatlas.io.cache``):
+    re-opening an unchanged folder maps it back instead of parsing every file again. The
+    derived geometry curves (INCL / TVDUNC, default settings) are computed here, so the
+    cache holds them too.
     """
-    from . import cache
+    from . import cache, columnar
 
+    if columnar.is_columnar(path):
+        return columnar.load(path)
     src = discover(path)
     project, key = cache.load(src)
     if project is not None:
         return project
     project = build_project(src)
+    project.update_geometry_curves()
     cache.store(key, project)
     return project
 
@@ -468,7 +474,12 @@ def import_files(paths: Iterable[str | Path], base: Project | None = None) -> Pr
     extending ``base`` (its sources are re-read together with the new files)."""
     new = sources_from_files(paths)
     if base is not None and isinstance(base.meta.get("sources"), Sources):
-        src = base.meta["sources"].merged(new)
+        old = base.meta["sources"]
+        if base.wells and not (old.logs or old.tops or old.trajectories):
+            raise ValueError("This project was made from DataFrames or read from a converted (.logatlas) folder, so "
+                             "there are no source files to read again with the new ones. Open the files as a new "
+                             "project, or add them to the DataFrames and build the project again.")
+        src = old.merged(new)
     else:
         src = new
     if not (src.logs or src.tops or src.trajectories):

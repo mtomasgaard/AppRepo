@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from logatlas.io import las
+from logatlas.io.project import build_project as _BUILD
 from logatlas.io.project import load_project
 
 REPO = Path(__file__).resolve().parent.parent
@@ -98,6 +99,15 @@ def _same_project(a, b) -> None:
         np.testing.assert_array_equal(w.unzoned_rank, v.unzoned_rank)
 
 
+def _fresh(path):
+    """The project parsed from its files, as load_project returns it (with the geometry curves)."""
+    from logatlas.io.project import discover
+
+    p = _BUILD(discover(path))
+    p.update_geometry_curves()
+    return p
+
+
 def test_project_cache_hit_and_invalidation(synthetic, tmp_path, monkeypatch):
     import shutil
 
@@ -107,7 +117,7 @@ def test_project_cache_hit_and_invalidation(synthetic, tmp_path, monkeypatch):
     shutil.copytree(synthetic, proj)
     monkeypatch.setenv("LOGATLAS_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("LOGATLAS_CACHE_MIN_MB", "0")
-    entries = lambda: sorted((tmp_path / "cache").glob("*.pickle"))  # noqa: E731
+    entries = lambda: sorted((tmp_path / "cache").glob("*.logatlas"))  # noqa: E731
     first = load_project(proj)
     assert len(entries()) == 1
     built = []
@@ -121,7 +131,7 @@ def test_project_cache_hit_and_invalidation(synthetic, tmp_path, monkeypatch):
     las_file.write_text(las_file.read_text().replace("0.1524 : STEP", "0.15240 : STEP"))
     changed = load_project(proj)
     assert built == [1]
-    _same_project(changed, real_build(__import__("logatlas.io.project", fromlist=["discover"]).discover(proj)))
+    _same_project(changed, _fresh(proj))
     # a new file is a miss too
     (proj / "wells" / "extra.csv").write_text("WELL,MD,GR\nNX7-1,2000,50\nNX7-1,2000.5,60\n")
     load_project(proj)
@@ -130,12 +140,26 @@ def test_project_cache_hit_and_invalidation(synthetic, tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "_CODE_HASH", "other-code")
     load_project(proj)
     assert built == [1, 1, 1]
-    # an unreadable entry is a miss, never an error
+    # a damaged entry is a miss, never an error
     for e in entries():
-        e.write_bytes(b"not a pickle")
+        (e / "samples.arrow").write_bytes(b"not an arrow file")
     load_project(proj)
     assert built == [1, 1, 1, 1]
+    # so is an entry of another format version
+    for e in entries():
+        m = (e / "manifest.json").read_text()
+        (e / "manifest.json").write_text(m.replace('"version": 1,', '"version": 99,'))
+    load_project(proj)
+    assert built == [1, 1, 1, 1, 1]
     assert len(entries()) <= 3
+    # a removed input file is a miss
+    (proj / "wells" / "extra.csv").unlink()
+    removed = load_project(proj)
+    assert built == [1, 1, 1, 1, 1, 1]
+    _same_project(removed, _fresh(proj))
+    _same_project(load_project(proj), removed)  # and that one is cached again
+    assert built == [1, 1, 1, 1, 1, 1]
+    assert not list((tmp_path / "cache").glob("*.pickle")), "no pickles any more"
 
 
 def test_project_cache_off_and_small_projects(synthetic, tmp_path, monkeypatch):
@@ -144,7 +168,7 @@ def test_project_cache_off_and_small_projects(synthetic, tmp_path, monkeypatch):
     monkeypatch.setenv("LOGATLAS_CACHE_DIR", str(tmp_path / "c"))
     monkeypatch.setenv("LOGATLAS_CACHE_MIN_MB", "1000")
     load_project(synthetic)
-    assert not (tmp_path / "c").exists() or not list((tmp_path / "c").glob("*.pickle"))
+    assert not (tmp_path / "c").exists() or not list((tmp_path / "c").iterdir())
 
 
 def test_rdp_levels_give_the_same_points_as_rdp(synthetic):
