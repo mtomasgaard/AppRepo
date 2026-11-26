@@ -25,6 +25,7 @@
   import { faciesLog, modelsHere, propertyCodes, stepOutput } from './job';
   import { modeling, paramDiff, type Axis } from './store.svelte';
   import { faciesColor } from './palette';
+  import { placeLabels, type LabelItem } from '../map/geo';
   import { drawQuads, fitMap, inQuad, mx, my, rasterCanvas, rgbaOf, type MapView, type Pane } from './sliceDraw';
 
   interface Props {
@@ -373,14 +374,25 @@
       a.n++;
       acc.set(c.well[n], a);
     }
-    ctx.font = `11px ${t.fontFamily}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
+    // collision-free (the map's placement): where wells crowd, the labels that fit are drawn -
+    // the highlighted well first, then the wells with the most cells on the slice
+    const items: LabelItem[] = [];
     for (const [w, a] of acc) {
       const name = data.wells[w];
       const hi = ui.highlightedWell === name;
-      const x = a.x / a.n + 9;
-      const y = a.y / a.n;
+      ctx.font = `${hi ? 600 : 400} 11px ${t.fontFamily}`;
+      items.push({ id: String(w), x: a.x / a.n, y: a.y / a.n, r: 7, w: ctx.measureText(name).width + 4, h: 14, priority: hi ? 1e9 : a.n });
+    }
+    const placed = placeLabels(items, [], { x: 0, y: 0, w: size.width, h: size.height });
+    for (const [w] of acc) {
+      const box = placed.get(String(w));
+      if (!box) continue;
+      const name = data.wells[w];
+      const hi = ui.highlightedWell === name;
+      const x = box.x + 2;
+      const y = box.y + box.h / 2;
       ctx.lineWidth = 3;
       ctx.strokeStyle = withAlpha(t.surface, 0.9);
       ctx.font = `${hi ? 600 : 400} 11px ${t.fontFamily}`;

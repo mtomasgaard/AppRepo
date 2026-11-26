@@ -7,6 +7,7 @@
 import type { Filter } from '$lib/api/types';
 import type { HistogramContinuousResult, HistogramResult } from '$lib/api/types.stats';
 import { createQuery, type Query } from '$lib/api/query.svelte';
+import { PERF } from '$lib/perf';
 import { marking } from '$lib/state/marking.svelte';
 
 export interface HistogramSpec {
@@ -52,7 +53,7 @@ export function histogramQueries(spec: () => HistogramSpec | null | undefined | 
         },
       };
     },
-    { debounceMs: 40 },
+    { debounceMs: PERF.markingDebounceMs },
   );
   return {
     base,

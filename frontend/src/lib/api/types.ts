@@ -263,6 +263,8 @@ export interface WellsCurveParams {
   filter?: Filter;
   /** default 2000; larger wells keep the min- and max-valued actual sample of each depth bucket */
   maxPointsPerWell?: number | null;
+  /** budget for the whole answer: per well maxPoints / wells (at least 100, at most maxPointsPerWell) */
+  maxPoints?: number | null;
 }
 
 /** `wells_curve` response: one curve sampled along every well path (3D colouring, map tracks).
@@ -274,6 +276,10 @@ export interface WellsCurve {
   max: number | null;
   /** passing samples (before decimation) */
   n: number;
+  /** points sent (after decimation) */
+  nReturned: number;
+  /** the per-well budget applied (null = none) */
+  maxPointsPerWell: number | null;
   wells: {
     name: string;
     md: Float32Array;

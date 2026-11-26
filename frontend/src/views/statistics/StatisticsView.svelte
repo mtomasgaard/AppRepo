@@ -15,6 +15,7 @@
   import { filter } from '$lib/state/filter.svelte';
   import { marking } from '$lib/state/marking.svelte';
   import { createQuery } from '$lib/api/query.svelte';
+  import { PERF } from '$lib/perf';
   import type { StatisticsResult } from '$lib/api/types.stats';
   import type { FilterIntervals } from '$lib/api/types.quality';
   import { histogramQueries } from '$lib/plots/queries.svelte';
@@ -72,7 +73,7 @@
       st.curve && !discrete && marking.value
         ? { method: 'statistics', params: { curves: [st.curve], groupBy: 'none', weighted: true, filter: marking.keepFilter(filter.value) } }
         : null,
-    { debounceMs: 40 },
+    { debounceMs: PERF.markingDebounceMs },
   );
   const markedSummary = $derived(marking.active && markedStats.data?.curves[0]?.name === st.curve ? markedStats.data : null);
 

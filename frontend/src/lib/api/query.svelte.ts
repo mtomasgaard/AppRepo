@@ -10,7 +10,8 @@
  * - Re-runs whenever anything the spec function reads changes (deep: params are
  *   serialised, so mutating a nested array counts) and only when the serialised
  *   request actually differs - or another project was opened.
- * - Latest wins: responses of superseded requests are dropped.
+ * - Latest wins: responses of superseded requests are dropped, and at most one request per
+ *   query is in flight - a newer one waits for it and only the newest waits (coalescing).
  * - Keeps the previous `data` while a new request is loading (`stale` is true then),
  *   so charts hold their frame at reduced opacity instead of flashing.
  * - Rapid input changes are debounced (`debounceMs`, default 120 ms; the first
@@ -22,6 +23,7 @@
  */
 import { call, toApiError, type ApiCallError } from './client';
 import { project } from '$lib/state/project.svelte';
+import { PERF } from '$lib/perf';
 
 export interface QuerySpec {
   method: string;
@@ -52,7 +54,7 @@ export interface QueryOptions {
 
 export function createQuery<T>(
   spec: () => QuerySpec | null | undefined | false,
-  { debounceMs = 120 }: QueryOptions = {},
+  { debounceMs = PERF.queryDebounceMs }: QueryOptions = {},
 ): Query<T> {
   let data = $state.raw<T | undefined>(undefined);
   let loading = $state(false);
@@ -64,6 +66,9 @@ export function createQuery<T>(
   let lastKey: string | null = null;
   let lastTick = 0;
   let first = true;
+  /** one request in flight per query: a newer one waits for it (only the latest waits) */
+  let inflight = false;
+  let queued: { id: number; run: () => void } | null = null;
 
   $effect(() => {
     const s = spec();
@@ -85,7 +90,15 @@ export function createQuery<T>(
     loading = true;
     let started = false;
     const run = async () => {
+      if (inflight) {
+        // Coalesce: while an answer is outstanding, keep only the newest request and send it
+        // when that answer is in. A drag of 40 pointer moves then costs 2 - 3 engine calls,
+        // not 40 queued behind each other (every one of them computed).
+        queued = { id, run };
+        return;
+      }
       started = true;
+      inflight = true;
       queryStats.sent++;
       const t0 = performance.now();
       try {
@@ -104,7 +117,11 @@ export function createQuery<T>(
         }
         error = toApiError(e, s.method);
       } finally {
+        inflight = false;
         if (id === seq) loading = false;
+        const next = queued;
+        queued = null;
+        if (next && next.id === seq) next.run();
       }
     };
     const delay = first ? 0 : debounceMs;

@@ -581,6 +581,11 @@ function compare(aPath, bPath) {
   }
   return lines.join('\n');
 }
+if (args.render) {
+  // the Markdown table of a result file: node tests/e2e/perf.mjs --render result.json
+  console.log(markdown(JSON.parse(readFileSync(String(args.render), 'utf8'))));
+  process.exit(0);
+}
 if (args.compare) {
   const rest = process.argv.slice(process.argv.indexOf('--compare') + 1);
   console.log(compare(rest[0], rest[1]));

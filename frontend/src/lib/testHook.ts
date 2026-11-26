@@ -4,6 +4,7 @@
  */
 import { failedCallCount, pendingCalls, whenIdle } from './api/client';
 import { queryStats } from './api/query.svelte';
+import { PERF } from './perf';
 import type { Marking } from './api/types.marking';
 import { dock, type PanelId } from './link/dock.svelte';
 import { project } from './state/project.svelte';
@@ -36,6 +37,8 @@ export function installTestHook() {
     idle: () => whenIdle(),
     /** createQuery counters (requests sent, answers dropped as superseded) - tests/e2e/perf.mjs */
     queryStats: () => ({ ...queryStats }),
+    /** the performance settings in force (lib/perf.ts) */
+    perfSettings: () => ({ ...PERF }),
     setView: (id: ViewId) => {
       if (!VIEWS.some((v) => v.id === id)) throw new Error(`unknown view ${id}`);
       ui.view = id;

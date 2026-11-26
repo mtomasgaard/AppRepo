@@ -6,6 +6,7 @@
  * K layers without geometry are drawn in INDEX space as a raster (one pixel per cell, scaled
  * without smoothing): rows of the preview along x, columns along y (K downwards in sections).
  */
+import { PERF } from '$lib/perf';
 import { color as d3color } from 'd3-color';
 
 export interface Pane {
@@ -52,21 +53,24 @@ export function drawQuads(ctx: CanvasRenderingContext2D, v: MapView, q: Float32A
   for (let i = 0; i < colorIndex.length; i++) if (colorIndex[i] !== 255) groups[colorIndex[i]].push(i);
   groups.forEach((idx, c) => {
     if (!idx.length) return;
-    ctx.beginPath();
-    for (const i of idx) {
-      const o = i * 8;
-      ctx.moveTo(mx(v, q[o]), my(v, q[o + 1]));
-      ctx.lineTo(mx(v, q[o + 2]), my(v, q[o + 3]));
-      ctx.lineTo(mx(v, q[o + 4]), my(v, q[o + 5]));
-      ctx.lineTo(mx(v, q[o + 6]), my(v, q[o + 7]));
-      ctx.closePath();
-    }
     ctx.fillStyle = palette[c];
-    ctx.fill();
     // hairline in the same colour closes the anti-aliasing seams between cells
     ctx.strokeStyle = palette[c];
     ctx.lineWidth = 0.6;
-    ctx.stroke();
+    // in paths of PERF.canvasPathChunk cells: one path of 50,000 cells took 6 s on the CPU rasteriser
+    for (let s = 0; s < idx.length; s += PERF.canvasPathChunk) {
+      ctx.beginPath();
+      for (let k = s, e = Math.min(idx.length, s + PERF.canvasPathChunk); k < e; k++) {
+        const o = idx[k] * 8;
+        ctx.moveTo(mx(v, q[o]), my(v, q[o + 1]));
+        ctx.lineTo(mx(v, q[o + 2]), my(v, q[o + 3]));
+        ctx.lineTo(mx(v, q[o + 4]), my(v, q[o + 5]));
+        ctx.lineTo(mx(v, q[o + 6]), my(v, q[o + 7]));
+        ctx.closePath();
+      }
+      ctx.fill();
+      ctx.stroke();
+    }
   });
 }
 

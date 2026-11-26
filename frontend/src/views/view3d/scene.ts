@@ -12,6 +12,30 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { disposeTree } from './geometry';
+import { PERF } from '$lib/perf';
+
+/**
+ * What WebGL this window gets: 'hardware', 'software' (SwiftShader, llvmpipe, Microsoft Basic
+ * Render Driver - the GPU is off or unusable) or 'none'. Probed once on a throwaway canvas.
+ */
+export type GlKind = 'hardware' | 'software' | 'none';
+let probed: { kind: GlKind; renderer: string } | null = null;
+export function probeWebGL(): { kind: GlKind; renderer: string } {
+  if (probed) return probed;
+  try {
+    const c = document.createElement('canvas');
+    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | null;
+    if (!gl) return (probed = { kind: 'none', renderer: 'none' });
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    probed = { kind: /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer) ? 'software' : 'hardware', renderer };
+  } catch {
+    probed = { kind: 'none', renderer: 'none' };
+  }
+  return probed;
+}
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export type CameraPreset = 'home' | 'top' | 'south' | 'east' | 'fit';
 
@@ -42,18 +66,29 @@ export class Scene3D {
   #width = 1;
   #height = 1;
   #disposed = false;
+  /** WebGL runs on the CPU: no MSAA, pixel ratio 1, a coarser frame while the camera moves */
+  readonly software: boolean;
+  readonly glRenderer: string;
+  #restRatio = 1;
+  #moving = false;
+  #restTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Throws when WebGL is unavailable; the caller shows a message. */
   constructor(canvas: HTMLCanvasElement, cb: SceneCallbacks = {}) {
     this.canvas = canvas;
     this.#cb = cb;
+    const gl = probeWebGL();
+    this.software = gl.kind === 'software';
+    this.glRenderer = gl.renderer;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      // multisampling on the CPU costs about as much as the rest of the frame
+      antialias: !this.software,
       preserveDrawingBuffer: true,
       powerPreference: 'default',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.#restRatio = this.software ? PERF.view3dSoftwarePixelRatio : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(this.#restRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 1, 1e6);
@@ -67,6 +102,9 @@ export class Scene3D {
     this.controls.zoomToCursor = true;
     this.controls.maxPolarAngle = Math.PI * 0.98;
     this.controls.addEventListener('change', () => this.requestRender());
+    // a coarser frame while the camera is being moved (software rendering), the full one at rest
+    this.controls.addEventListener('start', () => this.#setMoving(true));
+    this.controls.addEventListener('end', () => this.#setMoving(false));
 
     // calm lighting: soft sky/ground fill plus one key light from the upper south-west
     const hemi = new THREE.HemisphereLight(0xffffff, 0xb8b8b8, 2.3);
@@ -89,6 +127,24 @@ export class Scene3D {
     this.#cb.contextLost?.(false);
     this.requestRender();
   };
+
+  #setMoving(on: boolean) {
+    clearTimeout(this.#restTimer);
+    if (!this.software || PERF.view3dMotionPixelRatio >= this.#restRatio) return;
+    if (on) {
+      if (this.#moving) return;
+      this.#moving = true;
+      this.renderer.setPixelRatio(PERF.view3dMotionPixelRatio);
+      this.requestRender();
+    } else {
+      // damping keeps the camera moving a little after the pointer is released
+      this.#restTimer = setTimeout(() => {
+        this.#moving = false;
+        this.renderer.setPixelRatio(this.#restRatio);
+        this.requestRender();
+      }, PERF.view3dMotionRestMs);
+    }
+  }
 
   setBackground(css: string) {
     this.scene.background = new THREE.Color().setStyle(css);
@@ -175,7 +231,7 @@ export class Scene3D {
     dir.normalize();
     const dist = this.#fitDistance(box, dir);
     const pos = c.clone().addScaledVector(dir, dist);
-    if (instant) {
+    if (instant || reducedMotion()) {
       this.#tween = null;
       this.camera.position.copy(pos);
       this.controls.target.copy(c);
@@ -221,6 +277,13 @@ export class Scene3D {
     const target = from.clone().lerp(to, 0.55);
     const pos = from.clone().addScaledVector(dir, -0.7 * len).addScaledVector(side, 0.35 * len);
     pos.z = Math.max(from.z, to.z) + 0.3 * len;
+    if (reducedMotion()) {
+      this.camera.position.copy(pos);
+      this.controls.target.copy(target);
+      this.controls.update();
+      this.requestRender();
+      return;
+    }
     this.#tween = {
       t0: performance.now(),
       dur: 600,
@@ -284,6 +347,7 @@ export class Scene3D {
   dispose() {
     this.#disposed = true;
     cancelAnimationFrame(this.#raf);
+    clearTimeout(this.#restTimer);
     for (const name of [...this.#layers.keys()]) this.setLayer(name, null);
     this.controls.dispose();
     this.canvas.removeEventListener('webglcontextlost', this.#onLost);
