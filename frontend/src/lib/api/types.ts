@@ -109,9 +109,9 @@ export interface TopInfo {
 
 export interface WellInfo {
   name: string;
-  /** surface location */
-  x: number;
-  y: number;
+  /** surface location; null when none is known (own data without wellheads / coordinates) */
+  x: number | null;
+  y: number | null;
   kb: number;
   mdMin: number | null;
   mdMax: number | null;

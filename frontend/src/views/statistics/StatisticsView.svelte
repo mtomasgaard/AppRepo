@@ -16,11 +16,12 @@
   import { marking } from '$lib/state/marking.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import type { StatisticsResult } from '$lib/api/types.stats';
+  import type { FilterIntervals } from '$lib/api/types.quality';
   import { histogramQueries } from '$lib/plots/queries.svelte';
   import { fmt } from '$lib/charts/fmt';
   import Select from '$lib/ui/Select.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
-  import Toggle from '$lib/ui/Toggle.svelte';
+  import ZoneChips from '$lib/ui/ZoneChips.svelte';
   import { st, continuousCurves, discreteCurves, primaryLog, isLogCurve } from './shared.svelte';
   import DistributionCard from './DistributionCard.svelte';
   import SummaryCard from './SummaryCard.svelte';
@@ -56,12 +57,12 @@
 
   // the histogram, and - while something is marked - the marked subset on the same bins
   const hq = histogramQueries(() =>
-    st.curve ? { curve: st.curve, groupBy: st.groupBy, weighted: st.weighted, ...(discrete ? {} : { log }), filter: filter.value } : null,
+    st.curve ? { curve: st.curve, groupBy: st.groupBy, weighted: true, ...(discrete ? {} : { log }), filter: filter.value } : null,
   );
   const hist = hq.base;
   const stats = createQuery<StatisticsResult>(() =>
     st.curve && !discrete
-      ? { method: 'statistics', params: { curves: [st.curve], groupBy: st.groupBy, weighted: st.weighted, filter: filter.value } }
+      ? { method: 'statistics', params: { curves: [st.curve], groupBy: st.groupBy, weighted: true, filter: filter.value } }
       : null,
   );
 
@@ -69,7 +70,7 @@
   const markedStats = createQuery<StatisticsResult>(
     () =>
       st.curve && !discrete && marking.value
-        ? { method: 'statistics', params: { curves: [st.curve], groupBy: 'none', weighted: st.weighted, filter: marking.keepFilter(filter.value) } }
+        ? { method: 'statistics', params: { curves: [st.curve], groupBy: 'none', weighted: true, filter: marking.keepFilter(filter.value) } }
         : null,
     { debounceMs: 40 },
   );
@@ -91,6 +92,13 @@
     st.logY = isLogCurve(y);
     crossplotEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
+  // wells that contribute a sample of the curve (subtitles say "8 of 9 wells")
+  const contrib = createQuery<FilterIntervals>(() =>
+    st.curve && filter.activeWells.length ? { method: 'filter_intervals', params: { filter: filter.value, wells: filter.activeWells, curve: st.curve } } : null,
+  );
+  $effect(() => {
+    st.contributing = contrib.data ? contrib.data.wells.filter((w) => w.nPass > 0).length : null;
+  });
 </script>
 
 <div class="view-page">
@@ -112,16 +120,18 @@
         />
       </div>
     {/if}
-    {#if filter.weighting === 'equal'}
-      <span class="lbl" title="Set in the filter bar's data-quality panel">Unweighted (filter setting)</span>
-    {:else}
-      <Toggle label="Weighted by {filter.weighting === 'tvd' ? 'TVD' : 'MD'} thickness" bind:checked={st.weighted} />
-    {/if}
+    <!-- the ONE weighting of the app (the filter's): set here or in the filter bar, every view follows (UX-08) -->
+    <div class="field">
+      <span class="lbl">Weight</span>
+      <Segmented label="Weighting (global)" size="sm" bind:value={filter.weighting}
+        options={[{ value: 'md', label: 'MD' }, { value: 'tvd', label: 'TVD' }, { value: 'equal', label: 'Equal' }]} />
+    </div>
+    <ZoneChips compact label="" />
     <div class="spacer"></div>
     {#if head}
       <p class="head-n">
         <strong>{fmt.int(head.n)}</strong> samples with {st.curve}
-        <span class="sep">·</span>{fmt.metres(head.weight)}{st.weighted ? '' : ' (count)'}
+        <span class="sep">·</span>{filter.weighting === 'equal' ? `${fmt.int(head.weight)} (count)` : fmt.metres(head.weight)}
         {#if head.missing}<span class="sep">·</span>{fmt.int(head.missing)} without a value{/if}
       </p>
     {/if}

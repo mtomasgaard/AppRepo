@@ -78,10 +78,31 @@ async function runStep(step) {
   await clickEnabled('[data-modeling-run]');
   await settle(300);
 }
+/** the grid zones the Zone select offers (enabled options) */
+const gridZones = () => page.getByLabel('Zone', { exact: true }).first().evaluate((s) => [...s.options].filter((o) => !o.disabled).map((o) => o.value));
+/** run a step in every grid zone with "Run all zones" (UX-13): one stored run per zone */
+async function runStepAllZones(step) {
+  await page.locator(`[data-modeling-step="${step}"]`).click();
+  await settle(400);
+  await clickEnabled('[data-modeling-run-all]');
+  await page.waitForFunction(() => !document.querySelector('[data-modeling-run-all]')?.textContent?.includes('of'), null, { timeout: 180_000 });
+  await settle(300);
+}
+const selected = (label) => page.getByLabel(label, { exact: true }).first().inputValue();
 async function fill(label, value) {
   const f = page.getByLabel(label, { exact: true }).first();
   await f.fill(String(value));
   await f.press('Enter');
+}
+/** UX-10: the declared grid loads by itself after opening; wait for it (no button to press) */
+async function waitGrid() {
+  await page.waitForFunction(() => {
+    const g = window.__logatlas.state().grid;
+    return g.name !== null || g.error !== null;
+  }, null, { timeout: 120_000 });
+  const g = (await app.state()).grid;
+  if (!g.name) throw new Error(`the declared grid did not load: ${g.error}`);
+  await settle(300);
 }
 const stateOf = (cs, id) => cs.nodes.find((n) => n.id === id)?.state;
 const volumes = (cs) => cs.nodes.find((n) => n.stage === 'volumes');
@@ -100,41 +121,50 @@ try {
   }
   if (!(await hook((p) => window.__logatlas.openProject(p), dir))) throw new Error('could not open the copy of drogon');
   await app.view('modeling');
-  await clickEnabled('[data-modeling-load]');
-  await settle(500);
+  await waitGrid();
+  check(true, 'the declared grid loaded by itself after opening');
   check((await chainState()).nodes.length === 0, 'a new project has an empty model chain');
   await shot('0-empty');
 
   // ---------------------------------------------------------------- 1-4: the Modelling view
-  log('Modelling: facies -> porosity -> permeability -> N/G');
-  for (const step of ['facies', 'porosity', 'permeability', 'ntg']) await runStep(step);
+  log('Modelling: facies -> porosity -> permeability in every zone -> N/G');
+  for (const step of ['facies', 'porosity', 'permeability']) await runStepAllZones(step);
+  await runStep('ntg');
   let cs = await chainState();
   check(cs.nodes.map((n) => n.stage).join(',') === 'facies,porosity,permeability,ntg', `four steps recorded in chain order (${cs.nodes.map((n) => n.id).join(', ')})`);
   check(cs.nodes.every((n) => n.state === 'current'), 'all current');
+  const zonesRun = cs.nodes.find((n) => n.stage === 'porosity')?.headline?.zones?.length ?? 0;
+  check(zonesRun === (await gridZones()).length, `"Run all zones" modelled porosity in every grid zone (${zonesRun})`);
   clean('Modelling chain built');
   await shot('1-modelled');
 
   // ---------------------------------------------------------------- 5-6: Sw and volumes
-  log('Simulation model: grid Sw from the modelled properties, volumes');
+  // UX-01: the DEFAULT inputs are the model just built (nothing is chosen by hand here)
+  log('Simulation model: grid Sw and volumes with the default inputs');
   await app.view('simready');
   await page.getByRole('button', { name: /Grid saturation/ }).click();
   await settle(800);
   const ids = Object.fromEntries(cs.nodes.map((n) => [n.stage, n.id]));
-  await page.getByLabel('Porosity', { exact: true }).selectOption(ids.porosity);
-  await page.getByLabel('Permeability', { exact: true }).selectOption(ids.permeability);
-  if (await page.getByLabel('Rock type', { exact: true }).count()) await page.getByLabel('Rock type', { exact: true }).selectOption(ids.facies);
-  await settle(500);
+  const gridIn = { porosity: await selected('Porosity'), permeability: await selected('Permeability'),
+    rock: (await page.getByLabel('Rock type', { exact: true }).count()) ? await selected('Rock type') : ids.facies };
+  check(gridIn.porosity === ids.porosity && gridIn.permeability === ids.permeability && gridIn.rock === ids.facies,
+    `Grid saturation defaults to the model: ${gridIn.porosity}, ${gridIn.permeability}, ${gridIn.rock}`);
   await page.getByRole('button', { name: /^Apply( again)?$/ }).click();
   await settle(800);
   await page.getByRole('button', { name: /Volumes/ }).first().click();
   await settle(500);
-  await page.getByLabel('Porosity', { exact: true }).selectOption(ids.porosity);
-  await page.getByLabel('N/G', { exact: true }).selectOption(ids.ntg);
+  const volIn = { porosity: await selected('Porosity'), ntg: await selected('N/G') };
+  check(volIn.porosity === ids.porosity && volIn.ntg === ids.ntg, `Volumes default to the model: ${volIn.porosity}, N/G ${volIn.ntg}`);
   await settle(2500); // the view defines the model's volumes once its inputs settle
   cs = await chainState();
   const v0 = volumes(cs);
   check(!!v0 && v0.state === 'current' && v0.headline?.stoiip > 0, `the volumes are the chain's last step (STOIIP ${(v0?.headline?.stoiip / 1e6).toFixed(2)} MSm3)`);
   check(cs.nodes.length === 6 && cs.nodes.every((n) => n.state === 'current'), `six current steps: ${cs.nodes.map((n) => `${n.id}:${n.state}`).join(', ')}`);
+  const reads = Object.fromEntries((volumes(cs).reads ?? []).map((r) => [r.role, r.producer]));
+  check(reads.porosity === ids.porosity && reads.ntg === ids.ntg && !(await page.locator('[data-chain-offchain]').count()),
+    `the strip: the volumes read ${(volumes(cs).reads ?? []).map((r) => r.property).join(', ')}, nothing off the chain`);
+  const readLine = await page.locator(`[data-chain-reads="volumes"]`).textContent();
+  check(readLine.includes(ids.porosity) && readLine.includes(ids.ntg), `the Volumes chip names what it reads: "${readLine.trim()}"`);
   clean('Sw and volumes');
   await shot('2-volumes');
 
@@ -142,6 +172,8 @@ try {
   log('Back to porosity: major range and target mean changed, run');
   await app.view('modeling');
   await page.locator('[data-modeling-step="porosity"]').click();
+  await settle(600);
+  await page.getByLabel('Zone', { exact: true }).first().selectOption((await gridZones())[0]); // the top zone holds most of the oil
   await settle(600);
   const line = await page.locator('[data-recipe-line]').innerText();
   check(/run with/.test(line), `the step opens with the parameters it was run with ("${line.replace(/\s+/g, ' ').slice(0, 90)}")`);
@@ -151,7 +183,7 @@ try {
   await fill('Std', 0.07);
   await settle(800);
   const diff = await page.locator('[data-recipe-line]').innerText();
-  check(/Changed since the stored run/.test(diff) && /majorRange/.test(diff), `"what changed" compares with the stored recipe ("${diff.replace(/\s+/g, ' ').slice(0, 140)}")`);
+  check(/Changed since the stored run/.test(diff) && /majorRange|Major range/.test(diff), `"what changed" compares with the stored recipe ("${diff.replace(/\s+/g, ' ').slice(0, 140)}")`);
   await shot('3-edited');
   await clickEnabled('[data-whatif]');
   await settle(300);
@@ -176,7 +208,15 @@ try {
   check(cs.nodes.every((n) => n.state === 'current'), 'everything current again');
   const v1 = volumes(cs);
   const change = v1.headline.stoiip / v1.previous.stoiip - 1;
-  check(Math.abs(change) > 0.005 && Math.abs(v1.previous.stoiip - v0.headline.stoiip) < 1, `STOIIP ${(v1.previous.stoiip / 1e6).toFixed(2)} -> ${(v1.headline.stoiip / 1e6).toFixed(2)} MSm3 (${(change * 100).toFixed(1)} %)`);
+  const pvChange = v1.headline.pv / v1.previous.pv - 1;
+  const phiNode = cs.nodes.find((n) => n.id === ids.porosity);
+  const phiChange = phiNode.headline.mean / phiNode.previous.mean - 1;
+  check(Math.abs(v1.previous.stoiip - v0.headline.stoiip) < 1, 'the update started from the stored volumes');
+  // UX-01 regression: a higher porosity target raises PV and STOIIP (with the imported PHIT they
+  // moved -0.1 %). Not by the cell-mean change: the target pulls up mostly the non-net facies
+  // (floodplain, coal: N/G 0), the channels already sit near 0.26, so a few per cent is right here.
+  check(phiChange > 0.03 && pvChange > 0.01 && pvChange < phiChange && change > 0.01,
+    `φ ${(phiChange * 100).toFixed(1)} % -> PV ${(pvChange * 100).toFixed(1)} %, STOIIP ${(v1.previous.stoiip / 1e6).toFixed(2)} -> ${(v1.headline.stoiip / 1e6).toFixed(2)} MSm3 (${(change * 100).toFixed(1)} %)`);
   check(wiStoiip === (v1.headline.stoiip / 1e6).toFixed(2), `the stored run gives the STOIIP the what-if showed (${wiStoiip})`);
   const stoiipText = await page.locator('[data-chain-number="stoiip"]').innerText();
   check(/from/.test(stoiipText) && /%/.test(stoiipText), `the strip shows the change: "${stoiipText.replace(/\s+/g, ' ')}"`);
@@ -230,7 +270,7 @@ try {
   const vBefore = volumes(await chainState());
   if (!(await hook((p) => window.__logatlas.openProject(p), dir))) throw new Error('could not reopen');
   await app.view('modeling');
-  await clickEnabled('[data-modeling-load]');
+  await waitGrid();
   await settle(800);
   cs = await chainState();
   check(cs.nodes.length === 6 && cs.nodes.filter((n) => n.missing.length).length === 5, `the recipes are back, the properties are not (${cs.nodes.map((n) => `${n.id}:${n.state}`).join(', ')})`);

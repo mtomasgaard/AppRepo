@@ -23,8 +23,9 @@ class StatsUi {
   curve = $state('');
   /** 'none' | 'zone' | 'well' | <discrete curve> */
   groupBy = $state('none');
-  weighted = $state(true);
   axis = $state<AxisPref>('auto');
+  /** wells with a sample of `curve` passing the filter (null = not known yet) */
+  contributing = $state<number | null>(null);
 
   distMode = $state<'hist' | 'cdf'>('hist');
   distLayout = $state<'multiples' | 'overlay'>('multiples');
@@ -109,32 +110,20 @@ export function groupByLabel(g: string): string {
   return g;
 }
 
-/** Text describing the global filter scope, e.g. "3 zones · 9 wells · VSH ≤ 0.4". */
+/**
+ * The wells behind the numbers, e.g. "8 of 9 wells" (UX-16 / B-06): wells with a sample of the
+ * view's curve passing the filter, of the logged wells in the filter. The filter's rules themselves
+ * are in the filter bar, not repeated on every card.
+ */
 export function scopeText(): string {
   const s = project.summary;
   if (!s) return '';
-  const parts: string[] = [];
-  const zones = filter.value.zones;
-  parts.push(zones ? fmt.plural(filter.activeZones.length, 'zone') : 'all depths');
   const logged = filter.activeWells.filter((w) => (project.well(w)?.nSamples ?? 0) > 0).length;
-  parts.push(fmt.plural(logged, 'logged well'));
-  for (const c of filter.cutoffs) {
-    if (!c.curve || (c.min == null && c.max == null)) continue;
-    if (c.min != null && c.max != null) parts.push(`${fmt.num(c.min)} ≤ ${c.curve} ≤ ${fmt.num(c.max)}`);
-    else if (c.min != null) parts.push(`${c.curve} ≥ ${fmt.num(c.min)}`);
-    else if (c.max != null) parts.push(`${c.curve} ≤ ${fmt.num(c.max)}`);
-  }
-  for (const r of filter.selections) parts.push(`${r.mode === 'keep' ? 'only' : 'without'} ${r.label || 'a selection'}`);
-  // data-quality rules (filter bar's quality panel); weighting is reported by weightText()
-  if (filter.wellTypes) parts.push(`well types: ${filter.wellTypes.join(', ')}`);
-  if (filter.maxInclination != null) parts.push(`inclination ≤ ${fmt.num(filter.maxInclination)}°`);
-  if (filter.maxTvdUncertainty != null) parts.push(`TVD uncertainty ≤ ${fmt.num(filter.maxTvdUncertainty)} m`);
-  const nExcl = filter.qualityRuleCount - (filter.wellTypes ? 1 : 0) - (filter.maxInclination != null ? 1 : 0) - (filter.maxTvdUncertainty != null ? 1 : 0) - (filter.weighting !== 'md' ? 1 : 0);
-  if (nExcl > 0) parts.push(fmt.plural(nExcl, 'excluded interval'));
-  return parts.join(' · ');
+  const n = st.contributing;
+  return n != null && n < logged ? `${n} of ${fmt.plural(logged, 'well')}` : fmt.plural(logged, 'well');
 }
 
-/** How the statistics are weighted: the view's on/off switch combined with the filter's weighting. */
+/** How the statistics are weighted: the filter's weighting (`weighted` false = a result computed per sample). */
 export function weightText(weighted: boolean): string {
   if (!weighted || filter.weighting === 'equal') return 'per sample (unweighted)';
   return filter.weighting === 'tvd' ? 'TVD-thickness-weighted' : 'MD-thickness-weighted';

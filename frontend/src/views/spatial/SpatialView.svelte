@@ -15,6 +15,7 @@
   import Toggle from '$lib/ui/Toggle.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
   import { sv, type Section } from './state.svelte';
+  import { settings as mapSettings } from '$views/map/mapState.svelte';
   import { horizontalModel } from './horizontalModel.svelte';
   import VariogramPanel from './VariogramPanel.svelte';
   import ParamsSummary from './ParamsSummary.svelte';
@@ -47,6 +48,20 @@
       null,
   );
   const zone = $derived(sv.zone && zones.includes(sv.zone) ? sv.zone : defaultZone);
+
+  // UX-04: the Map and this view look at the same curve and zone (each opens on the other's last choice)
+  untrack(() => {
+    if (mapSettings.curve && continuous.some((c) => c.name === mapSettings.curve)) sv.curve = mapSettings.curve;
+    if (mapSettings.zone) sv.zone = mapSettings.zone;
+  });
+  $effect(() => {
+    const c = curve;
+    const z = zone;
+    untrack(() => {
+      if (continuous.some((x) => x.name === c)) mapSettings.curve = c;
+      if (z) mapSettings.zone = z;
+    });
+  });
 
   const curveOptions = $derived(
     curves.map((c) => ({ value: c.name, label: c.kind === 'discrete' ? `${c.name} (discrete)` : c.unit ? `${c.name} (${c.unit})` : c.name })),

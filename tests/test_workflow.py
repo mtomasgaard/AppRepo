@@ -15,7 +15,7 @@ xtgeo = pytest.importorskip("xtgeo")
 from logatlas.model import Exclusion  # noqa: E402
 from logatlas.simready.geometry import bulk_volumes, fraction_above  # noqa: E402
 from logatlas.workflow import graph as g  # noqa: E402
-from logatlas.workflow.chain import array_fp  # noqa: E402
+from logatlas.workflow.chain import array_fp, chain_properties  # noqa: E402
 from logatlas.workflow.store import SIDECAR_FILENAME  # noqa: E402
 
 from helpers_modeling import VARIO, make_case, params  # noqa: E402
@@ -413,3 +413,63 @@ def test_what_if_predicts_the_stored_run_without_changing_anything(tmp_path):
     stored = next(r for r in up["ran"] if r["id"] == "volumes")["after"]
     assert stored["stoiip"] == pytest.approx(w["volumes"]["whatIf"]["stoiip"], rel=1e-9)
     assert stored["pv"] == pytest.approx(w["volumes"]["whatIf"]["pv"], rel=1e-9)
+
+
+def test_downstream_inputs_default_to_the_models_own_properties(tmp_path):
+    """UX-01: once the chain models porosity / permeability / facies / N/G over the grid, Sw and the
+    volumes read those by default (not an imported property beside them), the status says what each
+    step reads, and editing the porosity model with those defaults moves the pore volume."""
+    api, project, model = _new_case(tmp_path)
+    build_chain(api)  # zone Upper only: half the grid
+    g0 = api.invoke("sat_setup")["defaults"]["grid"]
+    # a model of one zone of two is not yet the grid's porosity / facies / N/G
+    assert chain_properties(project) == {} and g0["rockType"] is None and g0["ntg"] is None
+    for z in ("Upper", "Lower"):
+        api.invoke("modeling_run", params=params("FAC", zone=z, seed=2), name="FAC_M")
+        api.invoke("modeling_run", params=phi_params(0.15, 600.0, zone=z), name="PHI_M")
+        api.invoke("modeling_run", params=params("PERM", zone=z, transform={"log": True}, perFacies={"property": "FAC_M"},
+                                                 secondary={"property": "PHI_M", "correlation": 0.8}, seed=2), name="PERM_M")
+    api.invoke("modeling_net_to_gross", facies="FAC_M", netCodes=[1], name="NTG_M")
+    g = api.invoke("sat_setup")["defaults"]["grid"]
+    assert (g["porosity"], g["permeability"], g["rockType"], g["ntg"]) == ("PHI_M", "PERM_M", "FAC_M", "NTG_M")
+    assert g["discrete"][0] == "FAC_M"
+    roles = api.invoke("simready_defaults")["properties"]
+    assert (roles["PORO"], roles["PERMX"], roles["NTG"]) == ("PHI_M", "PERM_M", "NTG_M")
+    # an Sw on the imported porosity says so, with the model's alternative
+    api.invoke("sat_grid_apply", name="SW_M", porosity="TRUE_PHI")
+    sw = next(n for n in api.invoke("workflow_status")["nodes"] if n["id"] == "SW_M")
+    read = {r["role"]: r for r in sw["reads"]}
+    assert read["porosity"] == {"role": "porosity", "property": "TRUE_PHI", "constant": None, "producer": None, "alternative": "PHI_M"}
+    # with the defaults a user accepts: Sw and volumes on the model's properties
+    api.invoke("sat_grid_apply", name="SW_M")
+    api.invoke("workflow_set_volumes", params={"porosity": g["porosity"], "ntg": g["ntg"], "sw": "SW_M", "groupBy": ["zone"]})
+    st = {n["id"]: n for n in api.invoke("workflow_status")["nodes"]}
+    assert {r["role"]: (r["property"], r["producer"], r["alternative"]) for r in st["volumes"]["reads"]} == {
+        "porosity": ("PHI_M", "PHI_M", None), "ntg": ("NTG_M", "NTG_M", None), "sw": ("SW_M", "SW_M", None)}
+    assert {r["role"]: r["producer"] for r in st["SW_M"]["reads"]}["porosity"] == "PHI_M"
+    vol0 = st["volumes"]["headline"]
+    phi0 = st["PHI_M"]["headline"]["mean"]
+    # edit the porosity target mean in one zone and run: the volumes follow, by a plausible amount
+    api.invoke("modeling_run", params=phi_params(0.20, 600.0, zone="Upper"), name="PHI_M")
+    up = api.invoke("workflow_update", **{"from": "PHI_M"})
+    assert [r["id"] for r in up["ran"]] == ["PERM_M", "SW_M", "volumes"]
+    vol1 = next(r for r in up["ran"] if r["id"] == "volumes")["after"]
+    phi1 = next(n for n in up["nodes"] if n["id"] == "PHI_M")["headline"]["mean"]
+    assert phi1 > phi0 * 1.05
+    pv_change, phi_change = vol1["pv"] / vol0["pv"] - 1, phi1 / phi0 - 1
+    assert pv_change > 0.05 and 0.3 * phi_change < pv_change < 3 * phi_change
+    assert vol1["stoiip"] > vol0["stoiip"] * 1.05
+
+
+@pytest.mark.parametrize("out, words", [
+    ({"min": 3000}, "Output range min 3000 is outside the physical range"),
+    ({"min": 0.3, "max": 0.2}, "Output range: min (0.3) must be below max (0.2)"),
+])
+def test_an_impossible_output_range_names_the_parameter(tmp_path, out, words):
+    """UX-24 / B-07: a porosity output range of 3000 (v/v) is refused with the parameter's name,
+    not reported later as "the data have no variability"."""
+    from logatlas.api.core import ApiError
+
+    api, project, model = _new_case(tmp_path)
+    with pytest.raises(ApiError, match=words.replace("(", r"\(").replace(")", r"\)")):
+        api.invoke("modeling_run", params=params("PHI", transform={"outputRange": out}), name="PHI_X")

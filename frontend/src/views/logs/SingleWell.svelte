@@ -11,6 +11,7 @@
   "Mark interval" (then drag) adds a depth interval of this well to the marking.
 -->
 <script lang="ts">
+  import { dock } from '$lib/link/dock.svelte';
   import type { Snippet } from 'svelte';
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import { createQuery } from '$lib/api/query.svelte';
@@ -377,6 +378,8 @@
 
   /** open form: a new interval from a depth selection, or an existing exclusion */
   let form = $state<{ initial: Exclusion; index: number | null } | null>(null);
+  /** MD interval in the open form: drawn hatched while the form is open (UX-15) */
+  let pending = $state<[number, number] | null>(null);
   let excludeMode = $state(false);
   /** "Mark interval" is armed: a drag marks that depth interval instead of panning */
   let markMode = $state(false);
@@ -610,7 +613,7 @@
       cutoffs: filter.value.cutoffs ?? [],
       cursor,
       hoverZone,
-      exMarks,
+      exMarks: pending && form ? [...exMarks, { index: -1, spans: spansOf(pending[0], pending[1]), trackIds: null, label: form.index === null ? 'New exclusion' : 'Editing', hover: true }] : exMarks,
       selection,
       selectionKind,
       marked,
@@ -815,10 +818,17 @@
     return vis.length ? [Math.min(...vis.map((v) => v[0])), Math.max(...vis.map((v) => v[1]))] : null;
   });
   const highAngle = $derived(logs.axis === 'tvdss' && (info?.maxInclination ?? 0) > 60);
+
+  // plots lying over the view in a narrow window start below this toolbar (UX-06)
+  let toolbarH = $state(0);
+  $effect(() => {
+    dock.overlayTop = toolbarH;
+    return () => (dock.overlayTop = 0);
+  });
 </script>
 
 <div class="single">
-  <div class="toolbar">
+  <div class="toolbar" bind:clientHeight={toolbarH}>
     {@render modeSwitch()}
     <span class="sep"></span>
     <Segmented
@@ -897,7 +907,7 @@
           <span>{info.name}</span>
           <span>·</span>
           {#if hasLogs}
-            <span>n = {fmt.int(shown?.nTotal ?? info.nSamples)} samples in view range</span>
+            <span title="depth rows of the well's sampling inside the view, with or without a log value; the well has {fmt.int(info.nSamples)} samples with a log value (the count in the well list and the Overview)">{fmt.int(shown?.nTotal ?? info.nSamples)} depth rows in view</span>
             {#if shown?.decimated}<span class="warn" title="Each depth bucket keeps its min and max, so spikes and thin beds survive. Zoom in for every sample.">· decimated for display</span>{/if}
           {:else}
             <span>picks only – no log curves</span>
@@ -932,9 +942,8 @@
                   <span class="ax2">{logs.axis === 'md' ? 'TVDSS' : 'MD'}</span>
                   <span class="unit">m</span>
                 </div>
-                <div class="fixed zonehead" style:width="{ZONE_W}px">
+                <div class="fixed zonehead" style:width="{ZONE_W}px" title="Click a zone band to zoom to it">
                   <span class="ax">Zone</span>
-                  <span class="unit">click a band to zoom</span>
                 </div>
                 {#each placed.tracks as pt, i (pt.track.id)}
                   {@const isGeom = showGeometry && i === 0}
@@ -988,8 +997,6 @@
                   {#if readout}
                     <span class="rv"><b>{fmt.fixed(readout.md, 1)}</b> <i>MD</i></span>
                     <span class="rv"><b>{fmt.fixed(readout.tvdss, 1)}</b> <i>TVDSS</i></span>
-                  {:else}
-                    <span class="hint">Hover the tracks</span>
                   {/if}
                 </div>
                 <div class="cell" style:width="{ZONE_W}px">
@@ -1030,17 +1037,16 @@
               initial={form.initial}
               index={form.index}
               curves={info?.curves ?? []}
-              onclose={() => (form = null)}
+              onclose={() => ((form = null), (pending = null))}
+              onpreview={(a, b) => (pending = a != null && b != null && b > a ? [a, b] : null)}
             />
           </div>
         {/if}
       </div>
-      {#if quality.available && ov}
+      {#if quality.available && ov && wellExclusions.length}
+        <!-- only when the well has exclusions: how to make one is in the "Exclude interval" button's tooltip -->
         <div class="exstrip">
           <span class="ltitle">Excluded</span>
-          {#if !wellExclusions.length}
-            <span class="muted">nothing in this well – use “Exclude interval” or shift-drag over the tracks</span>
-          {/if}
           {#each wellExclusions as { ex, index } (index)}
             <span class="expill" class:hl={hoverEx === index}>
               <button type="button" class="exedit" title="Edit this exclusion" onclick={() => openEdit(index)} onmouseenter={() => (hoverEx = index)} onmouseleave={() => (hoverEx = null)}>
@@ -1217,9 +1223,6 @@
     color: var(--ink-2);
     font-size: var(--fs-xs);
   }
-  .zonehead .unit {
-    line-height: 13px;
-  }
   .canvaswrap {
     position: relative;
     transition: opacity 0.15s;
@@ -1382,9 +1385,6 @@
     height: 8px;
     border-radius: 2px;
     flex: none;
-  }
-  .hint {
-    color: var(--ink-2);
   }
   .legends {
     display: flex;

@@ -94,6 +94,11 @@
   function codesPresent(tc: TrackCurve) {
     return info(tc.curve)?.codes ?? [];
   }
+  /** compact unit text for narrow headers: deg -> °, ohm.m -> Ω·m, g/cm3 -> g/cm³ */
+  function shortUnit(u: string): string {
+    const m: Record<string, string> = { deg: '°', degrees: '°', 'ohm.m': 'Ω·m', ohmm: 'Ω·m', 'ohm-m': 'Ω·m', 'g/cm3': 'g/cm³', 'g/cc': 'g/cm³', 'us/ft': 'µs/ft' };
+    return m[u.toLowerCase()] ?? u;
+  }
 </script>
 
 <svelte:window onpointerdown={outside} onkeydown={(e) => e.key === 'Escape' && (open = false)} />
@@ -135,7 +140,7 @@
             />
           </svg>
           <span class="cname">{tc.curve}</span>
-          {#if ci?.unit}<span class="unit">{ci.unit}</span>{/if}
+          {#if ci?.unit}<span class="unit" title={ci.unit}>{shortUnit(ci.unit)}</span>{/if}
           {#if cutoffCurves.has(tc.curve)}<span class="badge" title="A global-filter cutoff applies to this curve (dashed line)">cut</span>{/if}
         </div>
         <div class="scale-row num">
@@ -291,12 +296,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* the curve name keeps its width; the unit gives way first (UX-20) */
   .cname {
-    flex: 0 1 auto;
-    min-width: 24px;
+    flex: 0 0 auto;
+    max-width: 100%;
   }
   .unit {
-    flex: 0 100 auto;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

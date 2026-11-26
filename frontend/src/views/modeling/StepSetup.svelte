@@ -235,19 +235,30 @@
       <Button size="sm" onclick={onrepropose}>Re-propose with the current filter</Button>
     </div>
   {/if}
-  {#if defaults?.notes.length && s.source === 'model'}
-    <ul class="notes" class:dim={filterChanged} aria-label="Notes from the proposal">
-      {#each defaults.notes as n, i (i)}<li>{n}</li>{/each}
-    </ul>
-  {/if}
-  {#if data?.notes.length && s.source === 'model'}
-    <ul class="notes" aria-label="Notes from the data analysis">
-      {#each data.notes as n, i (i)}<li>{n}</li>{/each}
-    </ul>
+  {#if s.source === 'model' && (defaults?.notes.length || data?.notes.length)}
+    <!-- folded: the parameters keep the panel; the proposal's reasons are one click away -->
+    <details class="fold" data-setup-notes>
+      <summary>Notes ({(defaults?.notes.length ?? 0) + (data?.notes.length ?? 0)})</summary>
+      {#if defaults?.notes.length}
+        <ul class="notes" class:dim={filterChanged} aria-label="Notes from the proposal">
+          {#each defaults.notes as n, i (i)}<li>{n}</li>{/each}
+        </ul>
+      {/if}
+      {#if data?.notes.length}
+        <ul class="notes" aria-label="Notes from the data analysis">
+          {#each data.notes as n, i (i)}<li>{n}</li>{/each}
+        </ul>
+      {/if}
+    </details>
   {/if}
 </section>
 
 <style>
+  .fold summary {
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
+  }
   .setup {
     display: flex;
     flex-direction: column;

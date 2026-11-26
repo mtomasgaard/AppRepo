@@ -14,7 +14,7 @@
 <script lang="ts">
   import * as THREE from 'three';
   import { untrack } from 'svelte';
-  import { call, toApiError, type ApiCallError } from '$lib/api/client';
+  import { call, toApiError } from '$lib/api/client';
   import { createQuery } from '$lib/api/query.svelte';
   import type { Trajectories, WellsCurve } from '$lib/api/types';
   import type { FilterIntervals } from '$lib/api/types.quality';
@@ -23,7 +23,7 @@
   import ZoneChips from '$lib/ui/ZoneChips.svelte';
   import { createMeshLoader } from './gridmesh.svelte';
   import {
-    categorical,
+    codeColorAt,
     chartTheme,
     codeColor,
     colouredZones,
@@ -102,8 +102,6 @@
   const gridCapable = $derived(project.info?.capabilities.grid ?? false);
   const gridSumQ = createQuery<GridSummary | null>(() => (gridCapable ? { method: 'grid_summary', params: {} } : null));
   let gridLoaded = $state.raw<GridSummary | null>(null);
-  let gridLoading = $state(false);
-  let gridLoadError = $state.raw<ApiCallError | null>(null);
   const grid = $derived(gridLoaded ?? gridSumQ.data ?? summary.grid ?? null);
   const gridProp = $derived.by(() => {
     if (!grid || prefs.gridProperty === '') return null;
@@ -165,19 +163,8 @@
   });
 
   async function loadGrid() {
-    gridLoading = true;
-    gridLoadError = null;
-    try {
-      const g = await call<GridSummary>('grid_load');
-      gridLoaded = g;
-      prefs.gridShow = true;
-      // let the other views see the loaded grid (keeps filter and view state)
-      await project.refreshSummary();
-    } catch (e) {
-      gridLoadError = toApiError(e, 'grid_load');
-    } finally {
-      gridLoading = false;
-    }
+    // the project's loader (also runs by itself after opening, UX-10): one action, one name
+    if (await project.loadGrid()) prefs.gridShow = true;
   }
 
   // a project opened while this view is visible: drop project-specific state
@@ -269,7 +256,7 @@
     if (!gridProp) return theme.other;
     const linked = gridProp.curve ? project.curve(gridProp.curve) : undefined;
     if (linked?.kind === 'discrete' && linked.codes.some((c) => c.code === code)) return codeColor(linked.name, code);
-    return categorical(gridProp.codes.findIndex((c) => c.code === code));
+    return codeColorAt(gridProp.codes.findIndex((c) => c.code === code));
   }
 
   // ------------------------------------------------------------- geometry data
@@ -528,17 +515,25 @@
     const mx = med(centres.map((c) => c[0])), my = med(centres.map((c) => c[1]));
     const dist = centres.map((c) => Math.hypot(c[0] - mx, c[1] - my));
     const limit = Math.max(2 * med(dist), 500);
-    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-    clipped.forEach((g, k) => {
-      if (dist[k] > limit && !project.well(g.name)?.nSamples) return;
-      for (const p of g.pieces)
-        for (let i = 0; i < p.x.length; i++) {
-          xmin = Math.min(xmin, p.x[i]);
-          xmax = Math.max(xmax, p.x[i]);
-          ymin = Math.min(ymin, p.y[i]);
-          ymax = Math.max(ymax, p.y[i]);
-        }
-    });
+    // frame the zone part of the paths (UX-21): the context drawn above and below may run
+    // off-frame; all drawn points when no path enters the selected zones
+    const frameOf = (inZone: boolean) => {
+      let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+      clipped.forEach((g, k) => {
+        if (dist[k] > limit && !project.well(g.name)?.nSamples) return;
+        for (const p of g.pieces)
+          for (let i = 0; i < p.x.length; i++) {
+            if (inZone && !activeCodes.has(p.zone[i])) continue;
+            xmin = Math.min(xmin, p.x[i]);
+            xmax = Math.max(xmax, p.x[i]);
+            ymin = Math.min(ymin, p.y[i]);
+            ymax = Math.max(ymax, p.y[i]);
+          }
+      });
+      return { xmin, xmax, ymin, ymax };
+    };
+    let { xmin, xmax, ymin, ymax } = frameOf(pathScope !== 'full');
+    if (!Number.isFinite(xmin)) ({ xmin, xmax, ymin, ymax } = frameOf(false));
     if (!Number.isFinite(xmin)) return e;
     const pad = Math.max(0.04 * Math.max(xmax - xmin, ymax - ymin), 50);
     return { ...e, xmin: xmin - pad, xmax: xmax + pad, ymin: ymin - pad, ymax: ymax + pad };
@@ -661,11 +656,20 @@
       }),
     );
     anchors = clipped.map((g) => {
-      const p = g.pieces[0];
+      // the label sits where the path enters the selected zones (UX-21), else at its drawn top
+      let p = g.pieces[0];
+      let i0 = 0;
+      found: for (const pc of g.pieces)
+        for (let i = 0; i < pc.zone.length; i++)
+          if (activeCodes.has(pc.zone[i])) {
+            p = pc;
+            i0 = i;
+            break found;
+          }
       const type = quality.wellType(g.name);
       return {
         name: g.name,
-        pos: new THREE.Vector3(sx(f, p.x[0]), sy(f, p.y[0]), sz(f, p.tvdss[0])),
+        pos: new THREE.Vector3(sx(f, p.x[i0]), sy(f, p.y[i0]), sz(f, p.tvdss[i0])),
         rank: g.name === hi ? 0 : logged.has(g.name) ? 1 : 2,
         badge: type === 'horizontal' ? 'H' : type === 'highAngle' ? 'HA' : undefined,
       };
@@ -1420,8 +1424,8 @@
     gridDeclared={summary.gridDeclared}
     {grid}
     {gridProp}
-    {gridLoading}
-    {gridLoadError}
+    gridLoading={project.gridBusy}
+    gridLoadError={project.gridError}
     onloadgrid={loadGrid}
     mesh={showGrid ? meshQ.data : undefined}
     meshError={meshQ.error}

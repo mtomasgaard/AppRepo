@@ -31,6 +31,8 @@
     /** colour chip before the cell text (zone colour, curve colour...) */
     swatch?: (row: R) => string | null | undefined;
     width?: string;
+    /** let the cell text wrap (notes) instead of widening the table */
+    wrap?: boolean;
     /** short explanation shown as header tooltip */
     title?: string;
   }
@@ -197,7 +199,7 @@
             tabindex={onrowclick ? 0 : undefined}
           >
             {#each columns as c (c.key)}
-              <td style:text-align={align(c)} class:num={numericCols.has(c.key)}>
+              <td style:text-align={align(c)} class:num={numericCols.has(c.key)} class:wrap={c.wrap} style:min-width={c.wrap ? c.width : undefined}>
                 {#if c.swatch}
                   {@const sw = c.swatch(r)}
                   {#if sw}<span class="sw" style:background={sw}></span>{/if}
@@ -299,6 +301,11 @@
     max-width: 320px;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  td.wrap {
+    white-space: normal;
+    max-width: none;
+    line-height: 1.35;
   }
   .dense td {
     padding: 3px 10px;

@@ -38,11 +38,14 @@ class MapSettings {
   clip = $state(false);
   /** kriging: rescale the std so the cross-validation MSSE is 1 (explicit, never automatic) */
   calibrateStd = $state(false);
-  model = $state<{ type: ModelType; nugget: number | null; sill: number | null; range: number | null }>({
+  /** manual variogram; azimuth / ratio (minor/major) only when taken from an anisotropic Spatial analysis model */
+  model = $state<{ type: ModelType; nugget: number | null; sill: number | null; range: number | null; azimuth: number | null; ratio: number | null }>({
     type: 'spherical',
     nugget: null,
     sill: null,
     range: null,
+    azimuth: null,
+    ratio: null,
   });
 
   trendSurfaceOrder = $state<1 | 2>(1);
@@ -96,7 +99,7 @@ class MapSettings {
     this.variogramMode = 'auto';
     this.clip = false;
     this.calibrateStd = false;
-    this.model = { type: 'spherical', nugget: null, sill: null, range: null };
+    this.model = { type: 'spherical', nugget: null, sill: null, range: null, azimuth: null, ratio: null };
     this.gridStat = 'isochore';
     this.gridProperty = '';
     this.gridZone = '';

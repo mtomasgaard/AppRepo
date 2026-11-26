@@ -18,6 +18,7 @@
   import Card from '$lib/ui/Card.svelte';
   import Button from '$lib/ui/Button.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
+  import FilterRules from '$lib/ui/FilterRules.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import Legend from '$lib/ui/Legend.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
@@ -205,7 +206,7 @@
   {#if q.error && !rows.length}
     <ErrorNotice error={q.error} onretry={q.refetch} />
   {:else if empty}
-    <EmptyState compact title="No {curve} values in the current selection" message="Widen the global filter or pick another curve." icon="filter" />
+    <EmptyState compact title="The filter leaves no {curve} values" icon="filter"><FilterRules /></EmptyState>
   {:else if rows.length}
     <div class="scroll">
       <table>

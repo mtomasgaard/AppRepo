@@ -9,6 +9,7 @@
   only actions that turn a marking into something the analyses use - each can be undone here.
 -->
 <script lang="ts">
+  import { ui } from '$lib/state/ui.svelte';
   import { fmt } from '$lib/charts/fmt';
   import { describeGroup, marking, MAX_EXCLUDE_INTERVALS } from '$lib/state/marking.svelte';
   import { quality } from '$lib/state/quality.svelte';
@@ -47,12 +48,21 @@
       closeMenus();
     }
   }
+  /** Escape: closes a menu; else cancels a brush being dragged; else clears the marking (UX-14) */
+  function onEscape(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (menu || asIntervals) return closeMenus();
+    const t = e.target as HTMLElement | null;
+    if (t?.closest('input, select, textarea, [role=dialog], [role=menu], [role=listbox]')) return;
+    if (marking.cancelLive()) return;
+    if (marking.active) marking.clear();
+  }
   function pick(id: PanelId) {
     dock.toggle(id, fit);
   }
 </script>
 
-<svelte:window onpointerdown={onWindowPointer} onkeydown={(e) => e.key === 'Escape' && closeMenus()} />
+<svelte:window onpointerdown={onWindowPointer} onkeydown={onEscape} />
 
 <div class="bar" role="toolbar" aria-label="Marking" bind:this={root}>
   {#if dockable}
@@ -62,7 +72,7 @@
       <span>Plots</span>
     </button>
     <div class="tabs" role="group" aria-label="Plots shown">
-      {#each PANELS as p (p.id)}
+      {#each PANELS.filter((p) => p.id !== 'log' || ui.view !== 'logs') as p (p.id)}
         <button type="button" class="tab" class:on={shown.includes(p.id)} aria-pressed={shown.includes(p.id)} title={p.hint} onclick={() => pick(p.id)}>{p.label}</button>
       {/each}
     </div>
@@ -99,7 +109,7 @@
       <span class="count done">{marking.lastAction.text}</span>
       <Button size="sm" variant="ghost" icon="refresh" onclick={() => marking.undo()} disabled={marking.busy}>Undo</Button>
     {:else}
-      <span class="idle" title="Drag in a plot{dockable ? ', or Shift-click wells / Shift-drag a lasso in this view,' : ''} to mark samples: they are highlighted in every view, and nothing is removed from the analyses until you say so">Nothing marked{#if !narrow}<span class="more"> · drag in a plot{dockable ? ', or Shift-click wells here,' : ''} to mark samples in every view</span>{/if}</span>
+      <span class="idle" title="Drag in a plot{dockable ? ', or Shift-click wells / Shift-drag a lasso in this view,' : ''} to mark samples: they are highlighted in every view, and nothing is removed from the analyses until you say so">Nothing marked</span>
     {/if}
   </div>
 

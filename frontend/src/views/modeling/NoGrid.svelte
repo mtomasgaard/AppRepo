@@ -4,7 +4,6 @@
   why grids are unavailable (no xtgeo).
 -->
 <script lang="ts">
-  import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import { project } from '$lib/state/project.svelte';
   import { ui } from '$lib/state/ui.svelte';
   import { fmt } from '$lib/charts/fmt';
@@ -12,6 +11,7 @@
   import Icon from '$lib/ui/Icon.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import { STEPS } from './store.svelte';
+  import { chain } from '$lib/workflow/chain.svelte';
 
   const s = $derived(project.summary!);
   const canGrid = $derived(project.info?.capabilities.grid ?? false);
@@ -23,9 +23,9 @@
     ntg: 'from net facies, from cutoffs on the logs, or from a net flag',
   };
 
-  let busy = $state(false);
-  let error = $state.raw<ApiCallError | null>(null);
-  let started = $state(0);
+  const busy = $derived(project.gridBusy);
+  const error = $derived(project.gridError);
+  let started = $state(project.gridStartedAt || performance.now());
   let now = $state(0);
   $effect(() => {
     if (!busy) return;
@@ -34,17 +34,8 @@
   });
 
   async function load() {
-    busy = true;
-    error = null;
     started = now = performance.now();
-    try {
-      await call('grid_load', {});
-      await project.refreshSummary();
-    } catch (e) {
-      error = toApiError(e, 'grid_load');
-    } finally {
-      busy = false;
-    }
+    await project.loadGrid();
   }
 </script>
 
@@ -104,10 +95,13 @@
       <h2 id="md-grid">A grid is needed</h2>
       {#if s.gridDeclared}
         <p class="muted">
-          <span class="strong">{s.name}</span> declares a 3D grid with its zone layers. Load it to start modelling.
+          <span class="strong">{s.name}</span> declares a 3D grid with its zone layers{busy ? '; it is loading' : ''}.
         </p>
+        {#if chain.nodes.length}
+          <p class="muted" data-saved-model>A saved model with {fmt.plural(chain.nodes.length, 'step')} is rebuilt after the grid loads.</p>
+        {/if}
         <div class="act">
-          <Button variant="primary" icon="layers" disabled={busy} onclick={load} data-modeling-load>Load the project's grid</Button>
+          <Button variant="primary" icon="layers" disabled={busy} onclick={load} data-modeling-load>{busy ? 'Loading grid…' : 'Load grid'}</Button>
           <Button variant="ghost" onclick={() => (ui.view = 'gridqc')}>Load another grid file in Grid QC</Button>
         </div>
       {:else}

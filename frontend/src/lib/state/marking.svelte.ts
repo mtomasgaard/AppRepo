@@ -85,8 +85,13 @@ export function describeClause(c: MarkClause): string {
       if (lo !== null && hi !== null) return `${c.curve} ${num(lo)} – ${num(hi)}`;
       return lo !== null ? `${c.curve} ≥ ${num(lo)}` : `${c.curve} ≤ ${num(hi!)}`;
     }
-    case 'polygon':
-      return c.x === 'X' && c.y === 'Y' ? 'map area' : `area on ${c.y} × ${c.x}`;
+    case 'polygon': {
+      if (c.x === 'X' && c.y === 'Y') return 'map area';
+      // the area's extent on each axis says which part of the crossplot it is (UX-27)
+      const xs = c.points.map((p) => p[0]);
+      const ys = c.points.map((p) => p[1]);
+      return `${c.x} ${num(Math.min(...xs))}–${num(Math.max(...xs))} × ${c.y} ${num(Math.min(...ys))}–${num(Math.max(...ys))}`;
+    }
     case 'wells':
       return c.wells.length === 1 ? c.wells[0] : fmt.plural(c.wells.length, 'well');
     case 'zones':
@@ -146,6 +151,9 @@ class MarkingState {
     if (this.invert) m.invert = true;
     return m;
   });
+
+  /** a filter rule the user points at in the filter bar: the map draws its areas */
+  previewRule = $state.raw<SelectionRule | null>(null);
 
   /** what is marked, in words (for rule labels and the status text) */
   label = $derived.by(() => {
@@ -220,10 +228,20 @@ class MarkingState {
     this.#setGroup(key, compose(this.group(key), key, clause, mode));
   }
 
+  /** brushes being dragged: Escape cancels them (UX-14) */
+  #live = new Set<() => void>();
+  /** Cancel the brushes being dragged (their groups return to what they were); false if none. */
+  cancelLive(): boolean {
+    if (!this.#live.size) return false;
+    for (const cancel of [...this.#live]) cancel();
+    return true;
+  }
+
   /** A brush being dragged: the marking follows it (throttled) until `end`. */
   beginBrush(key: string, mode: BrushMode = 'replace'): LiveBrush {
     const original = this.group(key);
     let last = 0;
+    let cancelled = false;
     let pending: MarkClause | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const apply = (c: MarkClause) => {
@@ -235,12 +253,24 @@ class MarkingState {
       if (pending) apply(pending);
       pending = null;
     };
+    const cancel = () => {
+      cancelled = true;
+      clearTimeout(timer);
+      timer = undefined;
+      pending = null;
+      this.#live.delete(cancel);
+      this.#setGroup(key, original);
+    };
+    this.#live.add(cancel);
     return {
       update: (c) => {
+        if (cancelled) return;
         pending = c;
         if (timer === undefined) timer = setTimeout(flush, Math.max(0, LIVE_MS - (performance.now() - last)));
       },
       end: (c) => {
+        if (cancelled) return;
+        this.#live.delete(cancel);
         clearTimeout(timer);
         timer = undefined;
         pending = null;
@@ -313,7 +343,9 @@ class MarkingState {
   #toFilter(mode: SelectionRule['mode']) {
     const m = this.value;
     if (!m) return;
-    const label = this.label;
+    // name what is kept: the wells it lies in (UX-27)
+    const nw = this.intervals?.wells.filter((w) => w.nMarked > 0).length;
+    const label = this.label + (nw ? ` (${fmt.plural(nw, 'well')})` : '');
     const names = this.#wellsOnly();
     const all = (project.summary?.wells ?? []).map((w) => w.name);
     const verb = mode === 'keep' ? 'Kept only' : 'Excluded';

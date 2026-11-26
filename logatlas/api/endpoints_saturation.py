@@ -155,10 +155,15 @@ def basis_warnings(project, sw_curve: str | None, porosity_curve: str | None, gr
 
 
 def default_grid_properties(project, porosity_curve: str | None, perm_curve: str | None) -> dict:
-    """Grid properties to use by default: those linked to the fitted curves, else common names."""
+    """Grid properties to use by default: those the model chain made for the role (so an edit
+    of a modelling step reaches Sw and the volumes), else those linked to the fitted curves,
+    else common names. ``rockType`` / ``ntg``: the chain's facies / N/G property, if any."""
     grid = project.grid
     if grid is None:
-        return {"porosity": None, "permeability": None, "discrete": []}
+        return {"porosity": None, "permeability": None, "rockType": None, "ntg": None, "discrete": []}
+    from ..workflow.chain import chain_properties
+
+    modelled = chain_properties(project)
 
     def pick(curve: str | None, names: tuple[str, ...]) -> str | None:
         p = grid.prop_for_curve(curve) if curve else None
@@ -167,10 +172,14 @@ def default_grid_properties(project, porosity_curve: str | None, perm_curve: str
         upper = {n.upper(): n for n, pr in grid.props.items() if not pr.discrete}
         return next((upper[n] for n in names if n in upper), None)
 
+    discrete = [n for n, p in grid.props.items() if p.discrete]
+    rock = modelled.get("rockType")
     return {
-        "porosity": pick(porosity_curve, ("PORO", "PHIT", "PHIE", "PHIF", "POR")),
-        "permeability": pick(perm_curve, ("PERMX", "KLOGH", "PERM", "PERMH", "KH")),
-        "discrete": [n for n, p in grid.props.items() if p.discrete],
+        "porosity": modelled.get("porosity") or pick(porosity_curve, ("PORO", "PHIT", "PHIE", "PHIF", "POR")),
+        "permeability": modelled.get("permeability") or pick(perm_curve, ("PERMX", "KLOGH", "PERM", "PERMH", "KH")),
+        "rockType": rock,
+        "ntg": modelled.get("ntg"),
+        "discrete": ([rock] if rock else []) + [n for n in discrete if n != rock],
     }
 
 

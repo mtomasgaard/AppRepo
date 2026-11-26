@@ -119,32 +119,48 @@ without two copies of it.
 The **marking bar** is always present at the bottom of the views that take part (no layout
 jump when a marking appears), quiet when nothing is marked:
 
-    [^ Plots]  Distribution  Crossplot  Depth   | 1,240 samples in 6 wells marked · 318 m of hole
+    [^ Plots]  Distribution  Crossplot  Depth  Log | 1,240 samples in 6 wells marked · 318 m of hole
                [PHIT 0.25 – 0.36 x] [3 wells x]            Invert  Keep only  Exclude v  Clear
 
-**Plots** opens the dock; the three names switch plots on and off:
+**Plots** opens the dock; the four names switch plots on and off:
 
 * **Distribution** - histogram, CDF or raincloud of a curve (proportion bars for a discrete
   one), all samples or by zone; brush a value range, click a facies.
 * **Crossplot** - two curves, coloured by zone or a discrete curve; lasso or box.
 * **Depth** - a curve against TVDSS or MD, depth downward: "where in the column".
+* **Log** - the focus well's tracks (zone track and the automatic tracks that fit), drawn by the
+  log viewer's own drawing: marked samples as bands with flags, manual exclusions hatched,
+  samples outside the filter veiled. The focus well is the one clicked on the map or in 3D
+  (else the one picked in the panel); the icon opens it in the Log viewer. Not offered beside
+  the Log viewer itself.
+
+With a marking and a single histogram, **vs rest** compares the marked samples with the rest of
+the filter, each normalised to 100 % (the marked one as an outline in the curve's colour, the
+rest as receding gray bars). It switches on by itself when the marked share is under 20 % - a
+lasso round four wells is otherwise a sliver at the foot of bars dominated by a lateral - and
+off for larger shares, where the marked share of every bar reads well; the chip overrides it.
 
 Placement follows the shape of the view:
 
 * **Map, 3D view, Spatial analysis: under the view.** The bottom edge is the free one (both
   have panels left and right). As many plots as fit side by side at 380 px each; the dock is a
-  third of the window high until its top edge is dragged.
+  third of the window high until its top edge is dragged. A dragged height is kept as a share of
+  the window and never leaves the view above it less than 320 px; below 230 px of plot height
+  one plot is shown at a time (the plot names in the bar switch it). Double-click on the edge
+  resets the height; with the edge focused, arrows move it 8 px, Page up / down 48 px, Home /
+  End to the smallest / tallest.
 * **Log viewer: beside the view.** Log tracks are tall; a dock under them leaves nothing to
   look at. The plots stack on the right; in a window too narrow to share (under ~1240 px of
-  view width) they lie *over* the right edge of the tracks instead of squeezing them, like the
-  Map's results panel does.
+  view width) they lie *over* the right edge of the tracks, below the log toolbar, instead of
+  squeezing them, like the Map's results panel does.
 * **Statistics: the bar only** - it has the same charts as cards.
 
-At 1100 x 700 with the dock open the Map and 3D keep roughly 300 px of height: enough to
-watch a brush land, and one click folds the dock away. The Map makes room for itself while it
-is that low: its legend keeps to the colour bar and the keys the picture needs (under 570 px),
-and its notice becomes one line with the full text on hover (under 440 px). With the dock
-closed every view is laid out as it was before, less the height of the bar.
+At 1100 x 700 with the dock open the Map and 3D keep at least 320 px of height. The Map fits
+its data into the part of the canvas that its top bar and legend leave free, and follows the
+canvas size (dock opened, window resized) until the user pans or zooms; *Fit* returns to it, and
+*Fit* again shows every well. Its legend keeps to the colour bar and the keys the picture needs
+when it is low, and its notice is always one chip ("assumed variogram · std not calibrated")
+whose full text opens on a click and is listed under *Notes* in the results panel.
 
 ## 5. Interaction rules
 
@@ -154,6 +170,7 @@ closed every view is laid out as it was before, less the height of the bar.
 | Crossplot, depth plot | drag | lasso (or box) the points |
 | any plot | Shift-drag / Alt-drag | add to / subtract from that plot's brush |
 | any plot | click empty area | clear that plot's brush |
+| anywhere (not in a field) | Escape | cancel a brush being dragged; else clear the marking (Undo stays for conversions) |
 | any plot | click a point or a well row | focus that well (as before) |
 | Proportion bars (facies) | click a segment (Shift: several) | mark that code |
 | Map, 3D | click a well | focus that well (as before) |
@@ -179,7 +196,7 @@ frame until the new runs arrive.
 
 | Action | Becomes | Undo |
 |---|---|---|
-| **Keep only** | wells only -> the filter's well selection; anything else -> a filter rule "Only ..." | chip x in the filter bar, or *Undo* in the marking bar |
+| **Keep only** | wells only -> the filter's well selection; anything else -> a filter rule "Only ..." named by what it kept (a crossplot area by its axis extents, "(3 wells)"); pointing at the chip draws a map area on the map | chip x in the filter bar, or *Undo* in the marking bar |
 | **Exclude > Exclude from the filter** | wells only -> removed from the well selection; anything else -> a filter rule "Without ..." | same |
 | **Exclude > Exclude as intervals...** | manual exclude-intervals (all curves) with a reason, saved in `logatlas.edits.json` | *Undo*; or remove them in the Log viewer / Data quality panel |
 
@@ -217,6 +234,9 @@ Rules behind the table:
 * **Marked against the whole, not instead of it.** A histogram bar keeps its full height washed
   and carries the marked share solid; the CDF draws the marked subset as a heavier line; the
   summary table gains a "Marked samples" row; the plot foot says "marked: n, share, mean (all ...)".
+  A small marked share in the dock's histogram is compared with the rest instead ("vs rest"
+  above). In the dark theme the washed bars are a little stronger (they recede against a dark
+  surface, not into it).
 * Wells are still told apart by position and label, never by hue.
 
 ## 8. Horizontal wells and zones

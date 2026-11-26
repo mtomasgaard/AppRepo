@@ -61,6 +61,8 @@ never mutate it.
 project.summary / project.info / project.well(name) / project.curve(name) / project.zone(name)
 project.has('variogram')          // backend method available?
 project.primaryZone               // zone a single-zone view should open on (the reservoir)
+await project.loadGrid()          // the declared grid ("Load grid"); also runs by itself after opening
+project.gridBusy / project.gridError
 await project.refreshSummary()    // after loading a grid / computing a property: keeps filter and view state
 filter.value                      // API-ready Filter {wells?, zones?, cutoffs?}; spread to add keys
 filter.activeWells / filter.activeZones   // names in scope (project order)
@@ -109,7 +111,7 @@ Kit plots with brushing built in (used by Statistics and by the dock - do not fo
 | `plots/Raincloud` | `data mode rain scaling compact` - `raincloud` result; drag = value range; `measure(w)` / `render(ctx, w)` for export |
 | `plots/Crossplot` | `data cloud tool height compact reverseY fits hoverFit oncolors` - `crossplot` result (an axis may be `TVDSS` / `MD`); drag = lasso or box |
 | `plots/scale.ts`, `curves.ts`, `lasso.ts` | `makeScale`, `barPath`, `tidy`; `axisLabel`, `val`, `groupColor`, `isLogCurve`; `simplify`, `pointInPolygon` |
-| `link/MarkingBar`, `PlotDock`, `PlotPanels` | the shell's bottom bar and dock; `link/dock.svelte.ts` holds which plots are on and their settings |
+| `link/MarkingBar`, `PlotDock`, `PlotPanels` | the shell's bottom bar and dock; `link/dock.svelte.ts` holds which plots are on and their settings (Distribution, Crossplot, Depth, Log = `LogPanel`, the focus well's tracks via the log viewer's `drawSingle`) |
 
 Colours: marked data keep their own colour, the rest recede; `theme.mark` / `var(--mark)` /
 `var(--mark-wash)` are for the brush shapes, casings, bands and flags only - never a data colour.
@@ -138,6 +140,8 @@ Concept and rules: `docs/model-chain.md`.
 | `StatTile` | `label value detail` (value pre-formatted) |
 | `DataTable` | `rows columns rowKey maxHeight onrowclick selectedKey exportName` - sortable, sticky header |
 | `EmptyState` / `ErrorNotice` / `LoadingVeil` | why-empty; ApiCallError display (+trace); first-load veil |
+| `FilterRules` | inside an `EmptyState`: the filter rules that can empty a result, each with a remove button |
+| `Info` | `text` - an "i" with the explanation on hover / focus: for help sentences, so controls keep only their labels |
 | `Icon` | `name` from `PATHS` in Icon.svelte (add yours there) |
 
 ```svelte

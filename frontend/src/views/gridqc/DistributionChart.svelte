@@ -11,7 +11,7 @@
   import { chartTheme, withAlpha } from '$lib/charts/colors';
   import { fmt, tickFormat } from '$lib/charts/fmt';
   import Tooltip from '$lib/ui/Tooltip.svelte';
-  import { POPS, POP_SHORT, popColor, finite, type Pop } from './qc.svelte';
+  import { POPS, POP_SHORT, popColor, popDash, finite, type Pop } from './qc.svelte';
 
   interface Props {
     data: GridCompareContinuous;
@@ -183,9 +183,9 @@
       <!-- series: grid first (widest, behind), logs last -->
       {#each [...pops].reverse() as p (p)}
         {#if mode === 'hist'}
-          <path d={stepPath(data.populations[p].fraction)} fill={withAlpha(popColor(p), 0.08)} stroke={popColor(p)} class="series" />
+          <path d={stepPath(data.populations[p].fraction)} fill={withAlpha(popColor(p), 0.08)} stroke={popColor(p)} stroke-dasharray={popDash(p) || undefined} class="series" />
         {:else}
-          <path d={cdfPath(data.populations[p].cdf)} fill="none" stroke={popColor(p)} class="series" />
+          <path d={cdfPath(data.populations[p].cdf)} fill="none" stroke={popColor(p)} stroke-dasharray={popDash(p) || undefined} class="series" />
         {/if}
       {/each}
 
@@ -194,7 +194,7 @@
         <line class="mean" x1={l.x} x2={l.x} y1={(l.row + 1) * LABEL_ROW - 2} y2={top + plotH} stroke={popColor(l.p)} />
         <g transform="translate({l.left},{l.row * LABEL_ROW})">
           <rect class="lblbg" x="-2" y="1" width={l.w} height={LABEL_ROW - 2} rx="3" />
-          <line x1="2" x2="12" y1={LABEL_ROW / 2} y2={LABEL_ROW / 2} stroke={popColor(l.p)} stroke-width="2" stroke-linecap="round" />
+          <line x1="2" x2="12" y1={LABEL_ROW / 2} y2={LABEL_ROW / 2} stroke={popColor(l.p)} stroke-dasharray={popDash(l.p) || undefined} stroke-width="2" stroke-linecap="round" />
           <text class="lbl" x="16" y={LABEL_ROW / 2} dy="0.34em">{l.text}</text>
         </g>
       {/each}

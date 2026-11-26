@@ -40,6 +40,7 @@ to be written (count, sum, min, max); the result is reported per file.
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import re
@@ -48,7 +49,7 @@ from typing import Any
 
 import numpy as np
 
-from ..grid.model import GridError, GridModel, require_xtgeo
+from ..grid.model import XTGEO_LOCK, GridError, GridModel, require_xtgeo
 from ..saturation.contacts import ContactModel
 from ..saturation.model import SaturationModel
 from .checks import REGION_ROLES, normalise_roles
@@ -267,6 +268,18 @@ def j_tables(model: SaturationModel | None, contacts: ContactModel, n_rows: int 
 
 
 # ------------------------------------------------------------------- export
+def _xtgeo_locked(fn):
+    """Run ``fn`` holding the xtgeo lock (xtgeo's core is not thread-safe; see grid.model)."""
+
+    @functools.wraps(fn)
+    def wrapper(*a, **k):
+        with XTGEO_LOCK:
+            return fn(*a, **k)
+
+    return wrapper
+
+
+@_xtgeo_locked
 def export_model(
     grid: GridModel,
     contacts: ContactModel | None,

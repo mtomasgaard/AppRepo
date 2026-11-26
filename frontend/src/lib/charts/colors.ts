@@ -160,12 +160,32 @@ export function familyColor(family: string): string {
 }
 
 /**
- * Colour for a discrete-curve code (facies...). Codes are assigned slots in the
- * order of `CurveInfo.codes`; past 8 codes they fold to gray.
+ * Slots discrete codes (facies, net flags) may use: those no coloured zone holds, from the END of
+ * the order (8, 7, 6 ...), so a facies never wears a zone's colour on the screens where both are
+ * read together (log tracks, crossplots, Grid QC; UX-03). Consecutive slots stay adjacent pairs of
+ * the validated order. Project-level (not filter-dependent below 9 zones): the colour follows the
+ * code in every view.
+ */
+export function codeSlots(): number[] {
+  const taken = colouredZones().length;
+  const out: number[] = [];
+  for (let i = MAX_CATEGORICAL - 1; i >= taken; i--) out.push(i);
+  return out;
+}
+
+/** Slot-based colour for the code at `index` of its code list; past the free slots: gray. */
+export function codeColorAt(index: number): string {
+  const slots = codeSlots();
+  return index >= 0 && index < slots.length ? categorical(slots[index]) : chartTheme().other;
+}
+
+/**
+ * Colour for a discrete-curve code (facies...): codes take the free slots (`codeSlots`) in the
+ * order of `CurveInfo.codes`; codes beyond them fold to gray.
  */
 export function codeColor(curve: string, code: number): string {
   const codes = project.curve(curve)?.codes ?? [];
-  return categorical(codes.findIndex((c) => c.code === code));
+  return codeColorAt(codes.findIndex((c) => c.code === code));
 }
 
 // ------------------------------------------------------- continuous scales
@@ -234,6 +254,18 @@ export function labelInk(fill: string): string {
   // Threshold calibrated to the palette's APCA picks: white on every categorical
   // hue except yellow (and status warning); near-black on light ramp steps.
   return L > 0.4 ? '#0b0b0b' : '#ffffff';
+}
+
+/** A dark halo for white text on a light-ish fill (relative luminance 0.25-0.4), else null. */
+export function labelHalo(fill: string): string | null {
+  const c = d3color(fill)?.rgb();
+  if (!c) return null;
+  const lin = (u: number) => {
+    const s = u / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const L = 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  return L > 0.25 && L <= 0.4 ? 'rgba(0, 0, 0, 0.35)' : null;
 }
 
 /** `color` with alpha (0..1) as an rgba() string. */

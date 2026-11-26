@@ -8,6 +8,7 @@
     Realisations   spread of a realisation set: means, stdOfMeans, summary maps at this layer
 -->
 <script lang="ts">
+  import Info from '$lib/ui/Info.svelte';
   import type { GridLayer } from '$lib/api/types.grid';
   import type {
     DistributionQc,
@@ -20,7 +21,7 @@
     ModelingRun,
     VariogramParams,
   } from '$lib/api/types.modeling';
-  import { categorical, chartTheme } from '$lib/charts/colors';
+  import { chartTheme } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import { ui } from '$lib/state/ui.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
@@ -116,13 +117,13 @@
     let hMax = Math.max(vg.majorRange * 1.25, 100);
     if (lat) for (const h of lat.h) if (Number.isFinite(h)) hMax = Math.max(hMax, h);
     const out: VgSeries[] = [];
-    if (lat) out.push({ label: 'Wells, same layer', color: categorical(0), kind: 'points', h: lat.h, gamma: lat.gamma, nPairs: lat.nPairs });
+    if (lat) out.push({ label: 'Wells, same layer', color: popColor('blocked'), kind: 'points', h: lat.h, gamma: lat.gamma, nPairs: lat.nPairs });
     out.push({ label: `Model major (${fmt.deg(vg.azimuth ?? 0)})`, color: t.ink, kind: 'line', ...modelLine(vg, vg.majorRange, hMax) });
     if ((vg.minorRange ?? vg.majorRange) !== vg.majorRange)
       out.push({ label: 'Model minor', color: t.ink2, kind: 'line', ...modelLine(vg, vg.minorRange ?? vg.majorRange, hMax) });
     // co-simulation: the variogram the property is expected to have with this secondary and correlation
     const sv = group?.secondary?.variogram;
-    if (sv) out.push({ label: 'Expected with secondary (I)', color: categorical(3), kind: 'line', h: sv.axes.i.h, gamma: sv.axes.i.expected });
+    if (sv) out.push({ label: 'Expected with secondary (I)', color: popColor('logs'), kind: 'line', h: sv.axes.i.h, gamma: sv.axes.i.expected });
     return out;
   });
   const verticalSeries = $derived.by<VgSeries[]>(() => {
@@ -131,10 +132,10 @@
     let hMax = Math.max(vg.verticalRange * 1.6, 1);
     if (ver) for (const h of ver.h) if (Number.isFinite(h)) hMax = Math.max(hMax, h);
     const out: VgSeries[] = [];
-    if (ver) out.push({ label: 'Wells, along hole', color: categorical(0), kind: 'points', h: ver.h, gamma: ver.gamma, nPairs: ver.nPairs });
+    if (ver) out.push({ label: 'Wells, along hole', color: popColor('blocked'), kind: 'points', h: ver.h, gamma: ver.gamma, nPairs: ver.nPairs });
     out.push({ label: 'Model vertical', color: t.ink, kind: 'line', ...modelLine(vg, vg.verticalRange, hMax) });
     const sv = group?.secondary?.variogram;
-    if (sv) out.push({ label: 'Expected with secondary (K)', color: categorical(3), kind: 'line', h: sv.axes.k.h, gamma: sv.axes.k.expected });
+    if (sv) out.push({ label: 'Expected with secondary (K)', color: popColor('logs'), kind: 'line', h: sv.axes.k.h, gamma: sv.axes.k.expected });
     return out;
   });
   const resultSeries = $derived.by<{ axis: string; series: VgSeries[] }[]>(() => {
@@ -267,10 +268,7 @@
         {#if data?.facies}
           <div class="cols two">
             <FractionBars codes={fCodes} colors={fColors} series={fracSeries} />
-            <p class="hint">
-              Wells: blocked cells with declustering weights. Target: the vertical proportion curves {distSource === 'zone' && runMatches ? 'over the zone' : 'of this layer'}
-              (after any target fractions). Model: {distSource === 'zone' && runMatches ? 'the zone written by the last run' : 'the previewed slice'} - one realisation, so it fluctuates around the target.
-            </p>
+            <p class="hint">How to read <Info text="Wells: blocked cells with declustering weights. Target: the vertical proportion curves {distSource === 'zone' && runMatches ? 'over the zone' : 'of this layer'} (after any target fractions). Model: {distSource === 'zone' && runMatches ? 'the zone written by the last run' : 'the previewed slice'} - one realisation, so it fluctuates around the target." /></p>
           </div>
         {:else}
           <EmptyState compact title="No facies data yet" />
@@ -329,7 +327,7 @@
             <VgPanel
               title="Result along I · J · K (last run)"
               xLabel="Lag (m)"
-              series={resultSeries.flatMap((r) => r.series.map((s) => ({ ...s, label: `${s.label} ${r.axis.toUpperCase()}`, color: s.kind === 'points' ? categorical(['i', 'j', 'k'].indexOf(r.axis) + 2) : s.color })))}
+              series={resultSeries.flatMap((r) => r.series.map((s) => ({ ...s, label: `${s.label} ${r.axis.toUpperCase()}`, color: s.kind === 'points' ? [t.ink, t.ink2, t.ink3][['i', 'j', 'k'].indexOf(r.axis)] : s.color })))}
               height={H - 20}
             />
           {/if}

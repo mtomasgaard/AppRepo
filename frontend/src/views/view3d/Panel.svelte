@@ -3,6 +3,7 @@
   Settings live in `prefs` (module state); derived facts come in as props.
 -->
 <script lang="ts">
+  import Info from '$lib/ui/Info.svelte';
   import type { ApiCallError } from '$lib/api/client';
   import type { CurveInfo } from '$lib/api/types';
   import type { GridMesh, GridPropertyInfo, GridSummary } from '$lib/api/types.grid';
@@ -123,9 +124,8 @@
 
 <aside class="panel" aria-label="3D view settings">
   <section>
-    <h3>Zones in view</h3>
+    <h3>Zones in view <Info text="Same selection as the Zones filter. Alt-click or double-click a zone to show only it." /></h3>
     <ZoneChips compact label="" />
-    <p class="note">Same selection as the Zones filter. Alt-click or double-click a zone to show only it.</p>
   </section>
 
   <section>
@@ -150,16 +150,13 @@
       <Segmented label="Paths drawn" value={pathScope} options={scopes} size="sm" onchange={(v) => (prefs.pathScope = v)} />
     </div>
     <Toggle label="Show parts the filter does not use" bind:checked={prefs.showUnused} />
-    <Toggle label="Position uncertainty (±1σ TVD)" bind:checked={prefs.uncertainty} />
-    {#if prefs.uncertainty}
-      <p class="note">Vertical bands along sections steeper than 60°, scaled with the vertical exaggeration; well tubes are drawn thinner meanwhile.</p>
-    {/if}
+    <span class="tl"><Toggle label="Position uncertainty (±1σ TVD)" bind:checked={prefs.uncertainty} /><Info text="Vertical bands along sections steeper than 60°, scaled with the vertical exaggeration; well tubes are drawn thinner meanwhile." /></span>
   </section>
 
   <section>
     <h3>Zones</h3>
     <Toggle label="Zone top markers" bind:checked={prefs.markers} />
-    <Toggle label="Surfaces from well picks" bind:checked={prefs.surfaces} />
+    <span class="tl"><Toggle label="Surfaces from well picks" bind:checked={prefs.surfaces} /><Info text="Triangulated between the wells' zone tops only (no seismic, no gridding); long hull triangles are trimmed." /></span>
     {#if prefs.surfaces}
       {#if surfaceItems.length}
         <MultiSelect
@@ -171,9 +168,7 @@
           width="100%"
         />
       {/if}
-      <p class="note">
-        Triangulated between the wells' zone tops only (no seismic, no gridding); long hull triangles are trimmed.
-      </p>
+
       {#if surfaceNotes.length}
         <ul class="notes">
           {#each surfaceNotes as s (s.zone)}
@@ -197,7 +192,7 @@
       {#if gridDeclared}
         <p class="note">This project declares a 3D grid that is not loaded yet.</p>
         <Button icon="layers" onclick={onloadgrid} disabled={gridLoading}>
-          {gridLoading ? 'Loading grid…' : 'Load declared grid'}
+          {gridLoading ? 'Loading grid…' : 'Load grid'}
         </Button>
         {#if gridLoadError}<ErrorNotice error={gridLoadError} compact />{/if}
       {:else}
@@ -306,6 +301,11 @@
 </aside>
 
 <style>
+  .tl {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
   .panel {
     width: 272px;
     flex: 0 0 272px;

@@ -240,8 +240,14 @@ export interface SatSetup {
        */
       porosityBasis: { sw: 'total' | 'effective' | null; porosity: 'total' | 'effective' | null };
     };
-    /** grid properties the grid endpoints use when none is named; null when no grid / no match */
-    grid: { porosity: string | null; permeability: string | null; discrete: string[] };
+    /**
+     * Grid properties the grid endpoints use when none is named; null when no grid / no match.
+     * The model chain's property for a role comes first (porosity / permeability / facies / N/G
+     * modelled over >= 95 % of the active cells), then the one linked to the fitted curve, then
+     * common names. `rockType` / `ntg`: the chain's facies / N/G property (null: none modelled);
+     * `discrete` lists the chain's facies property first.
+     */
+    grid: { porosity: string | null; permeability: string | null; rockType: string | null; ntg: string | null; discrete: string[] };
   };
   /** project zone names / grid zone names (for region and rock-type pickers) */
   zones: string[];

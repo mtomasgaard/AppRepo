@@ -19,7 +19,7 @@
   const s = $derived(project.summary!);
   const canGrid = $derived(project.info?.capabilities.grid ?? false);
   const dialogs = $derived(project.info?.capabilities.dialogs ?? false);
-  const busy = $derived(loader.busy === 'load');
+  const busy = $derived(loader.busy === 'load' || project.gridBusy);
 
   // ---- custom grid form
   interface PropRow {
@@ -148,9 +148,9 @@
     <section class="progress" role="status" aria-live="polite">
       <span class="spinner" aria-hidden="true"></span>
       <div>
-        <div class="p-title">Loading {loader.label}…</div>
+        <div class="p-title">Loading {loader.label || `the ${s.name} grid`}…</div>
         <p class="p-sub">
-          Reading the geometry, properties and zone layers · {fmt.duration(now - loader.startedAt)}
+          Reading the geometry, properties and zone layers · {fmt.duration(now - (loader.busy ? loader.startedAt : project.gridStartedAt))}
         </p>
       </div>
     </section>
@@ -176,7 +176,7 @@
             data-gridqc-load
             onclick={() => loadGrid({}, `the ${s.name} grid`)}
           >
-            Load the project's grid
+            Load grid
           </Button>
         </div>
       {:else}

@@ -40,11 +40,12 @@
 
   const wellColumns = [
     { key: 'name', label: 'Well' },
-    { key: 'mdMin', label: 'MD top', unit: 'm', format: (v: unknown) => fmt.num(v as number) },
-    { key: 'mdMax', label: 'MD base', unit: 'm', format: (v: unknown) => fmt.num(v as number) },
-    { key: 'tvdssMin', label: 'TVDSS top', unit: 'm', format: (v: unknown) => fmt.num(v as number) },
-    { key: 'tvdssMax', label: 'TVDSS base', unit: 'm', format: (v: unknown) => fmt.num(v as number) },
-    { key: 'maxInclination', label: 'Max incl.', unit: '°', format: (v: unknown) => fmt.fixed(v as number, 1),
+    // depths in whole metres in every row (a shallow top of 81.96 m among 3,000-m values, UX-34)
+    { key: 'mdMin', label: 'MD top', unit: 'm', format: (v: unknown) => fmt.int(v as number) },
+    { key: 'mdMax', label: 'MD base', unit: 'm', format: (v: unknown) => fmt.int(v as number) },
+    { key: 'tvdssMin', label: 'TVDSS top', unit: 'm', format: (v: unknown) => fmt.int(v as number) },
+    { key: 'tvdssMax', label: 'TVDSS base', unit: 'm', format: (v: unknown) => fmt.int(v as number) },
+    { key: 'maxInclination', label: 'Max incl.', unit: '°', format: (v: unknown, r: WellRow) => (v == null && r.meta?.trajectory === 'vertical' ? '0 (assumed)' : fmt.fixed(v as number, 1)),
       title: 'Maximum inclination from vertical along the well path' },
     { key: 'nCurves', label: 'Curves' },
     { key: 'nSamples', label: 'Samples', format: (v: unknown) => fmt.int(v as number) },
@@ -111,7 +112,7 @@
         </Card>
       </div>
       <div class="span-8">
-        <CoverageMatrix wells={s.wells.filter((w) => w.curves.length > 0)} curves={s.curves} unlogged={s.wells.length - stats.logged} />
+        <CoverageMatrix wells={s.wells.filter((w) => w.curves.length > 0)} curves={s.curves.filter((c) => c.family !== 'geometry')} unlogged={s.wells.length - stats.logged} />
       </div>
       <div class="span-4">
         <ZoneSummary zones={s.zones} totalWells={stats.wells} focus={s.focusZones} />

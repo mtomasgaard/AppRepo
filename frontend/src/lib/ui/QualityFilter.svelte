@@ -136,7 +136,7 @@
             </div>
           </div>
           <p class="hint">
-            Drops samples from hole steeper than this (0° vertical, 90° horizontal){steepWells ? ` — ${fmt.plural(steepWells, 'well')} here have high-angle or horizontal sections` : ''}.
+            Drops samples from hole steeper than this (0° vertical, 90° horizontal){steepWells ? ` — ${fmt.plural(steepWells, 'well')} here ${steepWells === 1 ? 'has' : 'have'} high-angle or horizontal sections` : ''}.
             The wells stay in; only their steep sections go.
           </p>
         </section>
@@ -378,8 +378,13 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding-top: 8px;
+    padding: 8px 0 12px;
+    margin-bottom: -12px;
     border-top: 1px solid var(--border);
+    /* Done stays in reach while the body scrolls (UX-19) */
+    position: sticky;
+    bottom: -12px;
+    background: var(--surface);
   }
   .saved {
     color: var(--ink-3);

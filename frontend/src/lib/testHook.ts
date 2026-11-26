@@ -66,7 +66,7 @@ export function installTestHook() {
     setDock: (d: { open?: boolean; panels?: PanelId[]; height?: number } & Partial<Pick<typeof dock, 'curve' | 'distKind' | 'distGroup' | 'x' | 'y' | 'logX' | 'logY' | 'colorBy' | 'tool' | 'depthCurve' | 'depthAxis'>>) => {
       const { open, panels, height, ...settings } = d;
       if (panels) dock.order = panels;
-      if (typeof height === 'number') dock.setHeight(height);
+      if (typeof height === 'number') dock.setHeight(height, window.innerHeight);
       if (typeof open === 'boolean') dock.open = open;
       Object.assign(dock, settings);
     },
@@ -90,11 +90,12 @@ export function installTestHook() {
         lastAction: marking.lastAction?.text ?? null,
       },
       exclusions: quality.exclusions.length,
+      grid: { name: project.summary?.grid?.name ?? null, declared: !!project.summary?.gridDeclared, busy: project.gridBusy, error: project.gridError?.message ?? null },
       dock: { open: dock.open, panels: dock.order },
       chain: {
         busy: chain.busy,
         autoUpdate: chain.autoUpdate,
-        nodes: chain.nodes.map((n) => ({ id: n.id, stage: n.stage, state: n.state, reasons: n.reasons, missing: n.missing, headline: n.headline, previous: n.previous })),
+        nodes: chain.nodes.map((n) => ({ id: n.id, stage: n.stage, state: n.state, reasons: n.reasons, missing: n.missing, headline: n.headline, previous: n.previous, reads: n.reads })),
         round: chain.round && { trigger: chain.round.trigger, planned: chain.round.planned, ran: chain.round.ran.map((r) => ({ id: r.id, ok: r.ok, ms: r.ms, error: r.error })), skipped: chain.round.skipped, done: chain.round.finishedAt !== null },
       },
     }),

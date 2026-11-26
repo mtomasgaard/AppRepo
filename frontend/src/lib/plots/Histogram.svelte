@@ -11,7 +11,9 @@
   Linked views: drag along the value axis to mark that range in every view (Shift adds a
   range, Alt subtracts, a click clears this plot's brush). While a marking exists the
   histogram shows it against the whole: the whole recedes, the marked share of every bar is
-  drawn solid in the same colour.
+  drawn solid in the same colour. A small marked subset (under 20 % of the weight) is compared
+  with the rest instead (`compare`, UX-05): both outlines normalised to 100 %, so "these wells
+  against all the others" reads even when the marked bars are slivers.
 -->
 <script lang="ts">
   import type { HistogramBlock, HistogramContinuousResult } from '$lib/api/types.stats';
@@ -35,8 +37,11 @@
     /** tight chrome for small hosts (the plot dock): no reference lines, no key line */
     compact?: boolean;
     brushable?: boolean;
+    /** single histogram with a marking: true = marked vs rest (each 100 %), false = marked share of
+     *  the whole, null (default) = automatic (vs rest when the marked share is under 20 %) */
+    compare?: boolean | null;
   }
-  let { data: hc, marked = null, mode = 'hist', layout: layoutPref = 'multiples', plotHeight = 220, compact = false, brushable = true }: Props = $props();
+  let { data: hc, marked = null, mode = 'hist', layout: layoutPref = 'multiples', plotHeight = 220, compact = false, brushable = true, compare = null }: Props = $props();
 
   type Facet = HistogramBlock & { key: string; label: string; well?: string; zone?: string; code?: number; color: string };
   const facets = $derived.by<Facet[]>(() => {
@@ -62,7 +67,6 @@
   const x = $derived(
     hc.edges.length > 1 ? makeScale([hc.edges[0], hc.edges[hc.edges.length - 1]], [GUTTER, Math.max(GUTTER + 40, width - RIGHT)], hc.log) : null,
   );
-  const yMax = $derived(Math.max(1e-6, ...facets.flatMap((f) => f.fraction)));
   /** y pixel for a fraction inside facet i (multiples) or the single plot */
   function yFrac(v: number, i: number): number {
     if (multi) {
@@ -107,6 +111,29 @@
   });
   /** the whole recedes as soon as something is marked */
   const recede = $derived(marking.active);
+  /** receding bars: lighter in the light theme, less so on the dark surface (UX-05) */
+  const RECEDE = $derived(ui.theme === 'dark' ? 0.42 : 0.3);
+
+  /** marked share of the whole (weight) */
+  const markedShare = $derived.by(() => {
+    if (!markedOk || !marked) return null;
+    const w = hc.overall.stats.weight;
+    return w > 0 ? marked.overall.stats.weight / w : null;
+  });
+  /** marked vs rest, each normalised to 100 % (single histogram only) */
+  const cmp = $derived.by(() => {
+    if (mode !== 'hist' || layout !== 'single' || !markedOk || !marked || markedShare == null) return null;
+    const on = compare ?? markedShare < 0.2;
+    if (!on || markedShare <= 0 || markedShare >= 1) return null;
+    const f = hc.overall;
+    const m = marked.overall;
+    const msum = m.weights.reduce((a, b) => a + b, 0);
+    const rest = f.weights.map((w, i) => Math.max(0, w - (m.weights[i] ?? 0)));
+    const rsum = rest.reduce((a, b) => a + b, 0);
+    if (!(msum > 0) || !(rsum > 0)) return null;
+    return { marked: m.weights.map((w) => w / msum), rest: rest.map((w) => w / rsum), nMarked: m.stats.n, nRest: f.stats.n - m.stats.n };
+  });
+  const yMax = $derived(Math.max(1e-6, ...(cmp ? [...cmp.marked, ...cmp.rest] : facets.flatMap((f) => f.fraction))));
 
   // ---------------------------------------------------------- reference labels
   interface Ref { k: string; v: number; px: number; lane: number; strong: boolean }
@@ -271,6 +298,15 @@
     }
     if (hover.bin < 0) return null;
     const i = hover.bin;
+    if (cmp) {
+      return {
+        title: `${fmt.num(hc.edges[i])} – ${fmt.num(hc.edges[i + 1])}${unitText}`,
+        rows: [
+          { label: 'marked (share of the marked)', value: fmt.pct(cmp.marked[i]), color: facets[0].color, key: 'line' as const },
+          { label: 'rest (share of the rest)', value: fmt.pct(cmp.rest[i]), color: theme.ink2, key: 'rect' as const },
+        ],
+      };
+    }
     const rows: TipRow[] = facets.slice(0, 12).flatMap((f, k) => {
       const m = markedFacets[k];
       return [
@@ -382,6 +418,19 @@
             {#if hover && hover.bin >= 0}
               <rect class="hband" x={x(hc.edges[hover.bin])} y={top} width={Math.max(1, x(hc.edges[hover.bin + 1]) - x(hc.edges[hover.bin]))} height={fh} />
             {/if}
+            {#if cmp}
+              <!-- marked vs rest: the rest as receding gray bars, the marked as an outline in the curve's colour -->
+              {#each cmp.rest as fr, b (b)}
+                {#if fr > 0}
+                  {@const x0 = x(hc.edges[b])}
+                  {@const w = x(hc.edges[b + 1]) - x0}
+                  {@const y0 = yFrac(fr, 0)}
+                  <path d={barPath(w > 3 ? x0 + 1 : x0, y0, w > 3 ? w - 2 : Math.max(0.8, w), top + fh - y0, 'up', 3)} fill={theme.ink2} opacity={RECEDE} />
+                {/if}
+              {/each}
+              <path d={stepPath(cmp.marked, true)} fill={withAlpha(f.color, 0.18)} stroke="none" />
+              <path d={stepPath(cmp.marked, false)} fill="none" stroke={f.color} stroke-width="2" stroke-linejoin="round" data-compare-marked />
+            {:else}
             <g opacity={dimmed ? 0.35 : 1}>
               {#each f.fraction as fr, b (b)}
                 {#if fr > 0}
@@ -389,7 +438,7 @@
                   {@const x1 = x(hc.edges[b + 1])}
                   {@const y0 = yFrac(fr, multi ? i : 0)}
                   {@const w = x1 - x0}
-                  <path d={barPath(w > 3 ? x0 + 1 : x0, y0, w > 3 ? w - 2 : Math.max(0.8, w), top + fh - y0, 'up', 3)} fill={f.color} opacity={recede ? 0.28 : 1} />
+                  <path d={barPath(w > 3 ? x0 + 1 : x0, y0, w > 3 ? w - 2 : Math.max(0.8, w), top + fh - y0, 'up', 3)} fill={f.color} opacity={recede ? RECEDE : 1} />
                   {#if m && m.fraction[b] > 0}
                     {@const ym = yFrac(Math.min(fr, m.fraction[b]), multi ? i : 0)}
                     <path d={barPath(w > 3 ? x0 + 1 : x0, ym, w > 3 ? w - 2 : Math.max(0.8, w), top + fh - ym, 'up', 3)} fill={f.color} />
@@ -397,6 +446,7 @@
                 {/if}
               {/each}
             </g>
+            {/if}
             <!-- reference lines -->
             {#if !compact}
               {#each refs(f) as r (r.k)}
@@ -452,6 +502,7 @@
         <span class="muted">· y = share of {facets.length > 1 ? 'each group’s' : 'the'} {hc.weighted ? 'thickness' : 'samples'} per bin{multi ? ' (shared scale)' : ''}</span>
       </span>
     {/if}
+    {#if cmp}<span class="key" data-compare-key>marked n {fmt.compact(cmp.nMarked)} vs rest n {fmt.compact(cmp.nRest)} · each = 100 %</span>{/if}
     {#if markedLine}<span class="key marked" title={compact ? 'The marked samples against all samples in the filter: count, share of the thickness, mean' : undefined}><span class="sw"></span>{markedLine}</span>{/if}
   </div>
 {/if}

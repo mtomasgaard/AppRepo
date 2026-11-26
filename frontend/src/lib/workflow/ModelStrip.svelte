@@ -11,7 +11,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { fmt } from '$lib/charts/fmt';
-  import type { PropertyHeadline, VolumesHeadline, WorkflowNode, WorkflowStage } from '$lib/api/types.workflow';
+  import type { PropertyHeadline, VolumesHeadline, WorkflowNode, WorkflowRead, WorkflowStage } from '$lib/api/types.workflow';
   import { filter } from '$lib/state/filter.svelte';
   import { project } from '$lib/state/project.svelte';
   import Button from '$lib/ui/Button.svelte';
@@ -63,8 +63,19 @@
     return out;
   });
 
+  // ------------------------------------------------------------ what Sw / volumes read (UX-01)
+  const ROLE: Record<WorkflowRead['role'], string> = { porosity: 'φ', permeability: 'k', rockType: 'rock type', ntg: 'N/G', sw: 'Sw' };
+  function readText(r: WorkflowRead): string {
+    const what = r.property ?? (r.constant != null ? String(r.constant) : '1');
+    return `${ROLE[r.role]} ${what}${r.property && !r.producer ? ' (imported)' : ''}`;
+  }
+  /** reads of a step that are not the model's own property for that role */
+  function offChain(nodes: WorkflowNode[]): WorkflowRead[] {
+    return nodes.flatMap((n) => n.reads ?? []).filter((r) => r.alternative);
+  }
+
   // ------------------------------------------------------------ headline numbers
-  type Num = { key: string; label: string; value: string; was: string | null; change: string | null; up: boolean | null; node: WorkflowNode; note: string | null };
+  type Num = { key: string; label: string; value: string; was: string | null; change: string | null; up: boolean | null; node: WorkflowNode; note: string | null; first?: boolean };
 
   function rel(a: number | null | undefined, b: number | null | undefined): number | null {
     return a != null && b != null && Number.isFinite(a) && Number.isFinite(b) && Math.abs(b) > 0 ? a / b - 1 : null;
@@ -76,6 +87,14 @@
     if (!h || h.kind !== 'continuous') return null;
     const z = zone ? h.zones?.find((x) => x.zone === zone) : null;
     return z ? z.mean : (h.mean ?? null);
+  }
+  /** The previous value comparable with `now` (UX-07): the same zone's mean, or for the all-zone
+   * mean a previous run over the same zones; null = nothing comparable (a first run). */
+  function previousMean(h: PropertyHeadline | null | undefined, prev: PropertyHeadline | null | undefined): number | null {
+    if (!h || !prev || prev.kind !== 'continuous') return null;
+    if (zone && h.zones?.some((x) => x.zone === zone)) return prev.zones?.find((x) => x.zone === zone)?.mean ?? null;
+    const zs = (x: PropertyHeadline) => (x.zones ?? []).map((z) => z.zone).sort().join('|');
+    return zs(h) === zs(prev) ? (prev.mean ?? null) : null;
   }
 
   const VOL: { key: 'pv' | 'hcpv' | 'stoiip' | 'giipFree'; label: string; unit: string; factor: number }[] = [
@@ -91,15 +110,17 @@
     const p = (zone ? poro.find((n) => n.intervals.includes(zone!)) : null) ?? poro[0];
     if (p) {
       const now = zoneMean(p.headline as PropertyHeadline);
-      const was = zoneMean(p.previous as PropertyHeadline);
+      const was = previousMean(p.headline as PropertyHeadline, p.previous as PropertyHeadline);
       if (now != null) {
         const changed = was != null && Math.abs(now - was) > 5e-5;
+        const first = was == null && !!p.previous;
         const zl = zone && (p.headline as PropertyHeadline)?.zones?.some((z) => z.zone === zone) ? ` ${zone}` : '';
         const real = (p.headline as PropertyHeadline)?.nSimulated;
         out.push({
           key: 'phi', label: `φ${zl}`, value: fmt.fixed(now, 3), was: changed ? fmt.fixed(was, 3) : null,
           change: changed ? `${now - was! > 0 ? '+' : '−'}${Math.abs(now - was!).toFixed(3)}` : null, up: changed ? now > was! : null,
-          node: p, note: real ? `cell-wise mean of ${real} realisations` : 'mean of the modelled cells',
+          node: p, note: (real ? `cell-wise mean of ${real} realisations` : 'mean of the modelled cells') + (first ? ' · first run of this zone (no previous value to compare)' : ''),
+          first,
         });
       }
     }
@@ -150,9 +171,22 @@
     return { text: `After ${r.trigger}: ${parts.join(' · ') || 'nothing to re-run'}`, tone: failed.length || r.error || r.skipped.length ? 'warn' : 'ok' };
   });
   let roundHidden = $state(false);
+  let roundOpen = $state(false);
   $effect(() => {
     void chain.round?.startedAt;
     roundHidden = false;
+  });
+  /** the finished round no longer describes the model once a step it did not touch went out of date (UX-38) */
+  const roundOutdated = $derived.by(() => {
+    const r = chain.round;
+    if (!r || r.finishedAt === null) return false;
+    return chain.outOfDate.some((n) => !r.planned.includes(n.id));
+  });
+  const progress = $derived.by(() => {
+    const r = chain.round;
+    if (!r || r.finishedAt !== null) return null;
+    const done = r.ran.length + r.skipped.length;
+    return `step ${Math.min(done + 1, r.planned.length)} of ${r.planned.length}${chain.running ? ` · ${labelOf(chain.node(chain.running))}…` : ''}`;
   });
 
   function labelOf(n: WorkflowNode | null): string {
@@ -205,6 +239,9 @@
               >
                 <span class="dot" aria-hidden="true"></span>
                 {SHORT[c.stage]}{#if c.nodes.length > 1}<span class="count">×{c.nodes.length}</span>{/if}
+                {#each offChain(c.nodes) as r (r.role)}
+                  <span class="off" data-chain-offchain={r.role}>← {r.property ?? (r.constant ?? 1)}</span>
+                {/each}
               </button>
               <div class="pop" id="chip-{c.stage}" role="tooltip" class:show={openChip === c.stage}>
                 {#each c.nodes as n (n.id)}
@@ -216,6 +253,12 @@
                       <span class="muted">{n.stageLabel}{n.intervals.length ? ` · ${n.intervals.join(', ')}` : ''}{n.set ? ' · realisation set' : ''}</span>
                     </div>
                     <div class="pop-line">{stateWord(s)} · last run {when(n.updated)}{n.ms != null ? ` (${fmt.duration(n.ms)})` : ''}</div>
+                    {#if n.reads?.length}
+                      <div class="pop-reads" data-chain-reads={n.id}>reads {n.reads.map(readText).join(' · ')}</div>
+                      {#each n.reads.filter((r) => r.alternative) as r (r.role)}
+                        <div class="pop-reason warn">not the model's {ROLE[r.role]}: {r.alternative} (choose it in Simulation model)</div>
+                      {/each}
+                    {/if}
                     {#each n.reasons as r, j (j)}<div class="pop-reason">{r}</div>{/each}
                     {#each n.notes.slice(0, 3) as note, j (j)}<div class="pop-note">{note}</div>{/each}
                   </div>
@@ -238,6 +281,8 @@
                   <span class="delta" class:up={x.up} class:down={x.up === false}>
                     from {x.was} <b>{x.change}</b>
                   </span>
+                {:else if x.first}
+                  <span class="delta">first run</span>
                 {/if}
                 {#if stale}<span class="tag">{s === 'running' || s === 'queued' ? 'updating' : 'out of date'}</span>{/if}
               </button>
@@ -250,10 +295,21 @@
 
         <div class="ctl">
           <Toggle label="Update downstream" checked={chain.autoUpdate} onchange={(on) => chain.setAutoUpdate(on)} />
+          {#if roundText && !roundHidden && !roundOutdated && roundText.tone !== 'busy'}
+            <span class="report" onmouseenter={() => (roundOpen = true)} onmouseleave={() => (roundOpen = false)} role="presentation">
+              <button class="report-btn {roundText.tone}" aria-label="Last update" aria-describedby="chain-round" onfocus={() => (roundOpen = true)} onblur={() => (roundOpen = false)} onclick={() => (roundOpen = !roundOpen)} data-chain-round-icon>
+                <Icon name={roundText.tone === 'ok' ? 'check' : 'warning'} size={13} />
+              </button>
+              <span class="pop right" id="chain-round" role="tooltip" class:show={roundOpen} data-chain-round>
+                {roundText.text}
+                <span class="pop-foot"><button class="link" onclick={() => (roundHidden = true)}>Hide</button></span>
+              </span>
+            </span>
+          {/if}
           {#if chain.status && !chain.status.gridLoaded}
-            <span class="muted small">load the grid to update or rebuild the model</span>
+            <span class="muted small">grid not loaded</span>
           {:else if missing.length && !chain.busy}
-            <Button size="sm" variant="primary" icon="refresh" onclick={() => chain.rebuild()} title="Regenerate every computed property from its recipe (same seeds: the same model)" data-chain-rebuild>
+            <Button size="sm" variant="primary" icon="refresh" onclick={() => chain.rebuild()} title="{fmt.plural(missing.length, 'step')} of the saved model {missing.length === 1 ? 'is' : 'are'} not in the grid (computed properties are not kept when the project is closed). Rebuild regenerates them from their recipes with the same seeds." data-chain-rebuild>
               Rebuild model
             </Button>
           {:else if outOfDate.length && !chain.busy}
@@ -261,23 +317,11 @@
               Update {fmt.plural(outOfDate.length, 'step')}
             </Button>
           {:else if chain.busy}
-            <span class="busy" role="status"><span class="spinner"></span>updating</span>
+            <span class="busy" role="status" data-chain-progress><span class="spinner"></span>{progress ?? 'updating'}</span>
           {/if}
         </div>
       {/if}
     </div>
-    {#if roundText && !roundHidden}
-      <div class="round {roundText.tone}" role="status" data-chain-round>
-        {#if roundText.tone === 'busy'}<span class="spinner"></span>{:else}<Icon name={roundText.tone === 'ok' ? 'check' : 'warning'} size={13} />{/if}
-        <span class="rt">{roundText.text}</span>
-        {#if roundText.tone !== 'busy'}<IconButton icon="x" label="Hide" size="sm" onclick={() => (roundHidden = true)} />{/if}
-      </div>
-    {:else if missing.length && !chain.busy}
-      <div class="round warn" role="status">
-        <Icon name="info" size={13} />
-        <span class="rt">{fmt.plural(missing.length, 'step')} of the saved model {missing.length === 1 ? 'is' : 'are'} not in the grid (computed properties are not kept when the project is closed). Rebuild model regenerates them from their recipes with the same seeds.</span>
-      </div>
-    {/if}
   </section>
 {/if}
 
@@ -440,6 +484,18 @@
     left: 0;
     color: var(--ink-3);
   }
+  .pop-reads {
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .off {
+    font-size: var(--fs-xs);
+    color: var(--ink);
+    border: 1px solid var(--status-warning);
+    border-radius: 999px;
+    padding: 0 5px;
+    line-height: 15px;
+  }
   .pop-note {
     color: var(--ink-2);
     font-style: italic;
@@ -448,10 +504,11 @@
     margin-top: 6px;
     color: var(--ink-3);
   }
+  /* the headline numbers stay on the chips' row when there is room (one header row, UX-22) */
   .nums {
-    order: 3;
-    flex-basis: 100%;
-    margin-left: calc(44px + var(--space-3) - 6px);
+    order: 1;
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -534,24 +591,47 @@
       transform: rotate(360deg);
     }
   }
-  .round {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px var(--space-4) 5px;
-    font-size: var(--fs-xs);
-    color: var(--ink-2);
-    border-top: 1px dashed var(--border);
+  .report {
+    position: relative;
+    display: inline-flex;
   }
-  .round.ok :global(svg) {
+  .report-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    cursor: pointer;
     color: var(--success-ink);
   }
-  .round.warn :global(svg) {
+  .report-btn.warn {
     color: var(--status-warning);
   }
-  .rt {
-    flex: 1;
-    min-width: 0;
-    line-height: 1.4;
+  .report-btn:hover {
+    background: var(--surface-hover);
+  }
+  .report-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  .pop.right {
+    left: auto;
+    right: 0;
+    color: var(--ink);
+  }
+  .pop .pop-foot {
+    display: block;
+  }
+  .link {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+    text-decoration: underline;
   }
 </style>

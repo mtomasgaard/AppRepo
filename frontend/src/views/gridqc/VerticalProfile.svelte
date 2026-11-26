@@ -12,7 +12,7 @@
   import { chartTheme, withAlpha } from '$lib/charts/colors';
   import { fmt, tickFormat } from '$lib/charts/fmt';
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
-  import { popColor, finite } from './qc.svelte';
+  import { popColor, popDash, finite } from './qc.svelte';
 
   interface Props {
     zone: string;
@@ -154,7 +154,7 @@
         <path class="line" d={linePath(profile.mean, nL)} stroke={popColor('grid')} />
       {/if}
       {#if trend}
-        <path class="line" d={linePath(trend.mean, trendN)} stroke={popColor('logs')} />
+        <path class="line" d={linePath(trend.mean, trendN)} stroke={popColor('logs')} stroke-dasharray={popDash('logs')} />
       {/if}
       {#each blockedPts as b (b.i)}
         <circle cx={cx(b.v)} cy={y(pos(b.i, nL))} r="4" fill={popColor('blocked')} stroke={t.surface} stroke-width="1.5" />

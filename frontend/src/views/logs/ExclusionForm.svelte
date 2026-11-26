@@ -22,8 +22,10 @@
     /** curves the well carries (scope choices) */
     curves: string[];
     onclose: () => void;
+    /** the interval as typed, so the plot can draw it while the form is open (UX-15) */
+    onpreview?: (mdMin: number | null, mdMax: number | null) => void;
   }
-  let { well, initial, index, curves, onclose }: Props = $props();
+  let { well, initial, index, curves, onclose, onpreview }: Props = $props();
 
   const SUGGESTIONS = ['High-angle section', 'Bad hole', 'Tool failure', 'Uncertain position', 'Washout', 'Casing / cement'];
 
@@ -32,6 +34,10 @@
   let scope = $state<'all' | 'some'>(untrack(() => (initial.curves.length ? 'some' : 'all')));
   let chosen = $state<string[]>(untrack(() => [...initial.curves]));
   let reason = $state(untrack(() => initial.reason));
+
+  $effect(() => {
+    onpreview?.(mdMin, mdMax);
+  });
 
   function round(v: number) {
     return Math.round(v * 10) / 10;

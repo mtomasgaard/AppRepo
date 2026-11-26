@@ -110,6 +110,10 @@
     origin: [number, number];
     /** extent to fit, local coordinates */
     extent: Extent;
+    /** px taken by overlays (top bar; legend at the bottom right): the fit keeps the data clear of them */
+    insets?: { top: number; right: number; bottom: number };
+    /** "fit" pressed while already fitted: the view offers its other extent (all wells) */
+    onfitagain?: () => void;
     polylines: MapPolyline[];
     trajectories: TrajectoryPath[];
     /** wells in the global filter (others recede) */
@@ -153,7 +157,7 @@
     onclearmark?: () => void;
   }
   let {
-    origin, extent, polylines, trajectories, activeWells, zoneCodes, markers, raster, laterals, rasterOpacity = 1, contours,
+    origin, extent, insets = { top: 0, right: 0, bottom: 0 }, onfitagain, polylines, trajectories, activeWells, zoneCodes, markers, raster, laterals, rasterOpacity = 1, contours,
     grid, gridOutline, arrow, highlighted, showTrajectories, showLabels, tooltip, onpick, children, stale = false,
     zonesOnly = false, entries = null, heads = [],
     marking = false, markShare = null, markAreas = [], onmarkwell, onlasso, onclearmark,
@@ -169,7 +173,29 @@
   let zoomer: ZoomBehavior<HTMLCanvasElement, unknown> | null = null;
 
   const inner = $derived({ x: BAND, y: 0, w: Math.max(10, size.width - BAND), h: Math.max(10, size.height - BAND) });
-  const base = $derived(fitView(extent, inner.x, inner.y, inner.w, inner.h));
+  /**
+   * The fit: the extent in the part of the canvas no overlay covers - below the top bar, and either
+   * above the legend or left of it, whichever shows the data larger (UX-02). It follows the canvas
+   * size (dock opened, window resized) until the user pans or zooms; "fit" returns to it.
+   */
+  const fitted = $derived.by(() => {
+    const top = inner.y + Math.min(insets.top, inner.h * 0.4);
+    const h = inner.h - (top - inner.y);
+    const above = { x: inner.x, y: top, w: inner.w, h: Math.max(10, h - Math.min(insets.bottom, h * 0.5)) };
+    const beside = { x: inner.x, y: top, w: Math.max(10, inner.w - Math.min(insets.right, inner.w * 0.5)), h };
+    const pad = insets.top || insets.bottom ? 16 : 36;
+    const a = fitView(extent, above.x, above.y, above.w, above.h, pad);
+    const b = fitView(extent, beside.x, beside.y, beside.w, beside.h, pad);
+    return a.s >= b.s ? a : b;
+  });
+  /** the fit the user's pan / zoom is relative to: frozen while they have moved the map */
+  let held = $state.raw<View | null>(null);
+  const userMoved = $derived(transform.k !== 1 || transform.x !== 0 || transform.y !== 0);
+  const base = $derived(userMoved && held ? held : fitted);
+  $effect(() => {
+    const f = fitted;
+    if (!untrack(() => userMoved)) held = f;
+  });
   const view = $derived<View>({
     s: base.s * transform.k,
     x0: transform.x + transform.k * base.x0,
@@ -200,6 +226,11 @@
 
   function fit() {
     if (zoomer) select(canvas).call(zoomer.transform, zoomIdentity);
+  }
+  /** the fit button / double-click: back to the fit; when already there, the other extent */
+  function fitOrCycle() {
+    if (!userMoved && onfitagain) onfitagain();
+    else fit();
   }
   function zoomBy(f: number) {
     if (zoomer) select(canvas).call(zoomer.scaleBy, f, [inner.x + inner.w / 2, inner.y + inner.h / 2]);
@@ -775,7 +806,11 @@
     ctx.stroke();
   }
 
-  /** One unobtrusive label per level, on the segment nearest the view centre that is clear of wells. */
+  /**
+   * One quiet label per level, written along its line (rotated, a surface halo, no box) so it reads
+   * as the line's value and not as a well's (UX-33). Placed on the segment nearest the view centre
+   * that is clear of wells, well labels and the other levels' labels (not stacked in a column).
+   */
   function drawContourLabels(ctx: CanvasRenderingContext2D, v: View, ink: string, surface: string) {
     const cx = inner.x + inner.w / 2;
     const cy = inner.y + inner.h / 2;
@@ -785,8 +820,10 @@
     const used: Box[] = lastLabels.map((l) => l.box);
     for (const m of markers) used.push({ x: toX(v, m.x) - R - 3, y: toY(v, m.y) - R - 3, w: 2 * R + 6, h: 2 * R + 6 });
     const clear = (b: Box) => !used.some((u) => u.x < b.x + b.w && b.x < u.x + u.w && u.y < b.y + b.h && b.y < u.y + u.h);
+    const others: [number, number][] = [];
+    const SPREAD = 70; // px between the labels of different levels
     for (const c of contours) {
-      const w = ctx.measureText(c.label).width + 6;
+      const w = ctx.measureText(c.label).width + 4;
       const s = c.segs;
       let best = -1;
       let bd = Infinity;
@@ -794,22 +831,31 @@
         const mx = toX(v, (s[i] + s[i + 2]) / 2);
         const my = toY(v, (s[i + 1] + s[i + 3]) / 2);
         if (mx < inner.x + 30 || mx > inner.x + inner.w - 30 || my < 20 || my > inner.y + inner.h - 20) continue;
+        if (others.some(([ox, oy]) => (ox - mx) ** 2 + (oy - my) ** 2 < SPREAD * SPREAD)) continue;
         const d = (mx - cx) ** 2 + (my - cy) ** 2;
-        if (d >= bd || !clear({ x: mx - w / 2, y: my - 7, w, h: 14 })) continue;
-        if (d < bd) {
-          bd = d;
-          best = i;
-        }
+        if (d >= bd || !clear({ x: mx - w / 2, y: my - w / 2, w, h: w })) continue;
+        bd = d;
+        best = i;
       }
       if (best < 0) continue;
-      const mx = toX(v, (s[best] + s[best + 2]) / 2);
-      const my = toY(v, (s[best + 1] + s[best + 3]) / 2);
-      const box = { x: mx - w / 2, y: my - 7, w, h: 14 };
-      used.push(box);
-      ctx.fillStyle = withAlpha(surface, 0.8);
-      ctx.fillRect(box.x, box.y + 2, box.w, box.h - 4);
-      ctx.fillStyle = withAlpha(ink, 0.75);
-      ctx.fillText(c.label, mx, my);
+      const ax = toX(v, s[best]), ay = toY(v, s[best + 1]), bx = toX(v, s[best + 2]), by = toY(v, s[best + 3]);
+      const mx = (ax + bx) / 2;
+      const my = (ay + by) / 2;
+      let ang = Math.atan2(by - ay, bx - ax);
+      if (ang > Math.PI / 2) ang -= Math.PI;
+      if (ang < -Math.PI / 2) ang += Math.PI;
+      used.push({ x: mx - w / 2, y: my - w / 2, w, h: w });
+      others.push([mx, my]);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(ang);
+      ctx.lineWidth = 3;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = withAlpha(surface, 0.85);
+      ctx.strokeText(c.label, 0, 0);
+      ctx.fillStyle = withAlpha(ink, 0.7);
+      ctx.fillText(c.label, 0, 0);
+      ctx.restore();
     }
     ctx.textAlign = 'start';
   }
@@ -1069,14 +1115,14 @@
     onpointercancel={() => (lasso = null)}
     onpointerleave={() => (hover = null)}
     {onclick}
-    ondblclick={fit}
+    ondblclick={fitOrCycle}
     aria-label="Map of wells{raster || grid ? ' and the mapped surface' : ''}; drag to pan, wheel to zoom, double-click to fit{onlasso ? '; Shift-click a well or Shift-drag a lasso to mark' : ''}"
   ></canvas>
   <div class="tools">
     <IconButton icon="plus" label="Zoom in" size="sm" onclick={() => zoomBy(1.6)} />
     <IconButton icon="minus" label="Zoom out" size="sm" onclick={() => zoomBy(1 / 1.6)} />
     <!-- the kit has no "fit" icon: same look as IconButton, inline glyph -->
-    <button type="button" class="fitbtn" aria-label="Fit to data (double-click)" title="Fit to data (double-click)" onclick={fit}>
+    <button type="button" class="fitbtn" aria-label="Fit to data (double-click)" title="Fit to data; again: all wells (double-click)" onclick={fitOrCycle}>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />

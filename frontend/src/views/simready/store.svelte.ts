@@ -186,10 +186,24 @@ class SimStore {
     return g;
   });
 
-  /** Load the set-up for the open project (once per project generation). */
+  /**
+   * The value each input was last given automatically (UX-01). An input still holding it follows
+   * a newer default - the model chain's property once the chain models that role - while an input
+   * the user changed keeps their choice.
+   */
+  #auto: Record<AutoInput, string | number | null> = blankAuto();
+  #autoRoles: SimRoles = {};
+
+  /** Load the set-up for the open project (once per project generation); later calls re-read the
+   * grid-side defaults (the model chain may have made a property since). */
   async ensure() {
-    if (this.generation === project.generation && (this.setup || this.setupError)) return;
+    if (this.generation === project.generation && (this.setup || this.setupError)) {
+      if (this.setup) await this.loadGridSide();
+      return;
+    }
     this.generation = project.generation;
+    this.#auto = blankAuto();
+    this.#autoRoles = {};
     this.setup = null;
     this.setupError = null;
     this.defaults = null;
@@ -216,10 +230,14 @@ class SimStore {
     try {
       const d = await call<SimreadyDefaults>('simready_defaults');
       this.defaults = d;
-      const roles: SimRoles = {};
-      for (const [k, v] of Object.entries(d.properties)) if (v != null) roles[k as SimRole] = v;
-      // keep what the user (or this view) already assigned
-      this.roles = { ...roles, ...this.roles };
+      // keep what the user (or this view) assigned; roles still on their automatic value follow
+      const roles: SimRoles = { ...this.roles };
+      for (const [k, v] of Object.entries(d.properties) as [SimRole, string | null][]) {
+        if (v == null) continue;
+        if (roles[k] == null || roles[k] === this.#autoRoles[k]) roles[k] = v;
+        this.#autoRoles[k] = v;
+      }
+      this.roles = roles;
     } catch {
       this.defaults = null;
     }
@@ -246,15 +264,23 @@ class SimStore {
   #gridDefaults(s: SatSetup) {
     const props = project.summary?.grid?.properties ?? [];
     const has = (n: string | null) => !!n && props.some((p) => p.name === n);
-    if (!has(this.gridPorosity)) this.gridPorosity = s.defaults.grid.porosity;
-    if (!has(this.volPorosity)) this.volPorosity = this.gridPorosity;
+    const g = s.defaults.grid;
+    // an input follows its default while it holds the last automatic value (or nothing valid)
+    const follow = (k: AutoInput, value: string | number | null) => {
+      const cur = this[k];
+      if (cur === this.#auto[k] || (typeof cur === 'string' && !has(cur)) || (cur == null && k !== 'volNtg')) {
+        (this[k] as string | number | null) = value;
+      }
+      this.#auto[k] = value;
+    };
+    const linked = props.find((p) => p.kind === 'discrete' && p.curve && p.curve === this.rockCurve);
+    follow('gridPorosity', g.porosity);
+    follow('volPorosity', g.porosity ?? this.gridPorosity);
+    follow('gridPermeability', g.permeability);
+    follow('gridRockType', g.rockType ?? linked?.name ?? g.discrete[0] ?? null);
+    follow('volNtg', g.ntg ?? null);
     const swRole = this.roles.SWATINIT;
     if (!has(this.volSw) && typeof swRole === 'string' && has(swRole)) this.volSw = swRole;
-    if (!has(this.gridPermeability)) this.gridPermeability = s.defaults.grid.permeability;
-    if (!has(this.gridRockType)) {
-      const linked = props.find((p) => p.kind === 'discrete' && p.curve && p.curve === this.rockCurve);
-      this.gridRockType = linked?.name ?? s.defaults.grid.discrete[0] ?? null;
-    }
   }
 
   #adopt(s: SatSetup, initial: boolean) {
@@ -381,13 +407,18 @@ class SimStore {
   }
 
   async loadGrid() {
-    const r = await this.#run('Loading the grid', () => call('grid_load'));
+    const r = await this.#run('Loading the grid', () => project.loadGrid());
     if (r) {
       await project.refreshSummary();
       await this.loadGridSide();
       this.rev++;
     }
   }
+}
+
+type AutoInput = 'gridPorosity' | 'gridPermeability' | 'gridRockType' | 'volPorosity' | 'volNtg';
+function blankAuto(): Record<AutoInput, string | number | null> {
+  return { gridPorosity: null, gridPermeability: null, gridRockType: null, volPorosity: null, volNtg: null };
 }
 
 /** `AppliedSw.key` of an Sw restored from the stored model chain (no draft key known yet). */

@@ -548,7 +548,7 @@
           {#if cmp.data}
             <p class="note">
               {#if emptyPops.length}<span class="warn">No {emptyPops.map((p) => POP_SHORT[p].toLowerCase()).join(' or ')} values in this selection.</span>{/if}
-              Blocking located {fmt.int(loc?.nActive)} of {fmt.int(loc?.nSamples)} filtered samples in active cells{loc && loc.nOutside ? `, ${fmt.int(loc.nOutside)} outside the grid` : ''}{loc && loc.nInactive ? `, ${fmt.int(loc.nInactive)} in inactive cells` : ''}{loc && loc.nNoCoordinates ? `, ${fmt.int(loc.nNoCoordinates)} without coordinates` : ''}.
+              Blocking located {fmt.int(loc?.nActive)} of {fmt.int(loc?.nSamples)} filtered {qc.curve ?? ""} samples in active cells{loc && loc.nOutside ? `, ${fmt.int(loc.nOutside)} outside the grid` : ''}{loc && loc.nInactive ? `, ${fmt.int(loc.nInactive)} in inactive cells` : ''}{loc && loc.nNoCoordinates ? `, ${fmt.int(loc.nNoCoordinates)} without coordinates` : ''}.
               {#each cmp.data.notes as n (n)}<span> {n}</span>{/each}
             </p>
           {/if}

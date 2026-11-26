@@ -103,6 +103,21 @@ export interface WorkflowNode {
   /** ISO time the last run finished, and how long it took (ms, all intervals of a re-run) */
   updated: string | null;
   ms: number | null;
+  /** Sw and volumes steps: the properties the step reads, per role; [] for other steps */
+  reads: WorkflowRead[];
+}
+
+/** One input property of a Sw (sat_grid_apply) or volumes step. */
+export interface WorkflowRead {
+  role: 'porosity' | 'permeability' | 'rockType' | 'ntg' | 'sw';
+  /** the property read; null for N/G as a constant or none (= 1) */
+  property: string | null;
+  /** N/G given as a number; null otherwise */
+  constant: number | null;
+  /** id of the chain step that made `property`; null = imported or made outside the chain */
+  producer: string | null;
+  /** the chain's own property for this role when the step reads another one (null: it reads the chain's, or the chain has none) */
+  alternative: string | null;
 }
 
 export interface WorkflowStatus {

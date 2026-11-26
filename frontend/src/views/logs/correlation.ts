@@ -108,13 +108,14 @@ export function hangWells(key: string, data: Map<string, WellLogs>): Map<string,
 
 /** Order wells for display. `distance` measures from the first well of `names`. */
 export function orderWells(names: string[], order: WellOrder, info: (n: string) => WellInfo | undefined, anchor?: string | null): string[] {
-  const w = names.map((n) => ({ n, i: info(n) })).filter((x) => x.i);
-  if (order === 'easting') w.sort((a, b) => a.i!.x - b.i!.x);
-  else if (order === 'northing') w.sort((a, b) => b.i!.y - a.i!.y);
+  // wells without a location (null x / y) sort last
+  const w = names.map((n) => ({ n, i: info(n), x: info(n)?.x ?? Infinity, y: info(n)?.y ?? -Infinity })).filter((x) => x.i);
+  if (order === 'easting') w.sort((a, b) => a.x - b.x);
+  else if (order === 'northing') w.sort((a, b) => b.y - a.y);
   else if (order === 'distance') {
     const a0 = (anchor && w.find((x) => x.n === anchor)) || w[0];
     if (a0) {
-      const d = (x: (typeof w)[number]) => Math.hypot(x.i!.x - a0.i!.x, x.i!.y - a0.i!.y);
+      const d = (x: (typeof w)[number]) => (x === a0 ? 0 : Number.isFinite(Math.hypot(x.x - a0.x, x.y - a0.y)) ? Math.hypot(x.x - a0.x, x.y - a0.y) : Infinity);
       w.sort((a, b) => d(a) - d(b));
     }
   }

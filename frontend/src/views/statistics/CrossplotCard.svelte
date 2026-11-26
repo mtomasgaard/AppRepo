@@ -17,6 +17,7 @@
   import Colorbar from '$lib/ui/Colorbar.svelte';
   import DataTable from '$lib/ui/DataTable.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
+  import FilterRules from '$lib/ui/FilterRules.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import Legend from '$lib/ui/Legend.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
@@ -56,7 +57,7 @@
             logX: st.logX,
             logY: st.logY,
             fit: st.fit,
-            weighted: st.weighted,
+            weighted: true,
             filter: filter.value,
           },
         }
@@ -146,9 +147,9 @@
   {:else if d && d.nTotal === 0}
     <EmptyState
       title="No samples with both {st.xCurve} and {st.yCurve}"
-      message={d.nNonPositive ? `${fmt.plural(d.nNonPositive, 'sample')} were dropped as ≤ 0 on a log axis.` : 'Widen the global filter or pick other curves.'}
+      message={d.nNonPositive ? `${fmt.plural(d.nNonPositive, 'sample')} were dropped as ≤ 0 on a log axis.` : undefined}
       icon="filter"
-    />
+    ><FilterRules /></EmptyState>
   {:else if d}
     <Crossplot data={d} cloud={st.cloud} tool={st.brushTool} {fits} {hoverFit} oncolors={(c) => (colors = c)} />
 

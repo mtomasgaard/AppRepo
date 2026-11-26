@@ -12,6 +12,7 @@ Map / mesh coordinates are float32 offsets from the grid ``origin`` [x0, y0].
 from __future__ import annotations
 
 import functools
+import json
 import os
 
 import numpy as np
@@ -66,15 +67,12 @@ def _codes(model: GridModel, name: str | None) -> list[dict]:
 
 
 # ------------------------------------------------------------------- loading
-@endpoint(mutates=True)
-@_grid_errors
-def grid_load(api, geometry: str | None = None, properties: list | None = None, zones: list | None = None,
-              name: str | None = None):
-    """Load a 3D grid into the open project and return its GridSummary.
+_PREFETCH = "gridPrefetch"  # api.state key: (project, spec key, GridModel) read ahead by grid_prefetch
 
-    Without arguments, loads what the project manifest declares
-    (``project.meta["grid"]``). Relative paths resolve against the project folder.
-    """
+
+def _load_spec(api, geometry=None, properties=None, zones=None, name=None) -> dict:
+    """The grid to load: the arguments, else what the project manifest declares, with paths
+    resolved against the project folder."""
     project = api.require_project()
     if geometry is None:
         spec = dict(project.meta.get("grid") or {})
@@ -96,7 +94,53 @@ def grid_load(api, geometry: str | None = None, properties: list | None = None, 
         {**p, "file": _resolve(p.get("file"), base)} for p in (spec.get("properties") or [])
         if isinstance(p, dict)
     ]
-    model = load_grid(spec, project)
+    return spec
+
+
+def _spec_key(spec: dict) -> str:
+    return json.dumps(spec, sort_keys=True, default=str)
+
+
+@endpoint
+@_grid_errors
+def grid_prefetch(api):
+    """Read the project's declared grid ahead of ``grid_load`` without changing the project.
+
+    Not state-changing, so it runs beside the other (reading) calls instead of holding them
+    back: the UI starts it when a project with a declared grid opens, then ``grid_load``
+    (state-changing, a moment) attaches what was read. Returns ``{"ready": true}``, or
+    ``{"ready": false, "reason"}`` when the project declares no grid or one is loaded already.
+    """
+    project = api.require_project()
+    if project.grid is not None:
+        return {"ready": False, "reason": "loaded"}
+    if not (project.meta.get("grid") or {}).get("geometry"):
+        return {"ready": False, "reason": "no grid declared"}
+    spec = _load_spec(api)
+    key = _spec_key(spec)
+    hit = api.state.get(_PREFETCH)
+    if not (hit and hit[0] is project and hit[1] == key):
+        api.state[_PREFETCH] = (project, key, load_grid(spec, project))
+    return {"ready": True}
+
+
+@endpoint(mutates=True)
+@_grid_errors
+def grid_load(api, geometry: str | None = None, properties: list | None = None, zones: list | None = None,
+              name: str | None = None):
+    """Load a 3D grid into the open project and return its GridSummary.
+
+    Without arguments, loads what the project manifest declares
+    (``project.meta["grid"]``). Relative paths resolve against the project folder. A grid
+    read ahead by ``grid_prefetch`` for the same files is attached without reading them again.
+    """
+    project = api.require_project()
+    spec = _load_spec(api, geometry, properties, zones, name)
+    hit = api.state.pop(_PREFETCH, None)
+    if hit and hit[0] is project and hit[1] == _spec_key(spec):
+        model = hit[2]
+    else:
+        model = load_grid(spec, project)
     project.grid = model
     api.invalidate()
     return model.summary()

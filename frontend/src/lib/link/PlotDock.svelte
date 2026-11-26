@@ -9,7 +9,7 @@
   under the bar ('dock'), or the shell places them beside the view ('dock-right').
 -->
 <script lang="ts">
-  import { dock, MAX_DOCK_H, MIN_DOCK_H } from './dock.svelte';
+  import { dock, MIN_DOCK_H } from './dock.svelte';
   import MarkingBar from './MarkingBar.svelte';
   import PlotPanels from './PlotPanels.svelte';
 
@@ -22,7 +22,7 @@
   const below = $derived(mode === 'dock' && dock.open);
 
   // plots under the bar: drag the dock's top edge to resize them
-  const maxH = $derived(Math.min(MAX_DOCK_H, Math.round(windowH * 0.55)));
+  const maxH = $derived(dock.maxFor(windowH));
   const height = $derived(dock.heightFor(windowH));
   let resizing = $state<{ y: number; h: number } | null>(null);
   function onGripDown(e: PointerEvent) {
@@ -30,13 +30,18 @@
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   function onGripMove(e: PointerEvent) {
-    if (resizing) dock.setHeight(resizing.h + (resizing.y - e.clientY), maxH);
+    if (resizing) dock.setHeight(resizing.h + (resizing.y - e.clientY), windowH);
   }
+  /** arrows 8 px, Page up / down 48 px, Home / End the smallest / tallest; (UX-31) */
   function onGripKey(e: KeyboardEvent) {
-    const step = e.key === 'ArrowUp' ? 24 : e.key === 'ArrowDown' ? -24 : 0;
-    if (!step) return;
+    const steps: Record<string, number> = { ArrowUp: 8, ArrowDown: -8, PageUp: 48, PageDown: -48 };
+    let h: number | null = null;
+    if (e.key in steps) h = height + steps[e.key];
+    else if (e.key === 'Home') h = MIN_DOCK_H;
+    else if (e.key === 'End') h = maxH;
+    if (h == null) return;
     e.preventDefault();
-    dock.setHeight(height + step, maxH);
+    dock.setHeight(h, windowH);
   }
 </script>
 
@@ -50,7 +55,7 @@
       class:on={!!resizing}
       role="separator"
       aria-orientation="horizontal"
-      aria-label="Resize the plots (arrow up / down)"
+      aria-label="Resize the plots (arrows, Home / End; double-click resets)"
       aria-valuenow={height}
       aria-valuemin={MIN_DOCK_H}
       aria-valuemax={maxH}
@@ -60,6 +65,8 @@
       onpointerup={() => (resizing = null)}
       onpointercancel={() => (resizing = null)}
       onkeydown={onGripKey}
+      ondblclick={() => (dock.frac = null)}
+      title="Drag to resize · double-click: default height"
     ></div>
   {/if}
   <MarkingBar {dockable} fit={dock.fit} narrow={width < 1000} />

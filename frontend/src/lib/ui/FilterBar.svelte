@@ -164,22 +164,30 @@
     <Button size="sm" variant="ghost" icon="refresh" onclick={() => filter.reset()} title="Back to the project defaults">Reset</Button>
   {/if}
 
-  {#if dominance}
-    <button type="button" class="dominance" title={dominance.text} onclick={() => (filter.weighting = 'tvd')}>
-      <Icon name="warning" size={14} />
-      <span>{dominance.short}</span>
-      <span class="act">Weight by vertical thickness</span>
-    </button>
-  {/if}
-
-  <div class="summary num" aria-live="polite" class:stale={counts.stale}>
-    {fmt.plural(nWells, 'well')}
-    <span class="sep">·</span>
-    {fmt.plural(filter.activeZones.length, 'zone')}
-    {#if counts.data}
-      <span class="sep">·</span>
-      {fmt.plural(counts.data.nSamples, 'sample')}
+  <!-- warning, grid progress and counts share one right-hand group that may shrink but never adds
+       a row: the bar keeps its height when the warning comes and goes (UX-18) -->
+  <div class="right">
+    {#if project.gridBusy}
+      <span class="gridchip" role="status" title="Reading the project's 3D grid in the background; the grid views use it when it is in" data-grid-loading>
+        <span class="spinner" aria-hidden="true"></span>grid loading
+      </span>
     {/if}
+    {#if dominance}
+      <button type="button" class="dominance" title={dominance.text} onclick={() => (filter.weighting = 'tvd')}>
+        <Icon name="warning" size={14} />
+        <span class="dt">{dominance.short}</span>
+        <span class="act">TVD weight</span>
+      </button>
+    {/if}
+    <div class="summary num" aria-live="polite" class:stale={counts.stale}>
+      {fmt.plural(nWells, 'well')}
+      <span class="sep">·</span>
+      {fmt.plural(filter.activeZones.length, 'zone')}
+      {#if counts.data}
+        <span class="sep">·</span>
+        {fmt.plural(counts.data.nSamples, 'sample')}
+      {/if}
+    </div>
   </div>
 </div>
 
@@ -278,7 +286,45 @@
     padding-top: 6px;
     border-top: 1px solid var(--border);
   }
+  .right {
+    margin-left: auto;
+    flex: 1 1 260px;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .gridchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+  }
+  .spinner {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2px solid var(--grid);
+    border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .dt {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .dominance {
+    min-width: 0;
+    flex: 0 1 auto;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -304,7 +350,7 @@
     background: var(--surface-hover);
   }
   .summary {
-    margin-left: auto;
+    flex: none;
     color: var(--ink-2);
     font-size: var(--fs-sm);
     white-space: nowrap;

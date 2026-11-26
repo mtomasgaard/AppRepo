@@ -5,6 +5,7 @@
   per-well read-out, and the zone tops as a table.
 -->
 <script lang="ts">
+  import { dock } from '$lib/link/dock.svelte';
   import type { Snippet } from 'svelte';
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import type { WellLogs } from '$lib/api/types';
@@ -32,7 +33,7 @@
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
   import Select from '$lib/ui/Select.svelte';
   import { datumLabel, hangWells, orderWells, zoneExtents, type Hang } from './correlation';
-  import { capture, depthStep, drawCurveTrack, ellipsize, logValue, markRows, nearestRow, veilRows, yOf } from './draw';
+  import { capture, depthStep, drawCurveTrack, ellipsize, haloText, logValue, markRows, nearestRow, veilRows, yOf } from './draw';
   import { marking } from '$lib/state/marking.svelte';
   import { maskByRuns } from '$lib/link/runs';
   import { logs, type WellOrder } from './store.svelte';
@@ -450,11 +451,10 @@
           ctx.save();
           ctx.translate(P.x + ZONE_W / 2, (va + vb) / 2);
           ctx.rotate(-Math.PI / 2);
-          ctx.fillStyle = labelInk(col);
           ctx.font = `500 10px ${t.fontFamily}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(ellipsize(ctx, iv.zone, vb - va - 8), 0, 0);
+          haloText(ctx, ellipsize(ctx, iv.zone, vb - va - 8), 0, 0, col);
           ctx.restore();
         }
       }
@@ -626,10 +626,17 @@
     { value: 'northing', label: 'North → south' },
     { value: 'distance', label: 'Distance from first well' },
   ];
+
+  // plots lying over the view in a narrow window start below this toolbar (UX-06)
+  let toolbarH = $state(0);
+  $effect(() => {
+    dock.overlayTop = toolbarH;
+    return () => (dock.overlayTop = 0);
+  });
 </script>
 
 <div class="corr">
-  <div class="toolbar">
+  <div class="toolbar" bind:clientHeight={toolbarH}>
     {@render modeSwitch()}
     <span class="sep"></span>
     <MultiSelect

@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import threading
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -184,22 +185,23 @@ class GridModel:
         out_name = name if fmt == "roff" else "".join(ch for ch in name.upper() if ch.isalnum() or ch == "_")[:8]
         if not out_name:
             raise GridError(f"Property name {name!r} cannot be written as an Eclipse keyword.")
-        defined = np.isfinite(prop.values) & self.active
-        if prop.discrete:
-            data = np.ma.masked_array(np.where(defined, prop.values, 0).astype(np.int32), mask=~defined)
-            gp = xtgeo.GridProperty(
-                self.xgrid, name=out_name, values=data, discrete=True,
-                codes={int(k): str(v) for k, v in prop.codes.items()} or None,
-            )
-        else:
-            data = np.ma.masked_array(np.where(defined, prop.values, 0.0).astype(np.float64), mask=~defined)
-            gp = xtgeo.GridProperty(self.xgrid, name=out_name, values=data, discrete=False)
-        if fmt == "grdecl":
-            # Eclipse wants a value in every cell: fill what is undefined with 0
-            gp.values = np.ma.filled(gp.values, 0)
-            gp.to_file(str(path), fformat="grdecl", name=out_name)
-        else:
-            gp.to_file(str(path), fformat="roff", name=out_name)
+        with XTGEO_LOCK:
+            defined = np.isfinite(prop.values) & self.active
+            if prop.discrete:
+                data = np.ma.masked_array(np.where(defined, prop.values, 0).astype(np.int32), mask=~defined)
+                gp = xtgeo.GridProperty(
+                    self.xgrid, name=out_name, values=data, discrete=True,
+                    codes={int(k): str(v) for k, v in prop.codes.items()} or None,
+                )
+            else:
+                data = np.ma.masked_array(np.where(defined, prop.values, 0.0).astype(np.float64), mask=~defined)
+                gp = xtgeo.GridProperty(self.xgrid, name=out_name, values=data, discrete=False)
+            if fmt == "grdecl":
+                # Eclipse wants a value in every cell: fill what is undefined with 0
+                gp.values = np.ma.filled(gp.values, 0)
+                gp.to_file(str(path), fformat="grdecl", name=out_name)
+            else:
+                gp.to_file(str(path), fformat="roff", name=out_name)
         return str(path)
 
     def prop(self, name: str) -> GridProp:
@@ -477,7 +479,19 @@ def _check_overlap(zones: list[GridZone]) -> None:
             taken[k] = z.name
 
 
+# xtgeo's compiled core is not safe to enter from two threads at once: two concurrent calls
+# (e.g. Grid QC's parallel requests locating samples, or a grid read ahead while another view
+# locates samples) deadlocked inside xtgeo._internal (one thread waiting for its mutex while
+# holding the GIL). Every call into xtgeo goes through this lock.
+XTGEO_LOCK = threading.RLock()
+
+
 def load_grid(spec: dict, project: Any = None) -> GridModel:
+    with XTGEO_LOCK:
+        return _load_grid(spec, project)
+
+
+def _load_grid(spec: dict, project: Any = None) -> GridModel:
     """Load a grid described like ``project.meta["grid"]``.
 
     ``spec = {"geometry": path, "properties": [{name, file?, curve?, discrete?}],
