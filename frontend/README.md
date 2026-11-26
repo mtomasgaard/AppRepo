@@ -19,7 +19,8 @@ Any console / page / API error is printed and the exit code is 1.
 The harness exposes `window.__logatlas` (`setView`, `setTheme`, `openSample`,
 `highlight`, `setFilter`, `setMarking`, `markAction`, `setDock`, `pending()`, `idle()`, `state()`).
 `node ../tests/e2e/linked.mjs [--sample --theme --size --shots <dir>]` runs the linked-views
-scenario with real pointer gestures (part of `npm run e2e`).
+scenario with real pointer gestures, `node ../tests/e2e/chain.mjs [--theme --size --shots <dir>]` the
+model-chain scenario on Drogon (both part of `npm run e2e`).
 
 ## Adding a view
 
@@ -112,6 +113,14 @@ Kit plots with brushing built in (used by Statistics and by the dock - do not fo
 
 Colours: marked data keep their own colour, the rest recede; `theme.mark` / `var(--mark)` /
 `var(--mark-wash)` are for the brush shapes, casings, bands and flags only - never a data colour.
+
+## Model chain (`$lib/workflow`)
+
+`chain` (chain.svelte.ts) reads the stored model chain (`workflow_status`) and drives updates one
+step per call; `ModelStrip` is the summary strip both modelling views show (`zone`, `onopen`).
+After a view runs a step itself: `chain.ran(property, 'what happened')` - with "Update downstream"
+on, everything that depends on it is re-run. `chain.revision` bumps after an update re-ran something.
+Concept and rules: `docs/model-chain.md`.
 
 ## UI kit (`$lib/ui`)
 

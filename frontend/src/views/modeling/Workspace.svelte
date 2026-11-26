@@ -60,6 +60,11 @@
   import QcStrip from './QcStrip.svelte';
   import ResultsDrawer from './ResultsDrawer.svelte';
   import RunMenu from './RunMenu.svelte';
+  import ModelStrip from '$lib/workflow/ModelStrip.svelte';
+  import { chain } from '$lib/workflow/chain.svelte';
+  import type { PropertyHeadline, WorkflowCall, WorkflowNode, WorkflowWhatIf } from '$lib/api/types.workflow';
+  import type { ModelingParams } from '$lib/api/types.modeling';
+  import { paramDiff } from './store.svelte';
 
   // ------------------------------------------------------------ describe + results listing
   let desc = $state.raw<ModelingDescription | undefined>(undefined);
@@ -71,6 +76,7 @@
       const [d, p] = await Promise.all([
         call<ModelingDescription>('modeling_describe'),
         call<ModelingProperties>('modeling_properties'),
+        chain.refresh(),
       ]);
       if (id !== descSeq) return;
       desc = d;
@@ -89,6 +95,7 @@
   async function changed() {
     modeling.revision++;
     await project.refreshSummary();
+    void chain.refresh(); // a removed or renamed result leaves (or renames) its step of the chain
   }
 
   // ------------------------------------------------------------ zone
@@ -148,6 +155,12 @@
         if (!s.existing || !props.some((p) => p.name === s.existing)) s.existing = props[0]?.name ?? null;
         if (!s.outName) s.outName = defaultOutName(st.id, s.curve);
         if (st.id === 'facies' && !s.curve && s.existing) s.source = 'existing';
+        // a step of the stored model chain (a reopened project): open it as it was run
+        if (!s.initialised && s.params === null) {
+          const n = chainNode(st.id);
+          const c = n ? callFor(n) : null;
+          if (n && c) restoreFlags(s, st.id, n, c);
+        }
       }
       // no facies log but a net flag: N/G from the flag is the natural route
       const ntg = modeling.steps.ntg;
@@ -178,7 +191,7 @@
     untrack(() => fetchDefaults(s, stepId, req, key));
   });
 
-  async function fetchDefaults(s: StepState, id: StepId, req: ModelingDefaultsParams, key: string) {
+  async function fetchDefaults(s: StepState, id: StepId, req: ModelingDefaultsParams, key: string, fresh = false) {
     s.defaultsKey = key;
     s.defaultsFilter = JSON.stringify(req.filter ?? {});
     s.defaultsLoading = true;
@@ -186,7 +199,7 @@
     try {
       const d = await call<ModelingDefaults>('modeling_defaults', plain(req));
       if (s.defaultsKey !== key) return;
-      applyDefaults(s, id, d);
+      applyDefaults(s, id, d, fresh);
     } catch (e) {
       if (s.defaultsKey === key) s.defaultsError = toApiError(e, 'modeling_defaults');
     } finally {
@@ -194,16 +207,16 @@
     }
   }
 
-  function applyDefaults(s: StepState, id: StepId, d: ModelingDefaults) {
-    const p = plain(d.params);
-    delete p.filter;
-    delete p.zone;
-    delete p.kRange;
-    p.scaleUp ??= {};
+  function applyDefaults(s: StepState, id: StepId, d: ModelingDefaults, fresh = false) {
+    // going back to a step that was run: its stored recipe, not a new proposal (unless asked for)
+    const stored = fresh ? null : storedJob(id, d.interval);
+    const useStored = !!stored && stored.curve === d.params.curve;
+    const p = editable(useStored ? stored! : d.params);
     if (d.kind === 'continuous') p.transform ??= {};
     s.defaults = d;
     s.params = p;
     s.edited = {};
+    if (useStored) return;
     if (id === 'permeability') {
       const sec = d.suggestions.secondary.find((x) => x.property === stepOutput('porosity', desc));
       if (sec) s.correlation = Math.round(sec.dataCorrelation * 20) / 20;
@@ -215,7 +228,79 @@
   function repropose() {
     const req = defaultsReq;
     const key = defaultsKey(req);
-    if (req && key) fetchDefaults(step, stepId, req, key);
+    if (req && key) fetchDefaults(step, stepId, req, key, true);
+  }
+
+  // ------------------------------------------------------------ the stored recipe (model chain)
+  /** The chain step a modelling step stands for: the one that writes its output property. */
+  function chainNode(id: StepId): WorkflowNode | null {
+    const s = modeling.steps[id];
+    const own = chain.node(cleanName(s.outName));
+    if (own && own.stage === id) return own;
+    return chain.nodes.find((n) => n.stage === id && n.method.startsWith('modeling_')) ?? null;
+  }
+  /** The call of a chain step for the current interval (zone). */
+  function callFor(n: WorkflowNode, label = intervalLabel()): WorkflowCall | null {
+    return n.calls.find((c) => c.key === label) ?? (n.method === 'modeling_net_to_gross' ? n.calls[0] : null) ?? null;
+  }
+  function intervalLabel(): string {
+    if (modeling.zone) return modeling.zone;
+    const iv = desc?.intervals[0];
+    return iv ? `K${iv.kRange[0]}-${iv.kRange[1]}` : '';
+  }
+  function jobOf(c: WorkflowCall | null): ModelingParams | null {
+    return c && (c.method === 'modeling_run' || c.method === 'modeling_realizations') ? (c.params.params as ModelingParams) : null;
+  }
+  /** The stored job of step `id` for interval `label`, when the step writes the property the chain knows. */
+  function storedJob(id: StepId, label: string): ModelingParams | null {
+    const n = chain.node(cleanName(modeling.steps[id].outName));
+    return n && n.stage === id ? jobOf(callFor(n, label)) : null;
+  }
+  /** A job as the parameter panel edits it (zone and filter are added when it is sent). */
+  function editable(job: ModelingParams): ModelingParams {
+    const p = plain(job);
+    delete p.filter;
+    delete p.zone;
+    delete p.kRange;
+    p.scaleUp ??= {};
+    return p;
+  }
+  /** Set a step's choices (curve, per facies, co-simulation, N/G route) as its stored run had them. */
+  function restoreFlags(s: StepState, id: StepId, n: WorkflowNode, c: WorkflowCall) {
+    s.source = 'model';
+    s.outName = n.id;
+    if (c.method === 'modeling_net_to_gross') {
+      s.ntgRoute = 'facies';
+      s.netCodes = (c.params.netCodes as number[]) ?? s.netCodes;
+      return;
+    }
+    const job = jobOf(c);
+    if (!job) return;
+    if (job.curve) s.curve = job.curve;
+    if (id === 'ntg') {
+      s.ntgRoute = job.netCutoffs?.length ? 'cutoffs' : 'flag';
+      if (job.netCutoffs?.length) s.netCutoffs = plain(job.netCutoffs);
+    }
+    if (id === 'porosity' || id === 'permeability') s.perFacies = !!job.perFacies?.property;
+    if (id === 'permeability') {
+      s.cosim = !!job.secondary?.property;
+      if (job.secondary) s.correlation = job.secondary.correlation;
+      const fc: Record<string, number> = {};
+      for (const [code, o] of Object.entries(job.perFacies?.overrides ?? {})) if (o.secondary) fc[code] = o.secondary.correlation;
+      s.faciesCorrelation = fc;
+    }
+  }
+  /** Back to exactly the parameters the stored run used. */
+  function revertToStored() {
+    const n = stepNode;
+    const c = recipeCall;
+    const j = recipeJob;
+    if (!n || !c) return;
+    restoreFlags(step, stepId, n, c);
+    if (j) {
+      step.params = editable(j);
+      step.edited = {};
+    }
   }
 
   // ------------------------------------------------------------ the job and its queries
@@ -276,6 +361,93 @@
     { debounceMs: 60 },
   );
 
+  const stepNode = $derived(chain.status && desc ? chainNode(stepId) : null);
+  const recipeCall = $derived(stepNode && stepNode.id === cleanName(step.outName) ? callFor(stepNode) : null);
+  const recipeJob = $derived(jobOf(recipeCall));
+  const recipeDiff = $derived(recipeJob && job ? paramDiff(recipeJob, job) : []);
+
+  // ------------------------------------------------------------ what-if: the edit's effect downstream, not stored
+  let whatIf = $state.raw<{ key: string; r: WorkflowWhatIf } | null>(null);
+  let whatIfBusy = $state(false);
+  let whatIfError = $state.raw<ApiCallError | null>(null);
+  const whatIfKey = $derived(job ? JSON.stringify([stepNode?.id, recipeCall?.key, job, filter.value]) : '');
+  /** shown only while the parameters are exactly those it was computed for */
+  const whatIfShown = $derived(whatIf && whatIf.key === whatIfKey ? whatIf.r : null);
+  async function runWhatIf() {
+    if (!stepNode || !recipeCall || !job) return;
+    const key = whatIfKey;
+    whatIfBusy = true;
+    whatIfError = null;
+    try {
+      const r = await call<WorkflowWhatIf>('workflow_whatif', {
+        id: stepNode.id, key: recipeCall.key, params: { ...recipeCall.params, params: job, name: stepNode.id }, filter: filter.value,
+      });
+      whatIf = { key, r };
+    } catch (e) {
+      whatIfError = toApiError(e, 'workflow_whatif');
+    } finally {
+      whatIfBusy = false;
+    }
+  }
+  function zoneMean(h: PropertyHeadline | null | undefined): number | null {
+    if (!h || h.kind !== 'continuous') return null;
+    return h.zones?.find((z) => z.zone === modeling.zone)?.mean ?? h.mean ?? null;
+  }
+  const whatIfText = $derived.by(() => {
+    const r = whatIfShown;
+    if (!r) return null;
+    const parts: string[] = [];
+    for (const n of r.nodes) {
+      const a = zoneMean(n.stored as PropertyHeadline);
+      const b = zoneMean(n.whatIf);
+      if (a != null && b != null && (n.stage === 'porosity' || n.stage === 'permeability' || n.stage === 'ntg' || n.stage === 'sw'))
+        parts.push(`${n.id} ${fmt.num(a)} → ${fmt.num(b)}`);
+    }
+    const v = r.volumes;
+    if (v?.stored && v.whatIf) {
+      const gas = v.whatIf.giipFree > 0 && v.whatIf.stoiip <= 0;
+      const q = gas ? 'giipFree' : 'stoiip';
+      const f = gas ? 1e-9 : 1e-6;
+      const rel = v.stored[q] ? v.whatIf[q] / v.stored[q] - 1 : null;
+      parts.push(`${gas ? 'free GIIP' : 'STOIIP'} ${fmt.num(v.stored[q] * f)} → ${fmt.num(v.whatIf[q] * f)} ${gas ? 'GSm³' : 'MSm³'}${rel != null ? ` (${rel >= 0 ? '+' : '−'}${Math.abs(rel * 100).toFixed(1)} %)` : ''}`);
+    }
+    return parts.join(' · ');
+  });
+
+  // the chain re-ran steps: refresh what this view shows
+  let seenRevision = chain.revision;
+  $effect(() => {
+    const r = chain.revision;
+    if (r === seenRevision) return;
+    seenRevision = r;
+    untrack(() => {
+      modeling.revision++;
+      dataQ.refetch();
+      previewQ.refetch();
+      layerQ.refetch();
+    });
+  });
+  // the strip asked to open one of our steps
+  $effect(() => {
+    const f = chain.focus;
+    if (!f || !STEPS.some((s) => s.id === f.stage)) return;
+    untrack(() => openStep(f.stage as StepId, f.id));
+  });
+  function openStep(id: StepId, nodeId?: string) {
+    chain.focus = null;
+    modeling.step = id;
+    const n = nodeId ? chain.node(nodeId) : null;
+    if (n && cleanName(modeling.steps[id].outName) !== n.id) {
+      const c = n.calls.find((x) => x.key === intervalLabel()) ?? n.calls[0];
+      if (c && modeling.zone !== c.key && gridZones.includes(c.key)) modeling.zone = c.key;
+      if (c) restoreFlags(modeling.steps[id], id, n, c);
+    }
+  }
+  function openNode(n: WorkflowNode) {
+    if (STEPS.some((s) => s.id === n.stage)) openStep(n.stage as StepId, n.id);
+    else chain.open(n);
+  }
+
   // QC of the last run of this step in this zone; or from the session store (modeling_qc)
   const zoneKey = $derived(modeling.zone ?? '(grid)');
   const lastRun = $derived<ModelingRun | null>(step.runs[zoneKey] ?? null);
@@ -316,14 +488,18 @@
           .map((z) => `${z.zone} ${fmt.pct(z.model)}${z.log !== null ? ` (facies log ${fmt.pct(z.log)}, model at the wells ${fmt.pct(z.modelAtWells)})` : ''}`)
           .join('; ');
         runNotice = `${r.property}: net fraction ${fmt.pct(r.netFraction)} of ${fmt.int(r.nDefined)} cells (whole grid, from ${faciesOut})${zq ? ` - by zone: ${zq}` : ''}`;
+        await changed();
+        void chain.ran(r.property, `${stepMeta.label} was written`);
+        return;
       } else {
         busy = 'run';
         const r = await call<ModelingRun>('modeling_run', { params: job, name: outName, realization: modeling.realization });
         if (id !== actionSeq) return;
         s.runs = { ...s.runs, [zk]: r };
         modeling.qcTab = modeling.qcTab === 'realizations' ? 'distribution' : modeling.qcTab;
+        await changed();
+        void chain.ran(r.property, `${stepMeta.label.toLowerCase()} was run in ${zk}`);
       }
-      await changed();
     } catch (e) {
       if (id === actionSeq) actionError = toApiError(e);
     } finally {
@@ -344,6 +520,7 @@
       s.sets = { ...s.sets, [zk]: r };
       if (id === actionSeq) modeling.qcTab = 'realizations';
       await changed();
+      void chain.ran(r.set, `${r.n} ${stepMeta.label.toLowerCase()} realisations were run in ${zk}`);
     } catch (e) {
       if (id === actionSeq) actionError = toApiError(e);
     } finally {
@@ -385,6 +562,7 @@
 </script>
 
 <div class="ws">
+  <ModelStrip zone={modeling.zone} onopen={openNode} />
   <header class="bar">
     <div class="zone">
       {#if zoned}
@@ -441,6 +619,39 @@
 
   {#if descError}
     <div class="pad"><ErrorNotice error={descError} onretry={loadDescription} /></div>
+  {/if}
+  {#if recipeCall && stepNode && modelsHere(stepId)}
+    <div class="recipe" class:changed={recipeDiff.length > 0} data-recipe-line>
+      {#if recipeDiff.length}
+        <span class="rl">Changed since the stored run of {stepNode.id} in {recipeCall.key}:</span>
+        <span class="rd" title={recipeDiff.join('\n')}>{recipeDiff.slice(0, 4).join(' · ')}{recipeDiff.length > 4 ? ` · and ${recipeDiff.length - 4} more` : ''}</span>
+        <span class="rh">Run {modeling.zone ?? 'grid'} to apply{stepNode.downstream.length ? (chain.autoUpdate ? ` — ${fmt.plural(stepNode.downstream.length, 'dependent step')} will update` : ` — ${fmt.plural(stepNode.downstream.length, 'dependent step')} will be marked out of date`) : ''}.</span>
+        <Button size="sm" variant="ghost" onclick={revertToStored}>Revert to stored</Button>
+        {#if stepNode.downstream.length}
+          <Button size="sm" variant="ghost" icon="chart" disabled={whatIfBusy || !job} onclick={runWhatIf} title="Run this edit and everything after it on temporary copies, show the effect, store nothing" data-whatif>
+            {whatIfBusy ? 'Computing what-if…' : 'What-if downstream'}
+          </Button>
+        {/if}
+      {:else}
+        <span class="rl">These are the parameters {stepNode.id} was run with in {recipeCall.key}</span>
+        <span class="rh">
+          (seed {recipeJob?.seed ?? 1}{recipeCall.ranAt ? `, ${new Date(recipeCall.ranAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : ''})
+          {#if stepNode.state === 'current'}· current{:else}· <b>{stepNode.state === 'failed' ? 'failed' : 'out of date'}</b>: {stepNode.reasons[0] ?? ''}{/if}
+        </span>
+      {/if}
+    </div>
+    {#if whatIfShown && recipeDiff.length}
+      <div class="whatif" role="status" data-whatif-line>
+        <span class="wbadge">what-if · not stored</span>
+        <span>{whatIfText}</span>
+        <span class="rh">
+          (this edit run with {whatIfShown.ran.slice(1).join(', ')} on temporary copies in {fmt.duration(whatIfShown.ms)}{whatIfShown.volumes && whatIfShown.volumes.storedState !== 'current' ? '; the stored volumes are out of date, so compare with care' : ''}. Run {modeling.zone ?? 'grid'} to store it.)
+          {#each whatIfShown.notes as n, i (i)}{n} {/each}
+        </span>
+      </div>
+    {:else if whatIfError}
+      <div class="pad-s"><ErrorNotice compact error={whatIfError} title="The what-if failed" /></div>
+    {/if}
   {/if}
 
   <div class="body">
@@ -665,6 +876,50 @@
     border-top: 1px solid var(--border);
     background: var(--surface);
     padding: 4px 12px;
+  }
+  .recipe {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding: 4px 16px;
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .recipe.changed {
+    background: var(--accent-wash);
+    color: var(--ink);
+  }
+  .recipe .rl {
+    font-weight: 500;
+  }
+  .recipe .rd {
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+  }
+  .recipe .rh {
+    color: var(--ink-2);
+  }
+  .whatif {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding: 4px 16px 5px;
+    font-size: var(--fs-sm);
+    border-bottom: 1px dashed var(--accent);
+    background: var(--surface);
+    font-variant-numeric: tabular-nums;
+  }
+  .wbadge {
+    font-size: var(--fs-xs);
+    color: var(--accent-ink);
+    border: 1px dashed var(--accent);
+    border-radius: 999px;
+    padding: 0 7px;
+    white-space: nowrap;
   }
   .notice-line {
     margin: 0;

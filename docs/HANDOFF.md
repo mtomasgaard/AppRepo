@@ -73,13 +73,10 @@ the plot dock, brushable plots in `frontend/src/lib/plots/`).
 
 One agent at a time (request 12). Order of the remaining work:
 
-* Running: request 11, the live workflow chain - one Opus agent on a `worktree-agent-*` branch,
-  committing as it goes (merge that branch if it has commits not on this one; resume the agent with
-  a message if it was cut off). Brief: a recipe + dependency graph per computed grid property
-  (facies -> porosity -> permeability -> N/G -> Sw -> derived -> volumes), `workflow_status` /
-  `workflow_update`, recipes persisted in a sidecar so the model can be rebuilt after reopening, and a
-  model summary strip shared by the Modelling and Simulation model views showing headline numbers
-  (pore volume, HCPV, STOIIP) with the change since the previous run.
+* Merged: request 11, the live model chain (`logatlas/workflow/`, `workflow_*` endpoints, the model
+  strip in `frontend/src/lib/workflow/`, `docs/model-chain.md`, `tests/test_workflow.py`,
+  `tests/e2e/chain.mjs`, which is part of `npm run e2e`). The what-if is a button (4 - 5 s on
+  Drogon), not live while a slider is dragged.
 * Then request 14: ONE Opus UI/UX reviewer drives the integrated app through complete analysis
   workflows on both samples (through the e2e harness: real clicks, filters, zone chips, marking and
   the plot dock, moving between views, the modelling chain and its live update) and reports friction,

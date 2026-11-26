@@ -29,6 +29,7 @@ import numpy as np
 
 from ..encoding import nd
 from ..grid.model import XTGEO_MISSING, GridError, xtgeo_available
+from ..workflow.chain import forget_properties, recorded, rename_properties
 from .core import ApiError, endpoint
 
 
@@ -152,6 +153,7 @@ def modeling_preview(api, state, params: dict, axis: str = "k", index: int | Non
 
 
 @endpoint(mutates=True)
+@recorded
 @_modeling
 def modeling_run(api, state, params: dict, name: str, realization: int = 0):
     """Model the interval into grid property ``name`` (other intervals of an existing
@@ -165,6 +167,7 @@ def modeling_run(api, state, params: dict, name: str, realization: int = 0):
 
 
 @endpoint(mutates=True)
+@recorded
 @_modeling
 def modeling_realizations(api, state, params: dict, name: str, n: int = 20, keep: int = 0):
     """``n`` realisations summarised cell by cell as properties ``<name>_mean, _std, _p10, _p50,
@@ -178,6 +181,7 @@ def modeling_realizations(api, state, params: dict, name: str, n: int = 20, keep
 
 
 @endpoint(mutates=True)
+@recorded
 @_modeling
 def modeling_net_to_gross(api, state, facies: str, netCodes: list, name: str = "NTG"):
     """N/G from a facies property: 1 where the facies code is in ``netCodes``, else 0."""
@@ -220,6 +224,7 @@ def modeling_rename(api, state, name: str, newName: str):
 
     session = state["session"]
     mapping = rename(session.model, name, newName, session.qc)
+    rename_properties(api, {**mapping, name: str(newName).strip()})
     _changed(api, state)
     return {"renamed": mapping}
 
@@ -232,6 +237,7 @@ def modeling_remove(api, state, name: str):
 
     session = state["session"]
     removed = remove(session.model, name, session.qc)
+    forget_properties(api, [*removed, name])
     _changed(api, state)
     return {"removed": removed}
 

@@ -7,11 +7,15 @@
   so dragging a contact or editing a parameter shows its effect without saving.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { call } from '$lib/api/client';
+  import type { WorkflowNode, WorkflowSetVolumes, WorkflowVolumesParams } from '$lib/api/types.workflow';
   import { project } from '$lib/state/project.svelte';
+  import ModelStrip from '$lib/workflow/ModelStrip.svelte';
+  import { chain } from '$lib/workflow/chain.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
-  import { sr, STEPS, applyKey } from './store.svelte';
+  import { sr, STEPS, applyKey, CHAIN_KEY } from './store.svelte';
   import { createSimQueries } from './queries.svelte';
   import SummaryStrip from './SummaryStrip.svelte';
   import Stepper from './Stepper.svelte';
@@ -51,6 +55,11 @@
     const m = q.model;
     if (!a || !sr.autoApply || !m || q.fit.loading || !grid) return;
     const key = applyKey(sr.contacts, m, sr.gridInputs);
+    if (a.key === CHAIN_KEY) {
+      // restored from the model chain: the set-up as it is now is the baseline; later edits re-apply
+      untrack(() => (sr.applied = { ...a, key }));
+      return;
+    }
     if (key === a.key) return;
     const t = setTimeout(async () => {
       if (applying) return;
@@ -64,6 +73,91 @@
     return () => clearTimeout(t);
   });
 
+  // ---------------------------------------------------------------- the model chain
+  // the volumes shown here (from stored properties) are the model's volumes: the chain's last step
+  const chainVolumes = $derived.by<WorkflowVolumesParams | null>(() => {
+    const p = q.volParams;
+    if (!p || p.swModel || !p.sw) return null;
+    const { realisations: _r, swModel: _s, ...rest } = p;
+    return { ...rest, ...(sr.realSet ? { realisationSet: sr.realSet } : {}) };
+  });
+  const chainVolumesKey = $derived(chainVolumes ? JSON.stringify(chainVolumes) : null);
+  $effect(() => {
+    const key = chainVolumesKey;
+    if (!key || sr.dragging || !project.has('workflow_set_volumes')) return;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      // after a chain update in flight (it may be re-running these very volumes)
+      while (chain.busy && !cancelled) await new Promise((r) => setTimeout(r, 300));
+      if (cancelled) return;
+      try {
+        const r = await call<WorkflowSetVolumes>('workflow_set_volumes', { params: JSON.parse(key) });
+        if (r.changed) await chain.refresh();
+      } catch {
+        /* the volumes step shows its own errors */
+      }
+    }, 900);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  });
+  // after reopening: the Sw and volume inputs as the stored chain made them
+  let restoredFor = -1;
+  $effect(() => {
+    const st = chain.status;
+    if (!st || !sr.setup || restoredFor === project.generation) return;
+    restoredFor = project.generation;
+    untrack(() => restoreFromChain(st.nodes));
+  });
+  function restoreFromChain(nodes: WorkflowNode[]) {
+    const sw = nodes.find((n) => n.stage === 'sw');
+    const c = sw?.calls[0];
+    if (sw && c && !sr.applied) {
+      const p = c.params as Record<string, unknown>;
+      if (typeof p.porosity === 'string') sr.gridPorosity = p.porosity;
+      if (typeof p.permeability === 'string') sr.gridPermeability = p.permeability;
+      if (typeof p.rockTypeProperty === 'string') sr.gridRockType = p.rockTypeProperty;
+      if (p.integration === 'cell' || p.integration === 'centre') sr.integration = p.integration;
+      const outputs = (p.outputs as Record<string, string>) ?? {};
+      sr.applied = { name: sw.id, outputs, swlHeight: (p.swlHeight as number) ?? null, key: CHAIN_KEY, fwl: sr.fluid.fwl };
+      sr.roles.SWATINIT ??= sw.id;
+    }
+    const v = nodes.find((n) => n.stage === 'volumes')?.calls[0]?.params as WorkflowVolumesParams | undefined;
+    if (v) {
+      sr.volPorosity = v.porosity;
+      sr.volNtg = v.ntg ?? null;
+      if (v.sw) sr.volSw = v.sw;
+      if (v.groupBy?.[0]) sr.volGroupBy = v.groupBy[0];
+      if (v.contactRule) sr.contactRule = v.contactRule;
+      sr.realSet = v.realisationSet ?? null;
+    }
+  }
+  // the chain re-ran steps: everything shown here refetches
+  let seenRevision = chain.revision;
+  $effect(() => {
+    const r = chain.revision;
+    if (r === seenRevision) return;
+    seenRevision = r;
+    untrack(() => {
+      sr.rev++;
+      void sr.loadGridSide();
+    });
+  });
+  const STEP_OF = { sw: 3, derived: 4, volumes: 5 } as const;
+  $effect(() => {
+    const f = chain.focus;
+    if (!f || !(f.stage in STEP_OF)) return;
+    untrack(() => {
+      chain.focus = null;
+      sr.step = STEP_OF[f.stage as keyof typeof STEP_OF];
+    });
+  });
+  function openNode(n: WorkflowNode) {
+    if (n.stage in STEP_OF) sr.step = STEP_OF[n.stage as keyof typeof STEP_OF];
+    else chain.open(n);
+  }
+
   let scroller = $state<HTMLElement>();
   $effect(() => {
     void sr.step;
@@ -72,6 +166,7 @@
 </script>
 
 <div class="sim">
+  <ModelStrip onopen={openNode} />
   <SummaryStrip {q} />
   <div class="body">
     <Stepper {q} />

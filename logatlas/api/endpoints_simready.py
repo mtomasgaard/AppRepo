@@ -23,6 +23,7 @@ from ..simready import derive as dv
 from ..simready import export as ex
 from ..simready import volumetrics as vol
 from ..simready.simulator import SWATINIT_MODES
+from ..workflow.chain import recorded
 from .core import ApiError, endpoint
 
 
@@ -100,6 +101,7 @@ def simready_defaults(api):
 
 # ------------------------------------------------------------- calculator
 @endpoint(mutates=True)
+@recorded
 @_user_errors
 def simready_derive(api, name: str, operation: str, params: dict | None = None, curve: str | None = None,
                     contacts: dict | None = None):

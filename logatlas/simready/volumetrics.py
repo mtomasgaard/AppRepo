@@ -323,13 +323,19 @@ def realisations(grid: GridModel, contacts: ContactModel, base: dict, cases: lis
         v = volumetrics(grid, contacts, names["porosity"], names["ntg"], names["sw"], names["sg"], **kwargs)
         out_cases.append({"label": str(case.get("label") or f"Realisation {i + 1}"), "properties": names,
                           "totals": v["totals"]})
+    return {"cases": out_cases, "statistics": case_statistics(out_cases)}
+
+
+def case_statistics(cases: list[dict]) -> dict:
+    """Per quantity over cases ``[{totals}]``: n, mean, sample std, min, max, statistical P10 / P50 / P90
+    and their exceedance names (lowP90 = p10, midP50 = p50, highP10 = p90)."""
     stats = {}
     for q in QUANTITIES:
-        x = np.array([c["totals"][q] for c in out_cases], dtype=float)
+        x = np.array([c["totals"][q] for c in cases if q in c["totals"]], dtype=float)
         if x.size == 0:
             continue
         p10, p50, p90 = np.percentile(x, [10, 50, 90])
         stats[q] = {"n": int(x.size), "mean": float(x.mean()), "std": float(x.std(ddof=1)) if x.size > 1 else 0.0,
                     "min": float(x.min()), "max": float(x.max()), "p10": float(p10), "p50": float(p50), "p90": float(p90),
                     "lowP90": float(p10), "midP50": float(p50), "highP10": float(p90)}
-    return {"cases": out_cases, "statistics": stats}
+    return stats
