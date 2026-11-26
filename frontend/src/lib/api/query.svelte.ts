@@ -43,6 +43,9 @@ export interface Query<T> {
   refetch(): void;
 }
 
+/** counters for the UI benchmark (tests/e2e/perf.mjs): requests sent, answers dropped as superseded */
+export const queryStats = { sent: 0, superseded: 0 };
+
 export interface QueryOptions {
   debounceMs?: number;
 }
@@ -83,15 +86,22 @@ export function createQuery<T>(
     let started = false;
     const run = async () => {
       started = true;
+      queryStats.sent++;
       const t0 = performance.now();
       try {
         const result = await call<T>(s.method, params);
-        if (id !== seq) return;
+        if (id !== seq) {
+          queryStats.superseded++;
+          return;
+        }
         data = result;
         error = null;
         ms = Math.round(performance.now() - t0);
       } catch (e) {
-        if (id !== seq) return;
+        if (id !== seq) {
+          queryStats.superseded++;
+          return;
+        }
         error = toApiError(e, s.method);
       } finally {
         if (id === seq) loading = false;

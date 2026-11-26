@@ -3,6 +3,7 @@
  * tests navigate and wait on app state instead of brittle selectors.
  */
 import { failedCallCount, pendingCalls, whenIdle } from './api/client';
+import { queryStats } from './api/query.svelte';
 import type { Marking } from './api/types.marking';
 import { dock, type PanelId } from './link/dock.svelte';
 import { project } from './state/project.svelte';
@@ -12,6 +13,13 @@ import { quality } from './state/quality.svelte';
 import { ui, type ThemePref } from './state/ui.svelte';
 import { chain } from './workflow/chain.svelte';
 import { VIEWS, type ViewId } from '../views/index';
+import { st as statsUi } from '../views/statistics/shared.svelte';
+import { logs as logsUi } from '../views/logs/store.svelte';
+import { settings as mapUi } from '../views/map/mapState.svelte';
+import { sv as spatialUi } from '../views/spatial/state.svelte';
+
+/** view-local settings the benchmark (tests/e2e/perf.mjs) reads and changes, like a control would */
+const VIEW_STATE: Record<string, object> = { statistics: statsUi, logs: logsUi, map: mapUi, spatial: spatialUi };
 
 declare global {
   interface Window {
@@ -26,6 +34,8 @@ export function installTestHook() {
     pending: pendingCalls,
     failedCalls: failedCallCount,
     idle: () => whenIdle(),
+    /** createQuery counters (requests sent, answers dropped as superseded) - tests/e2e/perf.mjs */
+    queryStats: () => ({ ...queryStats }),
     setView: (id: ViewId) => {
       if (!VIEWS.some((v) => v.id === id)) throw new Error(`unknown view ${id}`);
       ui.view = id;
@@ -34,6 +44,15 @@ export function installTestHook() {
     openSample: (id: string) => project.openSample(id),
     openProject: (path: string) => project.openProject(path),
     highlight: (well: string | null) => (ui.highlightedWell = well),
+    /** read (no patch) or change view-local settings: viewState('logs', { well: 'A-1' }) */
+    viewState: (name: string, patch?: Record<string, unknown>) => {
+      const s = VIEW_STATE[name] as Record<string, unknown> | undefined;
+      if (!s) throw new Error(`no view state ${name}`);
+      if (patch) Object.assign(s, patch);
+      const out: Record<string, unknown> = {};
+      for (const k of ['well', 'mode', 'curve', 'zone', 'section', 'background', 'groupBy']) if (k in s) out[k] = JSON.parse(JSON.stringify(s[k] ?? null));
+      return out;
+    },
     setFilter: (f: {
       wells?: string[] | null;
       zones?: string[] | null;
