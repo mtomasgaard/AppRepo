@@ -186,3 +186,22 @@ there is no "run all zones". Times: facies 0.7-1.3 s per zone, porosity ~1.0 s, 
   plus the filter bar: ~150 px of header before content; stat tiles truncate their detail line
   ("v/v over 9,766 calibrating sa...") and the contacts table cuts the Rs column (`G05-...`).
 * The contacts help box tells the user to run "simready_derive 'regions'" - an endpoint name.
+* What-if downstream (porosity target mean 0.25 -> 0.15): 10.9 s, result "what-if · not stored:
+  PHIT_model 0.234 → 0.154 · KLOGH_model 434.4 → 417 · SW_SHF 0.912 → 0.912 · STOIIP 32.77 →
+  32.78 MSm³ (+0.0 %)" (`G13-whatif.png`) - clearly labelled, and it shows the same disconnect:
+  porosity -34 %, STOIIP +0.0 %. The "Changed since" line above it says "1 dependent step will
+  update" while the what-if ran 3.
+* Update downstream off -> Run: Perm / Sw / Volumes chips amber, numbers tagged "out of date",
+  button "Update 3 steps", reasons on hover ("PHIT_model changed (porosity was re-run)")
+  (`G14-manual-stale.png`). Update 3 steps: 10.4 s. Clear and honest.
+* Modelling offers "Spatial analysis fitted a gaussian model for PHIT: range 3,237 m ... Use the
+  fitted model" in the variogram section - the link the Map lacks (see D).
+* Data quality ≤ 60° with Update downstream on: all six steps go out of date with the reason
+  "the data filter changed (no filter -> INCL <= 60)", "Update 6 steps" offered, no automatic run
+  (as documented) (`G15-filter-change-stale.png`). The line under the strip still reports the
+  previous round ("After update of the out-of-date steps: re-ran ...") above six amber chips.
+* Reopen (Overview > Switch project > Open sample, 0.4 s): Modelling shows only "A grid is
+  needed - Load the project's grid" (`G16-reopen.png`); nothing says a saved 6-step model is
+  waiting. After loading (3.8 s) the strip offers *Rebuild model* with a clear sentence
+  (`G17-after-reload-grid.png`); Rebuild took **16.0 s** (docs: about 5 s) and reported volumes
+  "up to date without a re-run (its inputs came back identical)".
