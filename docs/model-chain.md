@@ -79,12 +79,15 @@ line saying what the last update re-ran, what it did not and why. A number whose
 is faded and tagged "out of date" or "updating"; a realisation-dependent number says over how many
 realisations it was taken. In the Modelling view, opening a step that was run restores the exact
 parameters of its recipe, and a line compares the edited parameters with the stored ones ("Changed
-since the stored run of PHIT_model in Valysar: majorRange: 1700 -> 3000 ...", with "Revert to stored").
+since the stored run of PHIT_model in Valysar: majorRange: 1700 -> 3000 ...", with "Revert to stored"
+and "What-if downstream", whose result is marked "what-if · not stored").
 
 ## Limits
 
-* There is no "what-if" mode: a change is seen downstream after the step is run (stored). The
-  co-simulated permeability on Drogon takes 2.5 - 3 s of a 4 - 5 s update.
+* "What-if downstream" (`workflow_whatif`) runs an edited step and its dependants on temporary copies
+  and shows the effect before anything is stored (the stored run then gives exactly those numbers:
+  same recipes, same seeds). It is a button, not live while dragging: on Drogon the co-simulated
+  permeability takes 2.5 - 3 s of a 4 - 5 s chain. Realisation sets downstream are left out of it.
 * Volumes over a realisation set use the stored members (`keep`), at most 100.
 * Sw per realisation is recomputed only for porosity sets (and the permeability set coupled to them);
   an N/G or Sw set replaces its property and leaves the rest as stored. A facies set reaches the

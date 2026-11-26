@@ -62,7 +62,7 @@
   import RunMenu from './RunMenu.svelte';
   import ModelStrip from '$lib/workflow/ModelStrip.svelte';
   import { chain } from '$lib/workflow/chain.svelte';
-  import type { WorkflowCall, WorkflowNode } from '$lib/api/types.workflow';
+  import type { PropertyHeadline, WorkflowCall, WorkflowNode, WorkflowWhatIf } from '$lib/api/types.workflow';
   import type { ModelingParams } from '$lib/api/types.modeling';
   import { paramDiff } from './store.svelte';
 
@@ -366,6 +366,54 @@
   const recipeJob = $derived(jobOf(recipeCall));
   const recipeDiff = $derived(recipeJob && job ? paramDiff(recipeJob, job) : []);
 
+  // ------------------------------------------------------------ what-if: the edit's effect downstream, not stored
+  let whatIf = $state.raw<{ key: string; r: WorkflowWhatIf } | null>(null);
+  let whatIfBusy = $state(false);
+  let whatIfError = $state.raw<ApiCallError | null>(null);
+  const whatIfKey = $derived(job ? JSON.stringify([stepNode?.id, recipeCall?.key, job, filter.value]) : '');
+  /** shown only while the parameters are exactly those it was computed for */
+  const whatIfShown = $derived(whatIf && whatIf.key === whatIfKey ? whatIf.r : null);
+  async function runWhatIf() {
+    if (!stepNode || !recipeCall || !job) return;
+    const key = whatIfKey;
+    whatIfBusy = true;
+    whatIfError = null;
+    try {
+      const r = await call<WorkflowWhatIf>('workflow_whatif', {
+        id: stepNode.id, key: recipeCall.key, params: { ...recipeCall.params, params: job, name: stepNode.id }, filter: filter.value,
+      });
+      whatIf = { key, r };
+    } catch (e) {
+      whatIfError = toApiError(e, 'workflow_whatif');
+    } finally {
+      whatIfBusy = false;
+    }
+  }
+  function zoneMean(h: PropertyHeadline | null | undefined): number | null {
+    if (!h || h.kind !== 'continuous') return null;
+    return h.zones?.find((z) => z.zone === modeling.zone)?.mean ?? h.mean ?? null;
+  }
+  const whatIfText = $derived.by(() => {
+    const r = whatIfShown;
+    if (!r) return null;
+    const parts: string[] = [];
+    for (const n of r.nodes) {
+      const a = zoneMean(n.stored as PropertyHeadline);
+      const b = zoneMean(n.whatIf);
+      if (a != null && b != null && (n.stage === 'porosity' || n.stage === 'permeability' || n.stage === 'ntg' || n.stage === 'sw'))
+        parts.push(`${n.id} ${fmt.num(a)} → ${fmt.num(b)}`);
+    }
+    const v = r.volumes;
+    if (v?.stored && v.whatIf) {
+      const gas = v.whatIf.giipFree > 0 && v.whatIf.stoiip <= 0;
+      const q = gas ? 'giipFree' : 'stoiip';
+      const f = gas ? 1e-9 : 1e-6;
+      const rel = v.stored[q] ? v.whatIf[q] / v.stored[q] - 1 : null;
+      parts.push(`${gas ? 'free GIIP' : 'STOIIP'} ${fmt.num(v.stored[q] * f)} → ${fmt.num(v.whatIf[q] * f)} ${gas ? 'GSm³' : 'MSm³'}${rel != null ? ` (${rel >= 0 ? '+' : '−'}${Math.abs(rel * 100).toFixed(1)} %)` : ''}`);
+    }
+    return parts.join(' · ');
+  });
+
   // the chain re-ran steps: refresh what this view shows
   let seenRevision = chain.revision;
   $effect(() => {
@@ -579,6 +627,11 @@
         <span class="rd" title={recipeDiff.join('\n')}>{recipeDiff.slice(0, 4).join(' · ')}{recipeDiff.length > 4 ? ` · and ${recipeDiff.length - 4} more` : ''}</span>
         <span class="rh">Run {modeling.zone ?? 'grid'} to apply{stepNode.downstream.length ? (chain.autoUpdate ? ` — ${fmt.plural(stepNode.downstream.length, 'dependent step')} will update` : ` — ${fmt.plural(stepNode.downstream.length, 'dependent step')} will be marked out of date`) : ''}.</span>
         <Button size="sm" variant="ghost" onclick={revertToStored}>Revert to stored</Button>
+        {#if stepNode.downstream.length}
+          <Button size="sm" variant="ghost" icon="chart" disabled={whatIfBusy || !job} onclick={runWhatIf} title="Run this edit and everything after it on temporary copies, show the effect, store nothing" data-whatif>
+            {whatIfBusy ? 'Computing what-if…' : 'What-if downstream'}
+          </Button>
+        {/if}
       {:else}
         <span class="rl">These are the parameters {stepNode.id} was run with in {recipeCall.key}</span>
         <span class="rh">
@@ -587,6 +640,18 @@
         </span>
       {/if}
     </div>
+    {#if whatIfShown && recipeDiff.length}
+      <div class="whatif" role="status" data-whatif-line>
+        <span class="wbadge">what-if · not stored</span>
+        <span>{whatIfText}</span>
+        <span class="rh">
+          (this edit run with {whatIfShown.ran.slice(1).join(', ')} on temporary copies in {fmt.duration(whatIfShown.ms)}{whatIfShown.volumes && whatIfShown.volumes.storedState !== 'current' ? '; the stored volumes are out of date, so compare with care' : ''}. Run {modeling.zone ?? 'grid'} to store it.)
+          {#each whatIfShown.notes as n, i (i)}{n} {/each}
+        </span>
+      </div>
+    {:else if whatIfError}
+      <div class="pad-s"><ErrorNotice compact error={whatIfError} title="The what-if failed" /></div>
+    {/if}
   {/if}
 
   <div class="body">
@@ -836,6 +901,25 @@
   }
   .recipe .rh {
     color: var(--ink-2);
+  }
+  .whatif {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding: 4px 16px 5px;
+    font-size: var(--fs-sm);
+    border-bottom: 1px dashed var(--accent);
+    background: var(--surface);
+    font-variant-numeric: tabular-nums;
+  }
+  .wbadge {
+    font-size: var(--fs-xs);
+    color: var(--accent-ink);
+    border: 1px dashed var(--accent);
+    border-radius: 999px;
+    padding: 0 7px;
+    white-space: nowrap;
   }
   .notice-line {
     margin: 0;

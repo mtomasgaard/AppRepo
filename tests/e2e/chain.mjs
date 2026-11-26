@@ -153,6 +153,14 @@ try {
   const diff = await page.locator('[data-recipe-line]').innerText();
   check(/Changed since the stored run/.test(diff) && /majorRange/.test(diff), `"what changed" compares with the stored recipe ("${diff.replace(/\s+/g, ' ').slice(0, 140)}")`);
   await shot('3-edited');
+  await clickEnabled('[data-whatif]');
+  await settle(300);
+  const wi = (await page.locator('[data-whatif-line]').innerText()).replace(/\s+/g, ' ');
+  const wiStoiip = /STOIIP [\d.,]+ → ([\d.,]+) MSm³/.exec(wi)?.[1];
+  check(/not stored/.test(wi) && !!wiStoiip, `what-if before storing: "${wi.slice(0, 150)}"`);
+  cs = await chainState();
+  check(cs.nodes.every((n) => n.state === 'current') && Math.abs(volumes(cs).headline.stoiip - v0.headline.stoiip) < 1, 'the what-if changed nothing stored');
+  await shot('3b-whatif');
   await clickEnabled('[data-modeling-run]');
   // the strip shows the dependants updating, step by step
   await page.waitForFunction(() => window.__logatlas.state().chain.busy, null, { timeout: 30_000 }).catch(() => {});
@@ -169,6 +177,7 @@ try {
   const v1 = volumes(cs);
   const change = v1.headline.stoiip / v1.previous.stoiip - 1;
   check(Math.abs(change) > 0.005 && Math.abs(v1.previous.stoiip - v0.headline.stoiip) < 1, `STOIIP ${(v1.previous.stoiip / 1e6).toFixed(2)} -> ${(v1.headline.stoiip / 1e6).toFixed(2)} MSm3 (${(change * 100).toFixed(1)} %)`);
+  check(wiStoiip === (v1.headline.stoiip / 1e6).toFixed(2), `the stored run gives the STOIIP the what-if showed (${wiStoiip})`);
   const stoiipText = await page.locator('[data-chain-number="stoiip"]').innerText();
   check(/from/.test(stoiipText) && /%/.test(stoiipText), `the strip shows the change: "${stoiipText.replace(/\s+/g, ' ')}"`);
   const roundText = await page.locator('[data-chain-round]').innerText();
@@ -178,6 +187,31 @@ try {
   await app.view('simready');
   await settle(800);
   await shot('6-updated-simready');
+
+  // ---------------------------------------------------------------- Update downstream off: marked, one click
+  log('Update downstream off: a run marks the dependants out of date; one click updates them');
+  await app.view('modeling');
+  await page.locator('[data-model-strip] label', { hasText: 'Update downstream' }).click();
+  await settle(300);
+  await page.locator('[data-modeling-step="porosity"]').click();
+  await settle(400);
+  await fill('Mean', 0.25);
+  await settle(600);
+  await clickEnabled('[data-modeling-run]');
+  await settle(800);
+  cs = await chainState();
+  check(!cs.autoUpdate && [ids.permeability, 'SW_SHF', 'volumes'].every((id) => stateOf(cs, id) === 'stale') && stateOf(cs, ids.porosity) === 'current',
+    `with the switch off the dependants are only marked (${cs.nodes.map((n) => `${n.id}:${n.state}`).join(', ')})`);
+  const stoiipStale = await page.locator('[data-chain-number="stoiip"]').innerText();
+  check(/out of date/.test(stoiipStale), `the stale STOIIP is not shown as current: "${stoiipStale.replace(/\s+/g, ' ')}"`);
+  await shot('5b-manual-stale');
+  await clickEnabled('[data-chain-update]');
+  await settle(800);
+  cs = await chainState();
+  check(cs.nodes.every((n) => n.state === 'current') && cs.round?.ran.length === 3, `"Update 3 steps" re-ran ${cs.round?.ran.map((r) => r.id).join(', ')}`);
+  await page.locator('[data-model-strip] label', { hasText: 'Update downstream' }).click();
+  await settle(300);
+  clean('manual update');
 
   // ---------------------------------------------------------------- the data filter is an input
   log('Data filter: an inclination limit makes the scale-up, and everything after it, out of date');
@@ -193,6 +227,7 @@ try {
 
   // ---------------------------------------------------------------- reopen and rebuild
   log('Reopen the project, Rebuild model');
+  const vBefore = volumes(await chainState());
   if (!(await hook((p) => window.__logatlas.openProject(p), dir))) throw new Error('could not reopen');
   await app.view('modeling');
   await clickEnabled('[data-modeling-load]');
@@ -205,7 +240,7 @@ try {
   cs = await chainState();
   check(cs.nodes.every((n) => n.state === 'current' && !n.missing.length), `rebuilt: ${cs.round?.ran.map((r) => `${r.id} ${Math.round(r.ms)} ms`).join(', ')}`);
   const v2 = volumes(cs);
-  check(Math.abs(v2.headline.stoiip - v1.headline.stoiip) / v1.headline.stoiip < 1e-6, 'the rebuilt model has the same STOIIP (same seeds, same recipes)');
+  check(Math.abs(v2.headline.stoiip - vBefore.headline.stoiip) / vBefore.headline.stoiip < 1e-6, 'the rebuilt model has the same STOIIP (same seeds, same recipes)');
   clean('rebuild');
   await shot('9-rebuilt');
 } catch (e) {

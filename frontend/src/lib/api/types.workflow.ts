@@ -182,3 +182,28 @@ export type WorkflowVolumes = Omit<SimreadyVolumetrics, 'realisations'> & {
     swFromModel: boolean;
   } | null;
 };
+
+/** workflow_whatif params: the edited endpoint parameters of call `key` of step `id`. */
+export interface WorkflowWhatIfParams {
+  id: string;
+  /** the call's key: the interval of a modelling step, '' otherwise */
+  key?: string;
+  /** e.g. {params: ModelingParams, name, realization} for a modelling step */
+  params: Record<string, unknown>;
+  filter?: Filter;
+}
+
+/** What the edited parameters would do downstream, computed on temporary properties; nothing is stored. */
+export interface WorkflowWhatIf {
+  id: string;
+  key: string;
+  /** per step re-run on temporary copies: its stored headline (and state) and the what-if one */
+  nodes: { id: string; stage: WorkflowStage; stored: WorkflowHeadline | null; storedState: WorkflowState; whatIf: PropertyHeadline | null }[];
+  /** the model's volumes both ways (null when the chain has no volumes step) */
+  volumes: { stored: VolumesHeadline | null; storedState: WorkflowState; whatIf: VolumesHeadline | null } | null;
+  /** steps run, in order */
+  ran: string[];
+  /** e.g. realisation sets left out */
+  notes: string[];
+  ms: number;
+}

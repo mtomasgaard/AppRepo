@@ -81,6 +81,17 @@ def workflow_set_volumes(api, params: dict):
 
 @endpoint(mutates=True)
 @_user_errors
+def workflow_whatif(api, id: str, params: dict, key: str = "", filter: dict | None = None):
+    """What the edited ``params`` (the endpoint parameters of call ``key`` of step ``id``: for a
+    modelling step ``{params: ModelingParams, name, realization}``) would do downstream, BEFORE they
+    are stored: the step and its dependants are run on temporary properties, the volumes computed,
+    and the temporary properties removed. Returns per step the stored and the what-if headline
+    numbers, and the volumes both ways. Nothing stored changes."""
+    return chain.whatif(api, str(id), str(key or ""), dict(params or {}), filter)
+
+
+@endpoint(mutates=True)
+@_user_errors
 def workflow_settings(api, autoUpdate: bool):
     """Keep the "Update downstream" setting with the project's recipes."""
     chain.set_auto_update(api, autoUpdate)

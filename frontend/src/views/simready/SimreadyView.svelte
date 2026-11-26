@@ -85,8 +85,11 @@
   $effect(() => {
     const key = chainVolumesKey;
     if (!key || sr.dragging || !project.has('workflow_set_volumes')) return;
+    let cancelled = false;
     const t = setTimeout(async () => {
-      if (chain.busy) return;
+      // after a chain update in flight (it may be re-running these very volumes)
+      while (chain.busy && !cancelled) await new Promise((r) => setTimeout(r, 300));
+      if (cancelled) return;
       try {
         const r = await call<WorkflowSetVolumes>('workflow_set_volumes', { params: JSON.parse(key) });
         if (r.changed) await chain.refresh();
@@ -94,7 +97,10 @@
         /* the volumes step shows its own errors */
       }
     }, 900);
-    return () => clearTimeout(t);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   });
   // after reopening: the Sw and volume inputs as the stored chain made them
   let restoredFor = -1;

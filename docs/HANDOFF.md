@@ -74,7 +74,7 @@ All four review-fix branches are merged (every report in `docs/review/` ends wit
 * Request 11, the live workflow chain: built on its worktree branch (`logatlas/workflow/`,
   `workflow_*` endpoints, the model strip in `frontend/src/lib/workflow/`, `docs/model-chain.md`,
   `tests/test_workflow.py`, `tests/e2e/chain.mjs`). Merge it, rebuild the bundle, run the checks.
-  Not built: a "what-if" mode (effect on the volumes before storing a run).
+  The what-if is a button (4 - 5 s on Drogon), not live while a slider is dragged.
 * Then request 14: ONE Opus UI/UX reviewer drives the integrated app through complete analysis
   workflows on both samples (through the e2e harness: real clicks, filters, zone chips, marking and
   the plot dock, moving between views, the modelling chain and its live update) and reports friction,

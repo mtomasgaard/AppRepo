@@ -231,7 +231,7 @@
             {#each numbers as x (x.key)}
               {@const s = nodeState(x.node)}
               {@const stale = s !== 'current'}
-              <button class="num" class:stale onclick={() => open(x.node)} title={[x.note, stale ? `${stateWord(s)}: ${x.node.reasons.join('; ')}` : null].filter(Boolean).join('\n')} data-chain-number={x.key}>
+              <button class="num" class:stale class:secondary={x.key === 'pv'} onclick={() => open(x.node)} title={[x.note, stale ? `${stateWord(s)}: ${x.node.reasons.join('; ')}` : null].filter(Boolean).join('\n')} data-chain-number={x.key}>
                 <span class="nl">{x.label}</span>
                 <span class="nv">{x.value}</span>
                 {#if x.change}
@@ -250,7 +250,9 @@
 
         <div class="ctl">
           <Toggle label="Update downstream" checked={chain.autoUpdate} onchange={(on) => chain.setAutoUpdate(on)} />
-          {#if missing.length && !chain.busy}
+          {#if chain.status && !chain.status.gridLoaded}
+            <span class="muted small">load the grid to update or rebuild the model</span>
+          {:else if missing.length && !chain.busy}
             <Button size="sm" variant="primary" icon="refresh" onclick={() => chain.rebuild()} title="Regenerate every computed property from its recipe (same seeds: the same model)" data-chain-rebuild>
               Rebuild model
             </Button>
@@ -467,6 +469,12 @@
     font: inherit;
     cursor: pointer;
     white-space: nowrap;
+  }
+  /* narrow windows: pore volume gives way to HCPV and the in-place volume */
+  @media (max-width: 1280px) {
+    .num.secondary {
+      display: none;
+    }
   }
   .num:hover {
     background: var(--surface-hover);

@@ -388,3 +388,28 @@ def test_endpoints_over_the_json_boundary(tmp_path):
     assert not env["ok"] and env["error"]["kind"] == "user" and "no step 'nope'" in env["error"]["message"]
     env = json.loads(api.call("workflow_update", json.dumps({"ids": ["SW_M"]})))
     assert env["ok"] and env["result"]["ran"] == []  # already current: nothing to do
+
+
+def test_what_if_predicts_the_stored_run_without_changing_anything(tmp_path):
+    api, project, model = _new_case(tmp_path)
+    build_chain(api, phi_mean=0.15)
+    before = {n: p.values.copy() for n, p in model.props.items()}
+    sidecar = (tmp_path / SIDECAR_FILENAME).read_text()
+    edited = {"params": phi_params(0.20, 900.0), "name": "PHI_M", "realization": 0}
+    w = api.invoke("workflow_whatif", id="PHI_M", key="Upper", params=edited)
+    assert w["ran"] == ["PHI_M", "PERM_M", "SW_M", "volumes"]
+    assert w["volumes"]["storedState"] == "current" and w["volumes"]["whatIf"]["stoiip"] > 1.15 * w["volumes"]["stored"]["stoiip"]
+    phi = next(n for n in w["nodes"] if n["id"] == "PHI_M")
+    assert phi["whatIf"]["property"] == "PHI_M" and phi["whatIf"]["mean"] > phi["stored"]["mean"]
+    # nothing stored changed: properties, chain, sidecar
+    assert set(model.props) == set(before) and not any(n.startswith("__whatif__") for n in model.props)
+    for n, v in before.items():
+        np.testing.assert_array_equal(model.props[n].values, v)
+    assert (tmp_path / SIDECAR_FILENAME).read_text() == sidecar
+    assert all(s == "current" for s in states(api).values())
+    # storing the same edit gives exactly the volumes the what-if showed (same recipes, same seeds)
+    api.invoke("modeling_run", **edited)
+    up = api.invoke("workflow_update", **{"from": "PHI_M"})
+    stored = next(r for r in up["ran"] if r["id"] == "volumes")["after"]
+    assert stored["stoiip"] == pytest.approx(w["volumes"]["whatIf"]["stoiip"], rel=1e-9)
+    assert stored["pv"] == pytest.approx(w["volumes"]["whatIf"]["pv"], rel=1e-9)

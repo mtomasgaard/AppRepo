@@ -336,6 +336,8 @@ def recorded(fn):
     def wrapper(api, **params):
         t0 = time.perf_counter()
         result = fn(api, **params)
+        if api.state.get(WHATIF_FLAG):
+            return result  # a what-if run on temporary properties is not part of the model
         try:
             record(api, fn.__name__, params, result, round((time.perf_counter() - t0) * 1000, 1))
         except Exception:  # noqa: BLE001 - the chain must never break a run
@@ -632,6 +634,95 @@ def update(api, from_: str | None = None, to: str | None = None, ids: list[str] 
         "totalMs": round((time.perf_counter() - t0) * 1000, 1),
     })
     return out
+
+
+# ---------------------------------------------------------------- what-if
+WHATIF_FLAG = "workflowWhatIf"
+WHATIF_PREFIX = "__whatif__"
+
+
+def whatif(api, node_id: str, key: str, params: dict, current_filter: dict | None = None) -> dict:
+    """The effect of edited parameters of one call of step ``node_id`` on everything downstream,
+    BEFORE they are stored: the edited call and every dependent recipe are run on temporary copies
+    of the properties (``__whatif__<name>``), the volumes computed from those, and every temporary
+    property removed again. Nothing of the stored model or its chain changes. Realisation sets
+    downstream are left out (and named in ``notes``)."""
+    project = api.require_project()
+    model = project.grid
+    if model is None:
+        raise ValueError("No 3D grid is loaded.")
+    wf = get_workflow(project)
+    node = wf.nodes.get(node_id)
+    if node is None:
+        raise ValueError(f"The model chain has no step {node_id!r}.")
+    if key not in node.calls:
+        raise ValueError(f"{node_id} has no recipe for {key or 'its interval'}; run it there first.")
+    t0 = time.perf_counter()
+    nodes = order(wf.node_list())
+    affected = descendants(nodes, node_id)
+    sets = {n.id for n in nodes if n.set and n.id in affected and n.id != node_id}
+    skipped = set()
+    for s in sets:
+        skipped |= descendants(nodes, s)
+    run_nodes = [n for n in nodes if n.id in affected and n.id not in skipped]
+    mapping: dict[str, str] = {}
+    for n in run_nodes:
+        for o in n.outputs:
+            mapping[o] = WHATIF_PREFIX + o
+        if n.set:
+            mapping[n.set] = WHATIF_PREFIX + n.set
+    stored = wf.nodes.get("volumes")
+    states = evaluate(nodes, ChainProbe(project, current_filter))
+    out_nodes, volumes, notes = [], None, []
+    if skipped:
+        notes.append("Not included (realisation sets and what depends on them): " + ", ".join(sorted(skipped)) + ".")
+    api.state[WHATIF_FLAG] = True
+    try:
+        for n in run_nodes:
+            for o in n.outputs:  # start from the stored property, so intervals not re-run are kept
+                p = model.props.get(o)
+                if p is not None:
+                    model.add_property(mapping[o], p.values, discrete=p.discrete, codes=p.codes, curve=None,
+                                       meta=copy.deepcopy(p.meta))
+            for call in n.ordered_calls():
+                prm = params if (n.id == node_id and call.key == key) else call.params
+                prm = with_filter(call.method, prm, current_filter)
+                for old, new in mapping.items():
+                    prm = rename_in(prm, old, new)
+                prm = copy.deepcopy(prm)
+                if prm.get("name") in mapping:
+                    prm["name"] = mapping[prm["name"]]
+                if isinstance(prm.get("outputs"), dict):
+                    prm["outputs"] = {k: mapping.get(v, v) for k, v in prm["outputs"].items()}
+                if call.method == "volumes":
+                    plain = {k: v for k, v in prm.items() if k not in ("realisationSet", "swFromModel")}
+                    volumes = volume_headline(api.invoke("simready_volumetrics", **plain))
+                    if prm.get("realisationSet"):
+                        notes.append("The what-if volumes are those of the base properties; the spread over the "
+                                     "realisation set is not recomputed.")
+                else:
+                    api.invoke(call.method, **prm)
+            if n.method != "volumes":
+                tmp = Node(n.id, n.stage, n.method, [mapping[o] for o in n.outputs], set=mapping.get(n.set) if n.set else None)
+                h = property_headline(model, tmp)
+                if h is not None:
+                    h["property"] = n.outputs[0] if n.outputs else n.id
+                out_nodes.append({"id": n.id, "stage": n.stage, "stored": n.headline, "storedState": states[n.id].state, "whatIf": h})
+    finally:
+        api.state.pop(WHATIF_FLAG, None)
+        for name in [nm for nm in model.props if nm.startswith(WHATIF_PREFIX)]:
+            model.remove_property(name)
+        session = (api.state.get("modeling") or {}).get("session")
+        if session is not None:
+            for name in [nm for nm in session.qc if nm.startswith(WHATIF_PREFIX)]:
+                session.qc.pop(name, None)
+        api.invalidate()
+    return {
+        "id": node_id, "key": key, "nodes": out_nodes,
+        "volumes": {"stored": stored.headline, "storedState": states["volumes"].state, "whatIf": volumes} if stored else None,
+        "ran": [n.id for n in run_nodes], "notes": notes,
+        "ms": round((time.perf_counter() - t0) * 1000, 1),
+    }
 
 
 def set_auto_update(api, on: bool) -> None:
