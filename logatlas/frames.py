@@ -101,7 +101,8 @@ def from_frames(
     discrete = {str(c).upper() for c in discrete}
     warnings: list[str] = []
 
-    raws = _log_wells(logs, columns, units, depth_f, xy_f, null_values, codes, discrete, warnings)
+    keep: list = []
+    raws = _log_wells(logs, columns, units, depth_f, xy_f, null_values, codes, discrete, warnings, keep)
     picks = _tops(tops, columns, depth_f, xy_f, warnings)
     heads = _heads(wells, columns, depth_f, xy_f, warnings)
     trajs = _trajectories(trajectories, columns, depth_f, xy_f, warnings)
@@ -115,6 +116,7 @@ def from_frames(
     project = assemble_project(
         raws, picks, heads, trajs, manifest=manifest, warnings=warnings, name=name, path=None,
         polylines=lines, grid=grid_spec, sources=Sources(root=None, manifest=manifest),
+        shared=keep,
     )
     if warnings:
         shown = "\n  ".join(warnings[:8]) + (f"\n  ... {len(warnings) - 8} more" if len(warnings) > 8 else "")
@@ -181,6 +183,8 @@ def _length_factor(unit: str | None, what: str) -> float:
 def _numeric(s: pd.Series, what: str, warnings: list[str]) -> np.ndarray | None:
     """Float64 values of a column (nullable, Arrow-backed, integer or text numbers); None for text."""
     dtype = s.dtype
+    if dtype == np.float64:
+        return s.to_numpy()  # a view (read-only): callers copy before changing anything
     if pd.api.types.is_bool_dtype(dtype):
         return s.to_numpy(dtype=np.float64, na_value=np.nan)
     if pd.api.types.is_numeric_dtype(dtype) and not isinstance(dtype, pd.CategoricalDtype):
@@ -198,12 +202,18 @@ def _numeric(s: pd.Series, what: str, warnings: list[str]) -> np.ndarray | None:
     return num.to_numpy(dtype=np.float64, na_value=np.nan)
 
 
-def _blank_nulls(v: np.ndarray, null_values: tuple, counts: dict[str, int], name: str) -> None:
-    hit = np.isin(v, null_values)
-    k = int(hit.sum())
+def _blank_nulls(v: np.ndarray, null_values: tuple, counts: dict[str, int], name: str) -> np.ndarray:
+    """``v`` with null markers as NaN (a copy if ``v`` is read-only and has any)."""
+    hit = v == null_values[0]
+    for x in null_values[1:]:
+        hit |= v == x
+    k = int(np.count_nonzero(hit))
     if k:
+        if not v.flags.writeable:
+            v = v.copy()
         v[hit] = np.nan
         counts[name] = counts.get(name, 0) + k
+    return v
 
 
 def _labels_to_codes(s: pd.Series, given: Mapping[int, str] | None, order_by: np.ndarray | None,
@@ -233,8 +243,10 @@ def _labels_to_codes(s: pd.Series, given: Mapping[int, str] | None, order_by: np
     return table[cats], {code_of[i]: labels[i] for i in range(len(labels))}
 
 
-def _log_wells(logs, columns, units, depth_f, xy_f, null_values, codes, discrete, warnings) -> list[RawWell]:
-    """The log samples as one RawWell per well, whose arrays are views of one sorted copy."""
+def _log_wells(logs, columns, units, depth_f, xy_f, null_values, codes, discrete, warnings,
+               keep: list) -> list[RawWell]:
+    """The log samples as one RawWell per well, whose arrays are views of one sorted copy (or of
+    the caller's columns themselves, whose Series are added to ``keep``)."""
     df = _table(logs, "logs", columns, categorical_strings=True)
     if df is None or not len(df):
         warnings.append("logs: no rows")
@@ -256,11 +268,11 @@ def _log_wells(logs, columns, units, depth_f, xy_f, null_values, codes, discrete
 
     # ---- well and depth: the sort order
     wcodes, wuniques = pd.factorize(df[well_col], sort=False, use_na_sentinel=True)
-    md = _numeric(df[md_col], f"logs {md_col}", warnings)
+    md_series = df[md_col]
+    md = _numeric(md_series, f"logs {md_col}", warnings)
     if md is None:
         raise ValueError(f"logs: the MD column {md_col!r} holds text, not depths")
-    md = md * depth_f if depth_f != 1.0 else md.copy()
-    _blank_nulls(md, null_values, {}, "MD")
+    md = _blank_nulls(md * depth_f if depth_f != 1.0 else md, null_values, {}, "MD")
     ok = (wcodes >= 0) & np.isfinite(md)
     if not ok.all():
         nw, nm = int((wcodes < 0).sum()), int(((wcodes >= 0) & ~np.isfinite(md)).sum())
@@ -272,7 +284,9 @@ def _log_wells(logs, columns, units, depth_f, xy_f, null_values, codes, discrete
         order = rows
     else:
         order = rows[np.lexsort((key_md, key_w))]
-    sw, smd = wcodes[order], md[order]
+    identity = order.size == len(df) and bool(order[0] == 0 and order[-1] == len(df) - 1) and \
+        bool(np.all(np.diff(order) == 1))
+    sw, smd = wcodes[order], (md if identity else md[order])
     dup = np.r_[False, (sw[1:] == sw[:-1]) & (smd[1:] == smd[:-1])]
     if dup.any():
         names = [str(wuniques[i]) for i in np.unique(sw[dup])]
@@ -280,6 +294,10 @@ def _log_wells(logs, columns, units, depth_f, xy_f, null_values, codes, discrete
                         f"({', '.join(names[:5])}{' ...' if len(names) > 5 else ''}); the first row of each depth was "
                         "kept - give one row per (well, MD)")
         order, sw, smd = order[~dup], sw[~dup], smd[~dup]
+    if dup.any():
+        identity = False
+    if identity and not md.flags.writeable:
+        keep.append(md_series)  # the caller's column, used as it is (see below)
     del md, wcodes
     counts = np.bincount(sw, minlength=len(wuniques))
     wells_in = [i for i in range(len(wuniques)) if counts[i]]  # appearance order (codes are)
@@ -314,13 +332,15 @@ def _log_wells(logs, columns, units, depth_f, xy_f, null_values, codes, discrete
             warnings.append(f"logs: column {c!r} holds text; not used - list it in discrete=[...] or give its "
                             "codes=... to read it as a discrete curve, or drop it")
             continue
-        g = v[order]
+        f = (xy_f if c in (x_col, y_col) else depth_f) if c in pos_cols else 1.0
+        g = v if identity else v[order]
         del v
-        if c in pos_cols:
-            f = xy_f if c in (x_col, y_col) else depth_f
-            if f != 1.0:
-                g *= f
-        _blank_nulls(g, null_values, null_counts, str(c))
+        g = _blank_nulls(g * f if f != 1.0 else g, null_values, null_counts, str(c))
+        if identity and not g.flags.writeable:
+            # already in (well, MD) order, float64 and clean: the caller's column itself becomes the
+            # project's copy, without a copy. Holding the Series keeps pandas' copy-on-write on it:
+            # a later edit of the caller's frame copies there, never changes these values.
+            keep.append(s)
         gathered[c] = g
         if up in codes:
             curve_codes[c] = codes[up]

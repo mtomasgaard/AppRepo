@@ -553,6 +553,7 @@ def assemble_project(
     polylines: list[dict] | Callable[[], list[dict]],
     grid: dict | None | Callable[[], dict | None],
     sources: Any,
+    shared: list | None = None,
 ) -> Project:
     """Build the project from what the sources hold (files or DataFrames alike).
 
@@ -561,7 +562,8 @@ def assemble_project(
     ``name, x, y, kb``; ``traj_recs``: trajectories. Wells are named by their logs, then
     picks, then trajectories; picks, wellheads and trajectories are linked to them by
     :func:`link_names`. The zonation comes from ``manifest["zonation"]``, else the picks,
-    else a ``ZONELOG`` curve. The samples end up held once (:func:`~logatlas.model.consolidate`).
+    else a ``ZONELOG`` curve. The samples end up held once (:func:`~logatlas.model.consolidate`);
+    ``shared``: the caller's pandas Series whose arrays the wells use as they are.
     """
     m = manifest
     aliases = AliasTable(m.get("aliases"))
@@ -701,7 +703,7 @@ def assemble_project(
     if missing:
         warnings.append(f"focusZones not found in the zonation: {missing}")
     project.meta.setdefault("focusZones", [])
-    consolidate(project)
+    consolidate(project, shared)
     return project
 
 
@@ -907,8 +909,10 @@ def apply_zonation(project: Project, source: str = "tops", curve: str | None = N
         picks = pd.DataFrame(rows, columns=["well", "name", "md"])
         picks = picks[~picks["name"].isin(exclude)]
         order = stratigraphic_order(picks)
+        by_well = {k: g for k, g in picks.groupby("well", sort=False)}  # the rows of each well, in order
+        none = picks.iloc[0:0]
         for w in project.wells.values():
-            p = picks[picks["well"] == w.name]
+            p = by_well.get(w.name, none)
             codes, rank, well_notes = zonation_from_picks(w.data["MD"].to_numpy(), p, order, w.data["TVDSS"].to_numpy())
             w.data["ZONE"] = codes.astype(np.int32)
             w.unzoned_rank = rank

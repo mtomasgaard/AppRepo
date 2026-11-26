@@ -366,3 +366,15 @@ def test_child_process_opens_the_folder(tmp_path):
     lines = [json.loads(x) for x in r.stdout.splitlines()]
     assert lines[0]["result"]["startup"]["project"] == str(out)
     assert lines[1]["ok"] and [w["name"] for w in lines[1]["result"]["wells"]] == ["W-1", "W-2", "W-3"]
+
+
+def test_a_sorted_frame_is_used_without_a_copy():
+    df = _demo_logs().drop(columns="ZONE")
+    p = quiet_frames(df)
+    for c in ("MD", "GR", "PHIT"):
+        assert np.shares_memory(p.sample_store().column(c), df[c].to_numpy())
+    before = p.samples(["GR"])["GR"].to_numpy().copy()
+    df.loc[0:10, "GR"] = -1.0  # the caller edits its frame afterwards: copy-on-write keeps the project's values
+    np.testing.assert_array_equal(p.samples(["GR"])["GR"].to_numpy(), before)
+    unsorted = quiet_frames(df.iloc[::-1])
+    assert not np.shares_memory(unsorted.sample_store().column("GR"), df["GR"].to_numpy())

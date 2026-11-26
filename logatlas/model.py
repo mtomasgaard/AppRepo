@@ -819,6 +819,7 @@ class SampleColumns:
                  present: dict[str, np.ndarray], frame: pd.DataFrame, dmd: np.ndarray | None = None):
         self.names, self.offsets, self.cols, self.present = names, offsets, cols, present
         self.frame, self.dmd = frame, dmd
+        self.keep: list = []  # caller's pandas Series whose arrays are adopted (see consolidate)
 
     def backs(self, name: str, frames: list[pd.DataFrame]) -> bool:
         """Whether column ``name`` of every frame (the wells in ``names`` order) is a view of
@@ -857,7 +858,7 @@ def _root(a: np.ndarray) -> np.ndarray:
     return a
 
 
-def consolidate(project: "Project") -> SampleColumns:
+def consolidate(project: "Project", shared: list | None = None) -> SampleColumns:
     """Hold the samples of all wells once, as :class:`SampleColumns`, with ``Well.data`` slices of it.
 
     Every float64 column (and the int32 ``ZONE``) of the wells' frames becomes one array
@@ -867,7 +868,9 @@ def consolidate(project: "Project") -> SampleColumns:
     by well, freeing the per-well copies as it goes. Values, column order, dtypes and
     index of every frame are unchanged. The arrays are read-only; an in-place edit of a
     ``Well.data`` copies that well's column first (copy-on-write), as before call
-    :meth:`Project.touch` after changing data.
+    :meth:`Project.touch` after changing data. ``shared``: pandas Series (a caller's DataFrame
+    columns) whose arrays may be adopted; they are kept with the columns, so pandas'
+    copy-on-write keeps the caller's later edits away from them.
     """
     names = [n for n, w in project.wells.items() if not w.data.empty]
     frames = [project.wells[n].data for n in names]
@@ -876,6 +879,12 @@ def consolidate(project: "Project") -> SampleColumns:
     n = int(offsets[-1])
     old = project.__dict__.get("_columns")
     same_layout = old is not None and old.names == names and np.array_equal(old.offsets, offsets)
+    keep = list(old.keep) if old is not None else []
+    hints = {}
+    for series in shared or []:
+        arr = series.to_numpy()
+        if arr.ndim == 1 and arr.size == n:
+            hints[_ptr(arr)] = (arr, series)
     order: dict[str, None] = {}
     for f in frames:
         order.update(dict.fromkeys(f.columns))
@@ -895,13 +904,17 @@ def consolidate(project: "Project") -> SampleColumns:
         if base is not None and _views_at(base, arrays, offsets) and not (~has & old.present[c]).any():
             cols[c] = base
             continue
-        base = _root(arrays[0][1]) if arrays else None
+        hint = (hints.get(_ptr(arrays[0][1]) - int(offsets[arrays[0][0]]) * arrays[0][1].itemsize)
+                if arrays else None)
+        base = hint[0] if hint is not None else (_root(arrays[0][1]) if arrays else None)
         ok = (base is not None and base.ndim == 1 and base.dtype == dtype and base.size == n
               and base.flags.c_contiguous and _views_at(base, arrays, offsets))
         if ok and not has.all():  # wells without the column must read as NaN
             ok = all(np.isnan(base[offsets[i]:offsets[i + 1]]).all() for i in np.flatnonzero(~has))
         if not ok:
             base = fill[c] = np.empty(n, dtype=dtype)
+        elif hint is not None:
+            keep.append(hint[1])
         ro = base.view()
         ro.flags.writeable = False
         cols[c] = ro
@@ -924,6 +937,7 @@ def consolidate(project: "Project") -> SampleColumns:
     del fill
     dmd = old.dmd if same_layout and old.dmd is not None and old.cols.get("MD") is cols.get("MD") else None
     project._columns = SampleColumns(names, offsets, cols, present, parent, dmd)
+    project._columns.keep = keep
     return project._columns
 
 
