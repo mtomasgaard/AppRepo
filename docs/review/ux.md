@@ -96,3 +96,46 @@ saved model recipes moved aside so the first contact is a first contact.
   range fields with no "use the Spatial analysis model".
 * Kriging std map (`D04-map-kriging-std.png`): the legend box covers the lower-right part of
   the surface and half of the 55_33-3 label.
+
+### E. Linked exploration (Drogon, Map + dock)
+
+* *Plots* opens the dock in 0.35 s (`E01-dock-open.png`). The map canvas drops to 660 x 536 and
+  **is not re-fitted**: 55_33-A-5 sits under the kriging warning, 55_33-3 and the A-4 lateral
+  under the legend box. *Fit* (button or double-click) does not help - the fitted frame still
+  puts A-4 under the legend (`E03-brush-map-fit.png`, `E04-brush-map-A4-zoom.png`).
+* Brushing the PHIT tail in the docked histogram: 0.67 s from pointer-down to settled marking,
+  "PHIT ≥ 0.251 · 3,613 samples in 9 wells marked · 542 m of hole" (`E02-brush-tail-map.png`).
+  Rings on vertical wells, casings along the lateral - **once panned out from under the legend**
+  the lateral reads well (`E05-brush-map-A4-panned.png`).
+* The kriging warning banner (3-4 lines) stays over the top of the map, repeating the results
+  panel; only when the dock is dragged taller does it fold to one line (`E14-...`).
+* 3D (1.0 s): the marking is kept; but the scene fills ~40 % of its frame even after *Fit* and
+  the marked collars on 9 short sticks cannot be read at this size (`E06-brush-3d.png`,
+  `E07-brush-3d-fit.png`). Well labels float at the top of the drawn context path, far above the
+  logged part, so stick-to-label is ambiguous.
+* Log viewer (dock beside it): bands, flags, per-well marked counts in the list - excellent
+  (`E08-brush-logs-dock-right.png`). At 1480 px the tracks lose KLOGH / RHOB / FACIES to a
+  horizontal scroll (tracks 824 px in 604 px) and the well name is truncated ("55_33-...").
+* Map Shift-lasso around 4 wells: 1.0 s, chip "map area" (`E09-map-lasso.png`). **The docked
+  histogram cannot show the comparison the lasso is for**: 1,180 marked samples of 10,802 are
+  slivers at the foot of bars scaled by the A-4 lateral (along-hole weight). There is no
+  "marked vs rest, each normalised" mode.
+* Crossplot lasso of the low-perm cluster intersects with the map area: 0.7 s, two chips, 181
+  samples in 3 wells (`E10-crossplot-lasso-and-map.png`). Rule and feedback are clear.
+* Marking bar: Invert 0.25 s, Keep only 1.65 s (map, kriging and dock recompute on 181 samples
+  in 3 wells, `E11-after-keep-only.png`), Undo 0.4 s, Exclude > Exclude as intervals (dialog
+  "11 intervals in 3 wells, 27 m of hole", `E13-...`) 1.6 s, Undo 1.8 s, Clear 0.2 s. All work.
+  The filter chip after Keep only reads "Only map area · area on KLOGH × PHIT": nothing tells a
+  user later which area.
+* **Escape does not clear a brush / marking** (only menus).
+* Dock grip: drag and arrow keys both resize (separator role, focusable). Three panels at
+  1480 px: the depth plot's selects truncate to "P...", "By..." (`E14-dock-three-panels-taller.png`).
+* Displays the questions need side by side, and whether the app allows them:
+  | Question | Pair | Possible? |
+  |---|---|---|
+  | where is the high-porosity tail? | histogram + map / 3D / logs | yes (dock) |
+  | which wells / depths make this crossplot cluster? | crossplot + map + logs | yes, one at a time |
+  | does this well's log explain its map value? | map + log of the clicked well | **no** - view switch |
+  | is the kriged map consistent with the variogram? | variogram + map | **no** - separate views, separate models |
+  | where is this well in the field while correlating? | correlation + map inset | **no** |
+  | does the model honour the marked wells? | Grid QC / Modelling + marking | no (by design, documented) |
