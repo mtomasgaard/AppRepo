@@ -67,27 +67,66 @@ permeability set co-simulated with it), reporting the spread with the number of 
 Recipes are saved in `logatlas.workflow.json` beside `logatlas.edits.json` (project folder, or
 `~/.logatlas` when it is read-only); source data are never written. Computed properties are not
 saved: after reopening a project every step whose property is missing is out of date and **Rebuild
-model** regenerates them from their recipes (Drogon: 5 steps in about 5 s; Volve: 4 steps in about
-2 s).
+model** regenerates them from their recipes. The time grows with the zones modelled: a modelling
+step re-runs every zone it was run in. Measured on Drogon (2026-11-26, the e2e chain scenario,
+shared machine): with one zone per step 5 steps take about 5 s; with all three zones (facies,
+porosity, co-simulated permeability in Valysar, Therys and Volon, N/G, Sw) 12.8 s - facies 1.0 s,
+porosity 2.1 s, permeability 8.9 s (about 3 s per zone), N/G 0.1 s, Sw 0.7 s. Volve: 4 steps in
+about 2 s (one zone). The UX review's 16 s was the three-zone model on a busier machine; the
+per-zone cost is unchanged, so there is no regression - the earlier figure was for one zone.
+
+A project that declares a grid loads it by itself after opening (read in the background with
+`grid_prefetch`, then attached), so a reopened model only waits for *Rebuild model*; before the
+grid is in, the Modelling view says that a saved model with N steps is rebuilt after it loads.
 
 ## The model strip
 
 Both views show the same strip: the chain as chips coloured by state (hover for reasons, run time and
 engine notes; click to open the step), the headline numbers with the change since the previous run
 ("STOIIP 22.76 MSm³ from 22.16 +2.7 %"), the Update downstream switch, Update / Rebuild buttons, and a
-line saying what the last update re-ran, what it did not and why. A number whose step is not current
+report of what the last update re-ran, what it did not and why (a check / warning icon on the strip;
+the text on hover; it disappears once a step it did not touch goes out of date, so it never
+describes an older model). A number whose step is not current
 is faded and tagged "out of date" or "updating"; a realisation-dependent number says over how many
-realisations it was taken. In the Modelling view, opening a step that was run restores the exact
+realisations it was taken. "from" compares like with like: a zone's mean with the same zone's previous
+mean, the all-zone mean only with a previous run over the same zones; otherwise the number says
+"first run". In the Modelling view, opening a step that was run restores the exact
 parameters of its recipe, and a line compares the edited parameters with the stored ones ("Changed
-since the stored run of PHIT_model in Valysar: majorRange: 1700 -> 3000 ...", with "Revert to stored"
-and "What-if downstream", whose result is marked "what-if · not stored").
+since the stored run of PHIT_model in Valysar: Major range: 1700 -> 3000 ...", in the parameter
+panel's words, with how many steps downstream will update - all of them, not only the direct
+dependants - "Revert to stored" and "What-if downstream", whose result is marked "what-if · not
+stored"). "Run all zones" runs the zone shown with its parameters as edited, then every other grid
+zone as it opens (its stored recipe, else the proposal from its data): one stored run per zone, one
+update of the chain at the end.
+
+## What Sw and the volumes read
+
+The Simulation model's inputs default to the model the chain built: grid saturation's porosity,
+permeability and rock type, and the volumes' porosity and N/G, are the chain's porosity,
+permeability, facies and N/G properties once these are modelled over the grid (defined in at least
+95 % of the active cells - a porosity run in one zone of three is not yet the model's porosity);
+before that, the property linked to the fitted curve, else common names (`default_grid_properties`,
+`logatlas/api/endpoints_saturation.py`; the hand-over roles PORO / PERMX / NTG likewise). An input
+the user set by hand keeps their choice. `workflow_status` lists for every Sw and volumes step what
+it reads (`reads`: role, property, the step that made it, and the chain's own property for that
+role when the step reads another one); the strip shows those in the chip's details and tags a chip
+"← PHIT" in amber when it reads an imported property while the model has its own.
+
+Why this matters: with the imported PHIT as the volumes' porosity, editing the porosity model moved
+the cell-mean porosity by +37 % and the STOIIP by -0.1 % (UX review). With the defaults now, the e2e
+chain scenario edits the Valysar porosity target (declustered -> Normal 0.26 / 0.07, major range
+3000 m): mean porosity +16.5 %, PV +2.2 %, STOIIP +1.8 %. The volumes move by less than the cell
+mean because the edit lifts mostly the non-net facies (floodplain, coal: N/G 0) while the channels
+already sit near 0.26 - a single target distribution applies to every facies when porosity is
+modelled per facies (see the Resolution of docs/review/ux.md).
 
 ## Limits
 
 * "What-if downstream" (`workflow_whatif`) runs an edited step and its dependants on temporary copies
   and shows the effect before anything is stored (the stored run then gives exactly those numbers:
   same recipes, same seeds). It is a button, not live while dragging: on Drogon the co-simulated
-  permeability takes 2.5 - 3 s of a 4 - 5 s chain. Realisation sets downstream are left out of it.
+  permeability takes 2.5 - 3 s per zone (about 9 s for three zones of a ~10 s chain). Realisation
+  sets downstream are left out of it.
 * Volumes over a realisation set use the stored members (`keep`), at most 100.
 * Sw per realisation is recomputed only for porosity sets (and the permeability set coupled to them);
   an N/G or Sw set replaces its property and leaves the rest as stored. A facies set reaches the

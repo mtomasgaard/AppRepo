@@ -144,7 +144,10 @@ pick to the next pick below) or from a discrete zone curve in the wells.
 
 `"zonation": {"source": "curve", "curve": "Zone", "exclude": ["Above", "Below"]}` uses a discrete
 log instead of picks. `curve` on a grid property names the well-log curve it models, which is what
-Grid QC compares it with. Files that cannot be read are reported as warnings; the rest still loads.
+Grid QC compares it with. A declared grid is loaded by itself in the background when the project
+opens (the views that need it say "grid loading" meanwhile). Files that cannot be read are reported
+as warnings, each with what to add to fix it (e.g. a `wellheads.csv` with `well, x, y, kb` for wells
+without a location); the rest still loads.
 
 ## Sample data and licences
 
