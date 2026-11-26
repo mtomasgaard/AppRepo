@@ -50,6 +50,15 @@ of the work and what is left. Delete it when the list at the bottom is empty.
 17. (2026-11-26) "Im open to other faster libraries." - for the performance work: libraries may be
     replaced or added where measurements show a gain (engine and UI), within the no-port rule,
     pip-installable wheels on Windows / macOS / Linux, a single-file UI bundle.
+18. (2026-11-26) "The data i will be using will mainly come in as dataframes, but can of course be
+    converted and saved to disk in other formats. Or read in full in memory? I will also run it on a
+    high capacity vdi, however the gpu on the vdi's can be a bit unstable." - consequences: a
+    DataFrame way in (`logatlas.from_frames(...)`, in memory) plus ONE columnar on-disk format for
+    fast reopening; LAS / CSV parsing speed is secondary; memory is plentiful, so in-memory speed
+    first (but never an out-of-memory kill); no view may depend on a working GPU (2D on Canvas 2D,
+    the 3D view recovers from a lost WebGL context and runs under software rendering, a `--no-gpu`
+    launch option). Not stated, assumed: pandas, long format, a Windows VDI (WebView2 backend,
+    which has never been run - only Qt on Linux has).
 Agent models the user chose: ordinary subagents **not Fable** (Opus was used); the two modelling
 engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 
@@ -87,10 +96,13 @@ mature field) is in progress, one Opus agent at a time on `worktree-agent-*` bra
 1. Engine and data (running): a seeded generator of a synthetic large field
    (`scripts/make_synthetic_field.py`, tiers M 150 wells / 2 M samples, L 600 / 12 M, XL 2,500 /
    40 M - assumed sizes until the user gives real ones), a benchmark harness (`scripts/bench.py`),
-   the baseline and the fixes in `docs/performance.md`. If it was cut off: commit what is in its
-   worktree and resume it with a message.
+   the baseline and the fixes in `docs/performance.md`. It was also given request 18's DataFrame
+   way in and columnar folder as a last deliverable (it may hand that back; then it is a follow-up
+   agent's job before 2). If it was cut off: commit what is in its worktree and resume it with a
+   message.
 2. Visualisation (next, after 1 is merged): rendering and interaction cost of every view on the
-   L tier - map, log viewer, plots, 3D, lists - using the same generator and harness.
+   L tier - map, log viewer, plots, 3D, lists - using the same generator and harness, measured
+   with the GPU off first (request 18).
 
 After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -m pytest -q`,
 `npm run e2e`, desktop smoke, commit the rebuilt bundle, push.
