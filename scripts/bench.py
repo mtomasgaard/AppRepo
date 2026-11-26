@@ -130,7 +130,13 @@ class InProc:
         return out
 
     def close(self) -> None:
-        pass
+        """Drop the project so the next transport measures a process that does not hold it too."""
+        from logatlas.api.core import release_memory
+
+        self.api.project = None
+        self.api.state.clear()
+        self.api.invalidate()
+        release_memory()
 
 
 class Stdio:
