@@ -5,7 +5,7 @@
 import { call, toApiError, type ApiCallError } from '$lib/api/client';
 import type { Filter, ProjectSummary } from '$lib/api/types';
 import type { GridLoadParams, GridSummary } from '$lib/api/types.grid';
-import { categorical, diverging, withAlpha } from '$lib/charts/colors';
+import { chartTheme, diverging, withAlpha } from '$lib/charts/colors';
 import { fmt } from '$lib/charts/fmt';
 import { project } from '$lib/state/project.svelte';
 
@@ -19,9 +19,18 @@ export const POP_NOTE: Record<Pop, string> = {
   blocked: 'logs upscaled to the cells the wells penetrate, one count per cell',
   grid: 'every active cell of the selected zones, one count per cell',
 };
-/** Populations own categorical slots 1-3 in this order (fixed, every chart of the view). */
+/**
+ * The three populations are one quantity at three stages, not three identities: they are drawn
+ * in inks - logs light and dashed, blocked mid gray, grid in full ink - so the hues stay free for
+ * the zones and facies on the same screen (one colour, one meaning; UX-03).
+ */
 export function popColor(p: Pop): string {
-  return categorical(POPS.indexOf(p));
+  const t = chartTheme();
+  return p === 'logs' ? t.ink3 : p === 'blocked' ? t.ink2 : t.ink;
+}
+/** stroke dash of a population's lines ('' = solid) */
+export function popDash(p: Pop): string {
+  return p === 'logs' ? '5 3' : '';
 }
 
 // ------------------------------------------------------------ view state

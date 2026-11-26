@@ -160,12 +160,32 @@ export function familyColor(family: string): string {
 }
 
 /**
- * Colour for a discrete-curve code (facies...). Codes are assigned slots in the
- * order of `CurveInfo.codes`; past 8 codes they fold to gray.
+ * Slots discrete codes (facies, net flags) may use: those no coloured zone holds, from the END of
+ * the order (8, 7, 6 ...), so a facies never wears a zone's colour on the screens where both are
+ * read together (log tracks, crossplots, Grid QC; UX-03). Consecutive slots stay adjacent pairs of
+ * the validated order. Project-level (not filter-dependent below 9 zones): the colour follows the
+ * code in every view.
+ */
+export function codeSlots(): number[] {
+  const taken = colouredZones().length;
+  const out: number[] = [];
+  for (let i = MAX_CATEGORICAL - 1; i >= taken; i--) out.push(i);
+  return out;
+}
+
+/** Slot-based colour for the code at `index` of its code list; past the free slots: gray. */
+export function codeColorAt(index: number): string {
+  const slots = codeSlots();
+  return index >= 0 && index < slots.length ? categorical(slots[index]) : chartTheme().other;
+}
+
+/**
+ * Colour for a discrete-curve code (facies...): codes take the free slots (`codeSlots`) in the
+ * order of `CurveInfo.codes`; codes beyond them fold to gray.
  */
 export function codeColor(curve: string, code: number): string {
   const codes = project.curve(curve)?.codes ?? [];
-  return categorical(codes.findIndex((c) => c.code === code));
+  return codeColorAt(codes.findIndex((c) => c.code === code));
 }
 
 // ------------------------------------------------------- continuous scales

@@ -23,7 +23,7 @@
   import ZoneChips from '$lib/ui/ZoneChips.svelte';
   import { createMeshLoader } from './gridmesh.svelte';
   import {
-    categorical,
+    codeColorAt,
     chartTheme,
     codeColor,
     colouredZones,
@@ -269,7 +269,7 @@
     if (!gridProp) return theme.other;
     const linked = gridProp.curve ? project.curve(gridProp.curve) : undefined;
     if (linked?.kind === 'discrete' && linked.codes.some((c) => c.code === code)) return codeColor(linked.name, code);
-    return categorical(gridProp.codes.findIndex((c) => c.code === code));
+    return codeColorAt(gridProp.codes.findIndex((c) => c.code === code));
   }
 
   // ------------------------------------------------------------- geometry data

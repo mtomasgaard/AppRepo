@@ -29,7 +29,7 @@
   import { ui } from '$lib/state/ui.svelte';
   import { marking, MAP_KEY, WELLS_KEY, type BrushMode } from '$lib/state/marking.svelte';
   import { maskByRuns, mergeRuns } from '$lib/link/runs';
-  import { chartTheme, categorical, diverging, sequential, zoneColor, colouredZones } from '$lib/charts/colors';
+  import { chartTheme, codeColorAt, diverging, sequential, zoneColor, colouredZones } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import { resize } from '$lib/charts/resize';
   import Colorbar from '$lib/ui/Colorbar.svelte';
@@ -440,7 +440,7 @@
     let palette: string[];
     if (L.kind === 'discrete') {
       const codes = L.codes.map((c) => c.code);
-      palette = codes.map((_, i) => categorical(i));
+      palette = codes.map((_, i) => codeColorAt(i));
       for (let i = 0; i < L.n; i++) {
         const k = codes.indexOf(L.values[i]);
         color[i] = k < 0 ? 255 : k;
@@ -938,7 +938,7 @@
         {#if bg === 'grid' && gridLayer.data?.kind === 'discrete'}
           <div class="keys">
             {#each gridLayer.data.codes.slice(0, 8) as c, i (c.code)}
-              <span class="key"><span class="sw rect" style:background={categorical(i)}></span>{c.name}</span>
+              <span class="key"><span class="sw rect" style:background={codeColorAt(i)}></span>{c.name}</span>
             {/each}
           </div>
         {/if}

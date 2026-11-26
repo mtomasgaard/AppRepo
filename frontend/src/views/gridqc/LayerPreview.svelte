@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
   import type { GridLayer, GridPropertyInfo, GridSummary } from '$lib/api/types.grid';
-  import { categorical, chartTheme, codeColor, colorLUT, sequential } from '$lib/charts/colors';
+  import { chartTheme, codeColor, codeColorAt, colorLUT, sequential } from '$lib/charts/colors';
   import { setupCanvas } from '$lib/charts/canvas';
   import { fmt } from '$lib/charts/fmt';
   import { ui } from '$lib/state/ui.svelte';
@@ -34,7 +34,7 @@
   const lut = $derived(colorLUT(sequential()));
   function codeFill(code: number): string {
     if (prop.curve) return codeColor(prop.curve, code);
-    return categorical(prop.codes.findIndex((c) => c.code === code));
+    return codeColorAt(prop.codes.findIndex((c) => c.code === code));
   }
 
   // equal-scale fit of the grid bounds (offsets from origin)
