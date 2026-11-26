@@ -205,3 +205,42 @@ there is no "run all zones". Times: facies 0.7-1.3 s per zone, porosity ~1.0 s, 
   waiting. After loading (3.8 s) the strip offers *Rebuild model* with a clear sentence
   (`G17-after-reload-grid.png`); Rebuild took **16.0 s** (docs: about 5 s) and reported volumes
   "up to date without a re-run (its inputs came back identical)".
+
+### H. Edges
+
+* **No grid** (copy of Drogon without the grid, opened by typing its path + Enter, 0.4 s):
+  Grid QC / Modelling show a clear "load a grid" page; Simulation model opens on *Volumes* (the
+  step left open in the previous project) with a good empty state "Volumes needs the 3D grid -
+  Open Grid QC" (`H02-nogrid-simready.png`). But step 1 *Contacts & fluids* carries a **green
+  check with "no FWL"**, and step 2 says **"fitting…" forever** (no call in flight; nothing can be
+  fitted without an FWL).
+* **Filter that leaves nothing** (Cutoffs PHIT ≥ 0.9): every card says "No PHIT values in the
+  current selection - widen the global filter" (`H04-empty-stats.png`), the map "No well has a value
+  for mean phit" (lower-case curve name) with an n = 0 table (`H03-empty-map.png`). Good, but none
+  of them names the rule that removed everything, and the Statistics subtitles still say
+  "9 logged wells".
+* **Long lists** (Volve, 33 wellbores, 13 zones): the log viewer splits the list into "With logs ·
+  7" and "Picks only · 26" with type badges (DEV / HA / HZ) - good (`V04-volve-logs.png`).
+  A picks-only well shows zones, picks and INCL with a plain notice (`V05-...`). The zone chips
+  wrap and leave "All" alone on a second line; pick labels run out of the right edge
+  ("Hugin Fm. Base / Sleipner Fr"); track headers truncate ("IN... d.", "KLO... m..",
+  "RD... oh...") at 1480 px; white zone labels on the pink Sleipner band are barely legible.
+* **Long names**: Volve correlation zone labels truncate to "Hugi...", "Draup..." (`V06-...`).
+* **Resizing** 1480x940 -> 1100x700 with the Map open re-lays out cleanly (`S01-map-1100x700.png`).
+  The dock keeps its pixel height across the resize: a dock dragged tall at 1480x940 leaves the
+  map **200 px** high at 1100x700, all of it under the warning and the legend
+  (`S02-map-dock-1100x700.png`); at its minimum the plots are 130 px (`S03-...`). Double-click and
+  Home / End on the grip do nothing (arrows work, 24 px steps); there is no "reset height".
+* Errors from the engine: none occurred in this session (no console errors, no failed calls in
+  the harness log). The one modelling failure shown (output min 3000) is reported in the preview
+  with the wrong cause (see G).
+
+### Viewport and theme
+
+* 1100x700: Log viewer with plots - the plot column lies over the correlation and hides the
+  *Show filter* switch ("Sho...") (`S04-logs-dock-1100x700.png`). Modelling is usable
+  (`S06-...`). Simulation model: filter bar (2 rows) + model strip (2 rows + report line) +
+  sim strip = content starts at y = 230 of 700 (`S07-simready-volumes-1100x700.png`).
+* Dark theme (sidebar Theme > moon, one click): consistent and calm (`T01-dark-map-dock-brush.png`,
+  `T02-dark-logs-marked.png`). In the docked histogram the "washed" unmarked bars are nearly
+  invisible on the dark surface, so the marked share has nothing to be read against.
