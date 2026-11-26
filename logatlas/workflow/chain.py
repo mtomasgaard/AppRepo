@@ -499,6 +499,20 @@ def run_volumes(api, params: dict) -> dict:
     return result
 
 
+def set_volumes(api, params: dict) -> dict:
+    """Define the volumes step with ``params`` and compute them - unless that is the recipe the step
+    already has and it is current (the views call this whenever their volume inputs settle)."""
+    project = api.require_project()
+    wf = get_workflow(project)
+    node = wf.nodes.get("volumes")
+    wanted = _normalise(project, "volumes", params, {})
+    if node is not None and node.calls and next(iter(node.calls.values())).params == wanted:
+        st = evaluate(order(wf.node_list()), ChainProbe(project)).get("volumes")
+        if st is not None and st.state == "current":
+            return {"changed": False, "volumes": None}
+    return {"changed": True, "volumes": run_volumes(api, params)}
+
+
 # ---------------------------------------------------------------- status and update
 def _node_dict(node: Node, st, model) -> dict:
     calls = []

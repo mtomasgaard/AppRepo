@@ -135,7 +135,9 @@ def build_chain(api, phi_mean=0.15, phi_range=600.0):
                                              secondary={"property": "PHI_M", "correlation": 0.8}, seed=2), name="PERM_M")
     api.invoke("modeling_net_to_gross", facies="FAC_M", netCodes=[1], name="NTG_M")
     api.invoke("sat_grid_apply", name="SW_M", porosity="PHI_M", permeability="PERM_M")
-    return api.invoke("workflow_set_volumes", params={"porosity": "PHI_M", "ntg": "NTG_M", "sw": "SW_M", "groupBy": ["zone"]})
+    r = api.invoke("workflow_set_volumes", params={"porosity": "PHI_M", "ntg": "NTG_M", "sw": "SW_M", "groupBy": ["zone"]})
+    assert r["changed"]
+    return r["volumes"]
 
 
 def phi_params(mean, major, **kw):
@@ -155,6 +157,10 @@ def test_the_chain_is_recorded_in_order_and_current(tmp_path):
     assert [n["id"] for n in st["nodes"]] == ["FAC_M", "PHI_M", "PERM_M", "NTG_M", "SW_M", "volumes"]
     assert [n["stage"] for n in st["nodes"]] == ["facies", "porosity", "permeability", "ntg", "sw", "volumes"]
     assert all(n["state"] == "current" for n in st["nodes"]) and st["counts"]["current"] == 6
+    # defining the same volumes again is a no-op while they are current
+    same = api.invoke("workflow_set_volumes", params={"porosity": "PHI_M", "ntg": "NTG_M", "sw": "SW_M", "groupBy": ["zone"],
+                                                       "contacts": CONTACTS})
+    assert same == {"changed": False, "volumes": None}
     by = {n["id"]: n for n in st["nodes"]}
     assert by["PERM_M"]["upstream"] == ["FAC_M", "PHI_M"] and set(by["PHI_M"]["downstream"]) == {"PERM_M", "SW_M", "volumes"}
     assert by["SW_M"]["upstream"] == ["PHI_M", "PERM_M"] and by["volumes"]["upstream"] == ["PHI_M", "NTG_M", "SW_M"]
@@ -262,7 +268,7 @@ def test_an_imported_property_can_stand_in_for_a_step(tmp_path):
     api.invoke("sat_set_model", model=SW_MODEL)
     # porosity is the imported TRUE_PHI (a file property), not modelled here
     api.invoke("sat_grid_apply", name="SW_M", porosity="TRUE_PHI")
-    v0 = api.invoke("workflow_set_volumes", params={"porosity": "TRUE_PHI", "sw": "SW_M"})["totals"]
+    v0 = api.invoke("workflow_set_volumes", params={"porosity": "TRUE_PHI", "sw": "SW_M"})["volumes"]["totals"]
     st = api.invoke("workflow_status")
     assert [n["id"] for n in st["nodes"]] == ["SW_M", "volumes"] and all(n["state"] == "current" for n in st["nodes"])
     assert st["nodes"][0]["upstream"] == []  # an imported input is not a chain step
@@ -311,7 +317,7 @@ def test_realisation_sets_flow_through_to_the_volume_spread(tmp_path):
                                                       secondary={"property": "PHISET", "correlation": 0.8}, seed=2),
                name="PERMSET", n=4, keep=4)
     r = api.invoke("workflow_set_volumes", params={"porosity": "PHI_M", "ntg": "NTG_M", "sw": "SW_M", "realisationSet": "PHISET"})
-    real = r["realisations"]
+    real = r["volumes"]["realisations"]
     assert real["set"] == "PHISET" and len(real["cases"]) == 4 and real["swFromModel"] and real["permeabilitySet"] == "PERMSET"
     assert real["varied"] == ["porosity", "permeability", "sw"]
     assert [c["properties"]["porosity"] for c in real["cases"]] == [f"PHISET_r00{i}" for i in range(1, 5)]

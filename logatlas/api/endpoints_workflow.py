@@ -70,12 +70,13 @@ def workflow_set_volumes(api, params: dict):
     contactRule, swKind, contacts ...; not ``swModel``), plus optionally ``realisationSet``
     (a modelling realisation set whose stored members replace the property they model; for a
     porosity set the Sw is recomputed per member from the saturation-height model unless
-    ``swFromModel`` is false). Returns the volumes result."""
+    ``swFromModel`` is false). Returns ``{changed, volumes}``: ``changed`` false (and no volumes)
+    when that is already the step's recipe and it is current."""
     if not isinstance(params, dict) or not params.get("porosity"):
         raise ApiError("The volumes need at least a porosity property (params.porosity).")
     if params.get("swModel") is not None:
         raise ApiError("The model's volumes use stored properties; swModel is for a live preview only.")
-    return chain.run_volumes(api, dict(params))
+    return chain.set_volumes(api, dict(params))
 
 
 @endpoint(mutates=True)
