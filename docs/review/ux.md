@@ -139,3 +139,50 @@ saved model recipes moved aside so the first contact is a first contact.
   | is the kriged map consistent with the variogram? | variogram + map | **no** - separate views, separate models |
   | where is this well in the field while correlating? | correlation + map inset | **no** |
   | does the model honour the marked wells? | Grid QC / Modelling + marking | no (by design, documented) |
+
+### F. Grid QC (Drogon)
+
+* Before a grid is loaded every grid view asks for it, under three names: Map "Load 3D grid",
+  3D view "Load declared grid", Grid QC "Load the project's grid" (`F01-gridqc-initial.png`).
+  The project declares the grid in its manifest; nothing loads it by itself. Load: 3.6 s.
+* Grid QC itself is strong (`F02-grid-loading.png` = loaded state, `F04-gridqc-bottom.png`):
+  logs / blocked / grid histograms with the two deltas named (upscaling, modelling), blocked-vs-
+  grid crossplot, statistics by zone with shaded deltas, vertical profiles per zone, blocked wells
+  table, layer preview.
+* **Series colours collide with zone colours on the same screen**: Logs = blue, Blocked = orange,
+  Grid = green in the histogram and the zone table, while the crossplot next to it colours
+  Valysar blue, Therys orange, Volon green. The focus well's black points have no legend entry.
+* "Blocking located 10,805 of 13,624 filtered samples" - 13,624 is more than the 11,342 samples
+  the project has (filter bar: 10,802); a reader cannot reconcile it.
+
+### G. Model chain (Drogon)
+
+Clicks to a first model: facies 3 zones (select zone + Run, x3), porosity x3, permeability x3,
+N/G 1, then Simulation model: Save SHF, Apply Sw, Volumes - **15 clicks + 8 zone switches**;
+there is no "run all zones". Times: facies 0.7-1.3 s per zone, porosity ~1.0 s, permeability
+2.0-2.6 s, N/G 0.9 s, Sw apply 2.6 s, volumes immediate.
+
+* **The default inputs of the simulation model ignore the model just built.** Grid saturation
+  opens with Porosity = `PHIT` (the imported grid property), Permeability = `KLOGH_model`, Rock
+  type = `FACIES` (imported); Volumes with Porosity = `PHIT`, N/G = "none (= 1)" although
+  `NTG_model` was just written (`G07-gridsat.png`, `G08-volumes.png`). The model strip still draws
+  Facies › Porosity › Perm › N/G › Sw › Volumes all green.
+* Consequence, measured: changing the Valysar porosity model (target Normal 0.25 / 0.05, major
+  range 1700 -> 3000 m) and running it moved φ Valysar **0.171 -> 0.234 (+37 %)**; the chain
+  re-ran KLOGH_model, SW_SHF, volumes in 9.8 s and reported **PV unchanged (83.23 Mrm³), STOIIP
+  32.79 -> 32.77 (-0.1 %)** (`G12-after-run.png`). The live chain the user asked for ("edit
+  porosity, see volumes change") looks live and is not, with defaults a user will accept.
+* The update itself is well signalled: chips turn to spinners, numbers tagged "updating", a
+  progress line "step 1 of 3 · KLOGH_model…" (`G11-run-during.png`); KLOGH took 8.2 s here.
+* Strip numbers compare unlike things: after the first porosity run of Volon the strip said
+  "φ Volon 0.184 from 0.175 +0.010" - 0.175 was the mean over Valysar + Therys (Volon had no
+  previous value); after all zones "φ 0.178 from 0.175 +0.003" (3 zones vs 2).
+* "Changed since the stored run" lists internal parameter paths
+  (`transform.distribution.source: declustered → normal · transform.outputRange.min: – → 3000`).
+* Output range accepts 3000 for a porosity in v/v without a word; the preview then fails with
+  "The data have no variability; give the distribution a standard deviation" - wrong cause
+  (`G09-porosity-edited.png`). Clearing a number field needs select-all + Backspace + Enter.
+* Two status strips stacked in Simulation model (MODEL strip + "FWL ... Leverett J ... Sw RMSE")
+  plus the filter bar: ~150 px of header before content; stat tiles truncate their detail line
+  ("v/v over 9,766 calibrating sa...") and the contacts table cuts the Rs column (`G05-...`).
+* The contacts help box tells the user to run "simready_derive 'regions'" - an endpoint name.
