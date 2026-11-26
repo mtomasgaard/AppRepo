@@ -179,9 +179,44 @@ export function paramDiff(a: ModelingParams, b: ModelingParams): string[] {
     if (k.startsWith('filter') || k === 'zone') continue;
     const va = JSON.stringify(fa[k] ?? null);
     const vb = JSON.stringify(fb[k] ?? null);
-    if (va !== vb) out.push(`${k.replace(/^variogram\./, '')}: ${fmtShort(fa[k])} → ${fmtShort(fb[k])}`);
+    if (va !== vb) out.push(`${paramLabel(k)}: ${fmtShort(fa[k])} → ${fmtShort(fb[k])}`);
   }
   return out;
+}
+
+/** A parameter path in the words of the parameter panel (UX-23): "Target distribution", not
+ *  "transform.distribution.source". Unlisted paths: their last words, de-camel-cased. */
+const PARAM_LABELS: Record<string, string> = {
+  'transform.distribution.source': 'Target distribution',
+  'transform.distribution.mean': 'Target mean',
+  'transform.distribution.std': 'Target std',
+  'transform.distribution.declusterCell': 'Declustering cell',
+  'transform.outputRange.min': 'Output min',
+  'transform.outputRange.max': 'Output max',
+  'transform.truncate.min': 'Input truncation min',
+  'transform.truncate.max': 'Input truncation max',
+  'transform.log': 'Log10 transform',
+  'transform.verticalTrend.mode': 'Vertical trend',
+  'transform.verticalTrend.smooth': 'Vertical trend smoothing',
+  'transform.lateralTrend.order': 'Lateral trend',
+  'variogram.type': 'Variogram type',
+  'variogram.majorRange': 'Major range',
+  'variogram.minorRange': 'Minor range',
+  'variogram.verticalRange': 'Vertical range',
+  'variogram.azimuth': 'Azimuth',
+  'variogram.nugget': 'Nugget',
+  'secondary.property': 'Secondary property',
+  'secondary.correlation': 'Correlation with the secondary',
+  'perFacies.property': 'Per facies of',
+  algorithm: 'Algorithm',
+  seed: 'Seed',
+  curve: 'Curve',
+};
+export function paramLabel(path: string): string {
+  if (PARAM_LABELS[path]) return PARAM_LABELS[path];
+  const parts = path.split('.').filter((p) => p !== 'transform' && p !== 'params');
+  const words = parts.slice(-2).join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** "INCL ≤ 60, TVDUNC ≤ 5" - the parts of a filter that change what a model sees. */

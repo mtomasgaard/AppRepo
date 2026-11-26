@@ -64,6 +64,33 @@ def physical_bounds(family: str | None, values: np.ndarray) -> tuple[float | Non
     return None, None
 
 
+def _check_output_range(spec: "TransformSpec", bounds: tuple | None, values: np.ndarray) -> None:
+    """Refuse an output range that cannot hold the property, naming the parameter (UX-24): min not
+    below max, outside the physical range (porosity, saturation... in [0, 1]; permeability > 0),
+    or entirely beyond the data (the model would be one constant value)."""
+    lo, hi = spec.out_min, spec.out_max
+    if lo is None and hi is None:
+        return
+    if lo is not None and hi is not None and lo >= hi:
+        raise ModelingError(f"Output range: min ({lo:g}) must be below max ({hi:g}).")
+    blo, bhi = tuple(bounds) if bounds is not None else (None, None)
+    rng = f"{blo:g} - {bhi:g}" if blo is not None and bhi is not None else f"> {blo:g}" if blo is not None else None
+    for name, v in (("min", lo), ("max", hi)):
+        if v is None:
+            continue
+        if (blo is not None and v < blo) or (bhi is not None and v > bhi):
+            raise ModelingError(f"Output range {name} {v:g} is outside the physical range of the property ({rng}).")
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]
+    if v.size:
+        if lo is not None and lo >= v.max():
+            raise ModelingError(f"Output range min {lo:g} is above every value of the data (max {v.max():g}): "
+                                "the model would be a single value.")
+        if hi is not None and hi <= v.min():
+            raise ModelingError(f"Output range max {hi:g} is below every value of the data (min {v.min():g}): "
+                                "the model would be a single value.")
+
+
 @dataclass(frozen=True)
 class TransformSpec:
     trunc_min: float | None = None
@@ -225,6 +252,7 @@ class Transform:
         bi, bj, bk = (np.asarray(a, dtype=np.int64) for a in (bi, bj, bk))
         values = np.asarray(values, dtype=float)
         weights = np.asarray(weights, dtype=float)
+        _check_output_range(spec, bounds, values)
         work = self.working(values)
         self.valid = np.isfinite(work)
         self.n_clipped = int(np.sum(self._clipped(values)))

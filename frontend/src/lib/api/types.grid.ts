@@ -120,6 +120,16 @@ export interface GridLoadParams {
 /** `grid_load` result: GridSummary. `grid_unload` result: { unloaded: true }. `grid_summary`: GridSummary | null. */
 export type GridLoadResult = GridSummary;
 
+/**
+ * `grid_prefetch` (no params): reads the manifest's grid WITHOUT changing the project (not
+ * state-changing, so other calls are not held back); a following `grid_load()` with no params
+ * attaches it at once. `ready` false: `reason` 'loaded' (a grid is loaded) | 'no grid declared'.
+ */
+export interface GridPrefetchResult {
+  ready: boolean;
+  reason?: 'loaded' | 'no grid declared';
+}
+
 // ------------------------------------------------------- grid_property_remove / _export
 
 /** `grid_property_remove` params; result: GridSummary. Files on disk are never touched. */

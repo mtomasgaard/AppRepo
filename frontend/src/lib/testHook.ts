@@ -90,6 +90,7 @@ export function installTestHook() {
         lastAction: marking.lastAction?.text ?? null,
       },
       exclusions: quality.exclusions.length,
+      grid: { name: project.summary?.grid?.name ?? null, declared: !!project.summary?.gridDeclared, busy: project.gridBusy, error: project.gridError?.message ?? null },
       dock: { open: dock.open, panels: dock.order },
       chain: {
         busy: chain.busy,

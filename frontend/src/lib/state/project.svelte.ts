@@ -9,6 +9,9 @@
  *   project.has('variogram') // is that API method available in this backend?
  *   project.generation     // increments whenever a (new) project is loaded -
  *                          // include it in query params if a view caches per project
+ *   project.loadGrid()     // load the project's declared grid ("Load grid"); also started by
+ *                          // itself in the background when such a project opens
+ *   project.gridBusy / project.gridError
  */
 import { bridgeReady, call, toApiError, type ApiCallError } from '$lib/api/client';
 import type { AppInfo, CurveInfo, ProjectSummary, WellInfo, ZoneInfo } from '$lib/api/types';
@@ -29,6 +32,12 @@ class ProjectState {
   startupError = $state.raw<ApiCallError | null>(null);
   /** bumps on every successful open */
   generation = $state(0);
+  /** the declared grid is being read (in the background after opening, or on request) */
+  gridBusy = $state(false);
+  gridStartedAt = $state(0);
+  gridError = $state.raw<ApiCallError | null>(null);
+  #gridRun: Promise<boolean> | null = null;
+  #gridRunGen = -1;
   #methods = $state.raw<Set<string>>(new Set());
 
   #wellIndex = $derived(new Map((this.summary?.wells ?? []).map((w) => [w.name, w])));
@@ -128,7 +137,52 @@ class ProjectState {
   #setSummary(s: ProjectSummary) {
     this.summary = s;
     this.generation++;
+    this.gridError = null;
     for (const fn of this.#listeners) fn(s);
+    // UX-10: a project that declares a grid gets it without asking - read in the background
+    // (grid_prefetch is not state-changing, so the wells views do not wait for it)
+    if (s.gridDeclared && !s.grid && this.info?.capabilities.grid && this.has('grid_prefetch')) {
+      const gen = this.generation;
+      setTimeout(() => {
+        if (gen === this.generation && !this.summary?.grid) void this.loadGrid();
+      }, 400);
+    }
+  }
+
+  /**
+   * Load the project's declared grid: read it ahead (beside other calls), then attach it (a
+   * moment) and refresh the summary. One run at a time; a second call waits for the first.
+   */
+  loadGrid(): Promise<boolean> {
+    const gen = this.generation;
+    if (this.#gridRun && this.#gridRunGen === gen) return this.#gridRun;
+    // a run for a project opened before this one ends by itself; this one starts after it
+    const before = this.#gridRun ?? Promise.resolve(false);
+    this.#gridRunGen = gen;
+    this.gridBusy = true;
+    this.gridStartedAt = performance.now();
+    this.gridError = null;
+    const run = (async () => {
+      await before;
+      try {
+        if (gen !== this.generation) return false;
+        if (this.has('grid_prefetch')) await call('grid_prefetch');
+        if (gen !== this.generation) return false; // another project was opened meanwhile
+        await call('grid_load', {});
+        if (gen !== this.generation) return false;
+        return await this.refreshSummary();
+      } catch (e) {
+        if (gen === this.generation) this.gridError = toApiError(e, 'grid_load');
+        return false;
+      } finally {
+        if (this.#gridRunGen === gen) {
+          this.gridBusy = false;
+          this.#gridRun = null;
+        }
+      }
+    })();
+    this.#gridRun = run;
+    return run;
   }
 
   #listeners: ((s: ProjectSummary) => void)[] = [];

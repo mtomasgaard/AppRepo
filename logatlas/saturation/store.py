@@ -55,7 +55,7 @@ SAMPLE_SETUPS: dict[str, dict] = {
             "Check against the logs: inverting the Sw logs for the free-water level gives 1676-1678 m in "
             "every oil well; 55_33-2 lies wholly above 1640 m in the North Horst gas cap.",
             "The shipped geogrid has no segment (region) property, so on the grid the central contact "
-            "applies everywhere until a region property is made (simready_derive 'regions') and the "
+            "applies everywhere until a region property is made (Simulation model > Derived properties > Regions) and the "
             "contact regions are switched to it. The North Horst is tied to well 55_33-2 for the log study.",
             "Interfacial tension x cos(contact angle) is not part of the Drogon inputs; the generic 26 "
             "(oil-water) and 50 mN/m (gas-water) are used. It only scales J, not the fitted Sw.",

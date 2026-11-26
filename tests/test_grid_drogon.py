@@ -210,3 +210,23 @@ def test_bundled_drogon_sample():
     assert env["ok"], env.get("error")
     assert env["result"]["zoneAgreement"]["fraction"] > 0.9
     assert os.path.isabs(s["files"]["geometry"])
+
+
+@pytest.mark.skipif(not (REPO / "data/drogon/project.json").is_file(), reason="data/drogon not built yet")
+def test_declared_grid_is_read_ahead_without_changing_the_project():
+    """UX-10: grid_prefetch reads the manifest's grid beside other calls (not state-changing) and
+    leaves the project as it is; grid_load then attaches exactly that grid without reading again."""
+    from logatlas.api.core import is_mutating
+
+    api = Api()
+    assert json.loads(api.call("open_sample", json.dumps({"id": "drogon"})))["ok"]
+    if not (api.project.meta or {}).get("grid"):
+        pytest.skip("bundled Drogon project declares no grid")
+    assert not is_mutating("grid_prefetch") and is_mutating("grid_load")
+    env = json.loads(api.call("grid_prefetch", "{}"))
+    assert env["ok"] and env["result"] == {"ready": True}, env
+    assert api.project.grid is None
+    read_ahead = api.state["gridPrefetch"][2]
+    env = json.loads(api.call("grid_load", "{}"))
+    assert env["ok"] and api.project.grid is read_ahead
+    assert json.loads(api.call("grid_prefetch", "{}"))["result"] == {"ready": False, "reason": "loaded"}

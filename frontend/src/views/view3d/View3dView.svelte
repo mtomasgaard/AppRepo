@@ -14,7 +14,7 @@
 <script lang="ts">
   import * as THREE from 'three';
   import { untrack } from 'svelte';
-  import { call, toApiError, type ApiCallError } from '$lib/api/client';
+  import { call, toApiError } from '$lib/api/client';
   import { createQuery } from '$lib/api/query.svelte';
   import type { Trajectories, WellsCurve } from '$lib/api/types';
   import type { FilterIntervals } from '$lib/api/types.quality';
@@ -102,8 +102,6 @@
   const gridCapable = $derived(project.info?.capabilities.grid ?? false);
   const gridSumQ = createQuery<GridSummary | null>(() => (gridCapable ? { method: 'grid_summary', params: {} } : null));
   let gridLoaded = $state.raw<GridSummary | null>(null);
-  let gridLoading = $state(false);
-  let gridLoadError = $state.raw<ApiCallError | null>(null);
   const grid = $derived(gridLoaded ?? gridSumQ.data ?? summary.grid ?? null);
   const gridProp = $derived.by(() => {
     if (!grid || prefs.gridProperty === '') return null;
@@ -165,19 +163,8 @@
   });
 
   async function loadGrid() {
-    gridLoading = true;
-    gridLoadError = null;
-    try {
-      const g = await call<GridSummary>('grid_load');
-      gridLoaded = g;
-      prefs.gridShow = true;
-      // let the other views see the loaded grid (keeps filter and view state)
-      await project.refreshSummary();
-    } catch (e) {
-      gridLoadError = toApiError(e, 'grid_load');
-    } finally {
-      gridLoading = false;
-    }
+    // the project's loader (also runs by itself after opening, UX-10): one action, one name
+    if (await project.loadGrid()) prefs.gridShow = true;
   }
 
   // a project opened while this view is visible: drop project-specific state
@@ -1420,8 +1407,8 @@
     gridDeclared={summary.gridDeclared}
     {grid}
     {gridProp}
-    {gridLoading}
-    {gridLoadError}
+    gridLoading={project.gridBusy}
+    gridLoadError={project.gridError}
     onloadgrid={loadGrid}
     mesh={showGrid ? meshQ.data : undefined}
     meshError={meshQ.error}

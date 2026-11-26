@@ -197,7 +197,7 @@
       {#if gridDeclared}
         <p class="note">This project declares a 3D grid that is not loaded yet.</p>
         <Button icon="layers" onclick={onloadgrid} disabled={gridLoading}>
-          {gridLoading ? 'Loading grid…' : 'Load declared grid'}
+          {gridLoading ? 'Loading grid…' : 'Load grid'}
         </Button>
         {#if gridLoadError}<ErrorNotice error={gridLoadError} compact />{/if}
       {:else}

@@ -407,7 +407,7 @@ class SimStore {
   }
 
   async loadGrid() {
-    const r = await this.#run('Loading the grid', () => call('grid_load'));
+    const r = await this.#run('Loading the grid', () => project.loadGrid());
     if (r) {
       await project.refreshSummary();
       await this.loadGridSide();

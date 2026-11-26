@@ -253,23 +253,16 @@
 
   // grid (only when loaded)
   const gridCapable = $derived(!!project.info?.capabilities.grid);
+  // re-read when the project's grid changes (loaded in the background after opening, UX-10)
   const gridSum = createQuery<GridSummary | null>(() => (gridCapable ? { method: 'grid_summary' } : null));
-  const grid = $derived(gridCapable ? (gridSum.data ?? null) : null);
-  let gridLoading = $state(false);
-  let gridError = $state<unknown>(null);
-  async function loadGrid() {
-    gridLoading = true;
-    gridError = null;
-    try {
-      await call<GridSummary>('grid_load', {});
-      gridSum.refetch();
-      await project.refreshSummary(); // other views see the grid too
-    } catch (e) {
-      gridError = e;
-    } finally {
-      gridLoading = false;
-    }
-  }
+  let seenGrid = untrack(() => project.summary?.grid?.name ?? null);
+  $effect(() => {
+    const g = project.summary?.grid?.name ?? null;
+    if (g === seenGrid) return;
+    seenGrid = g;
+    untrack(() => gridSum.refetch());
+  });
+  const grid = $derived(gridCapable && project.summary?.grid ? (gridSum.data ?? null) : null);
   /** grid zones matching the global zone filter, aggregated as one K range (spans any gap between them) */
   const gridFilterZones = $derived((grid?.zones ?? []).filter((z) => filter.activeZones.includes(z.name)));
   const gridFilterRange = $derived<[number, number] | null>(
@@ -862,9 +855,6 @@
     {globalCuts}
     {grid}
     gridLoadable={gridCapable && s.gridDeclared}
-    {gridLoading}
-    {gridError}
-    onloadgrid={loadGrid}
     surface={surf.data}
     {zonesOnly}
     {zonesNarrow}

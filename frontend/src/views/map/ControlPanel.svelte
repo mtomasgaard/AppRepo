@@ -28,9 +28,6 @@
     grid: GridSummary | null;
     /** the grid can be loaded (declared by the project, xtgeo available) */
     gridLoadable: boolean;
-    gridLoading: boolean;
-    gridError: unknown;
-    onloadgrid: () => void;
     /** last interpolation result: model actually used, to prefill manual variogram fields */
     surface: InterpolateMapResult | undefined;
     /** effective display modes (automatic defaults resolved by the view) */
@@ -40,7 +37,7 @@
     /** wells with a value in the mapped zone (after the filter) - "8 of 9 wells" (UX-32) */
     contributing: number | null;
   }
-  let { globalCuts, grid, gridLoadable, gridLoading, gridError, onloadgrid, surface, zonesOnly, zonesNarrow, wellheads, contributing }: Props = $props();
+  let { globalCuts, grid, gridLoadable, surface, zonesOnly, zonesNarrow, wellheads, contributing }: Props = $props();
 
   const s = $derived(project.summary!);
   const def = $derived(variableDef(settings.variable));
@@ -306,10 +303,9 @@
 
     {#if !grid && gridLoadable}
       <div class="gridload">
-        <Button size="sm" icon="gridqc" onclick={onloadgrid} disabled={gridLoading}>{gridLoading ? 'Loading grid…' : 'Load 3D grid'}</Button>
-        <span class="note">The project declares a grid; load it to map its layers and outline.</span>
+        <Button size="sm" icon="gridqc" onclick={() => project.loadGrid()} disabled={project.gridBusy}>{project.gridBusy ? 'Loading grid…' : 'Load grid'}</Button>
       </div>
-      {#if gridError}<ErrorNotice error={gridError} compact />{/if}
+      {#if project.gridError}<ErrorNotice error={project.gridError} compact />{/if}
     {/if}
 
     {#if settings.background === 'interp' || settings.background === 'trend'}

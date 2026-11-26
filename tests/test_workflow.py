@@ -459,3 +459,17 @@ def test_downstream_inputs_default_to_the_models_own_properties(tmp_path):
     pv_change, phi_change = vol1["pv"] / vol0["pv"] - 1, phi1 / phi0 - 1
     assert pv_change > 0.05 and 0.3 * phi_change < pv_change < 3 * phi_change
     assert vol1["stoiip"] > vol0["stoiip"] * 1.05
+
+
+@pytest.mark.parametrize("out, words", [
+    ({"min": 3000}, "Output range min 3000 is outside the physical range"),
+    ({"min": 0.3, "max": 0.2}, "Output range: min (0.3) must be below max (0.2)"),
+])
+def test_an_impossible_output_range_names_the_parameter(tmp_path, out, words):
+    """UX-24 / B-07: a porosity output range of 3000 (v/v) is refused with the parameter's name,
+    not reported later as "the data have no variability"."""
+    from logatlas.api.core import ApiError
+
+    api, project, model = _new_case(tmp_path)
+    with pytest.raises(ApiError, match=words.replace("(", r"\(").replace(")", r"\)")):
+        api.invoke("modeling_run", params=params("PHI", transform={"outputRange": out}), name="PHI_X")

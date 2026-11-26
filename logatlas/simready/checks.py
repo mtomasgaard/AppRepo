@@ -309,7 +309,7 @@ def run_checks(grid: GridModel, contacts: ContactModel | None, properties: dict 
             if role == "EQLNUM" and contacts is not None and len(contacts.regions) > 0:
                 items.append(_item("missing-EQLNUM", "EQLNUM assigned", "warn",
                                    detail="Several fluid regions are defined but no equilibration-region array: "
-                                          "derive one (simready_derive 'regions', source 'contactRegions')."))
+                                          "derive one (Derived properties > Regions > EQLNUM by fluid region)."))
             continue
         r = v[act]
         ok = np.isfinite(r)

@@ -80,22 +80,29 @@ async function runStep(step) {
 }
 /** the grid zones the Zone select offers (enabled options) */
 const gridZones = () => page.getByLabel('Zone', { exact: true }).first().evaluate((s) => [...s.options].filter((o) => !o.disabled).map((o) => o.value));
-/** run a step in every grid zone, one zone after the other (as a user does with the zone select) */
+/** run a step in every grid zone with "Run all zones" (UX-13): one stored run per zone */
 async function runStepAllZones(step) {
   await page.locator(`[data-modeling-step="${step}"]`).click();
   await settle(400);
-  for (const z of await gridZones()) {
-    await page.getByLabel('Zone', { exact: true }).first().selectOption(z);
-    await settle(300);
-    await clickEnabled('[data-modeling-run]');
-    await settle(300);
-  }
+  await clickEnabled('[data-modeling-run-all]');
+  await page.waitForFunction(() => !document.querySelector('[data-modeling-run-all]')?.textContent?.includes('of'), null, { timeout: 180_000 });
+  await settle(300);
 }
 const selected = (label) => page.getByLabel(label, { exact: true }).first().inputValue();
 async function fill(label, value) {
   const f = page.getByLabel(label, { exact: true }).first();
   await f.fill(String(value));
   await f.press('Enter');
+}
+/** UX-10: the declared grid loads by itself after opening; wait for it (no button to press) */
+async function waitGrid() {
+  await page.waitForFunction(() => {
+    const g = window.__logatlas.state().grid;
+    return g.name !== null || g.error !== null;
+  }, null, { timeout: 120_000 });
+  const g = (await app.state()).grid;
+  if (!g.name) throw new Error(`the declared grid did not load: ${g.error}`);
+  await settle(300);
 }
 const stateOf = (cs, id) => cs.nodes.find((n) => n.id === id)?.state;
 const volumes = (cs) => cs.nodes.find((n) => n.stage === 'volumes');
@@ -114,8 +121,8 @@ try {
   }
   if (!(await hook((p) => window.__logatlas.openProject(p), dir))) throw new Error('could not open the copy of drogon');
   await app.view('modeling');
-  await clickEnabled('[data-modeling-load]');
-  await settle(500);
+  await waitGrid();
+  check(true, 'the declared grid loaded by itself after opening');
   check((await chainState()).nodes.length === 0, 'a new project has an empty model chain');
   await shot('0-empty');
 
@@ -126,6 +133,8 @@ try {
   let cs = await chainState();
   check(cs.nodes.map((n) => n.stage).join(',') === 'facies,porosity,permeability,ntg', `four steps recorded in chain order (${cs.nodes.map((n) => n.id).join(', ')})`);
   check(cs.nodes.every((n) => n.state === 'current'), 'all current');
+  const zonesRun = cs.nodes.find((n) => n.stage === 'porosity')?.headline?.zones?.length ?? 0;
+  check(zonesRun === (await gridZones()).length, `"Run all zones" modelled porosity in every grid zone (${zonesRun})`);
   clean('Modelling chain built');
   await shot('1-modelled');
 
@@ -261,7 +270,7 @@ try {
   const vBefore = volumes(await chainState());
   if (!(await hook((p) => window.__logatlas.openProject(p), dir))) throw new Error('could not reopen');
   await app.view('modeling');
-  await clickEnabled('[data-modeling-load]');
+  await waitGrid();
   await settle(800);
   cs = await chainState();
   check(cs.nodes.length === 6 && cs.nodes.filter((n) => n.missing.length).length === 5, `the recipes are back, the properties are not (${cs.nodes.map((n) => `${n.id}:${n.state}`).join(', ')})`);

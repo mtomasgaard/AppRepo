@@ -75,8 +75,13 @@ export async function loadGrid(params: GridLoadParams, label: string) {
   loader.startedAt = performance.now();
   loader.error = null;
   try {
-    await call<GridSummary>('grid_load', params);
-    await refreshSummary();
+    if (!params.geometry && !params.properties && !params.zones && !params.name) {
+      // the project's declared grid: the project's own loader (it may already be reading it)
+      if (!(await project.loadGrid())) loader.error = project.gridError;
+    } else {
+      await call<GridSummary>('grid_load', params);
+      await refreshSummary();
+    }
   } catch (e) {
     loader.error = toApiError(e, 'grid_load');
   } finally {

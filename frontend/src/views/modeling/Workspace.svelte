@@ -473,7 +473,7 @@
       (job !== null || (stepId === 'ntg' && step.source === 'model' && step.ntgRoute === 'facies' && !!faciesOut && (step.netCodes?.length ?? 0) > 0)),
   );
 
-  async function runZone() {
+  async function runZone(opts: { quiet?: boolean } = {}) {
     if (!canRun) return;
     const id = ++actionSeq;
     const s = step;
@@ -500,13 +500,54 @@
         s.runs = { ...s.runs, [zk]: r };
         modeling.qcTab = modeling.qcTab === 'realizations' ? 'distribution' : modeling.qcTab;
         await changed();
-        void chain.ran(r.property, `${stepMeta.label.toLowerCase()} was run in ${zk}`);
+        if (!opts.quiet) void chain.ran(r.property, `${stepMeta.label.toLowerCase()} was run in ${zk}`);
+        lastRanProperty = r.property;
       }
     } catch (e) {
       if (id === actionSeq) actionError = toApiError(e);
     } finally {
       if (id === actionSeq) busy = null;
     }
+  }
+
+  /**
+   * "Run all zones" (UX-13): the zone shown first, with its parameters as edited, then every other
+   * grid zone as it opens when picked (its stored recipe, else the proposal from its data) - the
+   * per-zone run done for the user, one stored run per zone. The model chain updates once, at the end.
+   */
+  let lastRanProperty: string | null = null;
+  let allZones = $state<{ i: number; n: number; zone: string } | null>(null);
+  async function until(cond: () => boolean, ms = 60_000) {
+    const t0 = performance.now();
+    while (!cond()) {
+      if (performance.now() - t0 > ms) throw new Error('timed out waiting for the zone parameters');
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  }
+  async function runAllZones() {
+    const zones = gridZones.filter((z): z is string => z !== null);
+    if (!zones.length || !canRun) return;
+    const start = modeling.zone;
+    const order = [...(start && zones.includes(start) ? [start] : []), ...zones.filter((z) => z !== start)];
+    lastRanProperty = null;
+    try {
+      for (const [i, z] of order.entries()) {
+        allZones = { i: i + 1, n: order.length, zone: z };
+        if (modeling.zone !== z) {
+          modeling.zone = z;
+          // the zone's parameters arrive (stored recipe or proposal) and its job is built
+          await until(() => step.defaultsKey === defaultsKey(defaultsReq) && !step.defaultsLoading && !!job && job.zone === z && busy === null);
+        }
+        await runZone({ quiet: true });
+        if (actionError) break;
+      }
+    } catch (e) {
+      actionError = toApiError(e);
+    } finally {
+      allZones = null;
+      if (start && modeling.zone !== start) modeling.zone = start;
+    }
+    if (lastRanProperty) void chain.ran(lastRanProperty, `${stepMeta.label.toLowerCase()} was run in ${fmt.plural(order.length, 'zone')}`);
   }
 
   async function runRealizations(opts: { name: string; n: number; keep: number }) {
@@ -612,7 +653,13 @@
         kind={job?.curve && desc?.curves.find((c) => c.name === job.curve)?.kind === 'discrete' ? 'facies' : 'continuous'}
         onrun={runRealizations}
       />
-      <Button variant="primary" icon="layers" disabled={!canRun} onclick={runZone} data-modeling-run>
+      {#if zoned && gridZones.filter((z) => z !== null).length > 1 && !(stepId === 'ntg' && step.ntgRoute === 'facies' && step.source === 'model')}
+        <Button disabled={!canRun || allZones !== null} onclick={runAllZones} data-modeling-run-all
+          title="Run {modeling.zone ?? 'this zone'} with these parameters, then every other zone as it opens (its stored run, else the proposal from its data); one stored run per zone">
+          {allZones ? `Zone ${allZones.i} of ${allZones.n}…` : 'Run all zones'}
+        </Button>
+      {/if}
+      <Button variant="primary" icon="layers" disabled={!canRun} onclick={() => runZone()} data-modeling-run>
         {stepId === 'ntg' && step.ntgRoute === 'facies' && step.source === 'model' ? 'Write N/G' : `Run ${modeling.zone ?? 'grid'}`}
       </Button>
       <IconButton icon="table" label="Results: properties and realisation sets" pressed={modeling.drawerOpen} onclick={() => (modeling.drawerOpen = !modeling.drawerOpen)} />
