@@ -71,12 +71,10 @@ All four review-fix branches are merged (every report in `docs/review/` ends wit
 
 * `worktree-agent-ada68b8e6a65e4a9d` - request 9, linked views (Fable): running. Merge it when it
   reports (or resume it with a message if it was cut off); then PAUSE (request 13).
-* After the pause: request 11, the live workflow chain - one Opus agent, brief summarised in
-  request 11: a recipe + dependency graph per computed grid property
-  (facies -> porosity -> permeability -> N/G -> Sw -> derived -> volumes), `workflow_status` /
-  `workflow_update`, recipes persisted in a sidecar so the model can be rebuilt after reopening, and a
-  model summary strip shared by the Modelling and Simulation model views showing headline numbers
-  (pore volume, HCPV, STOIIP) with the change since the previous run.
+* Request 11, the live workflow chain: built on its worktree branch (`logatlas/workflow/`,
+  `workflow_*` endpoints, the model strip in `frontend/src/lib/workflow/`, `docs/model-chain.md`,
+  `tests/test_workflow.py`, `tests/e2e/chain.mjs`). Merge it, rebuild the bundle, run the checks.
+  Not built: a "what-if" mode (effect on the volumes before storing a run).
 * Then request 14: ONE Opus UI/UX reviewer drives the integrated app through complete analysis
   workflows on both samples (through the e2e harness: real clicks, filters, zone chips, marking and
   the plot dock, moving between views, the modelling chain and its live update) and reports friction,

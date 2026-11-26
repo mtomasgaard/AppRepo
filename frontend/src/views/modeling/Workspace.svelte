@@ -95,6 +95,7 @@
   async function changed() {
     modeling.revision++;
     await project.refreshSummary();
+    void chain.refresh(); // a removed or renamed result leaves (or renames) its step of the chain
   }
 
   // ------------------------------------------------------------ zone

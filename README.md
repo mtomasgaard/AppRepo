@@ -57,6 +57,13 @@ printf '%s\n' '{"id":1,"method":"open_sample","params":{"id":"drogon"}}' \
 | **Spatial analysis** | Vertical and horizontal variograms with an editable model, variogram map and anisotropy, vertical trend / proportion curves, depth trend, lateral trend, declustering, well spacing. |
 | **3D view** | Well paths coloured by zone or log, zone tops, wells-only surfaces, the grid shell with slicing and thresholds. |
 | **Grid QC** | Logs vs upscaled (blocked) wells vs grid property: distributions, per-zone table, blocked-vs-grid crossplot, vertical profiles. |
+| **Modelling** | Facies, porosity, permeability (co-simulated) and N/G from the wells with a live preview of every parameter (`docs/modeling.md`). |
+| **Simulation model** | Contacts, saturation height (J-function family), grid Sw, derived properties, volumes, readiness checks and Eclipse / ROFF export (`docs/saturation.md`, `docs/simulation-ready.md`). |
+
+Both modelling views share a **live model chain** (`docs/model-chain.md`): every computed property keeps
+its recipe and inputs, so going back to porosity, changing the variogram and running it re-runs the
+co-simulated permeability, the Sw and the volumes, and the strip at the top shows the STOIIP move.
+Recipes are saved beside the project; "Rebuild model" regenerates the model after reopening it.
 
 A global filter (wells, zones, cutoffs, data quality) scopes every view. Every chart has a table
 view and CSV export; numbers always come with their sample count.

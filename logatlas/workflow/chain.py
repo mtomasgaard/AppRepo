@@ -446,6 +446,9 @@ def _realisation_cases(api, params: dict, base: dict) -> dict | None:
         raise ValueError(f"Realisation set {set_name} has no stored members (run it with keep > 0).")
     members = members[:MAX_VOLUME_CASES]
     set_node = next((n for n in wf.nodes.values() if n.set == set_name), None)
+    if set_node is not None and set_node.stage == "facies":
+        raise ValueError(f"{set_name} is a facies realisation set: volumes over realisations need a porosity, N/G or Sw "
+                         "set (model porosity per facies of the facies set to carry it through).")
     role = {"ntg": "ntg", "sw": "sw"}.get(set_node.stage if set_node else "", "porosity")
     sw_node = next((n for n in wf.nodes.values() if n.method == "sat_grid_apply" and base.get("sw") in n.outputs), None)
     sw_live = bool(params.get("swFromModel", True)) and role == "porosity" and sw_node is not None
