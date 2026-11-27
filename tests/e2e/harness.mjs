@@ -47,11 +47,11 @@ function loadPlaywright() {
 
 // ------------------------------------------------------------------ backends
 /** `python -m logatlas --stdio` as a child process; newline-delimited JSON. */
-export function startPythonBridge({ python = PYTHON, args = [] } = {}) {
+export function startPythonBridge({ python = PYTHON, args = [], env = {} } = {}) {
   const proc = spawn(python, ['-m', 'logatlas', '--stdio', ...args], {
     cwd: REPO,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    env: { ...process.env, PYTHONUNBUFFERED: '1', ...env },
   });
   const waiting = new Map();
   let nextId = 1;
@@ -157,6 +157,7 @@ export function listeningTcpSockets(pid) {
  *   noBridge     do not install a bridge at all (tests the "open in a browser" page)
  *   chromiumArgs extra Chromium command-line flags (e.g. ['--disable-gpu'] - tests/e2e/perf.mjs)
  *   pythonArgs   extra arguments for `python -m logatlas --stdio`
+ *   pythonEnv    extra environment variables for that process (e.g. { LOGATLAS_ASSISTANT: 'simulated' })
  */
 export async function launch({
   fake = false,
@@ -170,13 +171,14 @@ export async function launch({
   python,
   chromiumArgs = [],
   pythonArgs = [],
+  pythonEnv = {},
 } = {}) {
   if (!existsSync(INDEX)) throw new Error(`UI bundle missing: ${INDEX} - run \`npm run build\` in frontend/`);
   const backend = noBridge
     ? null
     : fake
       ? createFakeBridge({ startupSample })
-      : startPythonBridge({ python, args: [...(startupSample ? ['--sample', startupSample] : []), ...pythonArgs] });
+      : startPythonBridge({ python, args: [...(startupSample ? ['--sample', startupSample] : []), ...pythonArgs], env: pythonEnv });
 
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ args: chromiumArgs });

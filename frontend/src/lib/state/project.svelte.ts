@@ -108,6 +108,21 @@ class ProjectState {
     }
   }
 
+  /**
+   * Something outside the views (the assistant, after the user approved it) opened another
+   * project or imported data: take it over exactly as if the app had opened it (filter, marking
+   * and chain reset, `generation` bumps, every query re-sent).
+   */
+  async reloadOpened(): Promise<boolean> {
+    try {
+      this.#setSummary(await call<ProjectSummary>('project_summary'));
+      return true;
+    } catch (e) {
+      this.openError = toApiError(e);
+      return false;
+    }
+  }
+
   /** The zone a single-zone view should open on (the reservoir), falling back to the first zone. */
   get primaryZone(): string | null {
     const s = this.summary;

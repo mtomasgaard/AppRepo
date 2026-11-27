@@ -8,6 +8,7 @@
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import Button from '$lib/ui/Button.svelte';
   import NoBridge from '$lib/ui/NoBridge.svelte';
+  import { assistant } from '$lib/assistant/store.svelte';
 
   const active = $derived(VIEWS.find((v) => v.id === ui.view) ?? VIEWS[0]);
   const blocked = $derived(active.needsProject && !project.summary);
@@ -15,6 +16,8 @@
   onMount(() => {
     project.init().finally(() => {
       if (window.__logatlas) window.__logatlas.ready = true;
+      // one cheap assistant_status after start-up (state 'off' = no button, nothing else)
+      if (project.bridge === 'ready') void assistant.init();
     });
   });
 </script>

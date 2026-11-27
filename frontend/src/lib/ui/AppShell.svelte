@@ -14,6 +14,9 @@
   import PlotDock from '$lib/link/PlotDock.svelte';
   import PlotPanels from '$lib/link/PlotPanels.svelte';
   import { dock } from '$lib/link/dock.svelte';
+  import IconButton from './IconButton.svelte';
+  import AssistantPanel from '$lib/assistant/AssistantPanel.svelte';
+  import { assistant, MIN_W } from '$lib/assistant/store.svelte';
 
   interface Props {
     showFilter: boolean;
@@ -36,6 +39,43 @@
   /** width of the view area: plots beside a view lie over it when the window is too narrow to share */
   let workW = $state(0);
 
+  // ---------------------------------------------------------------- the assistant panel
+  // Beside the view when the window leaves the view at least MIN_VIEW_W px (the views re-measure:
+  // they size themselves with ResizeObserver); on a narrower window it lies over the view's right
+  // part instead, so the analysis keeps its full size and the panel is closed again in one click.
+  const MIN_VIEW_W = 760;
+  const SIDEBAR_W = 208;
+  let winW = $state(typeof window === 'undefined' ? 1480 : window.innerWidth);
+  const panelBeside = $derived(winW - SIDEBAR_W - assistant.width >= MIN_VIEW_W);
+  const panelW = $derived(panelBeside ? assistant.width : Math.max(MIN_W, Math.min(assistant.width, winW - 56)));
+  const showPanel = $derived(assistant.open && assistant.available);
+  /** while the edge is dragged: a guide line only; the width (and the views' re-measure) on release */
+  let dragW = $state<number | null>(null);
+  function startResize(startW: number, e: PointerEvent) {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const maxW = Math.max(MIN_W, winW - SIDEBAR_W - 480);
+    const move = (ev: PointerEvent) => (dragW = Math.max(MIN_W, Math.min(maxW, startW + (x0 - ev.clientX))));
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      if (dragW !== null) assistant.setWidth(dragW);
+      dragW = null;
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  }
+  function shortcut(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i' && assistant.available) {
+      e.preventDefault();
+      assistant.toggle();
+    }
+  }
+
   // each view starts at its top: the content pane is shared, and a scroll position left by a
   // long page (the overview's tables) showed the next view cut off
   let contentEl = $state<HTMLElement>();
@@ -45,7 +85,9 @@
   });
 </script>
 
-<div class="shell">
+<svelte:window bind:innerWidth={winW} onkeydown={shortcut} />
+
+<div class="shell" class:with-panel={showPanel && panelBeside} style:--panel-w="{panelW}px">
   <nav class="side" aria-label="Views">
     <div class="brand">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
@@ -54,6 +96,11 @@
         <path d="M5 9.5h14M3.5 14.5h17" stroke="var(--accent)" stroke-width="1.6" fill="none" />
       </svg>
       <span>LogAtlas</span>
+      {#if assistant.available}
+        <span class="ask" class:waiting={assistant.pending.length > 0} class:busy={assistant.busy && !assistant.pending.length}>
+          <IconButton icon="assistant" label="Assistant (Ctrl+I)" pressed={assistant.open} onclick={() => assistant.toggle()} data-assistant-toggle />
+        </span>
+      {/if}
     </div>
 
     <ul>
@@ -108,13 +155,50 @@
       <PlotDock mode={linked} />
     {/if}
   </div>
+  {#if showPanel}
+    <AssistantPanel overlay={!panelBeside} width={panelW} onresize={startResize} />
+    {#if dragW !== null}<div class="guide" style:right="{dragW}px"></div>{/if}
+  {/if}
 </div>
 
 <style>
   .shell {
+    position: relative;
     display: grid;
     grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
     height: 100%;
+  }
+  .shell.with-panel {
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--panel-w);
+  }
+  .ask {
+    position: relative;
+    margin: -4px -4px -4px auto;
+  }
+  .ask.waiting::after,
+  .ask.busy::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--status-warning);
+    box-shadow: 0 0 0 2px var(--surface);
+    pointer-events: none;
+  }
+  .ask.busy::after {
+    background: var(--accent);
+  }
+  .guide {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    z-index: 50;
+    pointer-events: none;
   }
   .side {
     display: flex;

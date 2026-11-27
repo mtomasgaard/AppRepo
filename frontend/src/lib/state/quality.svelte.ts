@@ -63,6 +63,25 @@ class QualityState {
     }
   }
 
+  /**
+   * Re-read edits and geometry after something outside this store changed them (the assistant,
+   * after the user approved it); every analysis refetches, as after an edit made here.
+   */
+  async refresh() {
+    if (!this.available) return;
+    try {
+      const [edits, geometry] = await Promise.all([
+        call<DataEdits>('data_edits'),
+        call<WellGeometrySummary>('well_geometry_summary'),
+      ]);
+      this.edits = edits;
+      this.geometry = geometry;
+      this.revision++;
+    } catch (e) {
+      this.error = toApiError(e);
+    }
+  }
+
   async #apply(fn: () => Promise<DataEdits>): Promise<boolean> {
     this.saving = true;
     this.error = null;
