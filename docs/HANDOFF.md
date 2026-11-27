@@ -269,6 +269,7 @@ machine (not built; estimated 1-2 days in `docs/assistant.md` section 13).
    the user on 2026-11-27. Both new lines were run in a scratch clone (pip 36 s, download 5 s);
    the script as a whole is unproven until a fresh session starts on the environment. Without
    the SDK or the runtime, `tests/test_assistant_sdk.py` is skipped and the test header says why.
+   If the header says "logatlas kernels: off", Numba is missing: the kernel tests are then skipped.
 
 ## Handing the performance work to another agent
 
