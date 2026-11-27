@@ -364,7 +364,7 @@ model provider").
 `LOGATLAS_ASSISTANT=off`. RESULT: section 15 (609 / 584 / 609 passed).
 
 **A6 - the UI is unchanged.** HOW: `cd frontend && npx svelte-check && npm run e2e`. RESULT:
-section 14.
+0 svelte-check errors; e2e all passed (section 15).
 
 `assistant-check --simulated-model` output (2026-11-27):
 
