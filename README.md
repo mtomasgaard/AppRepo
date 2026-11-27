@@ -97,6 +97,19 @@ When the selection is worth keeping: **Keep only** / **Exclude** make it a rule 
 **Exclude as intervals** saves the marked stretches as manual exclusions with a reason. Each can
 be undone. Design and rules: `docs/linked-views.md`.
 
+## AI assistant (optional)
+
+An assistant plugged in through the GitHub Copilot SDK answers questions about the project's
+data and the app's workflows, runs app workflows on request (every change waits for your
+approval), drives the views (undoable), draws charts and drafts reports. It acts only through
+the app's own tools: no shell, no file access, no code execution; it sees compact summaries,
+never bulk log samples, and everything it was sent is in its activity log.
+`pip install -e ".[assistant]"` (Python 3.11+), then `python -m logatlas assistant-check`;
+without a Copilot licence `LOGATLAS_ASSISTANT=simulated` shows the plumbing with a scripted
+stand-in (labelled "Simulated - no language model"). Off by default unless set up; the app
+imports none of it at start. Set-up, what leaves the machine, and what was tested with the real
+SDK and what was simulated: [docs/assistant.md](docs/assistant.md). The panel itself is not built yet.
+
 ## Horizontal wells and data quality
 
 High-angle and horizontal sections are essential in producing fields and are also where logs and
