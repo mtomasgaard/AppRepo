@@ -293,6 +293,12 @@ class AssistantService:
     def shutdown_backend(self) -> None:
         if self.turn is not None:
             self.cancel()
+            f = self.turn_future
+            if f is not None:
+                try:
+                    f.result(timeout=15)
+                except Exception:  # noqa: BLE001 - the turn reports its own error
+                    pass
         b, self.backend = self.backend, None
         self.backend_error = None
         if b is not None and self._loop.loop is not None:

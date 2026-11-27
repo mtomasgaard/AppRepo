@@ -287,6 +287,9 @@ class CopilotBackend(Backend):
                 pass
 
     async def list_models(self) -> list[dict]:
+        m = self.service.settings.model
+        if self.service.settings.provider == "byok":  # the runtime lists only Copilot's models
+            return [{"id": m, "name": m, "note": "the configured model of the company endpoint"}] if m else []
         try:
             models = await self.client.list_models()
         except Exception as exc:  # noqa: BLE001 - BYOK endpoints often have no listing

@@ -8,6 +8,10 @@ import sys
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["assistant-check"]:
+        from .assistant.check import main as check
+
+        return check(argv[1:])
     if argv[:1] == ["convert"]:
         from .desktop import convert
 
@@ -15,7 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="logatlas",
         description="Geospatial analysis of well-log data. Opens a desktop window; no network port is used. "
-                    "'logatlas convert <source> <destination>' converts a project folder to a columnar folder.",
+                    "'logatlas convert <source> <destination>' converts a project folder to a columnar folder; "
+                    "'logatlas assistant-check' checks the optional AI assistant on this machine.",
     )
     parser.add_argument("project", nargs="?", help="project folder (or columnar .logatlas folder) to open at startup")
     parser.add_argument("--sample", help="open a bundled sample project (e.g. volve, drogon)")

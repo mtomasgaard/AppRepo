@@ -8,7 +8,7 @@ answer, so its numbers come from the app like a real model's should.
 Two parts:
 
 * scenario scripts, one per capability (tests and the demo): ``#data``, ``#howto``, ``#view``,
-  ``#chain``, ``#chart``, ``#report``, ``#qc``, ``#explain``, ``#ask``, ``#error``, ``#unknown``
+  ``#chain``, ``#chart``, ``#report``, ``#qc``, ``#explain``, ``#ask``, ``#grid``, ``#error``, ``#unknown``
   - a message starting with the tag forces the scenario;
 * a small keyword router for free-typed prompts that picks one of them.
 
@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass, field
 
 TAG = "(scripted)"
-SCENARIOS = ("data", "howto", "view", "chain", "chart", "report", "qc", "explain", "ask", "error", "unknown")
+SCENARIOS = ("data", "howto", "view", "chain", "chart", "report", "qc", "explain", "ask", "grid", "error", "unknown")
 VIEW_WORDS = [("simulation", "simready"), ("grid qc", "gridqc"), ("3d", "view3d"), ("log", "logs"), ("map", "map"),
               ("statistic", "statistics"), ("spatial", "spatial"), ("variogram", "spatial"), ("modelling", "modeling"),
               ("modeling", "modeling"), ("overview", "overview")]
@@ -224,6 +224,9 @@ def _err(step: Step) -> str:
 
 # =================================================================== scenarios
 def s_unknown(h: History) -> dict:
+    m = re.search(r"reply with the word (\w+)", h.text, re.I)
+    if m:
+        return say(m.group(1))
     return say("I can help with this project's data and with the app: statistics, wells, zones, maps, the model "
                "chain, charts and reports. That question is outside what I can answer here.")
 
@@ -378,6 +381,18 @@ def s_chain(h: History, ask_if_missing: bool = False) -> dict:
                f"{_fmt(row.get('nCells'))} cells. Model chain step {chain.get('step', name)}: {chain.get('state', '?')}.")
 
 
+def s_grid(h: History) -> dict:
+    gl = h.last("api_change")
+    if gl is None:
+        return call("api_change", method="grid_load", params={})
+    if gl.denied:
+        return say("Understood - you declined, so the grid was not loaded and nothing changed.")
+    if not gl.ok:
+        return say(f"The grid could not be loaded: {_err(gl)}")
+    d = gl.data or {}
+    return say(f"Loaded grid {d.get('name')}: {d.get('dimensions')} cells, {_fmt(d.get('nActive'))} active.")
+
+
 def s_ask(h: History) -> dict:
     return s_chain(h, ask_if_missing=True)
 
@@ -487,7 +502,7 @@ def s_error(h: History) -> dict:
 
 
 SCRIPTS = {"data": s_data, "howto": s_howto, "view": s_view, "chain": s_chain, "chart": s_chart, "report": s_report,
-           "qc": s_qc, "explain": s_explain, "ask": s_ask, "error": s_error, "unknown": s_unknown}
+           "qc": s_qc, "explain": s_explain, "ask": s_ask, "grid": s_grid, "error": s_error, "unknown": s_unknown}
 
 
 def route(text: str) -> str:
@@ -498,6 +513,8 @@ def route(text: str) -> str:
     low = text.lower()
     if "report" in low:
         return "report"
+    if re.search(r"\bload\b.*\bgrid\b", low):
+        return "grid"
     if re.search(r"\b(plot|chart|histogram|crossplot|box ?plot|draw)\b", low):
         return "chart"
     if re.search(r"\b(how do i|how to|how can i|steps to)\b", low):
