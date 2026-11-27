@@ -104,7 +104,9 @@ def test_change_sentences_say_what_changes():
     s = policy.change_sentence("modeling_run", {"name": "PHIT_m", "params": {"curve": "PHIT", "zone": "Valysar",
                                                                            "variogram": {"majorRange": 800}}})
     assert "PHIT_m" in s and "Valysar" in s and "800 m" in s
-    assert set(policy.CHANGE_VERBS) >= {e for e, m in list_endpoints().items() if m["mutates"]} | set(policy.FILE_WRITERS)
+    assert set(policy.CHANGE_VERBS) >= {e for e, m in list_endpoints().items()
+                                        if m["mutates"] and not policy.is_excluded(e)} | set(policy.FILE_WRITERS)
+    assert policy.is_excluded("_test_set_value")  # private endpoints (test_core registers one) are not reachable
     g = policy.Grants()
     g.add("run_model")
     assert g.has("run_model") and not g.has("api_change:grid_load")

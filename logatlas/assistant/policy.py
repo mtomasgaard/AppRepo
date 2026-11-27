@@ -34,7 +34,8 @@ EXCLUDED = {
     "api_methods": "replaced by the api_search / api_describe tools",
     "ping": "a transport check, nothing to learn",
 }
-EXCLUDED_PREFIXES = {"assistant_": "the assistant's own endpoints: it cannot drive or approve itself"}
+EXCLUDED_PREFIXES = {"assistant_": "the assistant's own endpoints: it cannot drive or approve itself",
+                     "_": "private endpoints (tests register some)"}
 
 # what a change does, in the user's words (the approval sentence starts with it)
 CHANGE_VERBS = {
