@@ -7,7 +7,10 @@ Run directly (not collected by pytest - it needs a GUI toolkit)::
 
 It opens the application window on the UI bundle (or a given HTML file), calls
 the Python API from JavaScript through the pywebview bridge, drives the real UI
-(opens a bundled sample, visits every view, applies a data-quality filter) and
+(opens a bundled sample, visits every view, applies a data-quality filter), opens
+the assistant panel and sends one message to the SCRIPTED stand-in for a model
+(``LOGATLAS_ASSISTANT=simulated`` unless the environment says otherwise - the
+panel's polling is what most likely behaves differently in the real window) and
 verifies that neither this process nor any of its children listens on a TCP port.
 """
 
@@ -121,9 +124,43 @@ def drive_ui(window, deadline: float) -> dict:
         "wells": state["wells"],
         "views": visited,
         "filter": state["filter"],
+        "assistant": drive_assistant(js, wait_for, settle),
         "failedCalls": js("window.__logatlas.failedCalls()"),
         "errorNotices": js("document.querySelectorAll('[role=alert]').length"),
     }
+
+
+def drive_assistant(js, wait_for, settle) -> dict:
+    """Open the assistant panel, send one message, wait for the answer (the panel polls the
+    bridge while the turn runs), and check the app settles with the panel open."""
+    if not js("!!document.querySelector('[data-assistant-toggle]')"):
+        return {"skipped": "no assistant button (assistant off or unavailable here)"}
+    js("document.querySelector('[data-assistant-toggle]').click()")
+    wait_for("!!document.querySelector('[data-assistant-input]')", "the assistant panel")
+    label = js("document.querySelector('[data-assistant-label]').textContent")
+    t0 = time.time()
+    js(
+        "(function () { var t = document.querySelector('[data-assistant-input]');"
+        " Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'What is the average porosity in Valysar?');"
+        " t.dispatchEvent(new Event('input', {bubbles: true}));"
+        " setTimeout(function () { document.querySelector('[data-assistant-send]').click(); }, 50); })()"
+    )
+    wait_for("document.querySelectorAll('[data-item=\"text\"]').length > 0 && "
+             "['idle', 'unavailable'].indexOf(window.__logatlas.assistant().state) >= 0", "the assistant's answer")
+    seconds = round(time.time() - t0, 2)
+    settle()
+    a = json.loads(js("JSON.stringify(window.__logatlas.assistant())"))
+    answer = js("Array.from(document.querySelectorAll('[data-item=\"text\"]')).pop().innerText")
+    tools = js("document.querySelector('[data-item=\"reads\"]') ? document.querySelector('[data-item=\"reads\"]').innerText : ''")
+    return {"label": label, "answer": answer, "tools": tools, "seconds": seconds, "polls": a["polls"], "state": a["state"]}
+
+
+def assistant_ok(a: dict | None) -> bool:
+    if not a or "skipped" in a:
+        return True
+    if a["label"] == "Simulated - no language model":
+        return "(scripted)" in a["answer"] and "curve_statistics" in a["tools"] and a["polls"] > 0 and a["state"] == "idle"
+    return bool(a["answer"])
 
 
 def main() -> int:
@@ -136,6 +173,9 @@ def main() -> int:
         index = Path(tmp.name)
         print(f"UI bundle not built; using a bare page: {index}")
 
+    # the assistant panel is driven against the scripted stand-in (no model, no network)
+    os.environ.setdefault("LOGATLAS_ASSISTANT", "simulated")
+    os.environ.setdefault("LOGATLAS_ASSISTANT_REPORTS", tempfile.mkdtemp(prefix="logatlas-smoke-reports-"))
     api = Api()
     window = create_window(api, index=index)
     result: dict = {}
@@ -187,6 +227,7 @@ def main() -> int:
         and str(result.get("url", "")).startswith("file://")
         and result.get("listening") == []
         and ("ui" not in result or "skipped" in result["ui"] or (result["ui"]["wells"] > 0 and result["ui"]["failedCalls"] == 0))
+        and assistant_ok(result.get("ui", {}).get("assistant"))
     )
     print("DESKTOP SMOKE:", "PASS - JS->Python bridge works from file:// with no listening TCP socket" if ok else "FAIL")
     if ok and WEB_INDEX.exists():  # logatlas.show() from a script, in its own process (one window per process)

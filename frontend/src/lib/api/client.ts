@@ -155,14 +155,25 @@ export function whenIdle(settleMs = 150): Promise<void> {
 }
 
 // --------------------------------------------------------------------- call
+export interface CallOptions {
+  /**
+   * false = not counted as pending: `whenIdle()` (the e2e harness's "the app has settled") does not
+   * wait for it. For calls that are not app state - the assistant panel's long polls, which
+   * would otherwise keep the app "busy" for as long as a conversation runs (lib/assistant).
+   */
+  track?: boolean;
+}
+
 /**
  * Call an API method. Resolves with the decoded `result`, rejects with ApiCallError.
  *
  *   const summary = await call<ProjectSummary>('project_summary');
  *   const logs = await call<WellLogs>('well_logs', { well: 'A-1', curves: ['GR'] });
+ *   await call('assistant_poll', { after, waitMs: 300 }, { track: false });   // not app state
  */
-export async function call<T = unknown>(method: string, params: object = {}): Promise<T> {
-  pending++;
+export async function call<T = unknown>(method: string, params: object = {}, opts: CallOptions = {}): Promise<T> {
+  const track = opts.track !== false;
+  if (track) pending++;
   try {
     const bridge = await bridgeReady();
     let raw: string;
@@ -186,7 +197,9 @@ export async function call<T = unknown>(method: string, params: object = {}): Pr
     if (!(e instanceof ApiCallError) || e.kind !== 'user') failedCalls++;
     throw toApiError(e, method);
   } finally {
-    pending--;
-    if (pending === 0) idleWaiters.splice(0).forEach((f) => f());
+    if (track) {
+      pending--;
+      if (pending === 0) idleWaiters.splice(0).forEach((f) => f());
+    }
   }
 }

@@ -3,8 +3,8 @@
 An optional assistant in a panel of LogAtlas. It answers questions about the open project's data
 and about the app, carries out app workflows when asked (every change approved by the user),
 draws charts, drafts reports and reads the app's methods notes. It is plugged in through the
-GitHub Copilot SDK; the Python side (this document) is finished and tested, the panel (UI) is
-built next against the wire contract in section 9.
+GitHub Copilot SDK; the Python side and the panel (UI, section 9.1) are built and tested against
+a scripted stand-in for the model (section 1).
 
 Written 2026-11-27 for the coding agent who continues on the user's machine with a real Copilot
 licence. Read sections 1, 5, 6 and 12 first.
@@ -38,7 +38,7 @@ real here.
 | Quotas, rate limits, errors of the real service, latency, cost | **untested** | `session.error` events are passed to the panel as they come |
 | BYOK against a real company endpoint (Azure OpenAI, OpenAI-compatible, Anthropic, Ollama) | **untested** | only the OpenAI-compatible wire format against our scripted endpoint |
 | Windows (paths, runtime `.exe`, WebView2 host) | **untested** | the app itself has never run on Windows either (docs/HANDOFF.md) |
-| WebView2 / pywebview with the panel | **untested** | no panel yet; the endpoints are lock-free and non-blocking for that reason |
+| WebView2 / pywebview with the panel | **partly** | ran here: headless Chromium (e2e, U1) and the real pywebview window with Qt WebEngine on Linux (desktop smoke opens the panel and gets one scripted answer by polling, U3). **Not** WebView2, **not** Windows |
 | Corporate proxy / TLS inspection | **untested** | the runtime has proxy callbacks (`network=`), not wired; it honours proxy environment variables |
 | Web access (`web_fetch`) | **off**, untested | present in the runtime; behind a setting and a per-domain approval |
 
@@ -377,6 +377,113 @@ event / `assistant_chart`, which the Python side builds with every string escape
 scripts, no same-origin), never inserted into the page. Reason: the page holds the bridge to
 Python; script running in it could call `assistant_respond` and approve a change by itself.
 
+### 9.1 The panel as built (2026-11-27)
+
+Code: `frontend/src/lib/assistant/` - `store.svelte.ts` (state, poll loop, events -> conversation
+items, send / respond / cancel / reset / undo, reports, settings), `AssistantPanel.svelte`
+(header with the label, conversation, pinned cards, composer), `ItemView.svelte` (one entry),
+`CallDetails.svelte` (arguments and `sent` of a tool call), `PendingCard.svelte` (approval /
+question), `SettingsPopover.svelte`, `Viewer.svelte` (chart larger, report frame), `Md.svelte` +
+`markdown.ts` (the little Markdown), `svg.ts` (the chart insertion), `context.ts` (the context
+sent with a message), `refresh.ts` (app state after a change), `describe.ts` (few words for rows).
+Outside it: `lib/state/apply.ts` (view changes, used by the panel AND `window.__logatlas`; the test
+hook's functions are unchanged and now call it), the button and the panel slot in
+`lib/ui/AppShell.svelte`, one `assistant_status` after start-up in `App.svelte`, `call(...,
+{track: false})` in `lib/api/client.ts`, `project.reloadOpened()` and `quality.refresh()`.
+
+What it does, and the decisions behind it:
+
+* **Where.** One icon button (sparkle) at the top of the sidebar, beside the app name - the shell
+  has no top bar, and the sidebar head is the one place every view shows; **Ctrl+I** (Cmd+I)
+  toggles. The panel is the right-hand column of the shell. It **pushes the view aside** when the
+  view keeps at least 760 px (window >= sidebar 208 + panel + 760; at the default width 420 px,
+  1,388 px); on a narrower window it **lies over the right part of the view** (with a shadow) so
+  the analysis keeps its size and one click closes it. Width: 420 px by default (the charts the
+  assistant draws are 640 px wide; narrower makes their text too small), 300 - 720 px by dragging
+  its left edge (a guide line while dragging, the width - and the views' re-measure - on
+  release, so a map or 3D scene is not redrawn on every pixel), double-click = default,
+  remembered per machine (`localStorage`, wrapped: the panel works without it). Closed at start.
+* **The views re-measure.** They size themselves with ResizeObserver, so the canvases follow the
+  narrower view area. Their layout breakpoints were window media queries (`@media (max-width:
+  1280px)` ...): with the panel open a view kept its two-column layout in 852 px and squeezed
+  its cards. They are now **container queries** on the shell's view area (`main.content` is
+  container `view`; breakpoint = old window width - 208 px, identical without the panel), in
+  `app.css` and 12 components. Container queries need Chromium 105+ (WebView2 evergreen; the Qt
+  WebEngine here is Chromium 140). The e2e test checks map, statistics and logs: with the panel,
+  each measures exactly as in a window narrower by the panel's width.
+* **States.** `off`: no button, no panel, the shortcut does nothing. `unavailable`: the button;
+  the panel lists `missing` (one line each, small) and one button "Try the scripted demo"
+  (`assistant_settings({patch: {mode: 'simulated'}})`). Otherwise the conversation. The backend
+  `label` is the header's text in every state ("Simulated - no language model" for the demo).
+* **Cost when not in use.** One `assistant_status` after start-up (after `ready`; it creates the
+  service object only - no SDK import, no thread). No polling unless a turn runs: the loop polls
+  (`waitMs: 300`, at least 120 ms apart, back-off on errors, stops after 5 failures) while the
+  state is starting / running / waiting - also with the panel closed, so view actions, refreshes
+  and approval cards keep coming - and stops at `turn_end`. Opening the panel: one status and,
+  the first time, one `assistant_poll(after: 0)` to show the conversation so far.
+* **The pending counter.** Every `assistant_*` call is made with `track: false`: outside the
+  counter `window.__logatlas.idle()` and the e2e harness wait on. A conversation is not app
+  state; counted, the long polls would keep the app "busy" for a whole answer and make `idle()`
+  flap with every poll. What a poll triggers in the app (view changes, refreshes, the views'
+  queries) goes through ordinary tracked calls, so `idle()` still waits for the app to be fresh.
+  Tested: `idle()` resolves in ~150 ms with the panel open and idle.
+* **The conversation.** User messages; answers stream (`message_delta` appends, `message`
+  replaces); tool activity is quiet: **reads of a turn fold into one row** (search icon, the tool
+  names, the time) that opens on click to one block per call with "Arguments" and "Sent to the
+  model" (exactly `sent`, collapsed); **view actions of a turn are one row** with a few words
+  ("Map · filter Valysar") and **Undo**; **each change is one row** with its approval sentence and
+  the decision ("allowed once", "denied", "allowed (this conversation)"). Charts inline (sized to
+  the panel, a button for a large view, provenance in the tooltip); reports as a card with Open /
+  Save (the saved path below it); errors as one red line that opens to the full text; a stopped
+  turn as "Stopped". An empty conversation shows three chips that fit the view (e.g. on
+  Statistics: "Explain this view", "Plot porosity by zone", "Average porosity by zone"); no
+  welcome text.
+* **Approvals and questions** are pinned between the conversation and the composer (visible
+  whatever the scroll), rebuilt from `pending` when the panel is reopened or the page reloaded,
+  and the button shows a dot while one waits. Approval card: the sentence, "Details" (the
+  arguments), Deny / Allow for this conversation (only when `sessionAllowed`) / Allow once.
+  Nothing approves by accident: no button gets the focus, no key approves (the buttons are not in
+  a form, and Enter in the composer cannot send while a turn runs), and the buttons ignore clicks
+  for 450 ms after the card appears (a click aimed at what was there before lands on nothing).
+  Question card: the choices as buttons, a text field when `allowFreeform`.
+* **Rendering (security).** Every text from the model or a tool is a Svelte text node; the panel
+  has no `{@html}` and no `innerHTML`. `markdown.ts` parses paragraphs (line breaks kept), lists,
+  `#` headings, fenced code, pipe tables, `**bold**`, `*italic*`, `` `code` `` into plain data
+  that `Md.svelte` renders as elements; it has **no links at all** (a URL stays text). The chart
+  SVG is the one markup inserted, and not as a string: `svg.ts` parses it with `DOMParser` as
+  `image/svg+xml` (scripts in a parsed document never run), removes script / style /
+  foreignObject / embedding / animation / `a` / `use` / `image` elements, every `on*` attribute,
+  links other than `#refs` and `url(...)` styles, and adopts the cleaned element. Reports open in
+  `<iframe sandbox="" srcdoc=...>` (no `allow-scripts`, no `allow-same-origin`).
+* **Context** with every message (`context.ts`): view; the filter in force (`filter.value`
+  without its refetch counter `rev`); marking {active, label, totals {nSamples, nWells}};
+  selection {well: the highlighted well (or the Log viewer's), zone and curve of the Map /
+  Statistics / Spatial / Log viewer settings}; theme.
+* **View actions** (`ui_action`) are applied with `lib/state/apply.ts` (the same setters the
+  test hook uses). Before each, the piece of state it replaces is snapshotted (view; all filter
+  fields; the marking; the view-state keys or dock keys in the patch; the highlighted well) - the
+  first snapshot of a piece wins, so Undo on the row puts back what was there before the turn's
+  first action, and only those pieces (a change the user made elsewhere meanwhile is kept).
+  Actions from before the page was loaded (history) are shown but never applied again.
+* **Refresh** after a change (`refresh` event), through the paths the views use after their own
+  changes (`refresh.ts`): project / grid / modelProperties -> `project.refreshSummary()`;
+  `open_sample` / `open_project` / `import_data` -> `project.reloadOpened()` (the full "a project
+  was opened" path: filter, marking, chain reset, every query re-sent); exclusions / quality ->
+  `quality.refresh()` (edits + geometry, `quality.revision` -> every analysis refetches);
+  workflow -> `chain.refresh()`; modelProperties -> `modeling.revision++`; saturation -> the
+  Simulation model view re-reads its set-up; volumes -> `sr.rev++`; any chain scope ->
+  `chain.revision++` (Modelling / Simulation model refetch, as after a chain update). Tested: the
+  grid shows as loaded and the model strip shows the porosity step without any other action.
+* **Stop** (while a turn runs the send button is a stop button) = `assistant_cancel`; **New
+  conversation** (header) = `assistant_reset` (grants, charts, log cleared; the panel empties).
+* **Settings** (header, a small popover): the switch "Scripted demo (no language model)" (mode
+  `simulated` / back to `auto`), the model (a select only when the backend offers more than one;
+  with Copilot "Models…" asks for the list - it starts the runtime, so only on request), and
+  what the assistant can do: the tool names in three rows by kind (read / view / change, with the
+  tool's description as tooltip) and the number of skills.
+* `window.__logatlas` gained `assistant()` (open, state, label, polls, items, pending ids, width)
+  and `refresh(scopes, method)` (the refresh above), for the tests.
+
 ## 10. Tests
 
 | File | Count | Proves |
@@ -411,6 +518,68 @@ model provider").
 
 **A6 - the UI is unchanged.** HOW: `cd frontend && npx svelte-check && npm run e2e`. RESULT:
 0 svelte-check errors; e2e all passed (section 15).
+
+**The panel (2026-11-27, same machine; headless Chromium 158 from Playwright; Qt WebEngine
+6.140 / Chromium 140 for the desktop window).** Every run below used the SCRIPTED stand-in, not a
+language model. `LOGATLAS_DATA` pointed at a scratch copy of `data/` that holds the Drogon grid.
+
+| File | Count | Proves |
+|---|---|---|
+| `tests/e2e/assistant.mjs` (in `npm run e2e`) | 104 checks: 57 light, 41 dark, 2 off, 4 unavailable (each phase also "no errors") | the panel against `python -m logatlas --stdio` with `LOGATLAS_ASSISTANT=simulated` on a private copy of Drogon in a temp folder (also the temp HOME the report is saved to) |
+
+**U1 - the panel end to end.** WHAT: closed by default, one `assistant_status` at start and no
+poll while closed and idle (2.5 s watched) nor while open and idle (2 s); map / statistics / logs
+with the panel measure exactly as in a window narrower by the panel's width, and return when it
+closes; on a 1,100 px window it lies over the view, which keeps its size; Ctrl+I opens it; the
+label is "Simulated - no language model"; <= 3 starting chips; `window.__logatlas.idle()` resolves
+with the panel open (~150 ms); a data question: mean and n in the answer equal the `statistics`
+endpoint's (0.243, 6,372), the activity row names app_state and curve_statistics, "Sent to the
+model" opens and parses to what the model got (rows[0].n = 6,372); a chart: 90 `class="mark"`, the
+first mark's computed fill is the app's --cat-1 in light (rgb(37,125,224)) AND dark
+(rgb(51,140,237)), the large view has the 90 marks; a view action: view map + zones [Valysar]
+applied, Undo puts back statistics + the three focus zones, the row says "undone"; a report:
+card, Open = `<iframe sandbox="">` whose srcdoc is the report (no script), a script in that frame
+is refused (the harness's own init script, which runs in every frame, is blocked there - logged
+by Chromium), Save writes the file to ~/Downloads (temp HOME) and shows the path; changes:
+"Load the 3D grid" -> the card shows "Load the 3D grid the project declares.", no "for this
+conversation" (a file change), nothing focused, Enter does not approve and the buttons are
+disabled at first, Deny -> no grid, Allow once -> the shell shows the grid loaded; "Run porosity
+modelling for Valysar with range 800 m" -> "Allow for this conversation" -> the model strip shows
+the porosity step; the same with 900 m -> no card, the row says "allowed (this conversation)";
+New conversation empties the panel; "#ask Model porosity" -> the question card offers Valysar,
+Therys, Volon; Volon -> the next approval names Volon; close the panel -> the button shows a dot;
+reopen -> the approval card is still there and on screen with the conversation scrolled to the
+top; Stop -> card gone, "Stopped"; the model's text cannot become markup: the poll answers are
+rewritten in the page so a message, a tool summary, `sent` and a chart carry `<img onerror>`,
+`<script>`, a `javascript:` link, `<foreignObject>`, `onload` / `onclick` -> no img / script / a /
+foreignObject element and no `on*` attribute in the panel, nothing ran (`window.__pwned` unset),
+the HTML is visible as text, the chart still has its 90 marks; `off`: no button, Ctrl+I does
+nothing; `unavailable` (auto, no authentication): the missing list and the demo button, which
+switches to the scripted demo and answers. No console error, page error or failed call in any
+phase. HOW: `cd frontend && npm run build && node ../tests/e2e/assistant.mjs` (`--shots
+docs/img/assistant` writes the screenshots; `--keep` keeps the temp folder). WHY: the panel is
+the user's only view of what the assistant does and the only place a change is approved; the
+security rules are only real if a test breaks when they are broken. RESULT: all passed, ~55 s
+(~75 s with screenshots).
+
+**U2 - nothing else regressed.** HOW: `cd frontend && npx svelte-check && npm run e2e` (smoke,
+linked, chain, perf checks, assistant), `python -m pytest -q`. WHY: the shell layout changed (a
+third column, container queries instead of window media queries), `client.ts` got untracked
+calls, the test hook's view setters moved to `lib/state/apply.ts`. RESULT: svelte-check 0 errors,
+0 warnings (782 files); e2e all five passed (smoke 33 s, linked 25 s, chain 113 s, perf checks,
+assistant 54 s); pytest 613 passed, 1 skipped (as A7; no Python change).
+
+**U3 - the real window.** HOW: `QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox
+QTWEBENGINE_DISABLE_SANDBOX=1 python tests/desktop_smoke.py` - it now sets
+`LOGATLAS_ASSISTANT=simulated` (unless set) and, after the views, opens the panel, types "What is
+the average porosity in Valysar?" and clicks Send. WHY: the polling through pywebview's bridge
+(one thread per call) is what most likely differs from the test bridge. RESULT: PASS - on Volve
+(the first sample) the scripted answer came in 0.42 s after 3 polls, tools app_state and
+curve_statistics, state idle afterwards, no failed call, no listening socket; the `show` smoke
+passes too. Linux / Qt WebEngine only.
+
+**U4 - bundle.** `logatlas/web/index.html` 2,091,888 -> 2,145,857 bytes (+54 kB, +2.6 %; no new
+dependency: the Markdown is a 90-line parser of our own).
 
 `assistant-check --simulated-model` output (2026-11-27):
 
@@ -510,7 +679,30 @@ field (600 - 2,500 wells: `app_state` lists 40 well names then cuts; `zone_table
   evaluated with a model.
 * `volumes_summary` without a chain volumes step uses `simready_defaults`; on Drogon there is no
   Sw property, so STOIIP is 0 until Sw is computed (the tool passes the app's note on).
-* The panel is not built; `ui_action` and `refresh` are only checked as events.
+* The panel was tested only against the scripted model: short answers, at most five tool calls
+  a turn, Markdown limited to line breaks and numbered steps. Long answers, rich Markdown, many
+  tool rows, slow streaming and real latencies are untested; so is the model list in settings
+  (the scripted backend offers one model, so the select never showed).
+* The panel never ran in WebView2 or on Windows (section 1); the polling ran in headless Chromium
+  over the stdio bridge and once in the Qt WebEngine window (U3).
+* Not exercised by a test: reloading the page while a turn runs (the panel catches up from
+  `assistant_status` + `assistant_poll(after: 0)`; reasoned, not run), the event-log `gap`
+  (rebuild from what is left), an approval timing out with the panel open, report Save through
+  the native save dialog of the desktop window (the e2e has no window: the file goes to
+  ~/Downloads, here a temporary HOME), `error` events from a real service.
+* Undo takes back view actions only (view, filter, marking, view settings, dock, highlight);
+  changes are undone with the app's own means (chain recipes, exclusions history) - by design.
+* The assistant's charts are 640 px wide SVGs scaled into the panel: at 420 px their 10 - 11 px
+  text is ~7 px; the "larger" button shows them full size. A width parameter for `show_chart`
+  would be the better fix (Python side, not done).
+* The views' layout breakpoints are container queries now (section 9.1): they need Chromium 105+
+  in the web view.
+* Found while verifying (not the assistant's, not changed): `tests/test_perf_store.py::
+  test_zonation_and_geometry_changes_reach_the_store` writes `logatlas.edits.json` into the
+  checkout's `data/drogon/` (it opens `REPO/data/drogon` directly, ignoring `LOGATLAS_DATA`);
+  delete it after `pytest`.
+* The e2e test needs the Drogon sample with its grid (`data/drogon/grid`, not in git); without it
+  the grid / model checks fail.
 * Web access is wired but only checked as far as the tool being offered.
 
 Results of the whole suite (A5) and the UI checks (A6) are in section 15.

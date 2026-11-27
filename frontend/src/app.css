@@ -259,7 +259,10 @@ textarea {
 .span-7 { grid-column: span 7; }
 .span-8 { grid-column: span 8; }
 .span-12 { grid-column: span 12; }
-@media (max-width: 1280px) {
+/* breakpoints follow the width of the view area (the shell's `main.content` is the container
+   `view`), not the window: the assistant panel beside a view narrows it like a smaller window.
+   1072 px of view = a 1280 px window without the panel. */
+@container view (max-width: 1072px) {
   .view-grid > .span-3 { grid-column: span 6; }
   .view-grid > .span-4,
   .view-grid > .span-5,
