@@ -987,8 +987,15 @@ Peak RSS in Grid QC 9.5 -> 6.6 GB with the kernels (no xtgeo search structure).
 day costs. RESULT (`L-final-first-session-after.*`, `L-final-second-session-after.*`): preview
 6.4 / 1.2 s, then 5.3 / 1.3 s; Grid QC 30.9 s, then 31.4 s (locations read from disk the second
 time: location is no longer where Grid QC's time goes, K5); volumes 2.1 / 1.7 s, then 2.0 /
-1.7 s; spatial 4.3 / 1.7 s, then 3.4 / 1.6 s; resident after open 3.6 GB the first time (the
-background compilation: about 1 GB of LLVM memory the allocator keeps) and 2.6 GB the second.
+1.7 s; spatial 4.3 / 1.7 s, then 3.4 / 1.6 s; resident after open 3.6 GB the first time and 2.6 GB the second. *Corrected after the merge:*
+the 1 GB is the background location of every sample (the position columns read in from the
+memory map, and the work arrays), not the compilation: with the compile cache filled both times,
+an empty `<cache>/cells` gives 3.61 GB and a filled one 2.60 GB
+(`L-open-memory-cells-located-after.md`, `L-open-memory-cells-from-disk-after.md`; `bench.py
+--only volumes --keep-cache`, `LOGATLAS_CACHE_DIR` on an empty folder, run twice). In the first
+of those runs the first volumes took 3.5 s instead of 1.5 - 1.8 s: it shared the cores with the
+locating. A spot check of K1 on the merged code (`L-spot-check-after-merge.*`): preview 5.5 /
+1.3 s, volumes 1.8 / 1.4 s, one variogram 3.0 / 0.9 s.
 
 **K3 - the views in the UI.** WHAT: view open and interactions in the real UI, GPU off. HOW:
 `node tests/e2e/perf.mjs --project L.logatlas --gpu off --views map,statistics,spatial,gridqc,modeling,simready`
@@ -1139,8 +1146,8 @@ or adapt it - numpy itself would then differ between the two machines too). Meas
 * **Tier XL** through the columnar path (the folder written well by well), and the 3D coarse
   shell (`grid_mesh` with a cell stride): not started.
 * **Per-view peak memory at L, columnar path, kernels on** (`L-all-scenarios-memory-after.*`,
-  VmHWM per scenario, one session in bench order): after open 3.7 GB (2.6 GB with a filled Numba
-  cache), log viewer 4.9, map 5.2, statistics 5.1, marking 5.0, spatial 5.5, 3D 7.1, Grid QC 6.7
+  VmHWM per scenario, one session in bench order): after open 3.7 GB (2.6 GB when
+  the cell locations are read from disk - see K2), log viewer 4.9, map 5.2, statistics 5.1, marking 5.0, spatial 5.5, 3D 7.1, Grid QC 6.7
   (9.5 before), modelling 7.7, volumes 7.1, a modelling run 8.4 GB.
 
 ### 17.9 Found that is wrong rather than slow

@@ -232,7 +232,7 @@ numpy code runs and gives the same answers.
 | test record (section 17.2) | what was measured | how | why |
 |---|---|---|---|
 | K1 | every scenario that touches a kernel: cold / warm / cached time and peak memory, with the code before, kernels on, kernels off | `python scripts/bench.py --project L.logatlas --transport stdio --only modeling.preview,gridqc.,volumes,map.,spatial.,variogram.,stats.,marking. --no-reopen --no-frames`, once more with `LOGATLAS_NUMBA=0` | the user's wait per view; "off" is what a machine without Numba gets |
-| K2 | the same twice with a kept cache folder | `--keep-cache`, `LOGATLAS_CACHE_DIR` on an empty folder, run twice | the first day on a machine (kernels compile, cells are located) against every later day |
+| K2 | the same twice with a kept cache folder | `--keep-cache`, `LOGATLAS_CACHE_DIR` on an empty folder, run twice | the first day on a machine (kernels compile, cells are located: 1 GB more resident memory after opening, and the first grid views share the cores with the locating) against every later day |
 | K3 | the views in the real UI, GPU off | `node tests/e2e/perf.mjs --project L.logatlas --gpu off --views map,statistics,spatial,gridqc,modeling,simready` | what the user sees, not what the engine reports |
 | K4 | compile time per kernel, cold and from the disk cache | `python -c "from logatlas import kernels; kernels.warm_up(background=False); print(kernels.status())"` with a new `NUMBA_CACHE_DIR` | the cost of the first start; whether the cache folder works |
 | K5, K6 | where the remaining time of Grid QC and of opening Modelling goes | `bench.py --transport inproc`, cProfile of single calls | so the next step starts at the right function |
@@ -306,7 +306,8 @@ zone change 32 s -> 0.25 s; log viewer 3.3 s -> 0.03 s; brush 10 s -> 0.5 - 0.9 
 preview 68 s -> 1.3 s; volumes 4.8 s -> 1.7 s; one variogram 2.8 s -> 0.9 s; four views that
 were killed for memory now run. Memory, peak resident per view (columnar folder, 10 M-cell grid
 loaded, kernels on, `docs/perf-results/kernels/L-all-scenarios-memory-after.md`): 2.6 GB after
-opening (3.7 GB on the very first start of a machine, while the kernels compile), log viewer 4.9,
+opening (3.6 - 3.7 GB the first time a grid is opened with a field: every sample is then located
+in the background; afterwards the locations are read from disk), log viewer 4.9,
 map 5.2, statistics 5.1, spatial 5.5, 3D 7.1, Grid QC 6.7 (9.5 before the kernels), Modelling 7.7,
 volumes 7.1, a modelling run 8.4 GB. A columnar folder opens at 0.95 GB without the grid
 (memory-mapped: pages are read when a view needs them and can be reclaimed).

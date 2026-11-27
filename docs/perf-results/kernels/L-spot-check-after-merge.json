@@ -1,0 +1,879 @@
+{
+ "meta": {
+  "when": "2026-11-27 00:16",
+  "label": "spot check after merge",
+  "git": "7ecbf8f",
+  "machine": "Linux x86_64, 4 cpu, Python 3.13.18",
+  "project": "/tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/perf/fields/L.logatlas",
+  "environment": {
+   "os": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+   "python": "3.13.18",
+   "logical_cpus": 4,
+   "physical_cpus": 4,
+   "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+   "ram_total": 16868675584,
+   "ram_available": 16134082560,
+   "versions": {
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "scipy": "1.18.1",
+    "pyarrow": "26.0.1",
+    "xtgeo": "4.28.0",
+    "lasio": "0.34",
+    "polars": null
+   },
+   "settings": {
+    "LOGATLAS_STORE_MB": null,
+    "LOGATLAS_CACHE_MB": null,
+    "LOGATLAS_CACHE_DIR": "/tmp/logatlas-bench-cache-xlks049c",
+    "LOGATLAS_CACHE_MIN_MB": null,
+    "LOGATLAS_CACHE_KEEP": null,
+    "LOGATLAS_LOAD_WORKERS": null,
+    "LOGATLAS_MMAP": null,
+    "LOGATLAS_DATA": null
+   },
+   "defaults": {
+    "LOGATLAS_STORE_MB": "1024",
+    "LOGATLAS_CACHE_MB": "512",
+    "LOGATLAS_CACHE_DIR": "(user cache folder)",
+    "LOGATLAS_CACHE_MIN_MB": "20",
+    "LOGATLAS_CACHE_KEEP": "3",
+    "LOGATLAS_LOAD_WORKERS": "(by size)",
+    "LOGATLAS_MMAP": "(map unless on a network share)",
+    "LOGATLAS_DATA": "(data/ beside the package)"
+   },
+   "source_format": "columnar folder"
+  },
+  "command": "scripts/bench.py --project /tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/perf/fields/L.logatlas --transport stdio --only modeling.preview,volumes,variogram. --no-reopen --no-frames --label spot check after merge --out /tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/kern/spot.json --md /tmp/claude-0/-home-user-AppRepo/ab4da0a4-63c8-5c3e-896f-1a2a85463057/scratchpad/kern/spot.md",
+  "kernels": {
+   "wanted": true,
+   "numba": "0.68.1",
+   "error": null,
+   "ready": [
+    "cells",
+    "gibbs_sweeps",
+    "idw",
+    "volumes"
+   ],
+   "failed": {},
+   "compileSeconds": {
+    "gibbs_sweeps": 0.203,
+    "cells": 0.021,
+    "volumes": 0.006,
+    "idw": 0.005
+   },
+   "cacheDir": "/root/.cache/logatlas/numba",
+   "LOGATLAS_NUMBA": null
+  },
+  "scenarios": [
+   {
+    "name": "variogram.fit",
+    "view": "spatial",
+    "user_action": "One fitted horizontal variogram, normal-score transform (zone change)",
+    "budget_ms": 1000,
+    "needs_grid": false,
+    "mutates": false
+   },
+   {
+    "name": "modeling.preview",
+    "view": "modeling",
+    "user_action": "Modelling: defaults, then a K-slice preview and the data panel (seed change)",
+    "budget_ms": 3000,
+    "needs_grid": true,
+    "mutates": false
+   },
+   {
+    "name": "volumes",
+    "view": "simready",
+    "user_action": "Volumetrics with the saturation set-up (FWL what-if)",
+    "budget_ms": 3000,
+    "needs_grid": true,
+    "mutates": false
+   }
+  ]
+ },
+ "import_ms": 857.6,
+ "runs": [
+  {
+   "transport": "stdio",
+   "scenarios": [
+    {
+     "name": "variogram.fit",
+     "view": "spatial",
+     "what": "One fitted horizontal variogram, normal-score transform (zone change)",
+     "budget_ms": 1000,
+     "cold": {
+      "wall_ms": 3003.9,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 3002.7,
+        "rtt_ms": 3003.6,
+        "bytes": 11475,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "variogram",
+         {
+          "curve": "PHIT",
+          "zone": "Alder",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ]
+          },
+          "direction": "horizontal",
+          "transform": "nscore",
+          "standardize": false,
+          "nLayers": 10,
+          "perWell": false
+         }
+        ]
+       ]
+      ],
+      "bytes": 11475,
+      "max_bytes": 11475,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 880.6,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 879.6,
+        "rtt_ms": 880.3,
+        "bytes": 11480,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "variogram",
+         {
+          "curve": "PHIT",
+          "zone": "Birch",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ]
+          },
+          "direction": "horizontal",
+          "transform": "nscore",
+          "standardize": false,
+          "nLayers": 10,
+          "perWell": false
+         }
+        ]
+       ]
+      ],
+      "bytes": 11480,
+      "max_bytes": 11480,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 0.6,
+      "calls": [
+       {
+        "method": "variogram",
+        "ms": 879.6,
+        "rtt_ms": 0.4,
+        "bytes": 11480,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "variogram",
+         {
+          "curve": "PHIT",
+          "zone": "Birch",
+          "filter": {
+           "zones": [
+            "Alder",
+            "Birch",
+            "Cedar"
+           ]
+          },
+          "direction": "horizontal",
+          "transform": "nscore",
+          "standardize": false,
+          "nLayers": 10,
+          "perWell": false
+         }
+        ]
+       ]
+      ],
+      "bytes": 11480,
+      "max_bytes": 11480,
+      "errors": []
+     },
+     "peak_rss": 4304420864,
+     "peak_rss_delta": 260046848
+    },
+    {
+     "name": "modeling.preview",
+     "view": "modeling",
+     "what": "Modelling: defaults, then a K-slice preview and the data panel (seed change)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 5520.7,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 3938.6,
+        "rtt_ms": 3939.1,
+        "bytes": 1710,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 1561.3,
+        "rtt_ms": 1562.9,
+        "bytes": 272261,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 1579.0,
+        "rtt_ms": 1580.6,
+        "bytes": 86919,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "modeling_defaults",
+         {
+          "zone": "Alder",
+          "filter": {},
+          "curve": "FACIES",
+          "kind": "facies"
+         }
+        ]
+       ],
+       [
+        [
+         "modeling_preview",
+         {
+          "params": {
+           "curve": "FACIES",
+           "zone": "Alder",
+           "filter": {},
+           "kind": "facies",
+           "scaleUp": {
+            "method": "arithmetic",
+            "weighting": "length",
+            "minSamples": 1,
+            "minCoverage": 0.0,
+            "biasCurve": null,
+            "zoneMatch": true
+           },
+           "algorithm": "grfs",
+           "seed": 1,
+           "truncation": {
+            "rule": "hierarchical",
+            "order": [
+             5,
+             2,
+             1,
+             0
+            ],
+            "sweeps": 20
+           },
+           "proportions": {
+            "mode": "curve",
+            "smooth": 2,
+            "prior": 3.0
+           },
+           "variogram": {
+            "type": "spherical",
+            "nugget": 0.0,
+            "majorRange": 2500.0,
+            "minorRange": 2500.0,
+            "verticalRange": 5.5,
+            "azimuth": 0.0,
+            "dip": 0.0
+           }
+          },
+          "axis": "k",
+          "index": 3,
+          "realization": 0
+         }
+        ],
+        [
+         "modeling_data",
+         {
+          "params": {
+           "curve": "FACIES",
+           "zone": "Alder",
+           "filter": {},
+           "kind": "facies",
+           "scaleUp": {
+            "method": "arithmetic",
+            "weighting": "length",
+            "minSamples": 1,
+            "minCoverage": 0.0,
+            "biasCurve": null,
+            "zoneMatch": true
+           },
+           "algorithm": "grfs",
+           "seed": 1,
+           "truncation": {
+            "rule": "hierarchical",
+            "order": [
+             5,
+             2,
+             1,
+             0
+            ],
+            "sweeps": 20
+           },
+           "proportions": {
+            "mode": "curve",
+            "smooth": 2,
+            "prior": 3.0
+           },
+           "variogram": {
+            "type": "spherical",
+            "nugget": 0.0,
+            "majorRange": 2500.0,
+            "minorRange": 2500.0,
+            "verticalRange": 5.5,
+            "azimuth": 0.0,
+            "dip": 0.0
+           }
+          }
+         }
+        ]
+       ]
+      ],
+      "bytes": 360890,
+      "max_bytes": 272261,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 1296.4,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 8.1,
+        "rtt_ms": 8.6,
+        "bytes": 1707,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 1268.9,
+        "rtt_ms": 1269.8,
+        "bytes": 272487,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 1286.4,
+        "rtt_ms": 1287.2,
+        "bytes": 86919,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "modeling_defaults",
+         {
+          "zone": "Alder",
+          "filter": {},
+          "curve": "FACIES",
+          "kind": "facies"
+         }
+        ]
+       ],
+       [
+        [
+         "modeling_preview",
+         {
+          "params": {
+           "curve": "FACIES",
+           "zone": "Alder",
+           "filter": {},
+           "kind": "facies",
+           "scaleUp": {
+            "method": "arithmetic",
+            "weighting": "length",
+            "minSamples": 1,
+            "minCoverage": 0.0,
+            "biasCurve": null,
+            "zoneMatch": true
+           },
+           "algorithm": "grfs",
+           "seed": 2,
+           "truncation": {
+            "rule": "hierarchical",
+            "order": [
+             5,
+             2,
+             1,
+             0
+            ],
+            "sweeps": 20
+           },
+           "proportions": {
+            "mode": "curve",
+            "smooth": 2,
+            "prior": 3.0
+           },
+           "variogram": {
+            "type": "spherical",
+            "nugget": 0.0,
+            "majorRange": 2500.0,
+            "minorRange": 2500.0,
+            "verticalRange": 5.5,
+            "azimuth": 0.0,
+            "dip": 0.0
+           }
+          },
+          "axis": "k",
+          "index": 3,
+          "realization": 0
+         }
+        ],
+        [
+         "modeling_data",
+         {
+          "params": {
+           "curve": "FACIES",
+           "zone": "Alder",
+           "filter": {},
+           "kind": "facies",
+           "scaleUp": {
+            "method": "arithmetic",
+            "weighting": "length",
+            "minSamples": 1,
+            "minCoverage": 0.0,
+            "biasCurve": null,
+            "zoneMatch": true
+           },
+           "algorithm": "grfs",
+           "seed": 2,
+           "truncation": {
+            "rule": "hierarchical",
+            "order": [
+             5,
+             2,
+             1,
+             0
+            ],
+            "sweeps": 20
+           },
+           "proportions": {
+            "mode": "curve",
+            "smooth": 2,
+            "prior": 3.0
+           },
+           "variogram": {
+            "type": "spherical",
+            "nugget": 0.0,
+            "majorRange": 2500.0,
+            "minorRange": 2500.0,
+            "verticalRange": 5.5,
+            "azimuth": 0.0,
+            "dip": 0.0
+           }
+          }
+         }
+        ]
+       ]
+      ],
+      "bytes": 361113,
+      "max_bytes": 272487,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 75.5,
+      "calls": [
+       {
+        "method": "modeling_defaults",
+        "ms": 7.5,
+        "rtt_ms": 7.9,
+        "bytes": 1707,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_preview",
+        "ms": 51.2,
+        "rtt_ms": 52.0,
+        "bytes": 272481,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "modeling_data",
+        "ms": 66.0,
+        "rtt_ms": 66.9,
+        "bytes": 86917,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "modeling_defaults",
+         {
+          "zone": "Alder",
+          "filter": {},
+          "curve": "FACIES",
+          "kind": "facies"
+         }
+        ]
+       ],
+       [
+        [
+         "modeling_preview",
+         {
+          "params": {
+           "curve": "FACIES",
+           "zone": "Alder",
+           "filter": {},
+           "kind": "facies",
+           "scaleUp": {
+            "method": "arithmetic",
+            "weighting": "length",
+            "minSamples": 1,
+            "minCoverage": 0.0,
+            "biasCurve": null,
+            "zoneMatch": true
+           },
+           "algorithm": "grfs",
+           "seed": 2,
+           "truncation": {
+            "rule": "hierarchical",
+            "order": [
+             5,
+             2,
+             1,
+             0
+            ],
+            "sweeps": 20
+           },
+           "proportions": {
+            "mode": "curve",
+            "smooth": 2,
+            "prior": 3.0
+           },
+           "variogram": {
+            "type": "spherical",
+            "nugget": 0.0,
+            "majorRange": 2500.0,
+            "minorRange": 2500.0,
+            "verticalRange": 5.5,
+            "azimuth": 0.0,
+            "dip": 0.0
+           }
+          },
+          "axis": "k",
+          "index": 3,
+          "realization": 0
+         }
+        ],
+        [
+         "modeling_data",
+         {
+          "params": {
+           "curve": "FACIES",
+           "zone": "Alder",
+           "filter": {},
+           "kind": "facies",
+           "scaleUp": {
+            "method": "arithmetic",
+            "weighting": "length",
+            "minSamples": 1,
+            "minCoverage": 0.0,
+            "biasCurve": null,
+            "zoneMatch": true
+           },
+           "algorithm": "grfs",
+           "seed": 2,
+           "truncation": {
+            "rule": "hierarchical",
+            "order": [
+             5,
+             2,
+             1,
+             0
+            ],
+            "sweeps": 20
+           },
+           "proportions": {
+            "mode": "curve",
+            "smooth": 2,
+            "prior": 3.0
+           },
+           "variogram": {
+            "type": "spherical",
+            "nugget": 0.0,
+            "majorRange": 2500.0,
+            "minorRange": 2500.0,
+            "verticalRange": 5.5,
+            "azimuth": 0.0,
+            "dip": 0.0
+           }
+          }
+         }
+        ]
+       ]
+      ],
+      "bytes": 361105,
+      "max_bytes": 272481,
+      "errors": []
+     },
+     "peak_rss": 5550563328,
+     "peak_rss_delta": 2397941760
+    },
+    {
+     "name": "volumes",
+     "view": "simready",
+     "what": "Volumetrics with the saturation set-up (FWL what-if)",
+     "budget_ms": 3000,
+     "cold": {
+      "wall_ms": 1830.2,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 6.2,
+        "rtt_ms": 6.7,
+        "bytes": 4125,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 1822.1,
+        "rtt_ms": 1822.9,
+        "bytes": 9211,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "sat_setup",
+         {}
+        ]
+       ],
+       [
+        [
+         "simready_volumetrics",
+         {
+          "porosity": "PHIT",
+          "contactRule": "partial",
+          "contacts": {
+           "regionBy": "all",
+           "property": null,
+           "gasCapSw": "oilWater",
+           "default": {
+            "fwl": 2385.0387480069367,
+            "owc": null,
+            "goc": null,
+            "hydrocarbon": "oil",
+            "rhoWater": 1025.0,
+            "rhoOil": 750.0,
+            "rhoGas": 200.0,
+            "sigmaCosOw": 26.0,
+            "sigmaCosGw": 50.0,
+            "bo": 1.3,
+            "bg": 0.005,
+            "rs": null,
+            "rv": null
+           },
+           "regions": []
+          },
+          "groupBy": [
+           "zone"
+          ]
+         }
+        ]
+       ]
+      ],
+      "bytes": 13336,
+      "max_bytes": 9211,
+      "errors": []
+     },
+     "warm": {
+      "wall_ms": 1362.2,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 4.2,
+        "rtt_ms": 4.6,
+        "bytes": 4125,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 1356.0,
+        "rtt_ms": 1356.9,
+        "bytes": 9211,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "sat_setup",
+         {}
+        ]
+       ],
+       [
+        [
+         "simready_volumetrics",
+         {
+          "porosity": "PHIT",
+          "contactRule": "partial",
+          "contacts": {
+           "regionBy": "all",
+           "property": null,
+           "gasCapSw": "oilWater",
+           "default": {
+            "fwl": 2390.0387480069367,
+            "owc": null,
+            "goc": null,
+            "hydrocarbon": "oil",
+            "rhoWater": 1025.0,
+            "rhoOil": 750.0,
+            "rhoGas": 200.0,
+            "sigmaCosOw": 26.0,
+            "sigmaCosGw": 50.0,
+            "bo": 1.3,
+            "bg": 0.005,
+            "rs": null,
+            "rv": null
+           },
+           "regions": []
+          },
+          "groupBy": [
+           "zone"
+          ]
+         }
+        ]
+       ]
+      ],
+      "bytes": 13336,
+      "max_bytes": 9211,
+      "errors": []
+     },
+     "cached": {
+      "wall_ms": 6.5,
+      "calls": [
+       {
+        "method": "sat_setup",
+        "ms": 5.1,
+        "rtt_ms": 5.6,
+        "bytes": 4125,
+        "ok": true,
+        "error": null
+       },
+       {
+        "method": "simready_volumetrics",
+        "ms": 1356.0,
+        "rtt_ms": 0.5,
+        "bytes": 9211,
+        "ok": true,
+        "error": null
+       }
+      ],
+      "sent": [
+       [
+        [
+         "sat_setup",
+         {}
+        ]
+       ],
+       [
+        [
+         "simready_volumetrics",
+         {
+          "porosity": "PHIT",
+          "contactRule": "partial",
+          "contacts": {
+           "regionBy": "all",
+           "property": null,
+           "gasCapSw": "oilWater",
+           "default": {
+            "fwl": 2390.0387480069367,
+            "owc": null,
+            "goc": null,
+            "hydrocarbon": "oil",
+            "rhoWater": 1025.0,
+            "rhoOil": 750.0,
+            "rhoGas": 200.0,
+            "sigmaCosOw": 26.0,
+            "sigmaCosGw": 50.0,
+            "bo": 1.3,
+            "bg": 0.005,
+            "rs": null,
+            "rv": null
+           },
+           "regions": []
+          },
+          "groupBy": [
+           "zone"
+          ]
+         }
+        ]
+       ]
+      ],
+      "bytes": 13336,
+      "max_bytes": 9211,
+      "errors": []
+     },
+     "peak_rss": 5017325568,
+     "peak_rss_delta": 1079791616
+    }
+   ],
+   "startup_ms": 797.0,
+   "open_ms": 1579.3,
+   "open_bytes": 2473689,
+   "grid_load_ms": 13374.2,
+   "grid_error": null,
+   "rss_after_open": 3623276544,
+   "peak_rss_open": 4360384512,
+   "project": {
+    "name": "Synthetic mature field (L)",
+    "wells": 600,
+    "samples": 11968614,
+    "zones": 30,
+    "curves": 25,
+    "grid": [
+     250,
+     200,
+     200
+    ]
+   },
+   "rss_end": 4057554944
+  }
+ ]
+}
