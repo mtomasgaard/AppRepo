@@ -290,7 +290,8 @@ class AssistantService:
 
     def update_settings(self, patch: dict) -> dict:
         changed = cfg.apply_patch(self.settings, patch or {})
-        if "mode" in changed:
+        self._resolved = None
+        if {"mode", "model", "web"} & set(changed):  # the session is built with these: start afresh
             self.shutdown_backend()
         return {"changed": changed, "settings": self.settings.public(), "status": self.status()}
 

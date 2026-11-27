@@ -68,6 +68,21 @@ def sdk(drogon_dir, tmp_path, model):
 
 
 def runtime_children() -> list[str]:
+    """copilot-runtime processes that are children of this test process."""
+    try:
+        import psutil  # optional; used where pgrep is missing (Windows)
+
+        out = []
+        for p in psutil.Process().children(recursive=True):
+            try:
+                cmd = " ".join(p.cmdline())
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            if "copilot-runtime" in cmd:
+                out.append(cmd)
+        return out
+    except ImportError:
+        pass
     out = subprocess.run(["pgrep", "-P", str(os.getpid()), "-fa", "copilot-runtime"], capture_output=True, text=True)
     return [ln for ln in out.stdout.splitlines() if ln.strip()]
 
