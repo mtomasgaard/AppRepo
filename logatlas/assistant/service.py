@@ -101,7 +101,16 @@ class AssistantService:
     # ======================================================= backend choice
     def resolve(self) -> dict:
         """Which backend the settings select here, and what is missing - without importing the
-        SDK (``sdkprobe``)."""
+        SDK (``sdkprobe``). Kept for a second: the panel polls several times a second."""
+        key = (self.settings.mode, self.settings.provider, self.settings.model, self.settings.runtime_path)
+        hit = getattr(self, "_resolved", None)
+        if hit is not None and hit[0] == key and time.monotonic() - hit[1] < 1.0:
+            return hit[2]
+        out = self._resolve()
+        self._resolved = (key, time.monotonic(), out)
+        return out
+
+    def _resolve(self) -> dict:
         from . import sdkprobe
 
         s = self.settings
