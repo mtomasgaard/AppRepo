@@ -337,6 +337,30 @@ def test_every_tool_runs_on_drogon(sim):
     assert any(e["type"] == "refresh" and e["method"] == "set_position_uncertainty" for e in svc.log.all())
 
 
+def test_statistics_rank_all_groups_before_a_table_is_cut(sim):
+    """On a field with hundreds of wells a per-well table reaches the model cut after a few dozen
+    rows (docs/assistant-results/tool-sizes-L.md: 40 of 504). "Which wells are highest" must
+    not be answered from the first 40 by name: sortBy + top rank every group first."""
+    from logatlas.assistant.tools import catalogue
+    from logatlas.assistant.tools.base import ToolContext, ToolError
+
+    api, svc = sim
+    ctx = ToolContext(api=api, settings=svc.settings, ui={"filter": {}})
+    tool = catalogue()["curve_statistics"].handler
+    every = tool(ctx, {"curves": ["PHIT"], "groupBy": "well"}).result
+    means = {r["group"]: r["mean"] for r in every["rows"][:-1]}
+    assert every["groups"] == {"total": 9, "shown": 9, "order": "as in the project"} and len(means) == 9
+    top = tool(ctx, {"curves": ["PHIT"], "groupBy": "well", "sortBy": "mean", "top": 3}).result
+    assert top["groups"] == {"total": 9, "shown": 3, "order": "mean of PHIT, highest first"}
+    best = sorted(means, key=means.get, reverse=True)[:3]
+    assert [r["group"] for r in top["rows"][:3]] == best and len(top["rows"]) == 4  # + the overall row
+    assert top["rows"][-1] == every["rows"][-1]
+    low = tool(ctx, {"curves": ["PHIT"], "groupBy": "well", "sortBy": "mean", "ascending": True, "top": 1}).result
+    assert low["rows"][0]["group"] == min(means, key=means.get)
+    with pytest.raises(ToolError, match="sortBy is one of"):
+        tool(ctx, {"curves": ["PHIT"], "groupBy": "well", "sortBy": "best"})
+
+
 def test_tools_catalogue_endpoint_and_system_message(sim):
     api, _ = sim
     cat = call(api, "assistant_tools")

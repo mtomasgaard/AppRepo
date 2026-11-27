@@ -112,16 +112,33 @@ def curve_statistics(ctx: ToolContext, args: dict):
     if group != "none":
         p["groupBy"] = group
     st = ctx.call_raw("statistics", p)
+    groups = list(st.get("groups") or [])
+    total, order = len(groups), "as in the project"
+    sort_by = args.get("sortBy")
+    if sort_by:  # hundreds of wells: the model asks for the top or bottom N instead of reading a cut table
+        if sort_by not in STAT_KEYS:
+            raise ToolError(f"sortBy is one of {', '.join(STAT_KEYS)}.")
+
+        def value(g):
+            v = ((g.get("stats") or {}).get(curves[0]) or {}).get(sort_by)
+            return v if isinstance(v, (int, float)) and v == v else None
+
+        ascending = bool(args.get("ascending"))
+        groups = sorted((g for g in groups if value(g) is not None), key=value, reverse=not ascending)
+        order = f"{sort_by} of {curves[0]}, {'lowest' if ascending else 'highest'} first"
+    if args.get("top"):
+        groups = groups[: max(1, int(args["top"]))]
     rows = []
-    for g in (st.get("groups") or []) + [st.get("overall") or {}]:
+    for g in groups + [st.get("overall") or {}]:
         for c in curves:
             x = (g.get("stats") or {}).get(c)
             if x:
                 rows.append({"group": g.get("label"), "curve": c, **{k: _r(x.get(k)) for k in STAT_KEYS}})
     units = {c["name"]: c.get("unit") for c in st.get("curves", [])}
     return Output({"filter": describe_filter(flt), "groupBy": group, "weighted": st.get("weighted"),
-                   "units": units, "nSamples": st.get("nSamples"), "nUngrouped": st.get("nUngrouped"), "rows": rows},
-                  f"{', '.join(curves)} by {group}: {len(rows)} rows, {st.get('nSamples')} samples")
+                   "units": units, "nSamples": st.get("nSamples"), "nUngrouped": st.get("nUngrouped"),
+                   "groups": {"total": total, "shown": len(groups), "order": order}, "rows": rows},
+                  f"{', '.join(curves)} by {group}: {len(groups)} of {total} groups, {st.get('nSamples')} samples")
 
 
 # ----------------------------------------------------------------- well_info
@@ -363,9 +380,15 @@ TOOLS = [
              obj({"curves": arr(STR, "Curves to include (default: every continuous log curve)."), **FILTER_ARGS}),
              data_summary, READ, ("project_summary", "filter_summary", "statistics")),
     ToolSpec("curve_statistics", "Statistics of log curves (n, mean, std, min, p10, p50, p90, max; weighted as in the "
-             "Statistics view) per zone, well, facies code or not grouped, under the user's filter unless overridden.",
+             "Statistics view) per zone, well, facies code or not grouped, under the user's filter unless overridden. "
+             "A project can have hundreds of wells and a table is cut after a few dozen rows: for 'which wells are "
+             "highest / lowest' use sortBy with top, which ranks ALL groups before cutting ('groups' in the result says "
+             "how many there are and how many you got). The last rows are the overall figures.",
              obj({"curves": arr(STR, "Curve names, e.g. ['PHIT']."),
                   "groupBy": d(STR, "'zone' (default), 'well', 'none', or a discrete curve name such as 'FACIES'."),
+                  "sortBy": d(STR, "Rank the groups by this statistic of the first curve: n, mean, std, min, p10, p50, p90 or max."),
+                  "ascending": d(BOOL, "With sortBy: lowest first (default: highest first)."),
+                  "top": d(INT, "Keep only the first N groups (after sortBy, the N highest or lowest)."),
                   "weighted": d(BOOL, "Weight samples as the filter says (default true)."), **FILTER_ARGS}, ["curves"]),
              curve_statistics, READ, ("project_summary", "statistics")),
     ToolSpec("well_info", "One well: location, KB, measured / vertical depth range, path type, maximum inclination and "

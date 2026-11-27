@@ -58,6 +58,7 @@ def main(argv=None) -> int:
         ("data_summary", {"zones": zones[:1]}),
         ("curve_statistics", {"curves": [curve], "groupBy": "zone"}),
         ("curve_statistics", {"curves": [curve], "groupBy": "well"}),
+        ("curve_statistics", {"curves": [curve], "groupBy": "well", "sortBy": "mean", "top": 10}),
         ("zone_table", {"curves": [curve]}),
         ("well_info", {"well": wells[0]}),
         ("compare", {"curve": curve, "by": "zone", "items": zones[:2]}),
