@@ -136,9 +136,8 @@ each must do is also summarised here.
    NOT done (section 17.8): Grid QC first open and Modelling open are still above budget (table
    work per filter / zone), the map's first open (12 s), a batch call for Statistics / marking,
    tier XL through the columnar path, the coarse 3D shell. Untested on Windows.
-   The environment needs `numba` for the kernels to be exercised in tests: `uv pip install
-   --python .venv/bin/python numba` (the venv has no pip); the cloud environment's setup script
-   does not install it yet.
+   The environment needs `numba` for the kernels to be exercised in tests (open item 9); in a
+   venv without pip: `uv pip install --python .venv/bin/python numba`.
 
 No performance agent is running. The entry document for whoever continues on the user's own data
 and machine is `docs/performance-handover.md`.
@@ -198,9 +197,10 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
    search neighbourhood (maximum number of conditioning data) would lift that limit but changes
    results; it would be a parameter that defaults to today's behaviour
    (`docs/performance.md` section 17.6). Not built.
-9. The cloud environment's setup script (item 4) installs `.[desktop,grid,dev]`: without the
-   `fast` extra a fresh session runs the kernel tests as skipped. Changing the script needs the
-   user's approval.
+9. The cloud environment's setup script (item 4) now installs `.[desktop,grid,fast,dev]`
+   (changed 2026-11-27 with the user's approval; the install line was tried in a scratch copy,
+   but the script is unproven until a fresh session starts on the environment). If a session's
+   test header says "logatlas kernels: off", Numba is missing: the kernel tests are then skipped.
 
 ## Handing the performance work to another agent
 
