@@ -1111,4 +1111,7 @@ The finding that changed code: per-well tables are cut to the first 40 wells, so
 tools (`model_status`, `volumes_summary`) at 10 million cells - their time is the engine's
 (`docs/performance-handover.md`).
 
-Assistant tests after A9 and A10: **49 passed** (19 unit, 19 service, 11 real SDK + runtime).
+Assistant tests after A9 and A10: **49 passed** (19 unit, 19 service, 11 real SDK + runtime). The
+whole suite (`python -m pytest -q`): **616 passed, 1 skipped**, and `data/` is left as it was.
+`npx svelte-check`: 0 errors, 0 warnings (the wire types gained the `usage` and `context` events
+and the model fields; the UI bundle is unchanged).
