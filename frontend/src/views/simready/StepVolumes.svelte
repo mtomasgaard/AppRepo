@@ -282,7 +282,7 @@
     font-size: var(--fs-lg);
     font-weight: 600;
   }
-  @media (max-width: 1280px) {
+  @container view (max-width: 1072px) {
     .tiles {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }

@@ -936,7 +936,7 @@
     display: flex;
     position: relative;
   }
-  @media (max-width: 1240px) {
+  @container view (max-width: 1032px) {
     .side {
       width: 286px;
     }

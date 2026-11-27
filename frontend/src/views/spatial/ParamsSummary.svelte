@@ -215,7 +215,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  @media (max-width: 1240px) {
+  @container view (max-width: 1032px) {
     .strip {
       grid-template-columns: 1fr auto;
     }

@@ -323,7 +323,7 @@
     gap: 24px;
     align-items: start;
   }
-  @media (max-width: 1280px) {
+  @container view (max-width: 1072px) {
     .layout {
       grid-template-columns: minmax(0, 1fr);
     }

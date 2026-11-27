@@ -522,7 +522,7 @@
   .cols.real {
     grid-template-columns: minmax(180px, 0.5fr) minmax(0, 2fr);
   }
-  @media (max-width: 1240px) {
+  @container view (max-width: 1032px) {
     .cols.dist,
     .cols.two {
       grid-template-columns: minmax(0, 1.5fr) minmax(200px, 1fr);

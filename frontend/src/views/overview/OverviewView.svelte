@@ -184,7 +184,7 @@
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 12px;
   }
-  @media (max-width: 1240px) {
+  @container view (max-width: 1032px) {
     .tiles {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }

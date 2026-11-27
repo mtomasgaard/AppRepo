@@ -230,7 +230,7 @@
     border-left: 3px solid var(--status-warning);
     padding: 2px 10px;
   }
-  @media (max-width: 1280px) {
+  @container view (max-width: 1072px) {
     .tiles {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }

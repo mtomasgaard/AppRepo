@@ -48,10 +48,13 @@ function loadPlaywright() {
 // ------------------------------------------------------------------ backends
 /** `python -m logatlas --stdio` as a child process; newline-delimited JSON. */
 export function startPythonBridge({ python = PYTHON, args = [], env = {} } = {}) {
+  // `env` adds to this process's environment; a key set to null is removed from it
+  const childEnv = { ...process.env, PYTHONUNBUFFERED: '1', ...env };
+  for (const [k, v] of Object.entries(childEnv)) if (v === null || v === undefined) delete childEnv[k];
   const proc = spawn(python, ['-m', 'logatlas', '--stdio', ...args], {
     cwd: REPO,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, PYTHONUNBUFFERED: '1', ...env },
+    env: childEnv,
   });
   const waiting = new Map();
   let nextId = 1;
@@ -157,7 +160,8 @@ export function listeningTcpSockets(pid) {
  *   noBridge     do not install a bridge at all (tests the "open in a browser" page)
  *   chromiumArgs extra Chromium command-line flags (e.g. ['--disable-gpu'] - tests/e2e/perf.mjs)
  *   pythonArgs   extra arguments for `python -m logatlas --stdio`
- *   pythonEnv    extra environment variables for that process (e.g. { LOGATLAS_ASSISTANT: 'simulated' })
+ *   pythonEnv    extra environment variables for that process (e.g. { LOGATLAS_ASSISTANT: 'simulated' };
+ *                a key set to null is removed)
  */
 export async function launch({
   fake = false,

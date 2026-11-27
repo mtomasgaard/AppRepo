@@ -517,7 +517,7 @@
   .ln.goc {
     background: var(--cat-8);
   }
-  @media (max-width: 1180px) {
+  @container view (max-width: 972px) {
     .pair {
       grid-template-columns: minmax(0, 1fr);
     }

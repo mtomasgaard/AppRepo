@@ -528,7 +528,7 @@
     white-space: nowrap;
   }
   /* narrow windows: pore volume gives way to HCPV and the in-place volume */
-  @media (max-width: 1280px) {
+  @container view (max-width: 1072px) {
     .num.secondary {
       display: none;
     }

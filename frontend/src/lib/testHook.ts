@@ -15,6 +15,9 @@ import { quality } from './state/quality.svelte';
 import { ui, type ThemePref } from './state/ui.svelte';
 import { chain } from './workflow/chain.svelte';
 import { VIEWS, type ViewId } from '../views/index';
+import { assistant } from './assistant/store.svelte';
+import { refreshAfter } from './assistant/refresh';
+import type { RefreshScope } from './api/types.assistant';
 
 declare global {
   interface Window {
@@ -83,6 +86,18 @@ export function installTestHook() {
         round: chain.round && { trigger: chain.round.trigger, planned: chain.round.planned, ran: chain.round.ran.map((r) => ({ id: r.id, ok: r.ok, ms: r.ms, error: r.error })), skipped: chain.round.skipped, done: chain.round.finishedAt !== null },
       },
     }),
+    /** the assistant panel (lib/assistant): open / state / label, polls made, conversation size */
+    assistant: () => ({
+      open: assistant.open,
+      state: assistant.state,
+      label: assistant.label,
+      polls: assistant.polls,
+      items: assistant.items.length,
+      pending: assistant.pending.map((p) => p.id),
+      width: assistant.width,
+    }),
+    /** re-read app state as after a change the assistant made (lib/assistant/refresh.ts) */
+    refresh: (scopes: RefreshScope[], method = '') => refreshAfter(scopes, method),
     /** the model chain: refresh its status, or run an update / rebuild (resolves when done) */
     chain: (action: 'refresh' | 'update' | 'rebuild' = 'refresh') =>
       action === 'rebuild' ? chain.rebuild() : action === 'update' ? chain.update() : chain.refresh(),

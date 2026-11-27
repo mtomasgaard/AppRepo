@@ -314,5 +314,8 @@
     min-height: 0;
     overflow: auto;
     position: relative;
+    /* the views' breakpoints are container queries on this box (app.css): with the assistant
+       panel beside it, a view lays out as in a window narrower by the panel */
+    container: view / inline-size;
   }
 </style>
