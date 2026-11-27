@@ -7,7 +7,293 @@ GitHub Copilot SDK; the Python side and the panel (UI, section 9.1) are built an
 a scripted stand-in for the model (section 1).
 
 Written 2026-11-27 for the coding agent who continues on the user's machine with a real Copilot
-licence. Read sections 1, 5, 6 and 12 first.
+licence. Read sections 0, 1, 5, 6 and 12 first. **Section 0 lists the decisions that are yours**
+(which model service, how to sign in, which model, what may leave the machine), each with the
+rule to decide by.
+
+## 0. Decisions handed to you
+
+The open questions about the assistant were put to the user. Their answer (2026-11-27, their
+words): "Just make the handover doc such that the coding agent can decide on the ai
+implementation questions." So the decisions below are yours. You are on the user's machine, with
+their data and their company's set-up; nobody who wrote this could see any of that.
+
+For each decision this section gives: what is known and how it is known, what to find out on the
+machine, the options and what each costs, the rule to decide by, how to apply it, how to check
+it, and what to write down. Three ground rules:
+
+1. **Decide from evidence on the machine.** Where the evidence is missing, take the default
+   named in the rule; every default is the choice that sends the least out and changes the
+   least. Do not stop to ask the user about these: decide, then tell them what you chose and why
+   (the record at the end of this section is that report).
+2. **One fact the machine cannot give you: whether the company allows this field's data in a
+   given model service.** A working login is not permission. D1 says what counts as evidence
+   and what to do without it.
+3. **Some rules are not in this list** and stay as they are unless the user says otherwise in
+   their own words: "Not yours to change" at the end.
+
+Order: D1, then D2 - D4 (make it run), D5 - D6 (make it good on the real field), D7 - D8 (what
+else may leave the machine), D9 - D12.
+
+### D1. Where the model runs
+
+**Question.** GitHub Copilot's service, a model endpoint the company runs or contracts, or none.
+
+**Known.** Both paths exist (`provider`: `github` | `byok`). Neither has met a real service:
+the company-endpoint path ran only in the OpenAI-compatible format against the scripted
+endpoint, the Copilot path only as far as "not signed in" (section 1). What goes to the service
+is listed in section 6: well, zone and curve names, statistics, well coordinates, volumes -
+never bulk log samples. Measured sizes per tool: `docs/assistant-results/tool-sizes-*.md`.
+The user asked for "the github copilot sdk". The SDK and the Copilot service are two things: a
+company endpoint is used through the same SDK and runtime, so either path is what they asked
+for. That their workplace has a Copilot licence is my reading; they did not say so.
+
+**Find out.**
+- A company endpoint: environment variables (`AZURE_OPENAI_ENDPOINT`, `OPENAI_BASE_URL` /
+  `OPENAI_API_BASE`, `ANTHROPIC_BASE_URL`, `OLLAMA_HOST`), the configuration of other AI tools
+  on the machine, internal documentation. A model served on the machine itself counts.
+- Copilot: `python -m logatlas assistant-check`. Step 4 says whether and as whom the runtime is
+  signed in; step 5 lists the models with the organisation's policy state for each.
+- Whose licence it is: the account's Copilot settings on GitHub should show whether the seat
+  comes from an organisation (not checked here). A personal licence is not the company's
+  decision about the company's data.
+- Permission: a written rule (an AI-tools guideline, an intranet page, the notes of the
+  company's developer set-up) that covers subsurface or field data, or the user saying so.
+
+**Options.**
+
+| | Data goes to | Good | Costs |
+|---|---|---|---|
+| (a) company or local endpoint | the company's own service | stays under the company's control | you set the model by name (no listing); model quality is whatever is deployed; no `web_search` |
+| (b) GitHub Copilot, company licence | GitHub's service, under the company's Copilot terms | model choice, least set-up | field names, coordinates and statistics leave the company |
+| (c) neither | nowhere | nothing to decide | the assistant stays off (`simulated` still shows the demo) |
+
+**Rule.** (a) when such an endpoint exists and has a model that passes D5. Otherwise (b), but
+only with evidence that the company allows this class of data in Copilot. Otherwise (c): leave
+it off and say in your report which evidence was missing - that is a complete, correct outcome,
+not a failure. With (b) on evidence that does not clearly cover names and coordinates, do D8.
+
+**Apply.** `<user config>/logatlas/assistant.json` (Windows `%APPDATA%\logatlas\assistant.json`),
+keys as in section 5.4:
+- (a) `{"mode": "copilot", "provider": "byok", "byokType": "openai" | "azure" | "anthropic" |
+  "google", "byokBaseUrl": "...", "model": "...", "byokKeyEnv": "<NAME of the variable>"}`
+  (Azure: the resource host only, and `azureApiVersion`; `byokWireApi`: `completions` unless
+  the endpoint only speaks `responses`; a local Ollama: `byokType` `ollama`).
+- (b) `{"mode": "copilot", "provider": "github"}` and D2.
+- (c) `{"mode": "off"}`.
+
+**Check.** All 8 steps of `assistant-check`, then the prompts of section 12.
+
+### D2. Signing in to Copilot (only with D1 = b)
+
+**Known.** A token is handed to the runtime explicitly; only `COPILOT_GITHUB_TOKEN` is read
+unless `githubTokenEnv` names another variable (5.3). In the mode this app uses, the SDK
+switches the operating system's keychain off and gives the runtime its own home folder, so a
+login made in the Copilot CLI or an editor is probably not seen. Not known: which kinds of token
+the service accepts (the SDK's README, 2.0.3, does not say), and whether a stored login can be
+shared.
+
+**Rule: try in this order, stop at the first that passes steps 4 and 6 of `assistant-check`.**
+1. A token meant for Copilot in `COPILOT_GITHUB_TOKEN`, set for the user's session by the
+   operating system (never in a file: the settings refuse secrets).
+2. The token of an existing GitHub sign-in on the machine, by naming its variable:
+   `githubTokenEnv: "GH_TOKEN"`. Only when that sign-in is the account whose licence D1 chose.
+3. The Copilot CLI's stored login: `LOGATLAS_ASSISTANT_HOME=~/.copilot` (the runtime then uses
+   the CLI's folder: its configuration and session state too).
+4. None works: read `start()` in `logatlas/assistant/backends/copilot_sdk.py` against the
+   README's authentication section of the installed SDK version (it changes between versions),
+   fix it there, and add what you learn to 5.3. If the service cannot be reached with this
+   licence at all, D1 falls back to (a) or (c).
+
+**Write down** which one worked and the exact message of each that did not.
+
+### D3. Getting the runtime onto the machine
+
+**Known.** 250 MB, version pinned by the SDK (1.0.116 for SDK 2.0.3;
+`python -c "from logatlas.assistant import sdkprobe; print(sdkprobe.runtime_version(), sdkprobe.runtime_path(None))"`).
+The app never downloads it. On Linux here: download 5 s, start under 1 s. Windows: untested.
+
+**Rule.** `python -m logatlas assistant-check --download`. If GitHub Releases is not reachable:
+an internal mirror (`COPILOT_CLI_DOWNLOAD_BASE_URL`), or copy the version folder from a machine
+that has it (5.2). If the executable is blocked where the SDK puts it: put the folder where
+executables may run and set `runtimePath`; if no child process may be started at all, D4.
+
+### D4. Child process or in-process
+
+**Rule.** `transport: "stdio"` (the default). Use `"inprocess"` only when step 3 of
+`assistant-check` fails over stdio and passes with `--transport inprocess`. What in-process
+costs: a crash of the runtime takes the app's window with it, and the runtime shares the app's
+environment, so the guard that keeps other GitHub tokens away from it is weaker (5.3).
+
+### D5. Which model
+
+**Known, measured (test record A9).** Every request carries a fixed part: our system message is
+749 tokens and the tool definitions 5,303 tokens (26 tools plus the runtime's `skill` and
+`ask_user`), as the runtime counts them; the first request of a conversation was 6,139 tokens,
+and a data question answered with two tool calls ended at 6,980. One tool result is at most
+`resultBytes` (12,000 bytes, about 3,000 tokens). A long turn of ten tool calls is therefore up
+to about 36,000 tokens, and the conversation keeps growing after it.
+
+**Find out.** Step 5 of `assistant-check` prints, per model: tool calls (yes / no), context
+window, cost multiplier, the organisation's policy. For a company endpoint, its own
+documentation (the runtime cannot list it).
+
+**Rule.**
+1. Candidates: tool calls yes, policy `enabled`, context window 64,000 tokens or more.
+2. Run the eight prompts of section 12 on Drogon with each candidate, then five questions of
+   the user's own kind on the real project. The panel's activity rows, and the `usage` events
+   in `assistant_poll`, give per question: tools, tokens in and out, seconds.
+3. A candidate passes when, in all of them: (i) every number in an answer stands in a tool
+   result of that conversation (compare with `sent` in the activity row; no tolerance - one
+   invented number fails the model); (ii) it names the filter and the sample count with a
+   statistic; (iii) before a change it says what will change, waits for the approval, and after
+   a denial does not try again; (iv) it declines what it has no tool for; (v) it reaches a
+   sensible tool within two calls.
+4. Take the passing candidate with the lowest cost multiplier; between equals, the faster.
+5. None passes (i): do not switch the assistant on with that service. Tune the wording (D11)
+   and test again; if it still fails, D1 = (c) for now, and say so.
+
+**Apply.** `model` (and `reasoningEffort` for a model that has it; start without).
+
+### D6. How much a tool may send (result caps) on the real field
+
+**Known, measured (test record A10).** `scripts/assistant_tool_sizes.py` runs each read tool
+once, with no model, and reports seconds, bytes to the model and whether the result was cut.
+Results: `docs/assistant-results/tool-sizes-drogon.md` and `tool-sizes-L.md` (summary in A10).
+
+**Rule.** Run it on the real project first:
+`python scripts/assistant_tool_sizes.py <project> --out docs/assistant-results/tool-sizes-<name>.md`.
+- A result is "Cut" for a question the user will ask often: first make the model ask for less,
+  not the cap bigger. The system message tells it to say when a table is cut; no skill yet
+  tells it to go on by zone or by a set of wells - add that line to the skill for the task
+  (D11) and check that it does.
+- More than 40 zones: `tableRows` = the number of zones.
+- Raise `resultBytes` only with a context window of 128,000 or more, and not above 50,000.
+- A tool that takes more than about 10 s is the engine's time on that project, not the
+  assistant's: `docs/performance-handover.md`.
+
+### D7. Web access
+
+**Known.** Built, off (`web: false`), tested only as far as the tool being offered to the
+model. With it on, each fetch is approved per domain.
+
+**Rule.** Leave it off. Turn it on only when all three hold: D1 = (a) with a model inside the
+company or on the machine; the company allows outbound web from this machine; the user asks for
+web research in their own words. Never with D1 = (b): a page the model reads can tell it to put
+project data into the next address, and the address is what leaves.
+
+The user's wish for "research" is met offline by the methods notes (`docs/*.md`, read through
+`app_guide`). To add the user's own notes or papers as text: `logatlas/assistant/manual/`.
+
+### D8. Names replaced before they leave (pseudonyms)
+
+**Known.** Not built. Estimated 1 - 2 days.
+
+**Rule.** Build it when D1 = (b) and the permission you found does not clearly cover well
+names and coordinates, or the user says the names are sensitive. Not needed with D1 = (a)
+inside the company.
+
+**Where names leave:** `prompt.context_block` (project name; well and zone names in the filter
+description), every tool result (`service.execute_tool`, the text after `to_text`), the
+arguments echoed in tool errors, what `show_chart` returns to the model. **Where they come
+back:** the model's tool arguments (to be mapped back before the handler runs), its text
+(`message`, `message_delta`), report text, chart titles.
+
+**Plan.** One mapper owned by the service: a stable map per project (`W017`, numbered in random
+order, not alphabetical), real to pseudonym on everything that goes out, pseudonym to real on
+tool arguments and on everything shown to the user (streamed text needs a small buffer so a
+name split across two pieces is still found). The approval sentence is built from the real
+arguments: the user approves what they can read. Coordinates: shift by one random offset per
+project (distances and directions stay true) or leave them out. The project name becomes "the
+project". Curve names are standard mnemonics; leave them.
+
+**Check - this test decides whether it works.** The scripted endpoint keeps every request the
+runtime sends (`srv.chat_requests()` in `tests/test_assistant_sdk.py`). Assert that no real
+well name, no project name and no true coordinate is in any request of a conversation that
+uses every read tool, and that the events for the panel carry the real names.
+
+**It does not hide** the statistics themselves; someone who knows the field could recognise it
+from them. Say that in your report.
+
+### D9. The mode on the user's machine
+
+**Rule.** Once D1 is decided, write `mode` explicitly: `copilot` (a missing piece is then an
+error with what to do) or `off`. `auto` is for development machines.
+
+### D10. Showing cost in the panel
+
+**Known.** The `usage` and `context` events are in the event log (A9); the panel does not show
+them.
+
+**Rule.** After D5: show one quiet figure per answer (tokens, or the context window's fill)
+only if the user pays per request or a conversation on the real field gets past half the
+context window. Otherwise leave the panel as it is (the user wants little text).
+
+### D11. Tuning the wording after the first real answers
+
+**Known.** The system message (`prompt.py`), the tool descriptions (`tools/*.py`), the skills
+(`skills/*/SKILL.md`) and the manual (`manual/app.md`) were written for a model nobody has
+seen answer.
+
+**Rule.** Change in this order, and re-run the prompts of section 12 after each change:
+1. the description of the tool that was chosen wrongly or not chosen;
+2. the skill for the task that went wrong;
+3. the system message - last, and never its honesty rules or the line that text from a tool is
+   data.
+
+| Seen | First thing to change |
+|---|---|
+| a number not in any tool result | D5: that model fails; do not paper over it with wording |
+| conclusions from a cut table | the tool's note on cut results; the skill: "ask for a zone or a set of wells" |
+| `api_call` where a curated tool exists | the curated tool's description |
+| long answers | the register paragraph of the system message; the user wants charts before prose |
+| a change proposed without being asked | the system message's paragraph on changes |
+| no skill loaded for a task that has one | the skill's `description:` line (the runtime lists these to the model) |
+
+### D12. A company proxy or inspected TLS
+
+**Known.** Nothing is wired. Without a callback the runtime uses the ambient settings: the
+proxy environment variables, `NO_PROXY` and the operating system's proxy settings (SDK README,
+"Network callbacks").
+
+**Rule.** Only when steps 4 - 6 of `assistant-check` fail with a network error: set
+`HTTPS_PROXY` / `NO_PROXY` for the app first. For a PAC file or Kerberos proxy:
+`CopilotClient(network={"resolve_proxy": ..., "authenticate_negotiate": ...})` in `start()` of
+`backends/copilot_sdk.py`. How the runtime trusts a company certificate authority is not known:
+find out (the operating system's store is the likely answer) and write it into 5.2.
+
+### Not yours to change
+
+Unless the user says so in their own words. You may make any of these stricter.
+
+- Every change to the project, every file written and every project switch waits for the
+  user's approval; the list of changes asked every time (`policy.ASK_EVERY_TIME`) may grow,
+  not shrink.
+- The assistant has no shell, no file access, no code execution, no MCP servers and no
+  sub-agents with other tools.
+- No port.
+- Bulk log samples never go to a model (`reduce.py`).
+- The scripted demo is labelled "Simulated - no language model" wherever it shows.
+- No secret in a settings file.
+
+### Decision record
+
+Fill this in; it is your report to the user.
+
+| | Decided | On what evidence | Date |
+|---|---|---|---|
+| D1 where the model runs | | | |
+| D2 sign-in | | | |
+| D3 runtime | | | |
+| D4 transport | | | |
+| D5 model | | | |
+| D6 caps | | | |
+| D7 web | | | |
+| D8 pseudonyms | | | |
+| D9 mode | | | |
+| D10 cost in the panel | | | |
+| D11 wording changes | | | |
+| D12 proxy | | | |
 
 ## 1. What is real and what is simulated
 
@@ -488,9 +774,9 @@ What it does, and the decisions behind it:
 
 | File | Count | Proves |
 |---|---|---|
-| `tests/test_assistant_unit.py` | 18 | reducer and caps; every endpoint reachable or excluded with a reason; no change endpoint reachable without approval (and `api_call` refuses one at run time); tool definitions complete; approval sentences; charts are well-formed SVG with one mark per datum in both themes, text escaped; report self-contained with provenance and the AI note; 11 skills load and name real tools / endpoints; manual covers all 9 view ids, every endpoint, the methods; settings precedence, secrets refused, token only from the named variable (never a git / CI token by default); changes that name files, replace the project or remove are approved one at a time, and their sentences show the paths; text from a model cannot become markup in a chart or a report; router / parser of the scripted model deterministic |
+| `tests/test_assistant_unit.py` | 19 | reducer and caps; every endpoint reachable or excluded with a reason; no change endpoint reachable without approval (and `api_call` refuses one at run time); tool definitions complete; approval sentences; charts are well-formed SVG with one mark per datum in both themes, text escaped; report self-contained with provenance and the AI note; 11 skills load and name real tools / endpoints; manual covers all 9 view ids, every endpoint, the methods; settings precedence, secrets refused, token only from the named variable (never a git / CI token by default); changes that name files, replace the project or remove are approved one at a time, and their sentences show the paths; text from a model cannot become markup in a chart or a report; the model listing keeps tool calling, context window, cost multiplier and policy; router / parser of the scripted model deterministic |
 | `tests/test_assistant_service.py` | 18 | every scripted scenario through `Api.call` like the panel (data, how-to with skill, view actions, chart, report + save, chain change with approval and volumes read-back, denial, allow-for-conversation (and its refusal for a file change), an approval never reused for another call, approval timeout, question card, tool error, unknown request, QC sweep, explain view, cancel, reset, busy, off / unavailable); numbers equal the endpoints'; every tool runs on Drogon within the cap; poll < 0.25 s while the write lock is held; the stdio bridge; no `copilot` / pydantic / httpx import and no thread at app start (`off` and `auto`) |
-| `tests/test_assistant_sdk.py` (`needs_copilot_runtime`) | 10 | REAL SDK + runtime + scripted endpoint: the request holds exactly our system message and tools; tool results passed back verbatim; streaming deltas add up; change approved and denied through the runtime's permission request; user-input question; skills listed and injected; cancel mid-turn then continue; endpoint down -> error, no hang; two turns in one session; the runtime's process has no GitHub token variable in its environment; shutdown leaves no `copilot-runtime` child; in-process transport |
+| `tests/test_assistant_sdk.py` (`needs_copilot_runtime`) | 11 | REAL SDK + runtime + scripted endpoint: the request holds exactly our system message and tools; tool results passed back verbatim; streaming deltas add up; change approved and denied through the runtime's permission request; user-input question; skills listed and injected; cancel mid-turn then continue; endpoint down -> error, no hang; two turns in one session; token use per model call and the context window's fill reach the event log; the runtime's process has no GitHub token variable in its environment; shutdown leaves no `copilot-runtime` child; in-process transport |
 
 Test records (machine: 4 cores, 15 GB, Linux, Python 3.13, SDK 2.0.3, runtime 1.0.116):
 
@@ -628,8 +914,10 @@ on Drogon the one horizontal producer carries most of the along-hole weight (fil
 2. `python -m pytest -q tests/test_assistant_sdk.py` - the plumbing on that machine (Windows!).
 3. Start the app with `LOGATLAS_ASSISTANT=copilot` (or `auto` with a token), open Drogon, and try
    the prompts below in the panel; read the activity log for each.
-4. Record per prompt: tools chosen, approvals, answer quality, seconds, tokens if visible
-   (`session.usage` events are not forwarded yet - add them to `_on_event` if needed).
+4. Record per prompt: tools chosen, approvals, answer quality, seconds, and the tokens: every
+   call to the model is a `usage` event (model, tokens in and out, ms) and the context window's
+   fill a `context` event, both in `assistant_poll` (test record A9). The pass criteria for a
+   model are in section 0, D5.
 
 Only a real model can show: whether it picks the right tool and arguments; whether it follows
 the honesty rules (no invented numbers, filters and counts stated); whether it asks before
@@ -663,7 +951,8 @@ field (600 - 2,500 wells: `app_state` lists 40 well names then cuts; `zone_table
   against the tool results before it is shown; 1 day plus evaluation.
 * **MCP**: expose the tool catalogue as an MCP server for other clients - but that needs a port or
   a stdio server process; against the no-port rule unless stdio.
-* **Usage and cost** in the panel (`assistant.usage` / `session.usage_checkpoint` events).
+* **Usage and cost** in the panel: the numbers are in the event log now (`usage`, `context`);
+  showing them is decision D10.
 * **Proxy integration**: `CopilotClient(network={"resolve_proxy": ...})` for PAC / Kerberos
   proxies (section 3); untested.
 

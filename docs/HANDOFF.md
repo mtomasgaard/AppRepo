@@ -219,12 +219,17 @@ Where it stands (2026-11-27):
    endpoint should follow `docs/assistant.md` section 12 (`python -m logatlas assistant-check`
    first) and expect to tune the system message, the tool descriptions and the skills.
 
-Decisions the assistant leaves for the user: (a) which model service on the VDI - GitHub Copilot
-(a token in `COPILOT_GITHUB_TOKEN`) or a company endpoint (`LOGATLAS_ASSISTANT_PROVIDER=byok`);
-everything the assistant reads goes there: well, zone and curve names, statistics, well
-coordinates, volumes - never bulk log samples; (b) whether web access may ever be switched on
-(off by default); (c) whether names should be replaced by pseudonyms before they leave the
-machine (not built; estimated 1-2 days in `docs/assistant.md` section 13).
+**The assistant's open decisions are the next agent's, not the user's.** The questions (which
+model service on the VDI, web access, pseudonymised names) were put to the user, who answered on
+2026-11-27: "Just make the handover doc such that the coding agent can decide on the ai
+implementation questions." `docs/assistant.md` section 0 lists twelve decisions (D1 - D12), each
+with what is known, what to find out on the machine, the options, the rule to decide by, how to
+apply and check it, and a record to fill in as the report to the user. It also lists what is not
+the agent's to change (approvals, no shell or file tools, no port, no bulk samples to a model).
+Two measuring aids were added for those decisions: token use per model call and the context
+window's fill are in the event log (`usage`, `context` events), `assistant-check` step 5 prints
+each model's tool calling, context window, cost multiplier and organisation policy, and
+`scripts/assistant_tool_sizes.py <project>` reports what each read tool sends on a given project.
 
 ## Open (for the user to decide, or later work)
 

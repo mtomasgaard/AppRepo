@@ -197,6 +197,22 @@ def test_two_turns_share_one_session(sdk):
     assert users[0].endswith("average porosity in Valysar?") and users[-1].endswith("by zone")
 
 
+def test_token_use_and_context_size_reach_the_event_log(sdk):
+    """What a question costs is measured, not guessed: the runtime's per-call usage and its
+    context-window figures are forwarded as 'usage' / 'context' events (docs/assistant.md,
+    decisions D5 and D6 are taken from these numbers)."""
+    api, svc, srv = sdk
+    ev = run_turn(api, "What is the average porosity in Valysar?")
+    usage = of(ev, "usage")
+    assert len(usage) == len(srv.chat_requests()) >= 3  # one per call to the model
+    assert all(u["model"] == MODEL and u["inputTokens"] > 0 and u["outputTokens"] > 0 for u in usage)
+    assert usage[-1]["inputTokens"] > usage[0]["inputTokens"]  # the tool results came back in
+    ctx = of(ev, "context")
+    print("usage:", [(u["inputTokens"], u["outputTokens"], u["ms"]) for u in usage])
+    print("context:", [(c["tokens"], c["limit"], c["systemTokens"], c["toolDefinitionsTokens"]) for c in ctx])
+    assert ctx and all(c["limit"] and c["tokens"] is not None for c in ctx)
+
+
 def test_model_endpoint_down_is_an_error_not_a_hang(drogon_dir, tmp_path):
     from logatlas.assistant.simulated import server
 

@@ -31,6 +31,24 @@ BUILTIN = ["builtin:skill", "builtin:ask_user"]
 WEB = ["builtin:web_fetch"]
 
 
+def model_row(m) -> dict:
+    """One model of the service's listing with what choosing one needs (docs/assistant.md,
+    decision D5): can it call tools, how large is its context window, what does a request cost
+    relative to the others (``multiplier``), and has the organisation enabled it (``policy``:
+    'enabled' | 'disabled' | 'unconfigured'). Missing facts are None."""
+    cap = getattr(m, "capabilities", None)
+    sup, lim = getattr(cap, "supports", None), getattr(cap, "limits", None)
+    state = getattr(getattr(m, "policy", None), "state", None)
+    return {"id": getattr(m, "id", None), "name": getattr(m, "name", None) or getattr(m, "id", None),
+            "toolCalls": getattr(sup, "tool_calls", None), "vision": getattr(sup, "vision", None),
+            "reasoningEffort": getattr(sup, "reasoning_effort", None),
+            "contextWindow": getattr(lim, "max_context_window_tokens", None),
+            "maxPrompt": getattr(lim, "max_prompt_tokens", None),
+            "maxOutput": getattr(lim, "max_output_tokens", None),
+            "multiplier": getattr(getattr(m, "billing", None), "multiplier", None),
+            "policy": getattr(state, "value", state)}
+
+
 class CopilotBackend(Backend):
     name = "copilot"
 
@@ -213,6 +231,20 @@ class CopilotBackend(Backend):
                 svc.emit("tool_end", turnId=tid, callId=d.tool_call_id, tool=name, status="ok" if d.success else "error",
                          summary=f"{name} (built into the runtime)", sent=text, bytes=len((text or "").encode()),
                          truncated=False, ms=None)
+        elif t == "assistant.usage":  # one per call to the model: what the question cost
+            dur = getattr(d, "duration", None)
+            svc.emit("usage", turnId=tid, model=getattr(d, "model", None),
+                     inputTokens=getattr(d, "input_tokens", None), outputTokens=getattr(d, "output_tokens", None),
+                     cacheReadTokens=getattr(d, "cache_read_tokens", None),
+                     reasoningTokens=getattr(d, "reasoning_tokens", None), cost=getattr(d, "cost", None),
+                     requestBytes=getattr(d, "request_body_bytes", None),
+                     ms=None if dur is None else round(dur.total_seconds() * 1000))
+        elif t == "session.usage_info":  # how full the model's context window is
+            svc.emit("context", turnId=tid, tokens=getattr(d, "current_tokens", None),
+                     limit=getattr(d, "token_limit", None), messages=getattr(d, "messages_length", None),
+                     systemTokens=getattr(d, "system_tokens", None),
+                     toolDefinitionsTokens=getattr(d, "tool_definitions_tokens", None),
+                     conversationTokens=getattr(d, "conversation_tokens", None))
         elif t == "session.error":
             self.last_error = f"{getattr(d, 'error_type', '')}: {getattr(d, 'message', '')}"
             svc.emit("error", turnId=tid, kind="model", message=getattr(d, "message", str(d)),
@@ -301,7 +333,7 @@ class CopilotBackend(Backend):
         except Exception as exc:  # noqa: BLE001 - BYOK endpoints often have no listing
             m = self.service.settings.model
             return [{"id": m, "name": m, "note": f"listing failed: {exc}"}] if m else []
-        return [{"id": getattr(m, "id", None), "name": getattr(m, "name", None) or getattr(m, "id", None)} for m in models]
+        return [model_row(m) for m in models]
 
     async def stop(self) -> None:
         await self.reset()

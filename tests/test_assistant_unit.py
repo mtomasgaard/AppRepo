@@ -317,6 +317,21 @@ def test_text_from_a_model_cannot_become_markup(tmp_path):
     assert charts.safe_color(None) is None
 
 
+def test_model_listing_keeps_what_choosing_a_model_needs():
+    from types import SimpleNamespace as NS
+
+    from logatlas.assistant.backends.copilot_sdk import model_row  # imports no SDK
+
+    m = NS(id="m-1", name="Model One", billing=NS(multiplier=0.33), policy=NS(state=NS(value="enabled")),
+           capabilities=NS(supports=NS(tool_calls=True, vision=False, reasoning_effort=None),
+                           limits=NS(max_context_window_tokens=128000, max_prompt_tokens=100000, max_output_tokens=16000)))
+    assert model_row(m) == {"id": "m-1", "name": "Model One", "toolCalls": True, "vision": False, "reasoningEffort": None,
+                            "contextWindow": 128000, "maxPrompt": 100000, "maxOutput": 16000, "multiplier": 0.33,
+                            "policy": "enabled"}
+    bare = model_row(NS(id="m-2"))  # a listing without the details still lists
+    assert bare["id"] == bare["name"] == "m-2" and bare["toolCalls"] is None and bare["policy"] is None
+
+
 # ------------------------------------------------------- the scripted model
 def test_router_and_parse_are_deterministic():
     assert sim.route("#report anything") == "report"

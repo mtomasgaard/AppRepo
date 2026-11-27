@@ -98,6 +98,13 @@ async def _raw_steps(s, rt: str) -> None:
             models = await client.list_models()
             names = [getattr(m, "id", str(m)) for m in models]
             _out(True, "5 models", f"{len(names)}: {', '.join(names[:12])}" + (" ..." if len(names) > 12 else ""))
+            from .backends.copilot_sdk import model_row
+
+            # what choosing a model needs (docs/assistant.md, decision D5)
+            print("     id | tool calls | context window | cost multiplier | organisation policy")
+            for m in models:
+                r = model_row(m)
+                print(f"     {r['id']} | {r['toolCalls']} | {r['contextWindow']} | {r['multiplier']} | {r['policy']}")
         except Exception as exc:  # noqa: BLE001 - BYOK endpoints often have no listing
             if s.provider == "github":
                 raise Failed(f"listing models failed ({exc})", "check the Copilot licence / network / proxy") from exc

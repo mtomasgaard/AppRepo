@@ -92,7 +92,23 @@ export interface AssistantStatus {
   /** last event seq */
   seq: number;
   grants: string[];
-  models: { id: string; name: string }[] | null;
+  /** the service's models with what choosing one needs (null = unknown): tool calling, context
+   *  window in tokens, relative cost of a request, the organisation's policy for the model */
+  models:
+    | {
+        id: string;
+        name: string;
+        note?: string;
+        toolCalls?: boolean | null;
+        vision?: boolean | null;
+        reasoningEffort?: boolean | null;
+        contextWindow?: number | null;
+        maxPrompt?: number | null;
+        maxOutput?: number | null;
+        multiplier?: number | null;
+        policy?: 'enabled' | 'disabled' | 'unconfigured' | string | null;
+      }[]
+    | null;
   loopStarted: boolean;
 }
 
@@ -149,6 +165,10 @@ export type AssistantEvent = EventBase &
     /** drafted in the app's own folder; the user saves it with assistant_report_save */
     | { type: 'report'; turnId: string; callId: string; reportId: string; title: string; path: string; bytes: number }
     | { type: 'error'; turnId: string | null; kind: 'model' | 'tool' | 'internal' | 'timeout' | 'unavailable'; message: string; missing?: string[] }
+    /** one per call to the model (Copilot backend only; the simulated backend has none) */
+    | { type: 'usage'; turnId: string | null; model: string | null; inputTokens: number | null; outputTokens: number | null; cacheReadTokens: number | null; reasoningTokens: number | null; cost: number | null; requestBytes: number | null; ms: number | null }
+    /** how full the model's context window is (Copilot backend only) */
+    | { type: 'context'; turnId: string | null; tokens: number | null; limit: number | null; messages: number | null; systemTokens: number | null; toolDefinitionsTokens: number | null; conversationTokens: number | null }
     | { type: 'turn_end'; turnId: string; status: 'done' | 'cancelled' | 'error' | 'timeout' }
   );
 

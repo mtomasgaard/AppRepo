@@ -25,6 +25,10 @@ refresh             turnId, scopes [...], generation, method
 chart               turnId, chartId, title, svg, provenance
 report              turnId, reportId, title, path, bytes
 error               turnId | null, kind, message
+usage               turnId, model, inputTokens, outputTokens, cacheReadTokens, reasoningTokens,
+                    cost, requestBytes, ms - one per call to the model (Copilot backend only)
+context             turnId, tokens, limit, messages, systemTokens, toolDefinitionsTokens,
+                    conversationTokens - how full the context window is (Copilot backend only)
 turn_end            turnId, status ('done' | 'cancelled' | 'error' | 'timeout')
 ==================  =================================================================
 """
