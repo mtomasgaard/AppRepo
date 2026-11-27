@@ -106,11 +106,11 @@ class AssistantService:
         hit = getattr(self, "_resolved", None)
         if hit is not None and hit[0] == key and time.monotonic() - hit[1] < 1.0:
             return hit[2]
-        out = self._resolve()
+        out = self._resolve_backend()
         self._resolved = (key, time.monotonic(), out)
         return out
 
-    def _resolve(self) -> dict:
+    def _resolve_backend(self) -> dict:
         from . import sdkprobe
 
         s = self.settings
