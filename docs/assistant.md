@@ -424,7 +424,7 @@ LogAtlas assistant check (scripted stand-in for the model: NOT a language model)
 [ok] 5 models: no listing from the endpoint (LookupError); configured model scripted-stand-in
 [ok] 6 one-line prompt: 'OK (scripted)' in 0.0 s
 [ok] 7 tool round trip: drogon: tools ['app_state:ok', 'curve_statistics:ok'], answer 'PHIT by zone:\nValysar: mean 0.243 v/v, p10-p90 0.233-0.285 (n = 6,372)' in 0.2 s
-[ok] 8 approval round trip: asked: 'Load the 3D grid.'; answered deny -> denied, nothing changed, in 0.1 s
+[ok] 8 approval round trip: asked: 'Load the 3D grid the project declares.'; answered deny -> denied, nothing changed, in 0.1 s
 all steps passed
 ```
 
@@ -531,3 +531,20 @@ Same machine as section 10; `LOGATLAS_DATA` / `LOGATLAS_CACHE_DIR` on scratch co
 | check command | `python -m logatlas assistant-check --simulated-model` (stdio and `--transport inprocess`) | all 8 steps, exit 0 (output in section 10) |
 
 `logatlas/web/index.html` was not rebuilt (no UI change).
+
+**A7 - after the merge and the review (2026-11-27, same machine).** WHAT: the whole verification
+again on the merged branch with the changes of the review (sections 5.3, 6, 8: approvals for one
+call, changes asked every time, tokens, untrusted text). HOW: the commands above, plus `npm run
+build` and the desktop smoke (`tests/desktop_smoke.py`, the real pywebview window). WHY: the
+review changed the approval path and the token handling, which every change the assistant makes
+goes through. RESULT:
+
+| Run | Result |
+|---|---|
+| `python -m pytest -q` | **613 passed, 1 skipped** (609 + 4 new tests) |
+| `LOGATLAS_NUMBA=0 python -m pytest -q` | **588 passed, 26 skipped** |
+| assistant tests only | **46 passed** (18 unit, 18 service, 10 real SDK + runtime) |
+| `npm run build`, `npx svelte-check` | built (2,092 kB, unchanged); 0 errors, 0 warnings |
+| `npm run e2e` | smoke, linked views, chain, perf checks all passed |
+| desktop smoke | PASS (bridge from file:// with no listening TCP socket; `logatlas.show`) |
+| `assistant-check --simulated-model` | all 8 steps, exit 0; step 8 now asks "Load the 3D grid the project declares." |
