@@ -13,6 +13,11 @@ One place decides whether the compiled loops are used:
   :func:`get` returns ``None`` and the caller runs its numpy path.
 * No ``fastmath``: the arithmetic is IEEE in the written order, so the results do not depend
   on the machine's vector width or the number of cores.
+* Each kernel is its own module, imported when it is built: one that cannot be imported or
+  compiled on a machine (a missing C symbol, another scipy) turns only itself off.
+* Kernels with a parallel loop (``prange``) run one at a time (:func:`one_at_a_time`): requests
+  come in on several threads, and Numba's fallback threading layer (``workqueue``, used when
+  neither TBB nor an OpenMP runtime loads) ends the process on concurrent use.
 
 ``status()`` says what is active, with the compile / cache-load time of every kernel; the
 bench writes it into its JSON.
@@ -39,6 +44,28 @@ _building: dict[str, threading.Event] = {}
 _numba_error: str | None = None
 _numba_checked = False
 _warm_thread: threading.Thread | None = None
+
+# kernel name -> its module in this package (imported only when the kernel is built)
+_MODULES = {"gibbs_sweeps": "gibbs", "cells": "cells", "volumes": "volumes", "idw": "idw"}
+
+_PARALLEL = threading.Lock()
+
+
+def one_at_a_time(fn: Callable) -> Callable:
+    """A kernel with a parallel loop behind one process-wide lock.
+
+    Such a kernel already uses every core, so two of them at once gain nothing; and with Numba's
+    ``workqueue`` threading layer two at once end the process ("Concurrent access has been
+    detected"). Which layer loads depends on the machine (TBB, an OpenMP runtime, else
+    workqueue), so the kernels never rely on it (``tests/test_kernels.py``)."""
+
+    def call(*args):
+        with _PARALLEL:
+            return fn(*args)
+
+    call.__wrapped__ = fn
+    call.__name__ = getattr(fn, "__name__", "kernel")
+    return call
 
 
 def wanted() -> bool:
@@ -87,12 +114,6 @@ def available() -> bool:
     return wanted() and _numba() is not None
 
 
-def _builders() -> dict[str, Callable[[], Callable]]:
-    from . import cells, gibbs, idw, volumes
-
-    return {"gibbs_sweeps": gibbs.build, "cells": cells.build, "volumes": volumes.build, "idw": idw.build}
-
-
 def _build(name: str) -> Callable | None:
     """Compile (or load from the disk cache) one kernel and run it once on tiny inputs."""
     if not available():
@@ -111,16 +132,18 @@ def _build(name: str) -> Callable | None:
         return _ready.get(name)
     t0 = time.perf_counter()
     try:
-        fn = _builders()[name]()
+        import importlib
+
+        fn = importlib.import_module(f"{__name__}.{_MODULES[name]}").build()
         with _lock:
             _ready[name] = fn
             _times[name] = round(time.perf_counter() - t0, 3)
         log.info("kernel %s ready in %.2f s", name, _times[name])
         return fn
-    except Exception as exc:  # noqa: BLE001 - any compile failure: numpy path, one log line
+    except Exception as exc:  # noqa: BLE001 - any import / compile failure: numpy path, one log line
         with _lock:
             _failed[name] = f"{type(exc).__name__}: {exc}"
-        log.warning("kernel %s could not be compiled (%s): numpy code used", name, _failed[name])
+        log.warning("kernel %s could not be built (%s): numpy code used", name, _failed[name])
         return None
     finally:
         ev.set()
@@ -147,7 +170,7 @@ def warm_up(background: bool = True) -> None:
         return
 
     def run():
-        for name in _builders():
+        for name in _MODULES:
             _build(name)
 
     if not background:
@@ -160,12 +183,14 @@ def warm_up(background: bool = True) -> None:
     _warm_thread.start()
 
 
-def wait_ready(timeout: float | None = None) -> bool:
-    """Wait for the background warm-up (bench, tests)."""
-    t = _warm_thread
-    if t is not None:
-        t.join(timeout)
-    return all(n in _ready for n in _builders()) if available() else False
+def wait_ready() -> bool:
+    """Build every kernel, or wait for the thread that is building it (bench, tests); whether
+    all of them are ready."""
+    if not available():
+        return False
+    for name in _MODULES:
+        _build(name)
+    return all(n in _ready for n in _MODULES)
 
 
 def run_parallel(tasks: list[Callable]) -> list:

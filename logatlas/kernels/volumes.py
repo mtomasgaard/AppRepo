@@ -98,12 +98,15 @@ def build():
     x = np.array([[0, 1, 0, 1, 0, 1, 0, 1]], dtype=np.float32)
     y = np.array([[0, 0, 1, 1, 0, 0, 1, 1]], dtype=np.float32)
     z = np.array([[0, 0, 0, 0, 1, 1, 1, 1]], dtype=np.float32)
+    from . import one_at_a_time
+
     out = np.empty(1)
-    hexahedron_volumes(x, y, z, out)
+    volumes_, contact_ = one_at_a_time(hexahedron_volumes), one_at_a_time(contact_parts)  # both parallel over the cells
+    volumes_(x, y, z, out)
     assert abs(out[0] - 1.0) < 1e-12
     zz = np.zeros((1, 8), dtype=np.float32)
     zz[0, 4:] = 1.0
     c, sh, dp = np.empty(1, dtype=np.bool_), np.empty(1, dtype=np.float32), np.empty(1, dtype=np.float32)
-    contact_parts(zz, np.array([0.7]), c, sh, dp)
+    contact_(zz, np.array([0.7]), c, sh, dp)
     assert c[0] and sh[0] == 0 and dp[0] == 1
-    return {"hexahedron_volumes": hexahedron_volumes, "contact_parts": contact_parts}
+    return {"hexahedron_volumes": volumes_, "contact_parts": contact_}

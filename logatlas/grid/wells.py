@@ -298,7 +298,7 @@ def prelocate(model: GridModel, project: Project) -> bool:
 
     if os.environ.get("LOGATLAS_PRELOCATE", "1").strip().lower() in ("0", "off", "false", "no"):
         return False
-    if kernels.get("cells") is None and not kernels.wait_ready(120):
+    if kernels.require("cells") is None:  # waits for a compilation in flight (this is a background thread)
         return False
     if project.grid is not model:
         return False

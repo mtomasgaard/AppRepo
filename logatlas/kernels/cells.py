@@ -416,15 +416,18 @@ def build():
     coords = np.array([[[0, 0, 0, 0, 0, 1.0], [0, 1, 0, 0, 1, 1.0]], [[1, 0, 0, 1, 0, 1.0], [1, 1, 0, 1, 1, 1.0]]])
     zc = np.zeros((2, 2, 2, 4), dtype=np.float32)
     zc[:, :, 1, :] = 1.0
+    from . import one_at_a_time
+
     ix = Index(coords, zc, (column_boxes, bucket))
     out = np.empty(1, dtype=np.int64)
-    locate(coords, zc, ix.colbox, ix.monotone, ix.bins, ix.binstart, ix.bincols, np.array([0.5]), np.array([0.5]),
+    locate_ = one_at_a_time(locate)  # the one kernel here with a parallel loop
+    locate_(coords, zc, ix.colbox, ix.monotone, ix.bins, ix.binstart, ix.bincols, np.array([0.5]), np.array([0.5]),
            np.array([0.5]), out)
     assert out[0] == 0
     ccell, cstat, cn = np.empty(4, dtype=np.int64), np.empty(4, dtype=np.int8), np.empty((8, 3))
     assert candidates(coords, zc, ix.colbox, ix.monotone, ix.bins, ix.binstart, ix.bincols, 0.5, 0.5, 0.5, ccell, cstat, cn, True) == 1
     corner_xyz(coords, zc, 0, 0, 0, cn)
-    return {"locate": locate, "candidates": candidates, "column_boxes": column_boxes, "bucket": bucket, "corners": corner_xyz}
+    return {"locate": locate_, "candidates": candidates, "column_boxes": column_boxes, "bucket": bucket, "corners": corner_xyz}
 
 
 class Index:

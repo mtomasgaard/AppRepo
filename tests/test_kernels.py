@@ -125,6 +125,52 @@ def test_run_parallel_order_and_errors():
         kernels.run_parallel([lambda: 1, boom])
 
 
+_CONCURRENT = """
+import threading, numpy as np, numba
+from logatlas import kernels
+vol, idw, cells = kernels.require("volumes"), kernels.require("idw"), kernels.require("cells")
+n = 200_000
+r = np.random.default_rng(0)
+X, Y, Z = (r.random((n, 8)).astype(np.float32) for _ in range(3))
+qx, qy, px, py = r.random(4000), r.random(4000), r.random(300), r.random(300)
+def volumes():
+    for _ in range(4):
+        vol["hexahedron_volumes"](X, Y, Z, np.empty(n))
+def weights():
+    for _ in range(4):
+        idw["weights"](qx, qy, px, py, np.empty((4000, 300)), np.empty(4000))
+ts = [threading.Thread(target=f) for f in (volumes, weights, volumes, weights)]
+[t.start() for t in ts]
+[t.join() for t in ts]
+print("done", numba.threading_layer())
+"""
+
+
+@needs_numba
+def test_parallel_kernels_from_several_threads_on_the_fallback_threading_layer():
+    """Requests arrive on several threads. Numba's ``workqueue`` layer (what is left when neither
+    TBB nor an OpenMP runtime loads on a machine) ends the process when two parallel kernels run
+    at once, so they run one at a time (``kernels.one_at_a_time``)."""
+    import os
+
+    env = {**os.environ, "NUMBA_THREADING_LAYER": "workqueue", "PYTHONPATH": str(REPO)}
+    out = subprocess.run([sys.executable, "-c", _CONCURRENT], env=env, capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0 and "done workqueue" in out.stdout, out.stderr[-2000:]
+
+
+@needs_numba
+def test_a_kernel_that_cannot_be_built_turns_only_itself_off(monkeypatch):
+    """A kernel module that fails to import (e.g. a C symbol missing on some machine) must not
+    take the other kernels, the warm-up or a request with it: the numpy code answers."""
+    monkeypatch.setitem(kernels._MODULES, "broken", "no_such_module")
+    assert kernels.require("broken") is None and "broken" in kernels.status()["failed"]
+    assert kernels.get("broken") is None
+    assert kernels.require("volumes") is not None
+    assert kernels.wait_ready() is False  # not all are ready, and nothing raised
+    kernels.warm_up(background=False)
+    monkeypatch.delitem(kernels._failed, "broken")
+
+
 # ------------------------------------------------------------------ the app, kernels on and off
 @pytest.fixture(scope="module")
 def tier_s(tmp_path_factory) -> Path:

@@ -103,7 +103,10 @@ def weights(qx, qy, px, py, w, ws):
 
 
 def build():
+    from . import one_at_a_time
+
     w = np.empty((2, 3))
     ws = np.empty(2)
-    weights(np.array([0.0, 5.0]), np.array([0.0, 1.0]), np.array([1.0, 2.0, 3.0]), np.array([0.0, 0.0, 1.0]), w, ws)
-    return {"weights": weights, "row_sum": row_sum}
+    weights_ = one_at_a_time(weights)  # parallel over the rows
+    weights_(np.array([0.0, 5.0]), np.array([0.0, 1.0]), np.array([1.0, 2.0, 3.0]), np.array([0.0, 0.0, 1.0]), w, ws)
+    return {"weights": weights_, "row_sum": row_sum}
