@@ -26,6 +26,10 @@ grid = ["xtgeo>=4.0", "threadpoolctl>=3.1"]
 # Compiled loops (Gibbs sampler, cell location, ...): optional, results identical without it
 # (docs/performance.md section 17). LOGATLAS_NUMBA=0 turns them off.
 fast = ["numba>=0.60"]
+# The optional AI assistant through the GitHub Copilot SDK (docs/assistant.md). Deliberately NOT in
+# `all`: the SDK is alpha, it fetches a ~250 MB native runtime, and installing it is the user's
+# decision to let questions about their data reach a language model service.
+assistant = ["microsoft-copilot-sdk>=2.0,<3; python_version >= '3.11'"]  # the SDK needs Python 3.11+
 dev = ["pytest>=8"]
 all = ["logatlas[desktop,grid,fast,dev]"]
 
@@ -36,7 +40,7 @@ logatlas = "logatlas.__main__:main"
 include = ["logatlas*"]
 
 [tool.setuptools.package-data]
-logatlas = ["web/*", "web/**/*"]
+logatlas = ["web/*", "web/**/*", "assistant/skills/*/SKILL.md", "assistant/manual/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
