@@ -361,7 +361,7 @@ model provider").
 `--simulated-model` here: steps 1 - 3 pass, step 4 fails "not signed in" (no licence), exit 1.
 
 **A5 - the whole suite.** HOW: `python -m pytest -q`, also with `LOGATLAS_NUMBA=0` and with
-`LOGATLAS_ASSISTANT=off`. RESULT: see section 14 (filled at the end of this work).
+`LOGATLAS_ASSISTANT=off`. RESULT: section 15 (609 / 584 / 609 passed).
 
 **A6 - the UI is unchanged.** HOW: `cd frontend && npx svelte-check && npm run e2e`. RESULT:
 section 14.
@@ -467,8 +467,21 @@ field (600 - 2,500 wells: `app_state` lists 40 well names then cuts; `zone_table
 * The panel is not built; `ui_action` and `refresh` are only checked as events.
 * Web access is wired but only checked as far as the tool being offered.
 
-Results of the whole suite on this work (A5 / A6) are recorded in section 15.
+Results of the whole suite (A5) and the UI checks (A6) are in section 15.
 
 ## 15. Final verification (2026-11-27)
 
-(filled in below)
+Same machine as section 10; `LOGATLAS_DATA` / `LOGATLAS_CACHE_DIR` on scratch copies.
+
+| Run | Command | Result |
+|---|---|---|
+| whole suite | `python -m pytest -rs` | **609 passed, 1 skipped** (opm.io not installed) in 266 s |
+| kernels off | `LOGATLAS_NUMBA=0 python -m pytest -rs` | **584 passed, 26 skipped** (the kernel tests + opm) in 223 s |
+| assistant off | `LOGATLAS_ASSISTANT=off python -m pytest -rs` | **609 passed, 1 skipped** in 247 s |
+| real SDK tests | `python -m pytest -o addopts="" tests/test_assistant_sdk.py` | header `copilot sdk 2.0.3, runtime 1.0.116 at /root/.cache/copilot-sdk/cli/1.0.116/prebuilds/linux-x64/copilot-runtime`; **9 passed** in 36 s |
+| assistant tests only | `python -m pytest tests/test_assistant_*.py` | 42 passed (16 unit, 17 service, 9 SDK) |
+| types | `cd frontend && npx svelte-check` | 0 errors, 0 warnings (768 files) |
+| UI unchanged | `cd frontend && npm run e2e` | smoke, linked views, chain, perf checks all passed (127 checks) |
+| check command | `python -m logatlas assistant-check --simulated-model` (stdio and `--transport inprocess`) | all 8 steps, exit 0 (output in section 10) |
+
+`logatlas/web/index.html` was not rebuilt (no UI change).
