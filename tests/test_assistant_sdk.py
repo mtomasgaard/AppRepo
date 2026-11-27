@@ -217,6 +217,36 @@ def test_model_endpoint_down_is_an_error_not_a_hang(drogon_dir, tmp_path):
         svc.shutdown()
 
 
+def runtime_environments() -> list[dict]:
+    """The environment of each copilot-runtime child process (Linux: /proc)."""
+    out = []
+    kids = subprocess.run(["pgrep", "-P", str(os.getpid()), "-f", "copilot-runtime"], capture_output=True, text=True)
+    for pid in kids.stdout.split():
+        try:
+            raw = open(f"/proc/{pid}/environ", "rb").read()
+        except OSError:
+            continue
+        out.append(dict(kv.split("=", 1) for kv in raw.decode(errors="replace").split("\0") if "=" in kv))
+    return out
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads the child's environment from /proc")
+def test_the_runtime_process_gets_no_github_token_it_was_not_given(sdk, monkeypatch):
+    """A GH_TOKEN / GITHUB_TOKEN set for git or CI must not reach the runtime, which would sign in
+    to GitHub Copilot with it on its own: the runtime's environment has none of the token
+    variables (the token the settings choose is handed over explicitly)."""
+    api, svc, srv = sdk
+    for var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.setenv(var, "not-a-real-token")
+    run_turn(api, "What is the average porosity in Valysar?")
+    envs = runtime_environments()
+    assert envs, "the stdio transport should run the runtime as a child process"
+    for env in envs:
+        assert not {"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"} & set(env)
+        assert env.get("COPILOT_TELEMETRY_DISABLED") == "true"
+        assert "not-a-real-token" not in "\0".join(env.values())
+
+
 def test_shutdown_leaves_no_runtime_process(sdk):
     api, svc, srv = sdk
     run_turn(api, "What is the average porosity in Valysar?")

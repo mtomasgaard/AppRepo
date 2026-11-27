@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -383,8 +384,19 @@ def render(kind: str, data: dict, title: str, sub: str = "", theme: str = "app",
 
 
 # ================================================== data from the app (a spec)
+_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|rgba?\([0-9., %]{5,40}\)")
+
+
+def safe_color(value) -> str | None:
+    """A zone colour from the project file as it may stand in an SVG attribute: a hex colour, a
+    colour name or rgb(...) - anything else is dropped (the chart then uses its own palette)."""
+    v = str(value).strip() if value else ""
+    return v if _COLOR.fullmatch(v) else None
+
+
 def _zone_colors(project) -> dict:
-    return {z.name: z.color for z in project.zones if getattr(z, "color", None)}
+    out = {z.name: safe_color(getattr(z, "color", None)) for z in project.zones}
+    return {k: v for k, v in out.items() if v}
 
 
 def prepare(ctx, spec: dict) -> tuple[str, dict, str, str, dict]:

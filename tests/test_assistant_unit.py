@@ -83,6 +83,37 @@ def test_no_state_changing_endpoint_is_reachable_without_approval():
         catalogue()["api_call"].handler(ToolContext(api=None, settings=None), {"method": "modeling_run"})
     with pytest.raises(ToolError, match="not available"):
         catalogue()["api_call"].handler(ToolContext(api=None, settings=None), {"method": "pick_path"})
+    # a name that is no endpoint is refused by both generic tools, not passed on
+    assert policy.endpoint_kind("no_such_endpoint") is None
+    with pytest.raises(ToolError, match="not available"):
+        catalogue()["api_call"].handler(ToolContext(api=None, settings=None), {"method": "no_such_endpoint"})
+    with pytest.raises(ToolError, match="not a change endpoint"):
+        catalogue()["api_change"].handler(ToolContext(api=None, settings=None), {"method": "no_such_endpoint"})
+
+
+def test_changes_that_name_files_replace_the_project_or_remove_are_approved_one_at_a_time():
+    """"Allow for this conversation" would let a model pick the next path by itself."""
+    eps = list_endpoints()
+    path_like = {"path", "paths", "directory", "folder", "geometry"}
+    for e, m in eps.items():
+        if policy.endpoint_kind(e) == CHANGE and path_like & set(m["params"]):
+            assert e in policy.ASK_EVERY_TIME, f"{e} takes a path: add it to ASK_EVERY_TIME"
+    assert set(policy.FILE_WRITERS) <= policy.ASK_EVERY_TIME
+    assert policy.ASK_EVERY_TIME <= set(eps), "ASK_EVERY_TIME names an endpoint that does not exist"
+    assert not policy.session_allowed("api_change:export_file")
+    assert not policy.session_allowed("api_change:open_project")
+    assert policy.session_allowed("api_change:set_exclusions") and policy.session_allowed("run_model")
+    # the sentence the user approves shows the files themselves
+    s = policy.change_sentence("import_data", {"paths": ["/a/x.las", "/b/y.las", "/c/1", "/c/2"], "mode": "extend"})
+    assert "/a/x.las" in s and "/b/y.las" in s and "1 more" in s and "added to the open project" in s
+    assert "/g/grid.roff" in policy.change_sentence("grid_load", {"geometry": "/g/grid.roff"})
+    assert policy.change_sentence("grid_load", {}) == "Load the 3D grid the project declares."
+    assert "/out/t.csv" in policy.change_sentence("export_csv", {"defaultName": "t.csv", "path": "/out/t.csv"})
+    assert "where you choose" in policy.change_sentence("export_csv", {"defaultName": "t.csv"})
+    assert "/x/p" in policy.change_sentence("open_project", {"path": "/x/p"})
+    assert "/x/f" in policy.change_sentence("simready_export", {"folder": "/x/f"})
+    assert "/x/d" in policy.change_sentence("modeling_export", {"directory": "/x/d", "names": ["a"]})
+    assert "/x/q.roff" in policy.change_sentence("grid_property_export", {"name": "a", "path": "/x/q.roff"})
 
 
 def test_tool_definitions_are_complete_and_kinds_are_known():
@@ -247,12 +278,43 @@ def test_settings_env_over_file_over_defaults_and_no_secrets_in_files(tmp_path):
 def test_token_is_read_from_the_named_variable_only(monkeypatch):
     s = cfg.Settings()
     monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
-    monkeypatch.delenv("GH_TOKEN", raising=False)
-    monkeypatch.setenv("GITHUB_TOKEN", "t0")
-    assert s.github_token() == ("t0", "GITHUB_TOKEN")
+    monkeypatch.setenv("GH_TOKEN", "git0")
+    monkeypatch.setenv("GITHUB_TOKEN", "ci0")
+    assert s.github_token() == (None, None)  # a git / CI token is not used unless it is named
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "c0")
+    assert s.github_token() == ("c0", "COPILOT_GITHUB_TOKEN")
+    s.github_token_env = "GH_TOKEN"
+    assert s.github_token() == ("git0", "GH_TOKEN")
     s.github_token_env = "OTHER"
     assert s.github_token() == (None, None)
     assert s.public()["githubTokenSet"] is False
+
+
+def test_text_from_a_model_cannot_become_markup(tmp_path):
+    """Chart titles, labels, report text and table cells come from the model (and through it from
+    file headers and names in the data). The panel inserts chart SVG as markup and the report is
+    HTML: every such string must arrive as text, never as an element or an attribute."""
+    bad = '"><script>alert(1)</script><img src=x onerror=alert(2)>'
+    data = {"labels": [bad, "b"], "series": [(bad, [1.0, 2.0]), (bad + "2", [2.0, 1.0])], "xlabel": bad, "ylabel": bad}
+    for kind, d in (("bar", data), ("line", {"x": [0, 1], "series": [(bad, [1.0, 2.0], None), ("s2", [2.0, 1.0], None)],
+                                             "xlabel": bad, "ylabel": bad})):
+        for theme in ("app", "file"):
+            svg, _ = charts.render(kind, d, bad, bad, theme=theme)
+            root = ET.fromstring(svg)  # well formed
+            tags = {el.tag.rsplit("}", 1)[-1] for el in root.iter()}
+            assert not tags & {"script", "img", "foreignObject", "iframe", "a", "use", "image"}, tags
+            assert not [k for el in root.iter() for k in el.attrib if k.lower().startswith("on")]
+            assert "<script" not in svg and "<img" not in svg
+    html_text = reports.build_html(bad, [{"heading": bad, "text": bad + "\n\n- " + bad,
+                                          "table": {"columns": [bad], "rows": [[bad]], "caption": bad}}],
+                                   {}, {"project": bad, "path": bad, "date": bad, "filter": bad, "backend": bad,
+                                        "version": bad})
+    assert "<script" not in html_text and "<img" not in html_text and html_text.count("&lt;script&gt;") >= 6
+    # a zone colour from a project file goes into an attribute: only a plain colour passes
+    assert charts.safe_color("#1f77b4") == "#1f77b4" and charts.safe_color("steelblue") == "steelblue"
+    assert charts.safe_color("rgb(10, 20, 30)") == "rgb(10, 20, 30)"
+    assert charts.safe_color('red" onload="alert(1)') is None and charts.safe_color("url(#x)") is None
+    assert charts.safe_color(None) is None
 
 
 # ------------------------------------------------------- the scripted model

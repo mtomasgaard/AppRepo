@@ -51,6 +51,9 @@ export interface PendingApproval {
   sentence: string;
   /** what 'allow for this conversation' remembers (a tool, or 'api_change:<endpoint>') */
   grantKey: string;
+  /** false = show only Allow once / Deny: this change names a file or folder, replaces the project or
+   *  removes something, so it is approved one call at a time ('session' is then taken as 'once') */
+  sessionAllowed: boolean;
   /** seconds until no answer counts as 'deny' */
   expiresIn: number;
 }
@@ -135,7 +138,7 @@ export type AssistantEvent = EventBase &
     | { type: 'tool_start'; turnId: string; callId: string; tool: string; args: Record<string, unknown>; kind: ToolKind }
     /** sent = exactly what went to the model (the activity view shows it) */
     | { type: 'tool_end'; turnId: string; callId: string; tool: string; status: 'ok' | 'error' | 'denied'; summary: string; sent: string; bytes: number; truncated: boolean; ms: number | null }
-    | { type: 'approval_request'; turnId: string; approvalId: string; callId: string; tool: string; args: Record<string, unknown>; sentence: string; grantKey: string; timeout: number }
+    | { type: 'approval_request'; turnId: string; approvalId: string; callId: string; tool: string; args: Record<string, unknown>; sentence: string; grantKey: string; sessionAllowed: boolean; timeout: number }
     | { type: 'approval_result'; approvalId: string; decision: 'once' | 'session' | 'deny' | 'timeout' | 'cancelled' }
     | { type: 'question'; turnId: string; questionId: string; question: string; choices: string[]; allowFreeform: boolean }
     | { type: 'question_answer'; questionId: string; answer: string | null }

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import itertools
+import json
 import threading
 import time
 import traceback
@@ -22,12 +23,18 @@ from typing import Any
 
 from . import config as cfg
 from .events import EventLog
-from .policy import CHANGE, Grants
+from .policy import CHANGE, Grants, session_allowed
 from .reduce import to_text
 from .tools import ToolContext, ToolError, catalogue
 from .tools.base import Output
 
 STATES = ("off", "unavailable", "idle", "starting", "running", "waiting", "error")
+_CANCELLED = object()  # what a pending approval / question resolves to when its turn is cancelled
+
+
+def _fingerprint(name: str, args: Any) -> str:
+    """What exactly the user was asked about: the tool and its arguments."""
+    return name + "\n" + json.dumps(args, sort_keys=True, default=str)
 
 
 class _LoopThread:
@@ -78,7 +85,11 @@ class AssistantService:
         self.turn: dict | None = None
         self.turn_future: Future | None = None
         self.pending: dict[str, dict] = {}
-        self._decisions: dict[str, str] = {}  # callId -> approval decision already taken
+        # callId -> (fingerprint of the tool and arguments, the decision): the runtime asks for
+        # permission and then runs the tool under the same call id. A decision is good for
+        # exactly that call - same arguments, used once, forgotten when the turn ends - because
+        # call ids come from the model's service and may repeat.
+        self._decisions: dict[str, tuple[str, str]] = {}
         self._started: set[str] = set()  # callIds with a tool_start event
         self.models: list[dict] | None = None
         self._atexit = False
@@ -233,7 +244,7 @@ class AssistantService:
         if p["kind"] == "approval":
             if decision not in ("once", "session", "deny"):
                 raise ValueError("decision is 'once', 'session' or 'deny'.")
-            value = decision
+            value = "once" if decision == "session" and not p.get("sessionAllowed", True) else decision
         else:
             value = None if answer is None else str(answer)
         self._resolve(id, value)
@@ -260,7 +271,7 @@ class AssistantService:
             turn["cancelled"] = True
             ids = list(self.pending)
         for i in ids:
-            self._resolve(i, "cancelled")
+            self._resolve(i, _CANCELLED)
         if self.backend is not None:
             self._loop.submit(self.backend.cancel())
         return {"cancelled": True, "turnId": turn["id"]}
@@ -374,7 +385,9 @@ class AssistantService:
         finally:
             with self._lock:
                 for pid in [k for k, p in self.pending.items() if p.get("turnId") == turn["id"]]:
-                    self._resolve(pid, "cancelled")
+                    self._resolve(pid, _CANCELLED)
+                self._decisions.clear()  # an approval never outlives its turn
+                self._started.clear()
                 self.turn = None
             self.emit("turn_end", turnId=turn["id"], status=status)
             self._set_state("unavailable" if self.backend_error else "idle")
@@ -398,9 +411,9 @@ class AssistantService:
     async def authorize(self, turn: dict, name: str, args: dict, call_id: str) -> str:
         """The user's decision on a change: 'granted' (an earlier 'for this conversation'),
         'once', 'session', 'deny', 'timeout' or 'cancelled'. Asked once per call id."""
-        with self._lock:
-            if call_id in self._decisions:
-                return self._decisions[call_id]
+        hit = self._decided(call_id, name, args)
+        if hit is not None:
+            return hit
         spec = catalogue().get(name)
         if spec is None or spec.kind != CHANGE:
             return "granted"
@@ -417,11 +430,12 @@ class AssistantService:
                            kind: str = CHANGE) -> str:
         """Ask the user (or use a grant 'for this conversation'); emits the approval events and,
         when not approved, the call's tool_end 'denied'."""
-        with self._lock:
-            if call_id in self._decisions:
-                return self._decisions[call_id]
+        hit = self._decided(call_id, name, args)
+        if hit is not None:
+            return hit
         self._start_event(turn, name, args, call_id, kind)
-        if self.grants.has(key):
+        may_grant = session_allowed(key)
+        if may_grant and self.grants.has(key):
             decision = "granted"
         elif turn.get("cancelled"):
             decision = "cancelled"
@@ -430,12 +444,13 @@ class AssistantService:
             loop = asyncio.get_running_loop()
             fut = loop.create_future()
             req = {"kind": "approval", "id": aid, "approvalId": aid, "turnId": turn["id"], "callId": call_id, "tool": name,
-                   "args": args, "sentence": sentence, "grantKey": key, "future": fut, "loop": loop,
-                   "expiresIn": self.settings.approval_timeout}
+                   "args": args, "sentence": sentence, "grantKey": key, "sessionAllowed": may_grant,
+                   "future": fut, "loop": loop, "expiresIn": self.settings.approval_timeout}
             with self._lock:
                 self.pending[aid] = req
             self.emit("approval_request", turnId=turn["id"], approvalId=aid, callId=call_id, tool=name, args=args,
-                      sentence=sentence, grantKey=key, timeout=self.settings.approval_timeout)
+                      sentence=sentence, grantKey=key, sessionAllowed=may_grant,
+                      timeout=self.settings.approval_timeout)
             self._set_state("waiting")
             try:
                 decision = await asyncio.wait_for(fut, self.settings.approval_timeout)
@@ -443,12 +458,14 @@ class AssistantService:
                 decision = "timeout"
                 with self._lock:
                     self.pending.pop(aid, None)
+            if decision is _CANCELLED:
+                decision = "cancelled"
             self.emit("approval_result", approvalId=aid, decision=decision)
-            if decision == "session":
+            if decision == "session" and may_grant:
                 self.grants.add(key)
             self._set_state("running")
         with self._lock:
-            self._decisions[call_id] = decision
+            self._decisions[call_id] = (_fingerprint(name, args), decision)
         if not self.approved(decision):
             why = {"deny": "The user declined", "timeout": "No answer from the user (treated as declined)",
                    "cancelled": "The turn was cancelled"}.get(decision, "Not approved")
@@ -456,6 +473,12 @@ class AssistantService:
                       sent=f"{why}: nothing was changed.", bytes=len(f"{why}: nothing was changed."), truncated=False,
                       ms=0)
         return decision
+
+    def _decided(self, call_id: str, name: str, args: Any) -> str | None:
+        """The decision already taken for this very call (same id, same tool, same arguments)."""
+        with self._lock:
+            hit = self._decisions.get(call_id)
+        return hit[1] if hit is not None and hit[0] == _fingerprint(name, args) else None
 
     @staticmethod
     def approved(decision: str) -> bool:
@@ -473,6 +496,8 @@ class AssistantService:
             return "error", text
         if spec.kind == CHANGE:
             decision = await self.authorize(turn, name, args, call_id)  # also when the runtime already asked
+            with self._lock:
+                self._decisions.pop(call_id, None)  # used: the same id never runs a second change
             if not self.approved(decision):
                 sent = "The user declined: nothing was changed." if decision == "deny" else \
                     f"Not approved ({decision}): nothing was changed."
@@ -523,7 +548,7 @@ class AssistantService:
             answer = None
             with self._lock:
                 self.pending.pop(qid, None)
-        if answer == "cancelled":
+        if answer is _CANCELLED:
             answer = None
         self.emit("question_answer", questionId=qid, answer=answer)
         self._set_state("running")

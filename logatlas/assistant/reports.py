@@ -80,7 +80,7 @@ def build_html(title: str, sections: list[dict], charts: dict, meta: dict) -> st
         for cid in s.get("charts") or []:
             c = charts.get(cid)
             if c is None:
-                parts.append(f'<p class="meta">(chart {cid} not found)</p>')
+                parts.append(f'<p class="meta">(chart {_esc(cid)} not found)</p>')
                 continue
             used.append(cid)
             parts.append(f"<figure>{c['svgFile']}<figcaption>{_esc(c['title'])} · "

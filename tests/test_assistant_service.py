@@ -102,7 +102,7 @@ def test_chain_change_with_approval_and_volumes_read_back(sim):
     ev = run_turn(api, "Run porosity modelling for Valysar with range 800 m", decision="once")
     asks = of(ev, "approval_request")
     assert [a["tool"] for a in asks] == ["api_change", "run_model"]
-    assert asks[0]["sentence"] == "Load the 3D grid."
+    assert asks[0]["sentence"] == "Load the 3D grid the project declares."
     assert "Valysar" in asks[1]["sentence"] and "major range 800 m (proposal 1,700 m)" in asks[1]["sentence"]
     assert tools_called(ev) == ["app_state", "api_change", "app_state", "run_model", "volumes_summary"]
     refresh = of(ev, "refresh")
@@ -129,11 +129,19 @@ def test_denied_change_changes_nothing_and_is_not_retried(sim):
 
 def test_allow_for_the_conversation_and_timeout(sim):
     api, svc = sim
+    # a change that reads files from a path is approved one call at a time: the card offers no
+    # "for this conversation", and that answer is taken as "once"
     ev = run_turn(api, "Load the 3D grid", decision="session")
-    assert of(ev, "approval_result")[0]["decision"] == "session" and "api_change:grid_load" in svc.grants.list()
-    call(api, "grid_unload")
-    ev = run_turn(api, "Load the 3D grid", decision=None)  # granted: no question this time
-    assert not of(ev, "approval_request") and api.project.grid is not None
+    assert of(ev, "approval_request")[0]["sessionAllowed"] is False
+    assert of(ev, "approval_result")[0]["decision"] == "once" and svc.grants.list() == []
+    assert api.project.grid is not None
+    # a model run may be allowed for the rest of the conversation (sensitivity runs)
+    ev = run_turn(api, "Run porosity modelling for Valysar with range 900 m", decision="session")
+    assert [a["sessionAllowed"] for a in of(ev, "approval_request")] == [True]
+    assert of(ev, "approval_result")[0]["decision"] == "session" and svc.grants.list() == ["run_model"]
+    ev = run_turn(api, "Run porosity modelling for Valysar with range 700 m", decision=None)  # granted: no question
+    assert not of(ev, "approval_request") and "run_model" in tools_called(ev)
+    assert all(e["status"] == "ok" for e in of(ev, "tool_end"))
     call(api, "assistant_reset")
     assert svc.grants.list() == []
     call(api, "grid_unload")
@@ -141,6 +149,46 @@ def test_allow_for_the_conversation_and_timeout(sim):
     ev = run_turn(api, "Load the 3D grid", decision=None)  # nobody answers
     assert of(ev, "approval_result")[0]["decision"] == "timeout" and api.project.grid is None
     assert "declined" in final_text(ev) or "nothing" in final_text(ev)
+
+
+def test_an_approval_covers_one_call_with_exactly_those_arguments(sim):
+    """Call ids come from the model's service and may repeat (some endpoints number them from
+    zero in every answer). An approval must never carry over to another call: it holds for the
+    same id AND the same tool and arguments, is used once, and is forgotten when the turn ends."""
+    api, svc = sim
+    turn = {"id": "t-test", "ui": {}, "cancelled": False}
+
+    def requests() -> int:
+        return len(of(svc.log.since(0, 0)[0], "approval_request"))
+
+    def play(coro, decision):
+        """Run a service coroutine on its loop, answering any approval it raises."""
+        fut = svc._loop.submit(coro)
+        t0 = time.time()
+        while not fut.done() and time.time() - t0 < 20:
+            for pid in list(svc.pending):
+                svc.respond(pid, decision=decision)
+            time.sleep(0.01)
+        return fut.result(timeout=20)
+
+    a = {"method": "set_position_uncertainty", "params": {"inclinationDeg": 0.5}}
+    b = {"method": "set_position_uncertainty", "params": {"inclinationDeg": 9.0}}
+    gen = api.generation
+    # the runtime asks for permission, then runs the tool under the same call id: one question
+    assert play(svc.authorize(turn, "api_change", a, "call_0"), "once") == "once" and requests() == 1
+    assert play(svc.authorize(turn, "api_change", a, "call_0"), "deny") == "once" and requests() == 1
+    # the same id with other arguments is another change: the user is asked again
+    assert play(svc.authorize(turn, "api_change", b, "call_0"), "deny") == "deny" and requests() == 2
+    # ... and with another tool
+    assert play(svc.authorize(turn, "update_model", {}, "call_0"), "deny") == "deny" and requests() == 3
+    # running the call uses its decision up: the id cannot run a second change on it
+    status, text = play(svc.execute_tool(turn, "update_model", {}, "call_0"), "deny")
+    assert status == "denied" and requests() == 3 and "call_0" not in svc._decisions
+    assert play(svc.authorize(turn, "update_model", {}, "call_0"), "deny") == "deny" and requests() == 4
+    assert api.generation == gen  # nothing ran
+    # a finished turn leaves no decision behind
+    run_turn(api, "What is the average porosity in Valysar?")
+    assert svc._decisions == {} and svc._started == set()
 
 
 def test_question_card_and_tool_error_and_unknown(sim):

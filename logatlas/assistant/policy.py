@@ -36,6 +36,15 @@ EXCLUDED = {
 }
 EXCLUDED_PREFIXES = {"assistant_": "the assistant's own endpoints: it cannot drive or approve itself",
                      "_": "private endpoints (tests register some)"}
+# changes the user approves ONE AT A TIME: "allow for this conversation" is not offered for them,
+# because each call names a different file or folder on the machine, replaces the whole project,
+# or removes something (the coverage test checks every file / path endpoint is here)
+ASK_EVERY_TIME = {
+    "open_sample", "open_project", "import_data",  # replace the open project
+    "grid_load", "grid_unload",  # read files from a path / drop the grid and every model on it
+    "grid_property_remove", "modeling_remove", "workflow_forget",  # remove results
+    "export_csv", "export_file", "grid_property_export", "modeling_export", "simready_export",  # write files
+}
 
 # what a change does, in the user's words (the approval sentence starts with it)
 CHANGE_VERBS = {
@@ -107,14 +116,31 @@ def is_excluded(method: str) -> str | None:
 
 
 def endpoint_kind(method: str) -> str | None:
-    """READ / CHANGE for an endpoint, None when no tool may reach it."""
-    from ..api.core import is_mutating
+    """READ / CHANGE for an endpoint, None when no tool may reach it (or it does not exist)."""
+    from ..api.core import _REGISTRY, is_mutating
 
     if is_excluded(method):
         return None
-    if is_mutating(method) or method in FILE_WRITERS:
+    mutating = is_mutating(method)  # also fills the registry on first use
+    if method not in _REGISTRY:
+        return None
+    if mutating or method in FILE_WRITERS:
         return CHANGE
     return READ
+
+
+def session_allowed(grant_key: str) -> bool:
+    """Whether "allow for this conversation" may be offered (and kept) for this grant key."""
+    if grant_key.startswith("api_change:"):
+        return grant_key.split(":", 1)[1] not in ASK_EVERY_TIME
+    return True
+
+
+def _paths(values, limit: int = 3) -> str:
+    """File names an approval sentence shows in full: the user approves THESE paths."""
+    items = [str(v) for v in (values if isinstance(values, (list, tuple)) else [values]) if v]
+    shown = ", ".join(items[:limit])
+    return shown + (f" and {len(items) - limit} more" if len(items) > limit else "")
 
 
 def change_sentence(method: str, params: dict) -> str:
@@ -135,6 +161,16 @@ def change_sentence(method: str, params: dict) -> str:
         if v.get("majorRange") is not None:
             bits.append(f"major range {v['majorRange']:,.0f} m")
         text += " (" + ", ".join(bits) + ")"
+    elif method == "import_data":
+        text += ": " + (_paths(p.get("paths")) or "?")
+        if p.get("mode") == "extend":
+            text += " (added to the open project)"
+    elif method == "grid_load":
+        files = [p.get("geometry"), *(p.get("properties") or []), *(p.get("zones") or [])]
+        files = [f.get("path") if isinstance(f, dict) else f for f in files]
+        text += " from " + _paths(files) if any(files) else " the project declares"
+    elif method in ("export_csv", "export_file"):
+        text += f" to {p['path']}" if p.get("path") else " where you choose (a save dialog, else your Downloads folder)"
     return text + "."
 
 

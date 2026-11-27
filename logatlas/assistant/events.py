@@ -16,7 +16,7 @@ message             turnId, text (a complete answer, or the text before tool cal
 tool_start          turnId, callId, tool, args, kind ('read' | 'view' | 'change')
 tool_end            turnId, callId, tool, status ('ok' | 'error' | 'denied'), summary,
                     sent (exactly what went to the model), bytes, truncated, ms
-approval_request    turnId, approvalId, callId, tool, args, sentence, grantKey
+approval_request    turnId, approvalId, callId, tool, args, sentence, grantKey, sessionAllowed
 approval_result     approvalId, decision ('once' | 'session' | 'deny' | 'timeout' | 'cancelled')
 question            turnId, questionId, question, choices, allowFreeform
 question_answer     questionId, answer (null when not answered)

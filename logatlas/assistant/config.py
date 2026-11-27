@@ -18,7 +18,7 @@ LOGATLAS_ASSISTANT_BYOK_URL    byokBaseUrl                            -
 LOGATLAS_ASSISTANT_BYOK_KEY_ENV byokKeyEnv (NAME of the variable)     -
 LOGATLAS_ASSISTANT_BYOK_WIRE_API byokWireApi: completions|responses   -
 LOGATLAS_ASSISTANT_AZURE_API_VERSION azureApiVersion                  -
-LOGATLAS_ASSISTANT_TOKEN_ENV   githubTokenEnv (NAME of the variable)  COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN
+LOGATLAS_ASSISTANT_TOKEN_ENV   githubTokenEnv (NAME of the variable)  COPILOT_GITHUB_TOKEN
 LOGATLAS_ASSISTANT_TRANSPORT   transport: stdio | inprocess           stdio
 LOGATLAS_ASSISTANT_RUNTIME     runtimePath (a copilot-runtime binary) the SDK's cache
 LOGATLAS_ASSISTANT_HOME        runtimeHome (the runtime's own folder) <cache>/assistant/copilot-home
@@ -45,7 +45,12 @@ MODES = ("off", "auto", "copilot", "simulated")
 PROVIDERS = ("github", "byok")
 TRANSPORTS = ("stdio", "inprocess")
 BYOK_TYPES = ("openai", "azure", "anthropic", "google")
-TOKEN_ENV_DEFAULTS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+# Only the variable whose name says it is for Copilot. GH_TOKEN / GITHUB_TOKEN are what git, the
+# gh CLI and CI set for other purposes: they are used only when githubTokenEnv names them, so the
+# field's data never reaches GitHub Copilot on a token nobody chose for it.
+TOKEN_ENV_DEFAULTS = ("COPILOT_GITHUB_TOKEN",)
+# every variable the Copilot runtime would pick a token from by itself
+RUNTIME_TOKEN_VARS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 
 # setting -> (environment variable, file key, type)
 _FIELDS: dict[str, tuple[str, str, type]] = {

@@ -83,7 +83,13 @@ class CopilotBackend(Backend):
         if s.transport == "inprocess":
             conn = RuntimeConnection.for_inprocess(base_directory=str(home))
         else:
-            env = {**os.environ, "COPILOT_TELEMETRY_DISABLED": "true", "COPILOT_SKIP_CLI_DOWNLOAD": "1"}
+            # the runtime gets the app's environment WITHOUT the GitHub token variables: the token
+            # the settings chose goes to it explicitly (github["token"] below), so a GH_TOKEN /
+            # GITHUB_TOKEN set for git or CI is never picked up by the runtime on its own
+            from ..config import RUNTIME_TOKEN_VARS
+
+            env = {k: v for k, v in os.environ.items() if k not in RUNTIME_TOKEN_VARS}
+            env.update(COPILOT_TELEMETRY_DISABLED="true", COPILOT_SKIP_CLI_DOWNLOAD="1")
             conn = RuntimeConnection.for_spawned_stdio(path=rt, env=env, working_directory=str(home),
                                                        base_directory=str(home))
         github: dict = {}
