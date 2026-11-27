@@ -277,7 +277,7 @@ def reference_locate_all(model, project) -> pd.DataFrame:
     from logatlas.grid.wells import locate
 
     s = project.samples([], Filter(apply_exclusions=False))
-    ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
+    ijk = reference_locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
     out = pd.DataFrame({"WELL": s["WELL"].astype(str).to_numpy(), "MD": s["MD"].to_numpy(), "I": ijk[:, 0], "J": ijk[:, 1], "K": ijk[:, 2]})
     return out.drop_duplicates(["WELL", "MD"])
 
@@ -336,7 +336,7 @@ def reference_block_wells(
     used = averaging_methods(project, curves, methods)
     s = project.samples(curves, flt or Filter())
     n_total = len(s)
-    ijk = locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
+    ijk = reference_locate(model, s["X"].to_numpy(), s["Y"].to_numpy(), s["TVDSS"].to_numpy())
     no_xyz = ~np.isfinite(s[["X", "Y", "TVDSS"]].to_numpy(dtype=float)).all(axis=1)
     inside = ijk[:, 0] >= 0
     active = np.zeros(n_total, dtype=bool)
@@ -405,6 +405,125 @@ def reference_filter_summary(api, filter: dict | None = None):
     }
 
 
+# ------------------------------------------------------------------ compute kernels (section 17)
+def reference_locate(model, x, y, z):
+    """``grid/wells.py: locate`` before the compiled locator: xtgeo, in chunks (verbatim)."""
+    import pandas as pd
+
+    from logatlas.grid.model import XTGEO_LOCK, require_xtgeo
+    from logatlas.grid.wells import LOCATE_CHUNK
+
+    xtgeo = require_xtgeo()
+    x, y, z = (np.asarray(a, dtype=np.float64) for a in (x, y, z))
+    out = np.full((x.size, 3), -1, dtype=np.int64)
+    ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+    if not ok.any():
+        return out
+    sel = np.flatnonzero(ok)
+    for a in range(0, sel.size, LOCATE_CHUNK):
+        part = sel[a : a + LOCATE_CHUNK]
+        with XTGEO_LOCK:
+            pts = xtgeo.Points(pd.DataFrame({"X_UTME": x[part], "Y_UTMN": y[part], "Z_TVDSS": z[part]}))
+            res = model.xgrid.get_ijk_from_points(
+                pts, activeonly=False, zerobased=True, dataframe=True, includepoints=False, method="spatial"
+            )
+        ijk = np.array(res[["IX", "JY", "KZ"]].to_numpy(), dtype=np.int64)
+        ijk[(ijk < 0).any(axis=1)] = -1
+        out[part] = ijk
+    return out
+
+
+class ReferenceChain:
+    """``modeling/facies.py: _Chain`` before the compiled sweeps (verbatim)."""
+
+    def __init__(self, chol, lo, hi, rng):
+        from logatlas.modeling.facies import _truncated_normal
+
+        self.L, self.lo, self.hi, self.rng = chol, lo, hi, rng
+        n = len(lo)
+        self.w = np.zeros(n)
+        u = rng.random(n)
+        for i in range(n):
+            m = float(chol[i, :i] @ self.w[:i])
+            d = chol[i, i]
+            self.w[i] = _truncated_normal((lo[i] - m) / d, (hi[i] - m) / d, u[i])
+        self.y = chol @ self.w
+        self.trace = []
+
+    def sweep(self) -> None:
+        from logatlas.modeling.facies import _truncated_normal
+
+        chol, lo, hi, w, y = self.L, self.lo, self.hi, self.w, self.y
+        u = self.rng.random(len(lo))
+        for j in range(len(lo)):
+            col = chol[j:, j]
+            base = y[j:] - col * w[j]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                a = (lo[j:] - base) / col
+                b = (hi[j:] - base) / col
+            pos, neg = col > 0, col < 0
+            lower = max(float(a[pos].max(initial=-np.inf)), float(b[neg].max(initial=-np.inf)))
+            upper = min(float(b[pos].min(initial=np.inf)), float(a[neg].min(initial=np.inf)))
+            w[j] = _truncated_normal(min(lower, w[j]), max(upper, w[j]), u[j])
+            y[j:] = base + col * w[j]
+        self.trace.append(y.copy())
+
+
+def reference_sample_truncated(chol, lo, hi, rng, sweeps=20, diagnostics=None):
+    """``modeling/facies.py: sample_truncated`` before the compiled sweeps (verbatim)."""
+    from logatlas.modeling.facies import MAX_SWEEPS, MIN_SWEEPS, RHAT_LIMIT, potential_scale_reduction
+
+    sweeps = max(int(sweeps), MIN_SWEEPS)
+    chains = [ReferenceChain(chol, lo, hi, rng), ReferenceChain(chol, lo, hi, np.random.default_rng(rng.integers(2**63)))]
+    run, target = 0, sweeps
+    while True:
+        while run < target:
+            for c in chains:
+                c.sweep()
+            run += 1
+        half = run // 2
+        r = potential_scale_reduction(np.array(chains[0].trace[half:]), np.array(chains[1].trace[half:]))
+        rmax = float(np.max(r)) if r.size else 1.0
+        if rmax <= RHAT_LIMIT or target >= MAX_SWEEPS:
+            break
+        target = min(2 * target, MAX_SWEEPS)
+    if diagnostics is not None:
+        diagnostics.update({
+            "sweeps": sweeps, "sweepsRun": run, "rhatMax": rmax,
+            "rhatMedian": float(np.median(r)) if r.size else 1.0, "converged": bool(rmax <= RHAT_LIMIT),
+        })
+    return np.clip(chains[0].y, lo, hi)
+
+
+def reference_facies_fields(session, prep, p, realization):
+    """``modeling/engine.py: _facies_fields`` before the levels were drawn at once (verbatim)."""
+    from logatlas.modeling import engine
+    from logatlas.modeling import facies as fc
+
+    f, box = prep.facies, prep.box
+    fields, infos = [], []
+    bk = f.idx[:, 2]
+    for level, vario in enumerate(f.variograms):
+        lo, hi, use = fc.data_bounds(f.index, bk, f.t, p.facies.rule, level)
+        fld = session.field(box, vario)
+        kr = session.kriger(fld, f.idx[use])
+        seed = engine._stream(p, realization, 1000 + level)
+        key = (fld.key, level, seed, f.idx[use].tobytes(), lo[use].tobytes(), hi[use].tobytes(), p.facies.sweeps)
+
+        def draw(kr=kr, lo=lo[use], hi=hi[use], seed=seed):
+            if not kr.n:
+                return np.zeros(0), None
+            rng = np.random.default_rng([s % 2**32 for s in seed] + [3])
+            diag: dict = {}
+            return fc.sample_truncated(kr.L, lo, hi, rng, p.facies.sweeps, diag), diag
+
+        yd, gibbs = session._truncated.get(key, draw)
+        fields.append(kr.condition(session.unconditional(fld, seed), yd))
+        infos.append({"facies": f.codes[level] if p.facies.rule == "hierarchical" else None, **fld.info(), "nData": int(kr.n),
+                      "jitter": kr.jitter, "gibbs": gibbs})
+    return fields, infos
+
+
 def REPLACED():
     """(module or class, attribute, old implementation) for everything replaced for speed."""
     from logatlas import model
@@ -418,7 +537,12 @@ def REPLACED():
 
     import logatlas.saturation.gridwells as sat_gridwells
 
+    from logatlas.modeling import facies as modeling_facies
+
     return [
+        (modeling_facies, "sample_truncated", reference_sample_truncated),
+        (modeling_engine, "_facies_fields", reference_facies_fields),
+        (grid_wells, "locate", reference_locate),
         (grid_wells, "block_wells", reference_block_wells),
         (sat_gridwells, "block_wells", reference_block_wells),
         (spatial, "_blocks", reference_blocks),

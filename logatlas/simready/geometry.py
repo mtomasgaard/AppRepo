@@ -70,6 +70,14 @@ def bulk_volumes(grid: GridModel) -> np.ndarray:
     """Bulk volume (m3) of every cell, shape ``grid.dims``; computed once per grid."""
     vol = _BULK.get(grid)
     if vol is None:
+        from .. import kernels
+
+        kern = kernels.get("volumes")
+        if kern is not None:  # the same arithmetic, compiled and cell-parallel (logatlas/kernels/volumes.py)
+            vol = np.empty(grid.dims, dtype=np.float64)
+            kern["hexahedron_volumes"](grid.X.reshape(-1, 8), grid.Y.reshape(-1, 8), grid.Z.reshape(-1, 8), vol.reshape(-1))
+            _BULK[grid] = vol
+            return vol
         vol = np.empty(grid.dims, dtype=np.float64)
         step = 8  # layers per pass: keeps the float64 corner copies small on big grids
         for k in range(0, grid.dims[2], step):
@@ -91,12 +99,24 @@ def fraction_above(grid: GridModel, depth: np.ndarray | float, rule: str = "part
         raise ValueError(f"contactRule must be one of {', '.join(CONTACT_RULES)}.")
     Z = grid.Z if sel is None else grid.Z[sel]
     zc = np.broadcast_to(np.asarray(depth, dtype=np.float64), Z.shape[:-1])
+    from .. import kernels
+
+    kern = kernels.get("volumes") if Z.dtype == np.float32 else None
     with np.errstate(invalid="ignore"):
-        centre_above = Z.mean(axis=-1) < zc
+        if kern is not None:  # the same three reductions, compiled and cell-parallel (kernels/volumes.py)
+            shp = Z.shape[:-1]
+            centre_above = np.empty(shp, dtype=bool)
+            shallowest = np.empty(shp, dtype=np.float32)
+            deepest = np.empty(shp, dtype=np.float32)
+            kern["contact_parts"](np.ascontiguousarray(Z).reshape(-1, 8), np.ascontiguousarray(zc, dtype=np.float64).reshape(-1),
+                                  centre_above.reshape(-1), shallowest.reshape(-1), deepest.reshape(-1))
+        else:
+            centre_above = Z.mean(axis=-1) < zc
         if rule == "centre":
             return centre_above.astype(np.float64)
-        shallowest = Z[..., :4].min(axis=-1)
-        deepest = Z[..., 4:].max(axis=-1)
+        if kern is None:
+            shallowest = Z[..., :4].min(axis=-1)
+            deepest = Z[..., 4:].max(axis=-1)
         frac = (deepest <= zc).astype(np.float64)
         cut = (shallowest < zc) & (deepest > zc)
     if not cut.any():

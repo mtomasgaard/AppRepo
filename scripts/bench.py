@@ -120,8 +120,10 @@ class InProc:
 
     def __init__(self) -> None:
         from logatlas.api import Api
+        from logatlas.api.core import warm_up
 
         self.api = Api()
+        warm_up()  # as the app and the stdio bridge do at start: endpoints, then the compiled kernels
         self.pid: int | str = "self"
 
     def wave(self, calls: list[tuple[str, Params]], keep: bool) -> list[Reply]:
@@ -869,6 +871,16 @@ def markdown(report: dict) -> str:
     return "\n".join(lines)
 
 
+def _kernels_status() -> dict:
+    """Whether the compiled kernels are on (LOGATLAS_NUMBA), Numba's version, compile times."""
+    try:
+        from logatlas import kernels
+    except ImportError:  # a checkout from before the kernels
+        return {"wanted": None, "note": "no logatlas.kernels in this checkout"}
+    kernels.warm_up(background=False)
+    return {**kernels.status(), "LOGATLAS_NUMBA": os.environ.get("LOGATLAS_NUMBA")}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
@@ -901,6 +913,12 @@ def main(argv=None) -> int:
     if args.skip:
         pre = [s.strip() for s in args.skip.split(",") if s.strip()]
         scenarios = [s for s in scenarios if not any(s.name.startswith(p) for p in pre)]
+    try:  # compiled kernels: keep the user's on-disk compile cache (not the empty bench cache below)
+        from logatlas import kernels as _k
+
+        os.environ.setdefault("NUMBA_CACHE_DIR", str(_k.cache_root() / "numba"))
+    except ImportError:
+        pass
     if not args.keep_cache:
         import tempfile
 
@@ -913,6 +931,7 @@ def main(argv=None) -> int:
                  "project": args.project or args.sample,
                  "environment": environment(args.python, args.project),
                  "command": " ".join(["scripts/bench.py", *(sys.argv[1:] if argv is None else argv)]),
+                 "kernels": _kernels_status(),
                  "scenarios": [{"name": sc.name, "view": sc.view, "user_action": sc.what, "budget_ms": sc.budget_ms,
                                 "needs_grid": sc.needs_grid, "mutates": sc.mutates} for sc in scenarios]},
         "import_ms": import_time(args.python),

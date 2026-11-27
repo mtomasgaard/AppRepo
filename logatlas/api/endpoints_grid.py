@@ -143,7 +143,26 @@ def grid_load(api, geometry: str | None = None, properties: list | None = None, 
         model = load_grid(spec, project)
     project.grid = model
     api.invalidate()
+    _prelocate_in_background(model, project)
     return model.summary()
+
+
+def _prelocate_in_background(model, project) -> None:
+    """Locate every sample in the new grid in a background thread (``grid/wells.py: prelocate``),
+    so Grid QC and modelling do not wait for it; a request that comes first waits for it instead
+    of locating the same samples again."""
+    import logging
+    import threading
+
+    from ..grid.wells import prelocate
+
+    def run():
+        try:
+            prelocate(model, project)
+        except Exception as exc:  # noqa: BLE001 - an optimisation: the request locates instead
+            logging.getLogger(__name__).info("background cell location failed: %s", exc)
+
+    threading.Thread(target=run, name="logatlas-prelocate", daemon=True).start()
 
 
 @endpoint(mutates=True)

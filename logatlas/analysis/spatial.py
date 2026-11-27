@@ -294,11 +294,21 @@ def _idw_surfaces(px, py, values, qx, qy, power: float = 2.0) -> list[np.ndarray
     n, m = len(qx), len(px)
     rows = n if n * m * 8 <= IDW_MATRIX_BYTES else max(1, int(IDW_MATRIX_BYTES // 4 // (8 * max(m, 1))))
     out = [np.empty(n) for _ in values]
+    from .. import kernels
+
+    kern = kernels.get("idw") if power == 2.0 else None
+    if kern is not None:  # the same weights and sums, compiled and row-parallel (kernels/idw.py)
+        qx, qy, px, py = (np.ascontiguousarray(v, dtype=np.float64) for v in (qx, qy, px, py))
     for a in range(0, n, rows):
         sl = slice(a, a + rows)
-        d = np.hypot(qx[sl, None] - px[None, :], qy[sl, None] - py[None, :])
-        w = 1.0 / np.maximum(d, 1.0) ** power
-        ws = w.sum(axis=1)
+        if kern is not None:
+            w = np.empty((len(qx[sl]), m))
+            ws = np.empty(len(qx[sl]))
+            kern["weights"](qx[sl], qy[sl], px, py, w, ws)
+        else:
+            d = np.hypot(qx[sl, None] - px[None, :], qy[sl, None] - py[None, :])
+            w = 1.0 / np.maximum(d, 1.0) ** power
+            ws = w.sum(axis=1)
         for o, pv in zip(out, values):
             o[sl] = (w @ pv) / ws
     return out

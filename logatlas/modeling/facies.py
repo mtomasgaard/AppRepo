@@ -280,6 +280,20 @@ class _Chain:
             self.w[i] = _truncated_normal((lo[i] - m) / d, (hi[i] - m) / d, u[i])
         self.y = chol @ self.w
         self.trace: list[np.ndarray] = []
+        self._lt: np.ndarray | None = None
+
+    def sweeps(self, m: int, kernel=None) -> None:
+        """``m`` sweeps: the compiled kernel when given (same draws, same arithmetic), else :meth:`sweep`."""
+        if kernel is None:
+            for _ in range(m):
+                self.sweep()
+            return
+        if self._lt is None:  # column j of L as a contiguous row: the kernel walks down columns
+            self._lt = np.ascontiguousarray(self.L.T, dtype=np.float64)
+        u = self.rng.random((m, len(self.lo)))  # the same stream as m calls of rng.random(n)
+        trace = np.empty((m, len(self.lo)))
+        kernel(self._lt, self.lo, self.hi, self.w, self.y, u, trace)
+        self.trace.extend(trace)
 
     def sweep(self) -> None:
         chol, lo, hi, w, y = self.L, self.lo, self.hi, self.w, self.y
@@ -328,14 +342,22 @@ def sample_truncated(chol: np.ndarray, lo: np.ndarray, hi: np.ndarray, rng: np.r
     receives ``sweeps`` (requested), ``sweepsRun``, ``rhatMax``, ``rhatMedian`` and
     ``converged``.
     """
+    from .. import kernels
+
     sweeps = max(int(sweeps), MIN_SWEEPS)
+    kernel = kernels.get("gibbs_sweeps")  # None: numpy sweeps (off, not installed, or still compiling)
+    lo, hi = np.ascontiguousarray(lo, dtype=np.float64), np.ascontiguousarray(hi, dtype=np.float64)
     chains = [_Chain(chol, lo, hi, rng), _Chain(chol, lo, hi, np.random.default_rng(rng.integers(2**63)))]
     run, target = 0, sweeps
     while True:
-        while run < target:
-            for c in chains:
-                c.sweep()
-            run += 1
+        if run < target:  # each chain has its own generator: running them one after the other, or at once, draws the same numbers
+            m = target - run
+            if kernel is not None:
+                kernels.run_parallel([lambda c=c: c.sweeps(m, kernel) for c in chains])
+            else:
+                for c in chains:
+                    c.sweeps(m)
+            run = target
         half = run // 2
         r = potential_scale_reduction(np.array(chains[0].trace[half:]), np.array(chains[1].trace[half:]))
         rmax = float(np.max(r)) if r.size else 1.0

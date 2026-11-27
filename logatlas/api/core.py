@@ -161,8 +161,17 @@ def _discover() -> None:
 
 
 def warm_up() -> threading.Thread:
-    """Import the endpoint modules in the background so the first UI call does not pay for it."""
-    thread = threading.Thread(target=_discover, name="logatlas-warmup", daemon=True)
+    """Import the endpoint modules in the background so the first UI call does not pay for it,
+    then compile / load the optional compiled kernels (:mod:`logatlas.kernels`; a request that
+    comes first runs the numpy code instead of waiting)."""
+
+    def run() -> None:
+        _discover()
+        from .. import kernels
+
+        kernels.warm_up(background=False)
+
+    thread = threading.Thread(target=run, name="logatlas-warmup", daemon=True)
     thread.start()
     return thread
 

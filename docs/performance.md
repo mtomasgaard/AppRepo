@@ -409,6 +409,11 @@ tens of MB; 96 of them could hold gigabytes.
 | modeling.run | killed (memory) | 5.5 s | killed (memory) | 1.4 s | 3.0 s | yes |
 | workflow.after | not measured | 192 ms | not measured | 178 ms | 300 ms | yes |
 
+**Section 17 (compute kernels) replaces these "after" numbers for** (before -> after, stdio,
+cold / warm): `modeling.preview` 89.2 / 65.3 s -> **6.4 / 1.2 s**; `gridqc.open` 62.3 / 6.2 s ->
+31 / 5.4 s; `volumes` 17.9 / 4.0 s -> **2.1 / 1.7 s**; `spatial.open` 4.0 / 2.9 s -> 3.4 - 4.3 /
+1.6 s; `variogram.fit` 1.7 / 2.8 s -> **0.8 / 0.9 s** (the numbers above stay as "before").
+
 In-process after (no transport, calls one after the other):
 
 | scenario | cold | warm | cached | largest response | peak RSS |
@@ -498,7 +503,8 @@ for the engine, the harness and the page cache):
 |---|---|---|
 | filter / zone / curve change, statistics and plot data < 300 ms | **partly**: zone change 249 ms, log viewer 30 ms, correlation panel 77 ms; missed by the statistics view as a whole (1.2 s), curve change 454 ms, quality rule 455 ms, well toggle 1.1 s, marking 0.5 - 0.9 s | Each call is now 60 - 300 ms in-process (statistics 107, histogram 154, raincloud 126, crossplot 103, correlation 88 ms at L); a view fires 7 - 8 of them at once and they share one GIL, so the view's time is their sum plus contention (1.2 s). What it would take: (a) one call per view that computes all its cards from one selection (a wire change), or (b) the analysis code on a multi-threaded engine that releases the GIL (Polars, measured below, does the selection in 8 ms on 4 threads), or (c) worker processes per call (the data would have to be in shared memory). |
 | map / variogram < 1 s | kriged map yes (463 ms); map view open no (1.6 s warm: the per-filter zone table and spacing; 11.6 s cold, of which trajectories 4 - 9 s once per session); spatial view 2.9 s, one variogram 2.8 s | the pseudo-blocks' stratigraphic frame (inverse distance from reference wells for every lateral sample, `analysis/spatial.py: stratigraphic_position`) is O(lateral samples x reference wells) and runs per zone and filter, 1 - 2 s per zone at L. A KD-tree / nearest-k frame would change the numbers (an approximation to agree on with the geostatistics owner). |
-| heavy computation < 3 s or progress | modelling step (`modeling.run`) yes, 1.4 s; volumes no (4.0 s warm, 17.9 s cold - the cell volumes of 10 M cells, computed once per grid); Grid QC 6.2 s warm, 62 s cold; modelling preview **no: 65 - 90 s** | Grid QC cold = locating every sample in the grid once (xtgeo, ~40 s for the 12 M samples, then remembered). The facies preview is the truncated-Gaussian Gibbs sampler (`modeling/facies.py: _Chain.sweep`): a Python loop over the conditioning cells of the zone, O(n^2) per sweep (n ~ 1,400 cells at L, 2.3 M truncated-normal draws, 99 % of the 65 s). It needs a compiled kernel (Numba) - which reproduces the numbers only if the random draws and the `log_ndtr` / `ndtri_exp` calls are kept identical - or fewer conditioning data / sweeps (a change of results for the modelling owner to decide). None of these report progress: the engine has no channel to push it (a wire change). |
+| heavy computation < 3 s, after section 17 | **modelling preview yes** (1.2 - 1.3 s warm, 5 - 6 s the first time; was 65 - 90 s), **volumes yes** (1.7 - 2.1 s; was 4 / 18 s), variogram 0.9 s; Grid QC no (31 s first open, 5.4 s after; was 62 s) | compiled kernels (section 17); Grid QC's remaining time is per-filter table work (17.2 K5) |
+| heavy computation < 3 s or progress (before section 17) | modelling step (`modeling.run`) yes, 1.4 s; volumes no (4.0 s warm, 17.9 s cold - the cell volumes of 10 M cells, computed once per grid); Grid QC 6.2 s warm, 62 s cold; modelling preview **no: 65 - 90 s** | Grid QC cold = locating every sample in the grid once (xtgeo, ~40 s for the 12 M samples, then remembered). The facies preview is the truncated-Gaussian Gibbs sampler (`modeling/facies.py: _Chain.sweep`): a Python loop over the conditioning cells of the zone, O(n^2) per sweep (n ~ 1,400 cells at L, 2.3 M truncated-normal draws, 99 % of the 65 s). It needs a compiled kernel (Numba) - which reproduces the numbers only if the random draws and the `log_ndtr` / `ndtri_exp` calls are kept identical - or fewer conditioning data / sweeps (a change of results for the modelling owner to decide). None of these report progress: the engine has no channel to push it (a wire change). |
 | re-open < 10 s | **no: 12.4 - 13.2 s** | the time goes to unpickling the 2.1 GB cache, then the geometry curves (inclination / uncertainty per well) and the store / summaries built at open (not broken down further). A columnar, memory-mappable cache (Arrow IPC) holding the derived curves too is the way under 10 s - section 15; not done here. |
 | resident memory < 6 GB | after open yes (4.5 GB); in use no: 5.4 - 7 GB in the analysis views, 8 - 11.6 GB with the grid views | the logs as float64 are 2.0 GB, the store's columns 0.6 GB + a curve LRU of up to 1 GB (`LOGATLAS_STORE_MB`; 1.5 GB in the measured run), the grid 1.1 GB; Grid QC's first locating needs xtgeo's 3.8 GB structure, the modelling sessions keep their own copies. float32 logs would halve the first two but change results in the 7th digit. |
 
@@ -610,7 +616,13 @@ environment; the comparison ran from a scratch folder.
   card is 0.1 - 0.3 s at 12 M samples; a whole view of 7 - 8 cards about 1 s; maps and variograms
   0.5 - 3 s. The first time a zone or the grid is touched costs more (5 - 60 s for the grid views at
   10 M cells) and is then remembered until the data or zonation change.
-* **The slow ones** at large size: Grid QC's first opening (cell location, about 40 s for the 12 M samples of tier L
+* **After section 17 (compute kernels, with Numba installed)**: a modelling preview after a
+  parameter change about 1.3 s at 12 M samples / 10 M cells (the first one 5 - 6 s), volumes
+  about 2 s, a variogram under 1 s; Grid QC's first opening about 30 s (cell location now runs in
+  the background after the grid loads and is kept on disk for the next session; what remains is
+  per-filter table work); the modelling view about 14 s to open. Without Numba the numbers below
+  hold.
+* **The slow ones** at large size (before section 17): Grid QC's first opening (cell location, about 40 s for the 12 M samples of tier L
   near the grid), the facies modelling preview (grows with the square of the conditioning cells),
   and volumes (cell volumes once per grid, ~15 s for 10 M cells).
 
@@ -910,3 +922,227 @@ the logs are copied; (4) `bench.py --compare` against `docs/perf-results/data-in
 * The bench recorded an empty git commit in worktrees; it now records the commit (and "+changes").
 * `logatlas/web/index.html` is tracked although every build rewrites it: easy to commit by
   accident (`git add -A logatlas`); worth untracking or ignoring.
+
+
+## 17. Compute kernels: what the views still waited for (compute-kernel work)
+
+**In short.** At tier L (600 wells, 12 M samples, 10 M cells), over stdio, before -> after; the
+UI benchmark's view time in brackets:
+
+| user action | before | after, kernels on | after, kernels off | target | met |
+|---|---|---|---|---|---|
+| Modelling: preview after a parameter change (`modeling.preview` warm) | 67.9 s | **1.2 - 1.3 s** | 65.1 s | < 3 s warm | yes |
+| Modelling: first preview of the session (cold) | 88.5 s | 5.3 - 6.5 s | 81.3 s | | |
+| Modelling view open (UI) | (247.9 s) | (**14.1 s**) | | < 10 s | no (17.8) |
+| Grid QC first open (`gridqc.open` cold) | 65.2 s (UI 74.1 s) | 30.9 - 34.8 s (UI **29.6 s**) | 53.6 s | < 10 s | no (17.8) |
+| Grid QC after (warm) | 5.9 s | 5.3 - 5.8 s | 5.2 s | < 2 s | no |
+| Volumes, first time / after | 18.0 / 4.8 s (UI 17.3 s) | **2.1 / 1.7 s** (UI 2.2 s) | 16.6 / 4.7 s | < 3 s | yes |
+| Spatial view (`spatial.open` cold / warm) | 3.2 / 3.5 s (UI 6.3 s) | 2.1 - 4.3 / **1.6 - 1.7 s** (UI **1.7 s**) | 3.6 / 3.2 s | 1 s | no (closer) |
+| One variogram (`variogram.fit` cold / warm) | 1.6 / 2.8 s | **0.8 / 0.9 s** | 1.7 / 2.8 s | 1 s | yes |
+| Map first open (`map.open` cold) | 12.2 s (UI 12.8 s) | 11.1 - 12.3 s (UI 12.3 s) | 11.7 s | < 3 s | no: not done (17.8) |
+| Statistics view (`stats.open` warm) | 0.94 s (UI 2.1 s) | 1.0 - 1.2 s (UI 1.65 s) | 1.15 s | 0.3 s | no: not done (17.8) |
+| Marking update (`marking.brush` warm) | 0.93 s | 0.89 - 0.92 s | 0.97 s | 0.3 s | no: not done (17.8) |
+
+Ranges are two or three single runs (K1, K2). Every answer is unchanged (17.4): seeded facies,
+cell indices, volumes, the stratigraphic frame - bit for bit, kernels on, kernels off and the
+code before. Tier XL through the columnar path and the 3D coarse shell were not reached (17.8).
+
+### 17.1 What was changed
+
+| where | what | how it stays identical |
+|---|---|---|
+| `logatlas/kernels/__init__.py` | the one place that decides: `LOGATLAS_NUMBA=0` turns every kernel off; Numba missing or a kernel failing to compile -> the numpy code, one log line; kernels compiled / loaded in the background warm-up thread (`api/core.py: warm_up`, after the endpoint imports; the window and the stdio bridge start it); a request never waits: until a kernel is ready `kernels.get` returns None and the numpy code runs; on-disk cache `<user cache>/logatlas/numba` (`NUMBA_CACHE_DIR`); `kernels.status()` (active kernels, compile times) is written into the bench JSON (`meta.kernels`) | the numpy code stays, and is the reference in the tests |
+| `kernels/gibbs.py`, `modeling/facies.py: sample_truncated` | the truncated-Gaussian Gibbs sweeps (the O(n^2) Python loop) compiled; the bound search in a branch-free loop the compiler vectorises while every value is finite (an exact NaN-aware loop otherwise); scipy's own `log_ndtr` / `ndtri_exp` (their compiled entry points in `scipy.special.cython_special`) and the C library's `exp` / `log`; the uniforms drawn by each chain's generator for a block of sweeps at once (`rng.random((m, n))` is the stream of m calls of `rng.random(n)`); the two chains, and the facies levels of a preview (`modeling/engine.py: _facies_fields`), run at the same time in threads (the kernel releases the GIL) | same draws in the same order, same arithmetic order, no fastmath; a max / min is exact in any order; the threads run independent chains with their own generators |
+| `kernels/cells.py`, `grid/wells.py: locate` | cell location without xtgeo's spatial index: a bucket grid over the columns, bisection of a column's layers, the cell's corners from the pillars, its trilinear coordinates by Newton's method; points within 1e-6 (trilinear) of a face, or in an unusual cell, are decided by xtgeo's own point-in-cell test (17.3) | 0 differences on every sample of Drogon, Volve, tiers S, M and L (17.3) |
+| `grid/wells.py: locate_rows, prelocate`, `api/endpoints_grid.py: grid_load` | with the compiled locator every sample is located in one batch, in a background thread right after a grid is loaded; the locations are kept on disk (`<cache>/cells/<key>.npy`, valid while the grid file's path / size / mtime, its dimensions, the locator version and every sample position are unchanged; 4 kept); `np.unique` skipped where the rows are already sorted and unique (5 s at L) | the same cells; a damaged or stale entry is a miss |
+| `kernels/volumes.py`, `simready/geometry.py` | bulk volumes of all cells and the three per-cell reductions of a contact (float32 mean, shallowest top, deepest base), compiled and cell-parallel | numpy's arithmetic in its order, including the order in which `numpy.einsum` adds a 3-term dot product here, (x0 y0 + x2 y2) + x1 y1 (found by comparison), and numpy's pairwise float32 sum of 8 |
+| `kernels/idw.py`, `analysis/spatial.py: _idw_surfaces` | the inverse-distance weight matrix of the stratigraphic frame and its row sums, compiled and row-parallel; the matrix-vector products stay numpy's BLAS call on the same matrix | `math.hypot` = `np.hypot` (tested on 2 M pairs), `x ** 2.0` as numpy's `x * x`, numpy's pairwise summation re-implemented (tested on 305 lengths) |
+| `pyproject.toml` | extra `fast = ["numba>=0.60"]`, in `all` | |
+
+No change of method was made or switched on (17.6).
+
+### 17.2 Test records
+
+Machine: 4 cores (Xeon 2.1 GHz, AVX-512), 15 GB shared by everything, Linux, Python 3.13,
+numpy 2.5, scipy 1.18, numba 0.68.1, xtgeo 4.28; nothing else running (one heavy job at a time);
+single runs unless stated. Field: tier L as a columnar folder (`$S/perf/fields/L.logatlas`).
+Before = commit `ed78e15` (extracted with `git archive`; same bench scenarios). Raw files in
+`docs/perf-results/kernels/`.
+
+**K1 - the engine, before / after, kernels on and off.** WHAT: every scenario that touches the
+kernels, cold / warm / cached, peak RSS per scenario. HOW: `python scripts/bench.py --project
+L.logatlas --transport stdio --only modeling.preview,gridqc.,volumes,map.,spatial.,variogram.,stats.,marking.
+--no-reopen --no-frames`, with the checkout before, with the kernels (`LOGATLAS_NUMBA` unset)
+and with `LOGATLAS_NUMBA=0`. WHY: the user's waits per view; kernels off is what a machine
+without Numba gets. RESULT: the table above; `L-engine-before.*`, `L-engine-kernels-on-after.*`
+(taken before the contact reductions were compiled: volumes 4.9 s there), `L-engine-kernels-off-after.*`.
+Kernels off = the code before plus two plain fixes (`np.unique` skipped: Grid QC 65 -> 54 s).
+Peak RSS in Grid QC 9.5 -> 6.6 GB with the kernels (no xtgeo search structure).
+
+**K2 - first and second session.** WHAT: the same scenarios twice with a kept cache folder
+(Numba cache and cell locations empty the first time, filled the second). HOW: as K1 with
+`--keep-cache` and `LOGATLAS_CACHE_DIR` set to an empty folder, run twice. WHY: what the next
+day costs. RESULT (`L-final-first-session-after.*`, `L-final-second-session-after.*`): preview
+6.4 / 1.2 s, then 5.3 / 1.3 s; Grid QC 30.9 s, then 31.4 s (locations read from disk the second
+time: location is no longer where Grid QC's time goes, K5); volumes 2.1 / 1.7 s, then 2.0 /
+1.7 s; spatial 4.3 / 1.7 s, then 3.4 / 1.6 s; resident after open 3.6 GB the first time (the
+background compilation: about 1 GB of LLVM memory the allocator keeps) and 2.6 GB the second.
+
+**K3 - the views in the UI.** WHAT: view open and interactions in the real UI, GPU off. HOW:
+`node tests/e2e/perf.mjs --project L.logatlas --gpu off --views map,statistics,spatial,gridqc,modeling,simready`
+with an empty cache folder (the kernels compiled in the background at start: a first run on a
+new machine). WHY: what the user sees. RESULT (`L-ui-gpu-off-after.*`; before =
+`docs/perf-results/views/L-gpu-off-after.*`): modelling open 247.9 -> **14.1 s**; Grid QC open
+74.1 -> 29.6 s, its zone change 33.0 -> 24.4 s; simulation model (volumes) 17.3 -> **2.2 s**;
+spatial open 6.3 -> **1.7 s**, its curve change 7.5 -> 2.3 s; statistics 2.1 -> 1.7 s and map
+12.8 -> 12.3 s (unchanged code: noise).
+
+**K4 - compile time.** WHAT: the first-call cost of every kernel, cold (empty cache) and from the
+disk cache. HOW: `python -c "from logatlas import kernels; kernels.warm_up(background=False);
+print(kernels.status())"` with a new `NUMBA_CACHE_DIR`, three times. RESULT: cold: Gibbs 1.0 -
+1.2 s, cell locator 3.6 - 4.2 s, volumes 0.6 s, IDW 1.1 - 1.2 s (6.3 - 7.3 s in all, in the
+background thread, sharing the GIL with the first requests); from the cache 0.09 - 0.11, 0.02,
+0.003, 0.004 s (0.13 s in all). Import of numba 0.12 s; all kernels loaded: 0.22 GB resident.
+Two things break Numba's disk cache, found here and avoided: kernels defined inside a function
+(the closure differs in every process: recompiled each start) and recursion (a recursive cached
+function crashed the process when loaded from the cache; the pairwise sum uses a stack).
+
+**K5 - where Grid QC's remaining 30 s go.** WHAT: per call, in-process, after the samples are
+located. HOW: `bench.py --transport inproc --only gridqc.,volumes`, cProfile of single calls
+(scratch `prof_call.py`); raw `L-gridqc-inproc-calls-after.json`. RESULT: each `grid_compare` /
+`grid_vertical_profile` with a new filter builds that filter's blocked-well table
+(`grid/wells.py: _block_wells`: the located samples' table, groups by (well, cell), weighted means:
+3.4 - 6.9 s each at L); each `vertical_trend` the zone positions (`analysis/trends.py:
+zone_positions`, 5 - 6 s; half of it `Project.zone_intervals` the first time, pandas' Arrow
+column conversions). Location: 5.9 s for the 6.2 M samples near the grid on 4 cores (xtgeo
+17 - 35 s), in the background after the grid loads, then 0. Table work per filter, not one loop.
+
+**K6 - Modelling open: what is left (14 s in the UI).** `modeling_defaults` 4.3 s (the located
+samples' table of the zone: `modeling/scaleup.py: located_samples`, pandas), `modeling_describe`
+2.6 s (`modeling/simbox.py: box_from_grid` for each of 30 zones: medians and means over 10 M
+cells' edges, once per session), the preview 1.2 - 1.8 s, two grid layers 0.2 s; the view's 8
+calls run concurrently. At 2,500 wells: a sweep is O(n^2) in the conditioning cells of a zone
+level; on synthetic chains n = 1,400 cells x 500 sweeps x 2 chains takes 1.3 s (numpy 33 s); with
+four times the wells per zone (n ~ 5,600; the dense kriging allows 8,000) a preview would be
+about 16 times that, ~20 s warm on this machine: a job, not a live preview. Not measured at XL
+(XL has no grid).
+
+### 17.3 The cell locator: xtgeo's cells, and what happens on a face
+
+xtgeo's C++ source is not in its wheel; its behaviour was established by probing (scratch
+`probe_pic*.py`, `probe_order.py`, `probe_concave.py`): `get_ijk_from_points(method="spatial")`
+uses the point-in-hexahedron method `Optimized`, which on 2,400 random distorted cells x 150
+points always agreed with `Isoparametric` (trilinear coordinates in [0, 1] to ~1e-9), except
+for cells whose top or base is concave in map view (then `UsingPlanes`); it tries the previous
+point's cell first, then the cells of its index in (i, j, k) order. The compiled locator decides
+only where that cannot matter: a point inside one cell by more than 1e-6 (trilinear) and clear of
+every other candidate, or clear of all. Everything else - near a face, a cell not strictly
+convex in map view, degenerate, folded, not converging, a pinched cell's surface - goes to
+xtgeo's own test, in xtgeo's order, previous point's cell first (`grid/wells.py:
+_decide_with_xtgeo`). Its cell corners are xtgeo's bit for bit (3,000 cells per grid, tested).
+
+| grid | samples compared (all near the grid) | different cells | undecided -> xtgeo's test | 20,000 random points | compiled / xtgeo |
+|---|---|---|---|---|---|
+| Drogon | 14,164 | 0 | 123 | 0 different | 0.06 / 0.30 s |
+| Volve | 49,033 | 0 | 136 | 0 | 0.22 / 0.26 s |
+| tier S | 39,831 | 0 | 0 | 0 | 0.04 / 0.03 s |
+| tier M | 1,049,693 | 0 | 21 | 0 | 1.1 / 0.8 s (first call) |
+| tier L | 6,151,382 | 0 | 218 | 0 | 5.9 / 17.4 s |
+
+Raw: `<grid>-locator-vs-xtgeo-after.json` (scratch `locate_check.py`). **On a cell face** (a
+point within ~1e-9 m of a face, edge or corner shared by cells) the point is in each of them and
+xtgeo's answer depends on the point before it in the batch: on Drogon the same point gets
+(43, 73, 35) alone and (43, 74, 35) in a batch. The locator follows that rule, which made tier
+M's one face sample agree. For 24,000 constructed points on faces / edges / corners of random
+cells (consecutive points in unrelated cells) it still picks a different one of the containing
+cells than xtgeo for 0.1 - 16 % - always a cell that xtgeo's own test says contains the point
+(tested). So a real sample exactly on a face may get the other cell than the old code - which
+before could also depend on which view located it first. No sample of the five grids does.
+Untested: overlapping cells (crossing pillars); they reach xtgeo only when the kernel sees two
+candidates.
+
+### 17.4 Results unchanged: which test proves what
+
+| test | proves |
+|---|---|
+| `tests/test_kernels.py::test_gibbs_sweeps_bit_identical` | the Gibbs sampler with the kernel = `LOGATLAS_NUMBA=0` = the old code (`perf_reference.reference_sample_truncated`, verbatim): values, diagnostics, the generator's state afterwards; 5 problems up to 220 cells incl. negative correlations |
+| `test_gibbs_kernel_on_non_finite_input`, `test_truncated_normal_scalar_identical` | NaN and infinite bounds (the exact loop); the draw on 12 x 12 x 8 x 3 edge and tail values |
+| `test_locator_same_cells_as_xtgeo[drogon, volve, S]` | every sample and 5,000 random points in the same cells as the old xtgeo code; corners bit for bit; points on faces / edges / corners in a cell that xtgeo's test says contains them; "in no cell" as xtgeo |
+| `test_cell_locations_kept_on_disk` | stored locations = located; a changed grid file and a damaged entry are misses |
+| `test_bulk_volumes_bit_identical[drogon, volve, S]` | bulk volumes and `fraction_above` (scalar and per-cell contacts, both rules), bit for bit |
+| `test_idw_weights_bit_identical` | the frame's surfaces bit for bit; the pairwise row sum = numpy's for 305 lengths up to 9,000 |
+| `test_scenarios_identical_kernels_on_and_off[drogon, volve, S]` | every non-state-changing bench scenario answered identically with the kernels on and off (JSON, timings aside) |
+| `tests/test_perf_equality.py` (`sample_truncated`, `_facies_fields`, `locate` added to `perf_reference.REPLACED`) | every scenario on Drogon identical to the old code |
+| the whole suite once more with `LOGATLAS_NUMBA=0` | the numpy path works everywhere |
+
+Tolerances set: none; every comparison is bit for bit. `tests/conftest.py` makes the kernels
+ready before a test session (as the app does at start), so every test runs them unless
+`LOGATLAS_NUMBA=0`. A saved recipe rebuilds the same model because every piece it goes through
+is bit-identical (the modelling run itself is state-changing and not in the on/off scenario
+comparison; the modelling and workflow tests pass in both modes).
+
+### 17.5 Settings
+
+| setting | default | trades | how to choose |
+|---|---|---|---|
+| `LOGATLAS_NUMBA` | on when Numba imports | compiled kernels vs the numpy code | leave on; `0` if Numba misbehaves on the VDI (same results) |
+| `NUMBA_CACHE_DIR` | `<user cache>/logatlas/numba` (`%LOCALAPPDATA%\logatlas\numba` on Windows) | 6 - 7 s of compilation once vs 0.13 s | a local, writable folder, not a share |
+| `NUMBA_NUM_THREADS` (Numba's) | cores | threads of the cell-parallel kernels (locator, volumes, IDW) | leave; results do not depend on it |
+| `LOGATLAS_PRELOCATE` | on with the compiled locator | all samples located after a grid load (5.9 s at L on 4 cores; scales with samples near the grid / cores) vs on first use | leave on; off where background CPU hurts |
+| cell-location cache (`<cache>/cells`, 4 kept) | on unless `LOGATLAS_CACHE_DIR=off` | 12 bytes per sample on disk (144 MB at 12 M) vs locating again | leave |
+| `kernels/cells.py: BAND` | 1e-6 (trilinear) | points this close to a face go to xtgeo's test (0 - 2 % measured) | do not raise: it guarantees xtgeo's cells |
+| `modeling/facies.py: MAX_SWEEPS`, `RHAT_LIMIT` (unchanged) | 500, 3.0 | a preview costs ~ sweeps x n^2 per level | see 17.6 |
+| Gibbs threads | 2 chains x the levels of a preview | | results independent of cores |
+
+### 17.6 Changes of method: none made
+
+None was needed for the preview target at L (1.2 - 1.3 s). From the profile's call counts
+(blocks of sweeps per chain), most levels at L do not reach R-hat <= 3 within 500 sweeps: the
+sampler then runs all 500 and reports "not converged", so `MAX_SWEEPS` sets the cost. A search
+neighbourhood / maximum of conditioning data (Petrel-style) would make a sweep O(n k) instead of
+O(n^2) - the route at 2,500+ wells per zone (K6); it changes results and needs a parameter whose
+default keeps today's: not built. A nearest-k frame was not needed (one variogram 0.9 s).
+
+### 17.7 This machine vs the target
+
+More cores on the VDI: the cell-parallel kernels and the parallel chains / levels scale with
+cores; one chain's sweep does not. Untested on Windows: Numba's wheel and its disk cache under
+`%LOCALAPPDATA%`; `ucrtbase` as the C library whose `exp` / `log` the Gibbs kernel binds (Linux:
+libm; Python's `math` uses the same library there, so identity is expected - `test_kernels.py`
+checks it); whether numpy's SIMD dispatch adds `einsum`'s 3-term dot product in the same order
+on the VDI's CPU (if not, `test_bulk_volumes_bit_identical` fails: switch the volumes kernel off
+or adapt it - numpy itself would then differ between the two machines too). Measure first there:
+(1) `python -m pytest tests/test_kernels.py`; (2) K4 (compile time, cache folder writable);
+(3) K1 with and without `LOGATLAS_NUMBA=0` on the real field; (4) `perf.mjs --views gridqc,modeling`.
+
+### 17.8 Not done, and where to pick up
+
+* **Grid QC first open (31 s) and Modelling open (14 s)**: now table work per filter, not
+  location (K5, K6): `grid/wells.py: _block_wells` / `_aggregate` (np.unique + bincount; a
+  group-by-first-appearance kernel would give the same groups), `analysis/trends.py:
+  zone_positions`, `modeling/scaleup.py: located_samples`, `modeling/simbox.py: box_from_grid`
+  (once per session; could run with the background locating). Each is exactness work against
+  pandas / numpy reductions.
+* **Map first open (12 s)**: trajectories (RDP: 2.7 s in-process, 9.7 s among the view's
+  concurrent calls) and the zone geometry, once per session. Storing the RDP levels and the zone
+  geometry in the columnar folder (store key as validity) is the route; compiling RDP needs
+  `np.linalg.norm`'s BLAS rounding reproduced (not checked). Not started.
+* **Statistics (1 - 1.2 s) and marking (0.9 s)**: unchanged. In-process the calls one after the
+  other take as long as at once over stdio (section 8), so the GIL is not the limit; their own
+  analysis work is (0.1 - 0.3 s each). One batch call sharing intermediate results is the route
+  the numbers point to (a wire and UI change). Not started.
+* **Tier XL** through the columnar path (the folder written well by well), and the 3D coarse
+  shell (`grid_mesh` with a cell stride): not started.
+* **Per-view peak memory at L, columnar path, kernels on** (`L-all-scenarios-memory-after.*`,
+  VmHWM per scenario, one session in bench order): after open 3.7 GB (2.6 GB with a filled Numba
+  cache), log viewer 4.9, map 5.2, statistics 5.1, marking 5.0, spatial 5.5, 3D 7.1, Grid QC 6.7
+  (9.5 before), modelling 7.7, volumes 7.1, a modelling run 8.4 GB.
+
+### 17.9 Found that is wrong rather than slow
+
+* xtgeo's cell for a point on a face shared by two cells depends on the point before it in the
+  batch (17.3): before, the cell of such a sample could depend on which view located it first.
+  Now all samples are located in one batch.
+* `locate_rows` ran `np.unique` on 12 M already sorted rows: 5 s at L per first location.
+* At L most Gibbs levels do not converge within `MAX_SWEEPS` (R-hat > 3): the preview's "not
+  converged" note is the normal case on this field, and its cost is 500 sweeps.
