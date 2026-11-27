@@ -398,8 +398,8 @@ What it does, and the decisions behind it:
   toggles. The panel is the right-hand column of the shell. It **pushes the view aside** when the
   view keeps at least 760 px (window >= sidebar 208 + panel + 760; at the default width 420 px,
   1,388 px); on a narrower window it **lies over the right part of the view** (with a shadow) so
-  the analysis keeps its size and one click closes it. Width: 420 px by default (the charts the
-  assistant draws are 640 px wide; narrower makes their text too small), 300 - 720 px by dragging
+  the analysis keeps its size and one click closes it. Width: 420 px by default (the charts in
+  the chat are drawn 440 px wide for it, see below), 300 - 720 px by dragging
   its left edge (a guide line while dragging, the width - and the views' re-measure - on
   release, so a map or 3D scene is not redrawn on every pixel), double-click = default,
   remembered per machine (`localStorage`, wrapped: the panel works without it). Closed at start.
@@ -692,9 +692,13 @@ field (600 - 2,500 wells: `app_state` lists 40 well names then cuts; `zone_table
   ~/Downloads, here a temporary HOME), `error` events from a real service.
 * Undo takes back view actions only (view, filter, marking, view settings, dock, highlight);
   changes are undone with the app's own means (chain recipes, exclusions history) - by design.
-* The assistant's charts are 640 px wide SVGs scaled into the panel: at 420 px their 10 - 11 px
-  text is ~7 px; the "larger" button shows them full size. A width parameter for `show_chart`
-  would be the better fix (Python side, not done).
+* Chart size (changed after the panel was merged, 2026-11-27): `show_chart` draws the chat's
+  chart at 440 x 300 (`charts.PANEL_SIZE`) and the report's at 640 x 360. Before, the 640 px
+  drawing was scaled into the 420 px panel and its 10 - 11 px text came out at ~7 px. At the
+  narrow size the subtitle goes on its own line when it does not fit beside the title, a legend
+  gets a row of its own, category labels are slanted when they would collide. Looked at for all
+  seven kinds on Drogon (9 wells, 3 zones); not looked at with many groups (30 wells in a bar
+  chart, 10 zones in a legend) - `legend()` shows the first 10 entries and does not wrap.
 * The views' layout breakpoints are container queries now (section 9.1): they need Chromium 105+
   in the web view.
 * Found while verifying (not the assistant's, not changed): `tests/test_perf_store.py::

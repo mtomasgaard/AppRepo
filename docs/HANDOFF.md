@@ -160,7 +160,7 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
 * Request 10: screenshots of every page were sent to the user for review (README gallery in
   `docs/img/`).
 
-## An AI assistant in the app (request 20, 2026-11-27): backend done, panel in progress
+## An AI assistant in the app (request 20, 2026-11-27): built, tested against a scripted model only
 
 The user's words: "What about having an ai "plugged in" using the github copilot sdk? So the ai
 should have some appropriate skills, have full understanding of the app, be able to answer
@@ -202,14 +202,22 @@ Where it stands (2026-11-27):
    set for git is not used for Copilot unless named) and the runtime process gets no token
    variable; text from tool results is declared data in the system message; zone colours are
    checked before they go into chart markup.
-3. **The panel (UI) - one agent running since 2026-11-27 (after the backend's verification,
-   `docs/assistant.md` A7)**: brief `assistant_ui.md` in the session's scratch folder; the
-   contract it codes against is `docs/assistant.md` section 9. It works in its own worktree
-   (`.claude/worktrees/agent-*`, the newest) and commits there. If it is cut off: commit what is
-   in that worktree, and continue from the brief's list ("What to build", "Done means"). Until
-   it is merged the assistant has no user interface: it can be driven only through the endpoints
-   and `assistant-check`.
-4. Then: verify, screenshots for the user, and the open decisions below.
+3. **The panel (UI) - done, merged** (2026-11-27): `frontend/src/lib/assistant/` (store with the
+   poll loop, the panel, activity rows, approval and question cards, a small Markdown renderer
+   that produces text nodes only, the chart SVG cleaned before it is adopted, reports in a
+   sandboxed frame), `frontend/src/lib/state/apply.ts` (the view-change code shared by the test
+   hook and the assistant, with Undo snapshots), `tests/e2e/assistant.mjs` (in `npm run e2e`;
+   104 checks against the scripted model), `tests/desktop_smoke.py` opens the panel in the real
+   window. The sparkle button at the top of the sidebar, or Ctrl+I, opens it. `docs/assistant.md`
+   section 9.1 describes it, U1-U4 are its test records. The views' breakpoints became container
+   queries so a view beside the panel lays out like a narrower window (needs Chromium 105+).
+   Screenshots: `docs/img/assistant/`.
+4. **After the panel merge** (mine): the chat's charts are drawn 440 px wide so their text is
+   readable in the panel (`charts.PANEL_SIZE`; reports keep 640 px).
+5. Not done, and it matters: **no language model has ever answered in this app.** Everything was
+   driven by the scripted stand-in. The first session with a real Copilot licence or a company
+   endpoint should follow `docs/assistant.md` section 12 (`python -m logatlas assistant-check`
+   first) and expect to tune the system message, the tool descriptions and the skills.
 
 Decisions the assistant leaves for the user: (a) which model service on the VDI - GitHub Copilot
 (a token in `COPILOT_GITHUB_TOKEN`) or a company endpoint (`LOGATLAS_ASSISTANT_PROVIDER=byok`);
