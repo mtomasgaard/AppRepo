@@ -160,6 +160,38 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
 * Request 10: screenshots of every page were sent to the user for review (README gallery in
   `docs/img/`).
 
+## In progress: an AI assistant in the app (request 20, 2026-11-27)
+
+The user's words: "What about having an ai "plugged in" using the github copilot sdk? So the ai
+should have some appropriate skills, have full understanding of the app, be able to answer
+questions about the data and the app workflows/functionalities/processes, and be able to execute
+workflows in the app by request. And maybe more? Reporting, custom visualizations, research, etc.
+look into this, and implement if it makes sense. You may not be able to use the copilot sdk, so
+try to similate its behaviour and have that clearly written in the handover"
+
+What the look-into found (2026-11-27):
+
+* The Python SDK is now `microsoft-copilot-sdk` 2.0.3 (import `copilot`; `github-copilot-sdk` is
+  the deprecated name; classifier Alpha; Python >= 3.11). It drives a native runtime (pinned
+  1.0.116, 250 MB, downloaded from GitHub Releases on first use; `COPILOT_CLI_PATH` /
+  `COPILOT_CLI_DOWNLOAD_BASE_URL` for a machine that cannot reach it) in-process or as a child
+  process over stdio - no port either way, so it fits the app.
+* `CopilotClient(mode="empty")` with a replaced system message and custom tools only gives a
+  model exactly our prompt and our tools: no shell, no file access.
+* There is no Copilot login in the cloud environment. The real SDK and the real runtime DO run
+  here against a scripted stand-in for the language model (an OpenAI-compatible endpoint on
+  127.0.0.1, tests only). So the only simulated piece is the model itself.
+* Installed for this in `.venv`: `uv pip install --python .venv/bin/python "microsoft-copilot-sdk>=2.0"`;
+  the runtime is in `~/.cache/copilot-sdk/cli/1.0.116/`.
+
+Plan, one agent at a time: (1) backend - `logatlas/assistant/` (SDK adapter, tools over the API
+registry, skills, app manual, SVG charts, HTML reports, approvals for anything that changes the
+project, an in-process simulated backend, `assistant-check`, tests, `docs/assistant.md`); brief
+`assistant_backend.md`, running since 2026-11-27 08:20 UTC. (2) the UI panel against the
+contract in `docs/assistant.md` and `frontend/src/lib/api/types.assistant.ts`. (3) verify,
+screenshots, and the handover text on what is real and what is simulated. If the backend agent is
+cut off: commit what is in its worktree and resume it.
+
 ## Open (for the user to decide, or later work)
 
 1. Deferred by the reviews (see each "## Resolution"): a stratigraphic layering frame for
