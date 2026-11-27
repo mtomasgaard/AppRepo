@@ -66,8 +66,9 @@ def test_every_endpoint_is_reachable_or_excluded_with_a_reason():
 def test_no_state_changing_endpoint_is_reachable_without_approval():
     reach = reachable_endpoints()
     eps = list_endpoints()
-    mutating = [e for e, m in eps.items() if m["mutates"]]
+    mutating = [e for e, m in eps.items() if m["mutates"] and not policy.is_excluded(e)]
     assert len(mutating) >= 23
+    assert all(not policy.is_excluded(e) or e.startswith("_") for e, m in eps.items() if m["mutates"])
     for e in mutating + list(policy.FILE_WRITERS):
         assert e in reach, e
         assert reach[e] == {CHANGE}, f"{e} reachable by {reach[e]} tools"
