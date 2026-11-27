@@ -25,6 +25,10 @@ Writing an endpoint::
   project, loads a grid, edits exclusions...). It runs alone: calls already in
   flight finish first and later calls wait, so readers never see a half-changed
   project whichever transport delivers the calls.
+* ``lock=False`` lets an endpoint run without the project read / write lock. Only for
+  endpoints that never touch the project and must answer while a state-changing call runs
+  (the assistant's poll, ``logatlas/api/endpoints_assistant.py``: it reports the progress of
+  a change the assistant itself started). Such an endpoint cannot be cached or mutating.
 """
 
 from __future__ import annotations
@@ -111,13 +115,14 @@ class _ReadWriteLock:
 
 
 class _Endpoint:
-    __slots__ = ("name", "fn", "cache", "mutates", "params", "accepts_kwargs", "doc")
+    __slots__ = ("name", "fn", "cache", "mutates", "lock", "params", "accepts_kwargs", "doc")
 
-    def __init__(self, name: str, fn: Callable, cache: bool, mutates: bool = False):
+    def __init__(self, name: str, fn: Callable, cache: bool, mutates: bool = False, lock: bool = True):
         self.name = name
         self.fn = fn
         self.cache = cache
         self.mutates = mutates
+        self.lock = lock
         sig = inspect.signature(fn)
         self.params = list(sig.parameters)[1:]
         self.accepts_kwargs = any(
@@ -127,7 +132,8 @@ class _Endpoint:
 
 
 def endpoint(
-    fn: Callable | None = None, *, name: str | None = None, cache: bool = False, mutates: bool = False
+    fn: Callable | None = None, *, name: str | None = None, cache: bool = False, mutates: bool = False,
+    lock: bool = True,
 ):
     """Register ``fn(api, **params)`` as an API method. Usable bare or with options."""
 
@@ -139,7 +145,9 @@ def endpoint(
             )
         if cache and mutates:
             raise RuntimeError(f"endpoint {key!r}: a state-changing endpoint cannot be cached")
-        _REGISTRY[key] = _Endpoint(key, f, cache, mutates)
+        if not lock and (cache or mutates):
+            raise RuntimeError(f"endpoint {key!r}: only a plain reader can run without the state lock")
+        _REGISTRY[key] = _Endpoint(key, f, cache, mutates, lock)
         return f
 
     return register(fn) if fn is not None else register
@@ -288,13 +296,16 @@ class Api:
                         self._cache.move_to_end(key)
                         return hit
             write = bool(ep is not None and ep.mutates)
-            self._state_lock.acquire(write)
+            locked = ep is None or ep.lock
+            if locked:
+                self._state_lock.acquire(write)
             try:
                 body = dumps(self.invoke(method, **params))
                 if write:
                     release_memory()  # a replaced project / grid leaves gigabytes of freed heap
             finally:
-                self._state_lock.release(write)
+                if locked:
+                    self._state_lock.release(write)
             ms = round((time.perf_counter() - t0) * 1000, 1)
             out = f'{{"ok":true,"ms":{ms},"result":{body}}}'
             if key is not None and key[2] == self._generation:
