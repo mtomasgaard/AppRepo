@@ -108,7 +108,13 @@ never bulk log samples, and everything it was sent is in its activity log.
 without a Copilot licence `LOGATLAS_ASSISTANT=simulated` shows the plumbing with a scripted
 stand-in (labelled "Simulated - no language model"). Off by default unless set up; the app
 imports none of it at start. Set-up, what leaves the machine, and what was tested with the real
-SDK and what was simulated: [docs/assistant.md](docs/assistant.md). The panel itself is not built yet.
+SDK and what was simulated: [docs/assistant.md](docs/assistant.md).
+
+The panel: the sparkle button at the top of the sidebar, or **Ctrl+I**, opens it on the right
+(beside the view on a wide window, over it on a narrow one; drag its edge to resize). To try it
+without a licence, start the app with `LOGATLAS_ASSISTANT=simulated`, or click "Try the scripted
+demo" in the panel when it says what is missing. The label at its top always says which backend
+answers; the demo reads "Simulated - no language model".
 
 ## Horizontal wells and data quality
 

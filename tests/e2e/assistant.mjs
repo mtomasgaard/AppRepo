@@ -99,6 +99,7 @@ const count = (sel) => page.locator(sel).count();
 async function shot(name) {
   if (!shotsDir) return;
   await page.mouse.move(2, 2);
+  await hook(() => document.activeElement?.blur?.());
   await app.idle();
   await page.waitForTimeout(400);
   await app.shot(join(shotsDir, `${name}.png`));
@@ -238,7 +239,6 @@ try {
     check(fill === theFill, `the chart uses the app's colours in ${theme} (first mark ${fill})`);
     await chart.locator('[data-chart-expand]').click();
     check((await page.locator('[data-assistant-viewer] svg .mark').count()) === 90, 'the chart opens larger');
-    await shot(`chart-larger-${theme}`);
     await page.keyboard.press('Escape');
     await shot(`chart-in-chat-${theme}`);
     clean('chart');
@@ -301,7 +301,6 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForTimeout(150);
     check(disabledAtFirst && (await count('[data-assistant-pending] [data-approval]')) === 1, 'Enter does not approve; the buttons ignore clicks for a moment');
-    if (first) await shot(`approval-card-${theme}`);
     await decide('deny');
     await turnDone();
     check((await app.state()).grid.name === null, 'Deny changes nothing (no grid)');
@@ -317,7 +316,7 @@ try {
     await ask('Run porosity modelling for Valysar with range 800 m');
     await page.waitForSelector('[data-assistant-pending] [data-decision="session"]', { timeout: 20_000 });
     check(true, 'a model run offers "Allow for this conversation"');
-    if (!first) await shot(`approval-card-${theme}`);
+    await shot(`approval-card-${theme}`);
     await decide('session');
     await turnDone(120_000);
     await page.waitForSelector('[data-model-strip] [data-chain-chip="porosity"]', { timeout: 20_000 }).catch(() => null);
@@ -429,7 +428,8 @@ try {
   // ================================================================== 3. unavailable
   log('\nassistant unavailable (auto, no authentication)');
   for (const theme of shotsDir ? ['light', 'dark'] : ['light']) {
-    app = await launch({ theme, pythonEnv: { ...CLEAR, ...ENV, LOGATLAS_ASSISTANT: 'auto' } });
+    // the user's own HOME: what is missing is then what is missing on this machine (nothing is written)
+    app = await launch({ theme, pythonEnv: { ...CLEAR, LOGATLAS_ASSISTANT_CONFIG: ENV.LOGATLAS_ASSISTANT_CONFIG, LOGATLAS_ASSISTANT_REPORTS: ENV.LOGATLAS_ASSISTANT_REPORTS, LOGATLAS_ASSISTANT: 'auto' } });
     page = app.page;
     reported = 0;
     await app.openSample('drogon');
