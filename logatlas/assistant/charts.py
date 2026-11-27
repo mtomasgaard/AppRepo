@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 KINDS = ("histogram", "box", "bar", "depth", "scatter", "map", "line")
+PANEL_SIZE = (440, 300)  # the drawing shown in the assistant panel (reports use 640 x 360)
 LIGHT = {"ink": "#191919", "ink-2": "#666666", "grid": "#e7e7e7", "axis": "#c2c2c2", "surface": "#ffffff",
          "accent": "#257de0"}
 CATS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
@@ -143,7 +144,7 @@ class Svg:
                 f"<title>{esc(title)}</title>{bg}" + "".join(self.parts) + "</svg>")
 
 
-def axes(svg: Svg, f: Frame, xlabel: str, ylabel: str, xticks=None, yticks=None, xcats=None):
+def axes(svg: Svg, f: Frame, xlabel: str, ylabel: str, xticks=None, yticks=None, xcats=None, slant: bool = False):
     svg.add(f'<g class="axes">')
     for t in (yticks if yticks is not None else nice_ticks(min(f.y0, f.y1), max(f.y0, f.y1))):
         y = f.sy(t)
@@ -151,7 +152,11 @@ def axes(svg: Svg, f: Frame, xlabel: str, ylabel: str, xticks=None, yticks=None,
         svg.text(f.left - 6, y + 4, fmt(t), 10, "end")
     if xcats is not None:
         for x, lab in xcats:
-            svg.text(x, f.h - f.bottom + 14, lab if len(lab) < 16 else lab[:15] + "…", 10, "middle")
+            lab = lab if len(lab) < 16 else lab[:15] + "…"
+            if slant:
+                svg.text(x + 3, f.h - f.bottom + 12, lab, 10, "end", rotate=-37)
+            else:
+                svg.text(x, f.h - f.bottom + 14, lab, 10, "middle")
     else:
         if xticks is None:
             if f.logx:
@@ -178,10 +183,44 @@ def legend(svg: Svg, items: list[tuple[str, str]], x: float, y: float):
         cx += 22 + 6.2 * len(label)
 
 
-def heading(svg: Svg, title: str, sub: str = ""):
-    svg.text(12, 18, title, 13, color="ink", weight="600")
-    if sub:
+def text_width(s, size: float) -> float:
+    """A rough width of a text in px (no font metrics here): enough to decide a layout."""
+    return len(str(s)) * size * 0.56
+
+
+def clip(s, width: float, size: float) -> str:
+    """``s`` cut with an ellipsis to fit ``width`` px at ``size``."""
+    s = str(s)
+    n = max(1, int(width / (size * 0.56)))
+    return s if len(s) <= n else s[: n - 1].rstrip() + "…"
+
+
+def heading(svg: Svg, title: str, sub: str = "") -> int:
+    """Title (and subtitle). Returns the extra height it took: the subtitle goes on a line of its
+    own when it does not fit beside the title (a chart at the width of the assistant panel)."""
+    svg.text(12, 18, clip(title, svg.w - 24, 13 * 1.08), 13, color="ink", weight="600")
+    if not sub:
+        return 0
+    if 12 + text_width(title, 13 * 1.08) + 16 + text_width(sub, 10) <= svg.w - 12:
         svg.text(svg.w - 12, 18, sub, 10, "end")
+        return 0
+    svg.text(12, 32, clip(sub, svg.w - 24, 10), 10)
+    return 14
+
+
+LEGEND_TOP = 48  # the plot starts here when a legend row stands above it (else Frame.top)
+
+
+def category_axis(labels, plot_width: float) -> tuple[int, bool]:
+    """(bottom margin, slanted?) for category labels under ``plot_width`` px: labels that would
+    run into each other are slanted, and the margin grows to hold them."""
+    labels = [str(lab) if len(str(lab)) < 16 else str(lab)[:15] + "…" for lab in labels]
+    if not labels:
+        return 44, False
+    widest = max(text_width(lab, 10) for lab in labels)
+    if widest <= plot_width / len(labels) - 6:
+        return 44, False
+    return int(46 + widest * 0.6), True
 
 
 def _finite(a) -> np.ndarray:
@@ -194,9 +233,10 @@ def draw_histogram(svg: Svg, d: dict):
     edges = np.asarray(d["edges"], dtype=float)
     series = d["series"]  # [(label, fractions)]
     ymax = max((float(np.nanmax(s)) for _, s in series if len(s)), default=1.0) or 1.0
-    f = Frame(svg.w, svg.h, x0=float(edges[0]), x1=float(edges[-1]), y0=0, y1=ymax * 1.08, logx=d.get("log", False))
-    axes(svg, f, d["xlabel"], "fraction of weight" if d.get("weighted", True) else "fraction")
     n = len(series)
+    f = Frame(svg.w, svg.h, x0=float(edges[0]), x1=float(edges[-1]), y0=0, y1=ymax * 1.08, logx=d.get("log", False),
+              top=LEGEND_TOP if n > 1 else 34)
+    axes(svg, f, d["xlabel"], "fraction of weight" if d.get("weighted", True) else "fraction")
     for gi, (label, frac) in enumerate(series):
         color = d.get("colors", [None] * n)[gi] or svg.cat(gi)
         for i, v in enumerate(frac):
@@ -221,10 +261,11 @@ def draw_box(svg: Svg, d: dict):
         raise ChartError("no statistics to draw")
     lo, hi = float(vals.min()), float(vals.max())
     pad = (hi - lo) * 0.06 or 0.1
-    f = Frame(svg.w, svg.h, x0=0, x1=len(groups), y0=lo - pad, y1=hi + pad)
+    bottom, slant = category_axis([g["label"] for g in groups], svg.w - 80)
+    f = Frame(svg.w, svg.h, x0=0, x1=len(groups), y0=lo - pad, y1=hi + pad, top=44, bottom=bottom)
     step = (f.w - f.left - f.right) / max(1, len(groups))
-    cats = [(f.left + step * (i + 0.5), g["label"]) for i, g in enumerate(groups)]
-    axes(svg, f, d["xlabel"], d["ylabel"], xcats=cats)
+    cats = [(f.left + step * (i + 0.5), str(g["label"])) for i, g in enumerate(groups)]
+    axes(svg, f, d["xlabel"], d["ylabel"], xcats=cats, slant=slant)
     for i, g in enumerate(groups):
         cx = f.left + step * (i + 0.5)
         bw = min(46, step * 0.5)
@@ -240,7 +281,7 @@ def draw_box(svg: Svg, d: dict):
         svg.add(f'<line x1="{cx - bw / 2:.1f}" x2="{cx + bw / 2:.1f}" y1="{y50:.1f}" y2="{y50:.1f}" stroke="{svg.c("ink")}" stroke-width="2"/>')
         if g.get("mean") is not None:
             svg.add(f'<circle cx="{cx:.1f}" cy="{f.sy(g["mean"]):.1f}" r="2.5" fill="{svg.c("surface")}" stroke="{svg.c("ink")}"/>')
-        if g.get("n") is not None:
+        if g.get("n") is not None and step >= 44:
             svg.text(cx, f.top - 4, f"n {g['n']:,}", 9, "middle")
 
 
@@ -250,10 +291,13 @@ def draw_bar(svg: Svg, d: dict):
     if not vals.size:
         raise ChartError("no values to draw")
     lo, hi = min(0.0, float(vals.min())), max(0.0, float(vals.max()))
-    f = Frame(svg.w, svg.h, x0=0, x1=len(labels), y0=lo, y1=hi + (hi - lo) * 0.08 or 1)
-    step = (f.w - f.left - f.right) / max(1, len(labels))
-    axes(svg, f, d["xlabel"], d["ylabel"], xcats=[(f.left + step * (i + 0.5), str(lab)) for i, lab in enumerate(labels)])
     ns = len(series)
+    bottom, slant = category_axis(labels, svg.w - 80)
+    f = Frame(svg.w, svg.h, x0=0, x1=len(labels), y0=lo, y1=hi + (hi - lo) * 0.08 or 1, bottom=bottom,
+              top=LEGEND_TOP if ns > 1 else 34)
+    step = (f.w - f.left - f.right) / max(1, len(labels))
+    axes(svg, f, d["xlabel"], d["ylabel"], xcats=[(f.left + step * (i + 0.5), str(lab)) for i, lab in enumerate(labels)],
+         slant=slant)
     for si, (name, values) in enumerate(series):
         for i, v in enumerate(values):
             if v is None or not math.isfinite(v):
@@ -280,11 +324,12 @@ def draw_lines(svg: Svg, d: dict, depth: bool = False):
     pad = (hi - lo) * 0.06 or 0.1
     if depth:  # value on x, depth down on y
         f = Frame(svg.w, svg.h, x0=lo - pad, x1=hi + pad, y0=float(np.nanmin(xs)), y1=float(np.nanmax(xs)), flipy=True,
-                  bottom=44)
+                  bottom=44, top=LEGEND_TOP if len(series) > 1 else 34)
         axes(svg, f, d["ylabel"], d["xlabel"])
         pt = lambda xv, v: (f.sx(v), f.sy(xv))  # noqa: E731
     else:
-        f = Frame(svg.w, svg.h, x0=float(np.nanmin(xs)), x1=float(np.nanmax(xs)), y0=lo - pad, y1=hi + pad)
+        f = Frame(svg.w, svg.h, x0=float(np.nanmin(xs)), x1=float(np.nanmax(xs)), y0=lo - pad, y1=hi + pad,
+                  top=LEGEND_TOP if len(series) > 1 else 34)
         axes(svg, f, d["xlabel"], d["ylabel"])
         pt = lambda xv, v: (f.sx(xv), f.sy(v))  # noqa: E731
     for si, (name, values, band) in enumerate(series):
@@ -317,8 +362,11 @@ def draw_scatter(svg: Svg, d: dict):
         raise ChartError("no points to draw")
     ly = d.get("logy")
     yv = np.log10(y) if ly else y
-    f = Frame(svg.w, svg.h, x0=float(x.min()), x1=float(x.max()), y0=float(yv.min()), y1=float(yv.max()), logx=bool(d.get("logx")))
-    yt = [float(e) for e in range(math.floor(f.y0), math.ceil(f.y1) + 1)] if ly else None
+    ypad = (float(yv.max()) - float(yv.min())) * 0.04
+    xpad = 0.0 if d.get("logx") else (float(x.max()) - float(x.min())) * 0.03
+    f = Frame(svg.w, svg.h, x0=float(x.min()) - xpad, x1=float(x.max()) + xpad, y0=float(yv.min()) - ypad,
+              y1=float(yv.max()) + ypad, logx=bool(d.get("logx")), top=LEGEND_TOP)
+    yt = [float(e) for e in range(math.ceil(f.y0), math.floor(f.y1) + 1)] if ly else None  # decades inside the frame
     axes(svg, f, d["xlabel"], d["ylabel"], yticks=yt)
     if ly:  # relabel log ticks as powers of ten
         pass
@@ -339,7 +387,7 @@ def draw_map(svg: Svg, d: dict):
     dx, dy = float(xs.max() - xs.min()) or 1.0, float(ys.max() - ys.min()) or 1.0
     pad = 0.08 * max(dx, dy)
     # equal scale in x and y
-    aw, ah = svg.w - 80, svg.h - 70
+    aw, ah = svg.w - 80, svg.h - 86
     s = min(aw / (dx + 2 * pad), ah / (dy + 2 * pad))
     cx0 = 60 + (aw - s * (dx + 2 * pad)) / 2
     cy0 = 34 + (ah - s * (dy + 2 * pad)) / 2
@@ -360,12 +408,12 @@ def draw_map(svg: Svg, d: dict):
                  f'stroke-width="0.6"><title>{esc(lab)}: {fmt(vi) if np.isfinite(vi) else "no data"}</title></circle>')
         svg.text(X(xi) + 8, Y(yi) + 3, lab, 9)
     if fin.size:  # colour bar
-        bx, by = svg.w - 150, svg.h - 18
+        bx, by = svg.w - 150, svg.h - 26
         for i, c in enumerate(SEQ):
             svg.add(f'<rect x="{bx + i * 14:.1f}" y="{by - 8}" width="14" height="8" fill="{c}"/>')
         svg.text(bx - 4, by, fmt(lo), 9, "end")
         svg.text(bx + 14 * len(SEQ) + 4, by, fmt(hi), 9)
-    svg.text(12, svg.h - 8, d.get("xlabel", ""), 10)
+    svg.text(12, svg.h - 8, clip(d.get("xlabel", ""), svg.w - 24, 10), 10)
 
 
 DRAW = {"histogram": draw_histogram, "box": draw_box, "bar": draw_bar, "scatter": draw_scatter, "map": draw_map,
@@ -378,9 +426,12 @@ def render(kind: str, data: dict, title: str, sub: str = "", theme: str = "app",
     if kind not in DRAW:
         raise ChartError(f"unknown chart kind {kind!r}; kinds: {', '.join(KINDS)}")
     svg = Svg(theme, width, height)
-    heading(svg, title, sub)
-    DRAW[kind](svg, data)
-    return svg.render(title, f"{title}. {sub}"), svg.marks
+    dy = heading(svg, title, sub)
+    body = Svg(theme, width, height - dy)
+    DRAW[kind](body, data)
+    inner = "".join(body.parts)
+    svg.add(f'<g transform="translate(0 {dy})">{inner}</g>' if dy else inner)
+    return svg.render(title, f"{title}. {sub}"), body.marks
 
 
 # ================================================== data from the app (a spec)

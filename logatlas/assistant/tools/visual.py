@@ -15,7 +15,9 @@ def show_chart(ctx: ToolContext, args: dict):
     spec.pop("spec", None)
     kind, data, title, sub, prov = ch.prepare(ctx, spec)
     try:
-        svg_app, marks = ch.render(kind, data, title, sub, theme="app")
+        # in the chat the chart is drawn at the panel's width, so its text stays readable there
+        # (a 640 px drawing scaled down to the panel had 7 px text); the report gets the wide one
+        svg_app, marks = ch.render(kind, data, title, sub, theme="app", width=ch.PANEL_SIZE[0], height=ch.PANEL_SIZE[1])
         svg_file, _ = ch.render(kind, data, title, sub, theme="file")
     except ch.ChartError as exc:
         raise ToolError(f"Could not draw the chart: {exc}") from exc
