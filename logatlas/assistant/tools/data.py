@@ -210,19 +210,18 @@ def variogram_summary(ctx: ToolContext, args: dict):
     for k in ("transform", "modelType", "azimuth"):
         if args.get(k) is not None:
             p[k] = args[k]
-    v = ctx.call_raw("variogram", p)
-    exp = v.get("experimental") or v.get("lags") or {}
-    n_lags = None
-    if isinstance(exp, dict):
-        for key in ("lag", "h", "distance"):
-            if key in exp and isinstance(exp[key], list):
-                n_lags = len(exp[key])
-    out = {"curve": p["curve"], "direction": p["direction"], "zone": p.get("zone"), "filter": describe_filter(p["filter"]),
-           "model": v.get("model"), "fit": v.get("fit"), "nLags": n_lags,
-           "nPairs": v.get("nPairs") or v.get("totalPairs"), "notes": v.get("notes") or v.get("warnings"),
-           "other": {k: v[k] for k in v if k not in ("experimental", "lags", "model", "fit", "curve", "direction",
-                                                   "pairs", "perWell", "curveModel", "notes", "warnings")}}
-    return Output(out, f"{p['direction']} variogram of {p['curve']}")
+    v = ctx.call("variogram", p)
+    lags = v.get("lags") or {}
+    h, g, npairs = (list(lags.get(k) or []) for k in ("h", "gamma", "nPairs"))
+    table = [{"h": _r(a), "gamma": _r(b), "nPairs": int(c) if c is not None else None} for a, b, c in zip(h, g, npairs)]
+    out = {"curve": p["curve"], "direction": p["direction"], "zone": v.get("zone") or p.get("zone"),
+           "filter": describe_filter(p["filter"]), "transform": v.get("transform"),
+           "model": v.get("model"), "modelSource": v.get("modelSource"), "sillReached": v.get("sillReached"),
+           "variance": _r(v.get("variance")), "fitQuality": v.get("fitQuality"),
+           "candidates": v.get("candidates"), "nSamples": v.get("nSamples"), "nWells": v.get("nWells"),
+           "lagUnit": "m", "experimental": table, "warnings": v.get("warnings")}
+    m = v.get("model") or {}
+    return Output(out, f"{p['direction']} variogram of {p['curve']}: {m.get('type')} range {_r(m.get('range'))} m")
 
 
 # ---------------------------------------------------------------- model_status

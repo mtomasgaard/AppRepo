@@ -241,6 +241,54 @@ def test_send_while_busy_and_off_mode(sim, drogon_dir, tmp_path, monkeypatch):
     assert patched["status"]["backend"] == "simulated"
 
 
+TOOL_ARGS = {
+    "app_guide": {"topic": "concept:filter"}, "skill": {"skill": "custom-chart"}, "app_state": {},
+    "data_summary": {"zones": ["Valysar"]}, "curve_statistics": {"curves": ["PHIT", "KLOGH"], "groupBy": "FACIES"},
+    "well_info": {"well": "55_33-A-4"}, "zone_table": {"curves": ["PHIT"]},
+    "compare": {"curve": "PHIT", "by": "zone", "items": ["Valysar", "Volon"]},
+    "variogram_summary": {"curve": "PHIT", "zone": "Valysar", "direction": "horizontal"},
+    "model_status": {}, "volumes_summary": {}, "api_search": {"query": "variogram"},
+    "api_describe": {"method": "declustering"}, "api_call": {"method": "declustering", "params": {"curve": "PHIT", "zone": "Valysar"}},
+    "navigate": {"view": "spatial"}, "set_filter": {"maxInclination": 60, "weighting": "tvd"},
+    "set_marking": {"range": {"curve": "PHIT", "min": 0.25}}, "view_state": {"view": "logs", "patch": {"well": "55_33-1"}},
+    "dock": {"panels": ["dist", "xplot"], "x": "PHIT", "y": "KLOGH"}, "highlight_well": {"well": "55_33-A-4"},
+    "show_chart": {"spec": {"kind": "scatter", "x": "PHIT", "y": "KLOGH"}},
+    "create_report": {"title": "t", "sections": [{"heading": "h", "text": "x"}]},
+    "run_model": {"curve": "PHIT", "zone": "Volon", "name": "PHIT_v"}, "update_model": {},
+    "api_change": {"method": "set_position_uncertainty", "params": {"inclinationDeg": 1.5}},
+}
+
+
+def test_every_tool_runs_on_drogon(sim):
+    """Each catalogue tool once, through the service (policy, handler, reduction, events)."""
+    import asyncio
+
+    from logatlas.assistant.tools import catalogue
+
+    api, svc = sim
+    assert set(TOOL_ARGS) == set(catalogue()) - {"ask_user"}
+    call(api, "grid_load")
+    for spec in catalogue().values():
+        if spec.kind == "change":
+            svc.grants.add(spec.key_for(TOOL_ARGS[spec.name]))
+    turn = {"id": "tx", "ui": CTX, "cancelled": False}
+    out = {}
+    for name, args in TOOL_ARGS.items():
+        fut = asyncio.run_coroutine_threadsafe(svc.execute_tool(turn, name, args, f"c-{name}"), svc._loop.ensure())
+        status, text = fut.result(timeout=120)
+        out[name] = (status, text)
+        assert status == "ok", (name, text)
+        assert len(text.encode()) <= svc.settings.result_bytes, name
+    assert json.loads(out["variogram_summary"][1])["model"]["range"] > 0
+    assert json.loads(out["compare"][1])["rows"][1]["meanMinusFirst"] < 0
+    assert "55_33-A-4" in out["well_info"][1] and "horizontal" in out["well_info"][1]
+    assert "PHIT_v" in api.project.grid.props
+    assert json.loads(out["api_search"][1])["matches"][0]["method"].startswith("variogram")
+    kinds = [e["action"]["kind"] for e in svc.log.all() if e["type"] == "ui_action"]
+    assert kinds == ["navigate", "set_filter", "set_marking", "view_state", "dock", "highlight_well"]
+    assert any(e["type"] == "refresh" and e["method"] == "set_position_uncertainty" for e in svc.log.all())
+
+
 def test_tools_catalogue_endpoint_and_system_message(sim):
     api, _ = sim
     cat = call(api, "assistant_tools")

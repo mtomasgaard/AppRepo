@@ -443,7 +443,8 @@ class AssistantService:
             why = {"deny": "The user declined", "timeout": "No answer from the user (treated as declined)",
                    "cancelled": "The turn was cancelled"}.get(decision, "Not approved")
             self.emit("tool_end", turnId=turn["id"], callId=call_id, tool=name, status="denied", summary=why,
-                      sent=f"{why}: nothing was changed.", bytes=0, truncated=False, ms=0)
+                      sent=f"{why}: nothing was changed.", bytes=len(f"{why}: nothing was changed."), truncated=False,
+                      ms=0)
         return decision
 
     @staticmethod
