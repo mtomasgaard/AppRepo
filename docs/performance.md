@@ -958,6 +958,8 @@ code before. Tier XL through the columnar path and the 3D coarse shell were not 
 | `kernels/volumes.py`, `simready/geometry.py` | bulk volumes of all cells and the three per-cell reductions of a contact (float32 mean, shallowest top, deepest base), compiled and cell-parallel | numpy's arithmetic in its order, including the order in which `numpy.einsum` adds a 3-term dot product here, (x0 y0 + x2 y2) + x1 y1 (found by comparison), and numpy's pairwise float32 sum of 8 |
 | `kernels/idw.py`, `analysis/spatial.py: _idw_surfaces` | the inverse-distance weight matrix of the stratigraphic frame and its row sums, compiled and row-parallel; the matrix-vector products stay numpy's BLAS call on the same matrix | `math.hypot` = `np.hypot` (tested on 2 M pairs), `x ** 2.0` as numpy's `x * x`, numpy's pairwise summation re-implemented (tested on 305 lengths) |
 | `pyproject.toml` | extra `fast = ["numba>=0.60"]`, in `all` | |
+| `kernels/__init__.py: one_at_a_time` (added after the merge) | the kernels with a parallel loop (`cells.locate`, `volumes.*`, `idw.weights`) run behind one process-wide lock, also for their trial run when they are built. Requests arrive on several threads, and Numba's `workqueue` threading layer - what is left on a machine where neither TBB nor an OpenMP runtime loads - ends the process on concurrent use ("Concurrent access has been detected"; reproduced here with `NUMBA_THREADING_LAYER=workqueue` and four threads). A parallel kernel uses every core anyway | no arithmetic touched |
+| `kernels/__init__.py: _MODULES` (added after the merge) | each kernel's module is imported when that kernel is built, inside the same `try`: a module that cannot be imported on a machine (the Gibbs kernel binds C symbols by name) turns only that kernel off. Before, all four were imported together, so one failure disabled all and raised in the warm-up thread. `prelocate` waits for a compilation in flight (`kernels.require`) instead of giving up | |
 
 No change of method was made or switched on (17.6).
 
@@ -1074,6 +1076,8 @@ candidates.
 | `test_scenarios_identical_kernels_on_and_off[drogon, volve, S]` | every non-state-changing bench scenario answered identically with the kernels on and off (JSON, timings aside) |
 | `tests/test_perf_equality.py` (`sample_truncated`, `_facies_fields`, `locate` added to `perf_reference.REPLACED`) | every scenario on Drogon identical to the old code |
 | the whole suite once more with `LOGATLAS_NUMBA=0` | the numpy path works everywhere |
+| `test_parallel_kernels_from_several_threads_on_the_fallback_threading_layer` | four threads calling the parallel kernels at once under `NUMBA_THREADING_LAYER=workqueue` (a subprocess): the process survives |
+| `test_a_kernel_that_cannot_be_built_turns_only_itself_off` | a kernel module that fails to import is reported in `kernels.status()["failed"]`; the others build, nothing raises |
 
 Tolerances set: none; every comparison is bit for bit. `tests/conftest.py` makes the kernels
 ready before a test session (as the app does at start), so every test runs them unless
@@ -1088,6 +1092,7 @@ comparison; the modelling and workflow tests pass in both modes).
 | `LOGATLAS_NUMBA` | on when Numba imports | compiled kernels vs the numpy code | leave on; `0` if Numba misbehaves on the VDI (same results) |
 | `NUMBA_CACHE_DIR` | `<user cache>/logatlas/numba` (`%LOCALAPPDATA%\logatlas\numba` on Windows) | 6 - 7 s of compilation once vs 0.13 s | a local, writable folder, not a share |
 | `NUMBA_NUM_THREADS` (Numba's) | cores | threads of the cell-parallel kernels (locator, volumes, IDW) | leave; results do not depend on it |
+| `NUMBA_THREADING_LAYER` (Numba's) | the first of TBB, OpenMP, workqueue that loads (OpenMP on the test machine) | how the parallel kernels get their threads | leave; the parallel kernels run one at a time, so each layer is safe. `numba -s` lists what a machine has |
 | `LOGATLAS_PRELOCATE` | on with the compiled locator | all samples located after a grid load (5.9 s at L on 4 cores; scales with samples near the grid / cores) vs on first use | leave on; off where background CPU hurts |
 | cell-location cache (`<cache>/cells`, 4 kept) | on unless `LOGATLAS_CACHE_DIR=off` | 12 bytes per sample on disk (144 MB at 12 M) vs locating again | leave |
 | `kernels/cells.py: BAND` | 1e-6 (trilinear) | points this close to a face go to xtgeo's test (0 - 2 % measured) | do not raise: it guarantees xtgeo's cells |

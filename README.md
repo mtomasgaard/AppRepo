@@ -21,6 +21,10 @@ pip install -e ".[desktop,grid]"     # Linux also needs a GUI toolkit: pip insta
 python -m logatlas --sample volve    # or: --sample drogon, or a path to your own project folder
 ```
 
+For a large field add the `fast` extra (`pip install -e ".[desktop,grid,fast]"`): Numba compiles
+the heaviest loops (a modelling preview in about a second instead of a minute at 600 wells). It is
+optional - the results are identical without it, and `LOGATLAS_NUMBA=0` turns it off.
+
 The UI bundle is committed (`logatlas/web/index.html`), so Node is not needed to run the app.
 `grid` (xtgeo) is optional: without it everything except the 3D-grid features works.
 

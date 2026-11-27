@@ -5,8 +5,9 @@ machine. It is the index of the performance work: every test, the command that r
 question it answers, where the numbers are, which settings exist and how to choose them. The
 detailed write-ups are linked, not repeated.
 
-**Status of this document:** engine, data-in and views parts complete; the compute-kernel part is
-*pending* and filled in when that work is merged (see `docs/HANDOFF.md` for what is running).
+**Status of this document:** complete for the four parts of the work (engine, data in, views,
+compute kernels), as merged on 2026-11-27. Nothing is running. What was *not* done is listed per
+part and in section 9.
 
 **The short route for the user's data** (details in `README.md` "From DataFrames" and
 `docs/performance.md` section 16):
@@ -218,24 +219,97 @@ Functional checks (`tests/e2e/perfchecks.mjs`, part of `npm run e2e`): request c
 WebGL context restored in place (camera and marking kept), the 3D view without WebGL, the default
 3D frame independent of loading order. `tests/test_no_gpu.py`, `tests/test_views_payloads.py`.
 
-### 4.7 Compute kernels (*pending - agent running*)
+### 4.7 Compute kernels (done; three items left open)
 
-What the views still wait for at tier L, all of it engine time: opening Modelling (about 4
-minutes; the facies preview is a Python loop, O(n^2) in the conditioning cells), Grid QC's first
-open (74 s: every sample located in the grid once), the map's first open (13 s), volumes the first
-time (17 - 18 s), the frame behind the variograms (3 - 6 s), the Statistics view's 7 - 8 requests
-sharing Python's GIL (2 s). `docs/performance.md` sections 9 and 12 and `docs/performance-views.md`
-section 9 say what stands in the way of each.
+Write-up: `docs/performance.md` section 17. Raw results: `docs/perf-results/kernels/`. Code:
+`logatlas/kernels/` (one module per kernel, `__init__.py` decides whether they are used).
+
+The question: after the engine, data-in and views work, what did a view at tier L still wait for,
+and can the loop behind it be compiled *without changing a single result*? Compiled with Numba,
+which is **optional** (`pip install logatlas[fast]`); without it, or with `LOGATLAS_NUMBA=0`, the
+numpy code runs and gives the same answers.
+
+| test record (section 17.2) | what was measured | how | why |
+|---|---|---|---|
+| K1 | every scenario that touches a kernel: cold / warm / cached time and peak memory, with the code before, kernels on, kernels off | `python scripts/bench.py --project L.logatlas --transport stdio --only modeling.preview,gridqc.,volumes,map.,spatial.,variogram.,stats.,marking. --no-reopen --no-frames`, once more with `LOGATLAS_NUMBA=0` | the user's wait per view; "off" is what a machine without Numba gets |
+| K2 | the same twice with a kept cache folder | `--keep-cache`, `LOGATLAS_CACHE_DIR` on an empty folder, run twice | the first day on a machine (kernels compile, cells are located) against every later day |
+| K3 | the views in the real UI, GPU off | `node tests/e2e/perf.mjs --project L.logatlas --gpu off --views map,statistics,spatial,gridqc,modeling,simready` | what the user sees, not what the engine reports |
+| K4 | compile time per kernel, cold and from the disk cache | `python -c "from logatlas import kernels; kernels.warm_up(background=False); print(kernels.status())"` with a new `NUMBA_CACHE_DIR` | the cost of the first start; whether the cache folder works |
+| K5, K6 | where the remaining time of Grid QC and of opening Modelling goes | `bench.py --transport inproc`, cProfile of single calls | so the next step starts at the right function |
+| locator vs xtgeo | every sample of Drogon, Volve, tiers S, M, L (6.15 M at L) and 20,000 random points per grid located by both | scratch script; raw `*-locator-vs-xtgeo-after.json` | the compiled locator replaces xtgeo's: it must give xtgeo's cells |
+| memory per view | peak resident memory per scenario at L, columnar folder, kernels on | `L-all-scenarios-memory-after.*` | the figures of section 6 |
+
+What was changed, and the result at tier L (warm, over stdio; UI time where measured):
+
+| | before | after | budget |
+|---|---|---|---|
+| Modelling: preview after a parameter change | 68 s | **1.2 - 1.3 s** | < 3 s: met |
+| Modelling: open the view (UI) | 248 s | **14 s** | < 10 s: not met |
+| Volumes, first time / after | 18 / 4.8 s | **2.1 / 1.7 s** | < 3 s: met |
+| Simulation model view, open (UI) | 17 s | 2.2 s | |
+| One variogram | 2.8 s | 0.9 s | 1 s: met |
+| Spatial view, open (UI) | 6.3 s | 1.7 s | 1 s: closer |
+| Grid QC, first open (UI) | 74 s | 30 s | < 10 s: not met |
+| Map, first open of a session | 12 - 13 s | unchanged | < 3 s: not started |
+| Statistics view / marking update | 1.0 - 1.2 / 0.9 s | unchanged | 0.3 s: not started |
+
+* The facies preview's Gibbs sweeps (`kernels/gibbs.py`): the same draws in the same order; the
+  two chains and the facies levels run in threads.
+* Cell location (`kernels/cells.py`): xtgeo's cells without xtgeo's search structure (Grid QC's
+  peak memory 9.5 -> 6.6 GB). After a grid is loaded every sample is located in the background
+  and the locations are kept on disk (`<cache>/cells`).
+* Bulk volumes, the contact reductions (`kernels/volumes.py`) and the inverse-distance weights of
+  the stratigraphic frame (`kernels/idw.py`).
+* Compile time: 6 - 7 s the first time on a machine, in the background (a request that comes
+  first is answered by the numpy code); 0.13 s from the disk cache afterwards.
+
+Results unchanged - no tolerance was set anywhere: `tests/test_kernels.py` compares every kernel
+bit for bit with the numpy code it replaces and every benchmark scenario with the kernels on and
+off (Drogon, Volve, tier S); the old implementations are kept verbatim in
+`tests/perf_reference.py`. The whole suite also passes with `LOGATLAS_NUMBA=0`. Table of which
+test proves what: section 17.4. **Three things to know when reading "identical":**
+
+1. *A sample exactly on a cell face* lies in both cells. xtgeo's choice between them depends on
+   the point located before it; the compiled locator follows the same rule but can still pick the
+   other cell (always one that contains the point). No sample of the five test grids is affected;
+   a real field with samples snapped to layer boundaries could be (section 17.3).
+2. *The volumes kernel* reproduces the order in which numpy adds a 3-term dot product **on the
+   test machine's CPU**. If numpy on another CPU adds in another order,
+   `test_bulk_volumes_bit_identical` fails there: the volumes then differ in the last bits only
+   (not a wrong result), and kernels on / off no longer agree to the bit.
+3. *Windows* is untested: the Numba wheel, its disk cache under `%LOCALAPPDATA%`, and the C
+   library (`ucrtbase`) the Gibbs kernel takes `exp` / `log` from.
+
+Added after the merge (commit `5f3803d`), both with tests in `tests/test_kernels.py`: kernels with
+a parallel loop run one at a time, because Numba's fallback threading layer (`workqueue`, used
+when neither TBB nor an OpenMP runtime loads) ends the process when two requests use it at once;
+and each kernel is imported on its own, so one that cannot be built on a machine turns only
+itself off instead of all four.
+
+Not done (section 17.8 names the functions to start from): Grid QC's first open and opening
+Modelling are now table work per filter / per zone, not cell location; the map's first open
+(trajectories and zone geometry once per session); a single batch call for the Statistics view
+and for a marking update; tier XL through the columnar path; a coarse 3D shell.
+
+No change of method was made. One is on the table for the user (section 17.6): at tier L most
+facies levels do not converge within the maximum of 500 sweeps, so "not converged" is the normal
+case there and the maximum sets the cost; above roughly 2,500 wells per zone a preview is
+estimated at about 20 s. A search neighbourhood (a maximum number of conditioning data) would
+remove that limit but changes results, so it would be a parameter that defaults to today's
+behaviour. Not built; the user decides.
 
 ## 5. What the numbers say, in short (tier L, warm, engine + transport, before -> after)
 
 Open from LAS files 122 s -> 27 - 40 s the first time, re-open 118 s -> 1.5 s (columnar cache);
 from DataFrames 9 s; map 67 s -> 1.6 s; statistics view 53 s -> 1.2 s;
-zone change 32 s -> 0.25 s; log viewer 3.3 s -> 0.03 s; brush 10 s -> 0.5 - 0.9 s; four views that
-were killed for memory now run. Memory (before the data-in work, with the 10 M-cell grid loaded):
-4.5 GB after opening, 5 - 7 GB in the analysis views, 8 - 12 GB in the grid views; a columnar
-folder now opens at 0.95 GB without the grid (memory-mapped: pages are read when a view needs them
-and can be reclaimed). The per-view peaks have not been re-measured after the data-in work.
+zone change 32 s -> 0.25 s; log viewer 3.3 s -> 0.03 s; brush 10 s -> 0.5 - 0.9 s; modelling
+preview 68 s -> 1.3 s; volumes 4.8 s -> 1.7 s; one variogram 2.8 s -> 0.9 s; four views that
+were killed for memory now run. Memory, peak resident per view (columnar folder, 10 M-cell grid
+loaded, kernels on, `docs/perf-results/kernels/L-all-scenarios-memory-after.md`): 2.6 GB after
+opening (3.7 GB on the very first start of a machine, while the kernels compile), log viewer 4.9,
+map 5.2, statistics 5.1, spatial 5.5, 3D 7.1, Grid QC 6.7 (9.5 before the kernels), Modelling 7.7,
+volumes 7.1, a modelling run 8.4 GB. A columnar folder opens at 0.95 GB without the grid
+(memory-mapped: pages are read when a view needs them and can be reclaimed).
 Scaling, as measured (`docs/performance.md` section 13):
 
 * opening from files: about 1.5 s per 100 MB of well files on 4 cores;
@@ -257,6 +331,11 @@ Environment variables read by the engine (all optional):
 | `LOGATLAS_LOAD_WORKERS` | up to 8 (the core count), when there are 8+ well files above 40 MB in total | worker processes for parsing files (`0` = never) | irrelevant once the data comes in as frames or a columnar folder; on Windows process start is slower - measure `open` with 0 and with the core count |
 | `LOGATLAS_CACHE_DIR` | the user cache folder (`%LOCALAPPDATA%\logatlas`, `~/.cache/logatlas`) | where a project parsed from files is cached as a columnar folder, and where `show()` saves an unsaved project; `off` disables the cache | must be a LOCAL disk with room for about 2x the size of the well files (3.4 GB for 1.7 GB of LAS at tier L); a roaming or network profile folder would make re-opening slow |
 | `LOGATLAS_CACHE_MIN_MB` / `LOGATLAS_CACHE_KEEP` | 20 / 3 | smallest project that is cached / number of projects kept | raise KEEP when switching between several fields |
+| `LOGATLAS_NUMBA` | on when Numba is installed (`pip install logatlas[fast]`) | `0` turns every compiled kernel off; the numpy code answers, same results, slower (preview 65 s instead of 1.3 s at tier L) | leave on. `0` is the first thing to try if anything about Numba misbehaves on the machine. `kernels.status()` and `meta.kernels` in every bench file say what is active |
+| `NUMBA_CACHE_DIR` (Numba's) | `<LOGATLAS_CACHE_DIR>/numba`, else `<user cache>/logatlas/numba` | where compiled kernels are kept: 6 - 7 s of compilation once, 0.13 s afterwards | a local, writable folder. If start-up compiles every time, this folder is not writable or is wiped between sessions (non-persistent VDI profile) - point it at a disk that survives |
+| `NUMBA_NUM_THREADS` (Numba's) | all cores | threads of the cell-parallel kernels (cell location, volumes, frame weights) | leave; results do not depend on it. Lower it on a shared VDI where other users' sessions suffer |
+| `NUMBA_THREADING_LAYER` (Numba's) | first of TBB, OpenMP, workqueue that loads | how parallel kernels get their threads | leave. All three are safe here (parallel kernels run one at a time); `numba -s` prints which of them a machine has |
+| `LOGATLAS_PRELOCATE` | on with the compiled locator | after a grid is loaded, every sample is located in a background thread (5.9 s at tier L on 4 cores) and kept in `<cache>/cells` (12 bytes per sample; 4 fields kept) | leave on; `0` where the background CPU right after loading a grid hurts more than waiting at the first grid view |
 
 Built-in thresholds worth knowing (constants in the code, not settings): a project above 5 M
 samples is closed before the next one is opened (`api/endpoints_project.py:
@@ -278,15 +357,23 @@ Launch options and view settings:
 
 How to reason from machine and data to settings (the engine part):
 
-* **Memory.** From the measurements: resident after opening about 0.17 - 0.25 GB per million log
-  samples; the analysis views peak at roughly 0.35 - 0.5 GB per million samples (7 GB at 12 M,
-  13 GB at 40 M); the grid views add roughly 0.5 GB per million grid cells at their peak (the
-  first Grid QC at 10 M cells: +5 GB, of which xtgeo's search structure is 3.8 GB and is freed
-  afterwards). Compare the sum with the machine. If it does not fit: load only the curves that are
-  used, or leave the grid out, before touching any setting. (The data-in work aims to lower the
-  per-sample figure; re-measure after it.)
-* **Cores.** They speed up loading from files and BLAS-heavy steps (kriging, simulation), not the
-  per-view analysis calls (GIL). A very large core count is not a reason to expect faster filters.
+* **Memory.** Measured at tier L (12 M samples, 25 curves, 10 M cells) from a columnar folder
+  with the kernels on, peak resident: 2.6 GB after opening with the grid (0.95 GB without it), 5 -
+  5.5 GB in the analysis views, 6.7 - 7.7 GB in the grid views, 8.4 GB during a modelling run.
+  As rules of thumb from those figures: the grid costs about 0.15 - 0.2 GB per million cells once
+  loaded; an analysis view peaks roughly 0.2 - 0.25 GB per million log samples above the open
+  project; a grid view peaks 4 - 6 GB above the open project at 10 M cells (0.4 - 0.6 GB per
+  million cells). These are one field's figures, not a law: more curves or longer wells shift
+  them. Before the data-in
+  and kernel work the same views peaked at 5 - 7 GB (analysis) and 8 - 12 GB (grid), and tier XL
+  (40 M samples, no grid) reached 13 GB - XL has not been re-measured. Compare the sum with the
+  machine. If it does not fit: load only the curves that are used, or leave the grid out, before
+  touching any setting. Without Numba the first Grid QC needs about 3 GB more (xtgeo's search
+  structure, freed afterwards).
+* **Cores.** They speed up loading from files, BLAS-heavy steps (kriging, simulation) and the
+  compiled kernels (cell location, volumes, the frame's weights; the two chains and the facies
+  levels of a preview run side by side). They do not speed up one chain's sweep or the per-view
+  analysis calls (Python-bound). A very large core count is not a reason to expect faster filters.
 * **Disk.** Project cache and columnar folder on local SSD. A network share is acceptable as the
   source that is converted once.
 * **GPU.** Assume none: the 2D views do not use it. The 3D view is the only one that does; it
@@ -297,9 +384,20 @@ How to reason from machine and data to settings (the engine part):
 ## 7. Procedure on the real machine with the real field
 
 1. Collect the facts of section 8 (data and machine). Do not guess them.
-2. Install, then run the functional checks: `python -m pytest -q`,
-   `python tests/desktop_smoke.py` (opens the real window; on Windows this is the first time
-   WebView2 is exercised - expect to fix things here).
+2. Install (`pip install -e ".[all]"`; `all` includes the `fast` extra = Numba), then run the
+   functional checks:
+   * `python -m pytest tests/test_kernels.py` **first**: it says whether the compiled kernels
+     build on this machine and give the numpy code's results to the bit. A failure of
+     `test_bulk_volumes_bit_identical` alone means numpy adds in another order on this CPU
+     (section 4.7, point 2), not a wrong volume. Any other failure: run with `LOGATLAS_NUMBA=0`
+     until it is understood.
+   * `python -m pytest -q`, and once more with `LOGATLAS_NUMBA=0` (the path a machine without
+     Numba takes).
+   * `python -c "from logatlas import kernels; kernels.warm_up(background=False);
+     print(kernels.status())"` twice: the second run must show compile times of a few
+     hundredths of a second (the disk cache works).
+   * `python tests/desktop_smoke.py` (opens the real window; on Windows this is the first time
+     WebView2 is exercised - expect to fix things here).
 3. Regression check that the machine behaves like the test machine:
    `python scripts/bench.py --sample drogon --out drogon.json` and compare with
    `docs/perf-results/engine/drogon-after.json`. Large differences on this tiny sample point at the
@@ -348,7 +446,15 @@ installed; pip access (internet, mirror, offline wheels); free local disk.
 * All timings are from single runs or a few repetitions on a shared 4-core machine; treat
   differences below about 20 % as noise.
 * Tier XL (2,500 wells, 40 M samples) has not been run since the data-in work; before it, the
-  engine was killed at the spatial view on the 15 GB test machine.
+  engine was killed at the spatial view on the 15 GB test machine. It needs the columnar folder
+  written well by well (`scripts/make_synthetic_field.py` builds the frames in memory).
+* Still above budget at tier L: Grid QC's first open (30 s), opening Modelling (14 s), the map's
+  first open (12 s), the Statistics view (1 - 1.7 s) and a marking update (0.9 s);
+  `docs/performance.md` section 17.8 names the functions.
+* A modelling preview is estimated, not measured, above tier L: about 20 s at four times the
+  wells per zone (the sampler's cost grows with the square of the conditioning cells).
+* Numba is untested on Windows; the app does not depend on it (section 4.7).
+* JavaScript memory grew from 16 to 43 MB over 20 view switches in the UI benchmark; not traced.
 * Found and not changed: zonation from picks assumes beds dip less than 10 degrees
   (`io/zonation.py: MAX_BED_DIP`; `docs/performance.md` section 14).
 * Found and fixed: well names were matched across files ignoring punctuation, so "NX7-A1-12" and

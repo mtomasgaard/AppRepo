@@ -120,13 +120,28 @@ each must do is also summarised here.
    first, the Overview folds and groups load warnings. NOT done (its section 13): a batch call for
    Statistics, a coarse grid shell while the 3D camera moves (`grid_mesh` cell stride), the map's
    marking as its own layer, progress / cancel for long jobs, the JS heap drift.
-4. Compute kernels (running since 2026-11-26 22:45 UTC, the only agent; brief `perf_kernels.md`;
-   numba 0.68 was installed into `.venv` for it - an optional `fast` extra is to come; if cut off,
-   commit what is in its worktree and resume it): the facies preview (Gibbs sampler, O(n^2) in Python: 65 - 90 s at
-   tier L), the stratigraphic frame behind the variograms, Grid QC's first cell location, cell
-   volumes - compiled kernels or approximations to be agreed. Plus what 2 left: a streamed write
-   of the columnar folder so tier XL can be built and measured, and the per-view memory peaks
-   re-measured on the columnar path.
+4. Compute kernels (done, merged 2026-11-27): `logatlas/kernels/` - optional Numba (`fast`
+   extra, in `all`; `LOGATLAS_NUMBA=0` turns it off; without it the numpy code gives the same
+   results) for the facies preview's Gibbs sweeps, cell location (xtgeo's cells without xtgeo's
+   search structure; every sample located in the background after a grid load and kept in
+   `<cache>/cells`), bulk volumes and contact reductions, the stratigraphic frame's weights.
+   Tier L: modelling preview 68 s -> 1.3 s, Modelling open 248 s -> 14 s, volumes 4.8 -> 1.7 s
+   (18 -> 2.1 s first time), one variogram 2.8 -> 0.9 s, Grid QC first open 74 -> 30 s; per-view
+   memory re-measured (2.6 GB after open with the grid, 5 - 5.5 GB analysis views, 6.7 - 8.4 GB
+   grid views). Bit-identical (`tests/test_kernels.py`; the suite also passes with
+   `LOGATLAS_NUMBA=0`). `docs/performance.md` section 17; raw results in
+   `docs/perf-results/kernels/`. After the merge (by hand): parallel kernels run one at a time
+   (Numba's fallback threading layer ends the process on concurrent use), each kernel is imported
+   on its own so one that cannot be built turns only itself off.
+   NOT done (section 17.8): Grid QC first open and Modelling open are still above budget (table
+   work per filter / zone), the map's first open (12 s), a batch call for Statistics / marking,
+   tier XL through the columnar path, the coarse 3D shell. Untested on Windows.
+   The environment needs `numba` for the kernels to be exercised in tests: `uv pip install
+   --python .venv/bin/python numba` (the venv has no pip); the cloud environment's setup script
+   does not install it yet.
+
+No performance agent is running. The entry document for whoever continues on the user's own data
+and machine is `docs/performance-handover.md`.
 
 After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -m pytest -q`,
 `npm run e2e`, desktop smoke, commit the rebuilt bundle, push.
@@ -177,6 +192,15 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
    size, and the VDI's operating system, RAM, cores, GPU state, WebView2 and pip access. Until
    then the assumptions under request 18 stand; keep the DataFrame way in tolerant (column
    mapping, both layouts) so the answers need no redesign.
+8. From the compute-kernel work, for the user to decide: at 600 wells most facies levels of a
+   modelling preview do not converge within the maximum of 500 sweeps ("not converged" is then the
+   normal note), and above roughly 2,500 wells per zone a preview is estimated at about 20 s. A
+   search neighbourhood (maximum number of conditioning data) would lift that limit but changes
+   results; it would be a parameter that defaults to today's behaviour
+   (`docs/performance.md` section 17.6). Not built.
+9. The cloud environment's setup script (item 4) installs `.[desktop,grid,dev]`: without the
+   `fast` extra a fresh session runs the kernel tests as skipped. Changing the script needs the
+   user's approval.
 
 ## Handing the performance work to another agent
 
