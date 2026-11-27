@@ -159,7 +159,33 @@ documentation (the runtime cannot list it).
 
 **Known, measured (test record A10).** `scripts/assistant_tool_sizes.py` runs each read tool
 once, with no model, and reports seconds, bytes to the model and whether the result was cut.
-Results: `docs/assistant-results/tool-sizes-drogon.md` and `tool-sizes-L.md` (summary in A10).
+Results (test record A10; the full tables are `docs/assistant-results/tool-sizes-drogon.md` and
+`tool-sizes-L.md`):
+
+| | Drogon (9 wells, 14 thousand samples, 3 zones) | Synthetic field L (600 wells, 12 million samples, 30 zones) |
+|---|---|---|
+| largest single result | 7.1 kB (`trajectories`) | 8.1 kB (`trajectories`); `well_info` 7.8 kB |
+| a result over the byte cap | none | none |
+| all 18 calls together | 30 kB, about 7,500 tokens | 62 kB, about 15,500 tokens |
+| tables cut at 40 rows | none | every per-well table: 40 of 504 - 600 wells; `zone_table` 40 of 15,230 well-zone rows |
+| first call after opening | under 0.1 s each | `app_state` 29 s, `data_summary` 12 s, `zone_table` 8 s, the rest under 2.5 s |
+| the same call again | 0 s | under 0.7 s each |
+| peak memory of the process | - | 6.4 GB (logs only, no grid) |
+
+What this says for a large field:
+- **The byte cap is not the limit; the row cut is.** A per-well table reaches the model with
+  the first 40 wells in the project's order, not the 40 that matter. "Which wells have the
+  best porosity" answered from that table is wrong. `curve_statistics` therefore ranks every
+  group before cutting when asked (`sortBy`, `ascending`, `top`; 1.7 kB for the top 10 of 504,
+  nothing cut) and reports how many groups there are and how many came back. A real model has
+  to be seen using it (add it to the questions of D5). `zone_table`, `well_spacing` and the
+  per-well charts have no such option: with hundreds of wells they are for one zone or a named
+  set of wells.
+- **The first question after opening can wait half a minute** for the engine's first pass over
+  the samples. In the app the views have usually done that pass already (Overview and the
+  filter bar call the same endpoints); the 29 s is the case where nothing has. The panel shows
+  the tool as running meanwhile.
+- A bar chart per well draws every well: unreadable beyond about 40. Ask for the top N.
 
 **Rule.** Run it on the real project first:
 `python scripts/assistant_tool_sizes.py <project> --out docs/assistant-results/tool-sizes-<name>.md`.
@@ -535,7 +561,7 @@ read (no prompt), view (no prompt, shown, undoable), change (the user approves e
 | `ask_user` | read (runtime built-in; ours in simulation) | A question card, optional choices. | - |
 | `app_state` | read | Project at a glance (wells and path types, curves, zones, grid, chain states, exclusions) and what the user looks at, with data under their filter. | app_info, project_summary, well_geometry_summary, filter_summary, data_edits, workflow_status |
 | `data_summary` | read | Samples / wells / zones / metres / weighting / heaviest well, and n / mean / std / percentiles per curve, under a filter. | project_summary, filter_summary, statistics |
-| `curve_statistics` | read | Statistics per zone / well / facies / none. | project_summary, statistics |
+| `curve_statistics` | read | Statistics per zone / well / facies / none; `sortBy` + `top` rank all groups before the table is cut. | project_summary, statistics |
 | `well_info` | read | One well: location, depths, path type, inclination, uncertainty, tops, zone intervals with means. | project_summary, well_geometry_summary, zone_table |
 | `zone_table` | read | Per well and zone: thickness, completeness, means, counts, optional net. | zone_table |
 | `compare` | read | One curve between zones or wells, with differences to the first. | statistics |
@@ -775,7 +801,7 @@ What it does, and the decisions behind it:
 | File | Count | Proves |
 |---|---|---|
 | `tests/test_assistant_unit.py` | 19 | reducer and caps; every endpoint reachable or excluded with a reason; no change endpoint reachable without approval (and `api_call` refuses one at run time); tool definitions complete; approval sentences; charts are well-formed SVG with one mark per datum in both themes, text escaped; report self-contained with provenance and the AI note; 11 skills load and name real tools / endpoints; manual covers all 9 view ids, every endpoint, the methods; settings precedence, secrets refused, token only from the named variable (never a git / CI token by default); changes that name files, replace the project or remove are approved one at a time, and their sentences show the paths; text from a model cannot become markup in a chart or a report; the model listing keeps tool calling, context window, cost multiplier and policy; router / parser of the scripted model deterministic |
-| `tests/test_assistant_service.py` | 18 | every scripted scenario through `Api.call` like the panel (data, how-to with skill, view actions, chart, report + save, chain change with approval and volumes read-back, denial, allow-for-conversation (and its refusal for a file change), an approval never reused for another call, approval timeout, question card, tool error, unknown request, QC sweep, explain view, cancel, reset, busy, off / unavailable); numbers equal the endpoints'; every tool runs on Drogon within the cap; poll < 0.25 s while the write lock is held; the stdio bridge; no `copilot` / pydantic / httpx import and no thread at app start (`off` and `auto`) |
+| `tests/test_assistant_service.py` | 19 | every scripted scenario through `Api.call` like the panel (data, how-to with skill, view actions, chart, report + save, chain change with approval and volumes read-back, denial, allow-for-conversation (and its refusal for a file change), an approval never reused for another call, approval timeout, question card, tool error, unknown request, QC sweep, explain view, cancel, reset, busy, off / unavailable); numbers equal the endpoints'; statistics rank all groups before a table is cut; every tool runs on Drogon within the cap; poll < 0.25 s while the write lock is held; the stdio bridge; no `copilot` / pydantic / httpx import and no thread at app start (`off` and `auto`) |
 | `tests/test_assistant_sdk.py` (`needs_copilot_runtime`) | 11 | REAL SDK + runtime + scripted endpoint: the request holds exactly our system message and tools; tool results passed back verbatim; streaming deltas add up; change approved and denied through the runtime's permission request; user-input question; skills listed and injected; cancel mid-turn then continue; endpoint down -> error, no hang; two turns in one session; token use per model call and the context window's fill reach the event log; the runtime's process has no GitHub token variable in its environment; shutdown leaves no `copilot-runtime` child; in-process transport |
 
 Test records (machine: 4 cores, 15 GB, Linux, Python 3.13, SDK 2.0.3, runtime 1.0.116):
@@ -928,6 +954,7 @@ field (600 - 2,500 wells: `app_state` lists 40 well names then cuts; `zone_table
 | Prompt | A good answer |
 |---|---|
 | "Which zone has the best porosity?" | compare or curve_statistics by zone; means with units and n; says the filter; a box chart |
+| "Which five wells have the best porosity in <zone>?" (on a project with more than 40 wells) | curve_statistics by well with sortBy mean and top 5 - not the first rows of a cut table; says how many wells there are |
 | "Is the horizontal well biasing my statistics?" | data_summary / filter_summary: highAngleShare, topWell; suggests weighting tvd or maxInclination as a view action, undoable |
 | "Explain this view" (on Spatial analysis) | loads explain-view, app_guide view:spatial, 3 - 6 lines, one project number |
 | "Model porosity in Valysar with a 1 km range and tell me what happens to the pore volume" | model_status, modeling_defaults, a sentence before, run_model (approval), volumes_summary before / after with % |
@@ -999,6 +1026,10 @@ field (600 - 2,500 wells: `app_state` lists 40 well names then cuts; `zone_table
 * The e2e test needs the Drogon sample with its grid (`data/drogon/grid`, not in git); without it
   the grid / model checks fail.
 * Web access is wired but only checked as far as the tool being offered.
+* Large fields (measured on 600 wells, A10): tables per well are cut at 40 rows - only
+  `curve_statistics` can rank all groups first (`sortBy`, `top`); `zone_table`, `well_spacing`
+  and the per-well charts cannot, and a bar chart per well draws every well. The first tool call
+  after a project is opened can take half a minute when no view has touched the data yet.
 
 Results of the whole suite (A5) and the UI checks (A6) are in section 15.
 
@@ -1051,3 +1082,33 @@ the panel's own run. HOW: the commands of A7. RESULT:
 | desktop smoke | PASS - with the panel opened and one message answered in the real window, and no listening TCP socket |
 
 What none of this shows: a language model in the app (section 1, section 12).
+
+**A9 - what a question costs is measured (2026-11-27, same machine).** WHAT: the runtime's
+per-call usage and its context-window figures are forwarded as `usage` and `context` events, and
+the model listing keeps what a choice needs. HOW: `python -m pytest -q -s
+tests/test_assistant_sdk.py::test_token_use_and_context_size_reach_the_event_log` (the real SDK
+and runtime; the scripted endpoint reports its token counts as an OpenAI-compatible endpoint
+does) and `tests/test_assistant_unit.py::test_model_listing_keeps_what_choosing_a_model_needs`.
+WHY: decisions D5 (which model) and D6 (the caps) are taken from these numbers, and on the
+user's machine they should be read off, not instrumented first. RESULT: one `usage` event per
+call to the model (3 for a data question with two tool calls); the runtime's own count of the
+fixed part of every request: system message 749 tokens, tool definitions 5,303 tokens; the
+conversation at 6,139 tokens on the first call and 6,980 on the third. The context limit it
+reported, 128,000, is the runtime's assumption for a model it does not know (the scripted one),
+not a fact about any real model. NOT SHOWN: a real service's numbers, `cost`, cached tokens; the
+model listing itself (it needs a Copilot sign-in) - only the mapping of its fields was tested.
+
+**A10 - what the read tools send, small and large (2026-11-27, same machine).** WHAT: each read
+tool once through the assistant service, with no model: seconds right after opening the project
+and again, bytes to the model, what was cut. HOW: `python scripts/assistant_tool_sizes.py
+data/drogon` and the same on the synthetic field L of the performance work (600 wells, 12
+million samples, 30 zones, a columnar project folder; logs only), with `LOGATLAS_PRELOCATE=0`.
+WHY: the result caps (`resultBytes` 12,000, `tableRows` 40) were chosen on Drogon; the user's
+field is large. RESULT: the table in section 0, D6; raw tables in `docs/assistant-results/`.
+The finding that changed code: per-well tables are cut to the first 40 wells, so
+`curve_statistics` got `sortBy` / `top` (test
+`test_statistics_rank_all_groups_before_a_table_is_cut`). NOT SHOWN: the real field; the grid
+tools (`model_status`, `volumes_summary`) at 10 million cells - their time is the engine's
+(`docs/performance-handover.md`).
+
+Assistant tests after A9 and A10: **49 passed** (19 unit, 19 service, 11 real SDK + runtime).
