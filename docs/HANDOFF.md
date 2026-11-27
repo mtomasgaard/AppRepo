@@ -202,10 +202,13 @@ Where it stands (2026-11-27):
    set for git is not used for Copilot unless named) and the runtime process gets no token
    variable; text from tool results is declared data in the system message; zone colours are
    checked before they go into chart markup.
-3. **The panel (UI) - next / running**: one agent, brief `assistant_ui.md` (in the session's
-   scratch folder; the contract it codes against is `docs/assistant.md` section 9). Until it is
-   merged the assistant has no user interface: it can be driven only through the endpoints and
-   `assistant-check`.
+3. **The panel (UI) - one agent running since 2026-11-27 (after the backend's verification,
+   `docs/assistant.md` A7)**: brief `assistant_ui.md` in the session's scratch folder; the
+   contract it codes against is `docs/assistant.md` section 9. It works in its own worktree
+   (`.claude/worktrees/agent-*`, the newest) and commits there. If it is cut off: commit what is
+   in that worktree, and continue from the brief's list ("What to build", "Done means"). Until
+   it is merged the assistant has no user interface: it can be driven only through the endpoints
+   and `assistant-check`.
 4. Then: verify, screenshots for the user, and the open decisions below.
 
 Decisions the assistant leaves for the user: (a) which model service on the VDI - GitHub Copilot
