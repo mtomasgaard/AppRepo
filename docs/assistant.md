@@ -519,6 +519,68 @@ model provider").
 **A6 - the UI is unchanged.** HOW: `cd frontend && npx svelte-check && npm run e2e`. RESULT:
 0 svelte-check errors; e2e all passed (section 15).
 
+**The panel (2026-11-27, same machine; headless Chromium 158 from Playwright; Qt WebEngine
+6.140 / Chromium 140 for the desktop window).** Every run below used the SCRIPTED stand-in, not a
+language model. `LOGATLAS_DATA` pointed at a scratch copy of `data/` that holds the Drogon grid.
+
+| File | Count | Proves |
+|---|---|---|
+| `tests/e2e/assistant.mjs` (in `npm run e2e`) | 104 checks: 57 light, 41 dark, 2 off, 4 unavailable (each phase also "no errors") | the panel against `python -m logatlas --stdio` with `LOGATLAS_ASSISTANT=simulated` on a private copy of Drogon in a temp folder (also the temp HOME the report is saved to) |
+
+**U1 - the panel end to end.** WHAT: closed by default, one `assistant_status` at start and no
+poll while closed and idle (2.5 s watched) nor while open and idle (2 s); map / statistics / logs
+with the panel measure exactly as in a window narrower by the panel's width, and return when it
+closes; on a 1,100 px window it lies over the view, which keeps its size; Ctrl+I opens it; the
+label is "Simulated - no language model"; <= 3 starting chips; `window.__logatlas.idle()` resolves
+with the panel open (~150 ms); a data question: mean and n in the answer equal the `statistics`
+endpoint's (0.243, 6,372), the activity row names app_state and curve_statistics, "Sent to the
+model" opens and parses to what the model got (rows[0].n = 6,372); a chart: 90 `class="mark"`, the
+first mark's computed fill is the app's --cat-1 in light (rgb(37,125,224)) AND dark
+(rgb(51,140,237)), the large view has the 90 marks; a view action: view map + zones [Valysar]
+applied, Undo puts back statistics + the three focus zones, the row says "undone"; a report:
+card, Open = `<iframe sandbox="">` whose srcdoc is the report (no script), a script in that frame
+is refused (the harness's own init script, which runs in every frame, is blocked there - logged
+by Chromium), Save writes the file to ~/Downloads (temp HOME) and shows the path; changes:
+"Load the 3D grid" -> the card shows "Load the 3D grid the project declares.", no "for this
+conversation" (a file change), nothing focused, Enter does not approve and the buttons are
+disabled at first, Deny -> no grid, Allow once -> the shell shows the grid loaded; "Run porosity
+modelling for Valysar with range 800 m" -> "Allow for this conversation" -> the model strip shows
+the porosity step; the same with 900 m -> no card, the row says "allowed (this conversation)";
+New conversation empties the panel; "#ask Model porosity" -> the question card offers Valysar,
+Therys, Volon; Volon -> the next approval names Volon; close the panel -> the button shows a dot;
+reopen -> the approval card is still there and on screen with the conversation scrolled to the
+top; Stop -> card gone, "Stopped"; the model's text cannot become markup: the poll answers are
+rewritten in the page so a message, a tool summary, `sent` and a chart carry `<img onerror>`,
+`<script>`, a `javascript:` link, `<foreignObject>`, `onload` / `onclick` -> no img / script / a /
+foreignObject element and no `on*` attribute in the panel, nothing ran (`window.__pwned` unset),
+the HTML is visible as text, the chart still has its 90 marks; `off`: no button, Ctrl+I does
+nothing; `unavailable` (auto, no authentication): the missing list and the demo button, which
+switches to the scripted demo and answers. No console error, page error or failed call in any
+phase. HOW: `cd frontend && npm run build && node ../tests/e2e/assistant.mjs` (`--shots
+docs/img/assistant` writes the screenshots; `--keep` keeps the temp folder). WHY: the panel is
+the user's only view of what the assistant does and the only place a change is approved; the
+security rules are only real if a test breaks when they are broken. RESULT: all passed, ~55 s
+(~75 s with screenshots).
+
+**U2 - nothing else regressed.** HOW: `cd frontend && npx svelte-check && npm run e2e` (smoke,
+linked, chain, perf checks, assistant), `python -m pytest -q`. WHY: the shell layout changed (a
+third column, container queries instead of window media queries), `client.ts` got untracked
+calls, the test hook's view setters moved to `lib/state/apply.ts`. RESULT: svelte-check 0 errors,
+0 warnings (782 files); e2e all five passed (smoke 33 s, linked 25 s, chain 113 s, perf checks,
+assistant 54 s); pytest 613 passed, 1 skipped (as A7; no Python change).
+
+**U3 - the real window.** HOW: `QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox
+QTWEBENGINE_DISABLE_SANDBOX=1 python tests/desktop_smoke.py` - it now sets
+`LOGATLAS_ASSISTANT=simulated` (unless set) and, after the views, opens the panel, types "What is
+the average porosity in Valysar?" and clicks Send. WHY: the polling through pywebview's bridge
+(one thread per call) is what most likely differs from the test bridge. RESULT: PASS - on Volve
+(the first sample) the scripted answer came in 0.42 s after 3 polls, tools app_state and
+curve_statistics, state idle afterwards, no failed call, no listening socket; the `show` smoke
+passes too. Linux / Qt WebEngine only.
+
+**U4 - bundle.** `logatlas/web/index.html` 2,091,888 -> 2,145,857 bytes (+54 kB, +2.6 %; no new
+dependency: the Markdown is a 90-line parser of our own).
+
 `assistant-check --simulated-model` output (2026-11-27):
 
 ```
@@ -635,6 +697,10 @@ field (600 - 2,500 wells: `app_state` lists 40 well names then cuts; `zone_table
   would be the better fix (Python side, not done).
 * The views' layout breakpoints are container queries now (section 9.1): they need Chromium 105+
   in the web view.
+* Found while verifying (not the assistant's, not changed): `tests/test_perf_store.py::
+  test_zonation_and_geometry_changes_reach_the_store` writes `logatlas.edits.json` into the
+  checkout's `data/drogon/` (it opens `REPO/data/drogon` directly, ignoring `LOGATLAS_DATA`);
+  delete it after `pytest`.
 * The e2e test needs the Drogon sample with its grid (`data/drogon/grid`, not in git); without it
   the grid / model checks fail.
 * Web access is wired but only checked as far as the tool being offered.
