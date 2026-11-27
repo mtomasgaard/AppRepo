@@ -47,8 +47,12 @@ class SimulatedBackend(Backend):
                 self.messages.append({"role": "assistant", "content": None, "tool_calls": calls})
                 for c in calls:
                     args = json.loads(c["function"]["arguments"])
-                    _, text = await svc.execute_tool(turn, c["function"]["name"], args, c["id"])
+                    status, text = await svc.execute_tool(turn, c["function"]["name"], args, c["id"])
                     self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": text})
+                    if c["function"]["name"] == "skill" and status == "ok":
+                        from ..tools.knowledge import skill_context
+
+                        self.messages.append({"role": "user", "content": skill_context(args.get("skill", ""))})
                     if turn.get("cancelled"):
                         return
                 continue

@@ -17,7 +17,20 @@ def skill(ctx: ToolContext, args: dict):
     text = skills.read(name)
     if text is None:
         raise ToolError(f"No skill {name!r}. Skills: {', '.join(skills.load())}")
-    return Output(f'<skill-context name="{name}">\n{text}\n</skill-context>', f"skill {name}")
+    # as the Copilot runtime does: the tool result says it is loaded, and the skill's text follows as a
+    # skill-context user message (added by the simulated backend, see skill_context)
+    return Output(f'Skill "{name}" loaded successfully. Follow the instructions in the skill context.', f"skill {name}")
+
+
+def skill_context(name: str) -> str | None:
+    """The message the runtime injects after a skill is loaded (same shape)."""
+    s = skills.load().get(name)
+    if s is None:
+        return None
+    from pathlib import Path
+
+    return (f'<skill-context name="{name}">\nBase directory for this skill: {Path(s["path"]).parent}\n\n'
+            f'{s["body"]}\n</skill-context>')
 
 
 def ask_user(ctx: ToolContext, args: dict):

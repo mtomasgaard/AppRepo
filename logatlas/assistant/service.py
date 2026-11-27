@@ -22,7 +22,7 @@ from typing import Any
 
 from . import config as cfg
 from .events import EventLog
-from .policy import CHANGE, VIEW, Grants
+from .policy import CHANGE, Grants
 from .reduce import to_text
 from .tools import ToolContext, ToolError, catalogue
 from .tools.base import Output
@@ -388,20 +388,28 @@ class AssistantService:
         spec = catalogue().get(name)
         if spec is None or spec.kind != CHANGE:
             return "granted"
-        self._start_event(turn, name, args, call_id, spec.kind)
-        key = spec.key_for(args)
+        ctx = self.ctx(turn, call_id)
+        try:
+            sentence = await asyncio.to_thread(spec.sentence, ctx, args) if spec.sentence else f"Run {name}."
+        except ToolError as exc:
+            sentence = f"Run {name} ({exc})."
+        except Exception as exc:  # noqa: BLE001 - never lose the approval because the sentence failed
+            sentence = f"Run {name} (the description failed: {exc})."
+        return await self.ask_approval(turn, name, args, call_id, sentence, spec.key_for(args), spec.kind)
+
+    async def ask_approval(self, turn: dict, name: str, args: dict, call_id: str, sentence: str, key: str,
+                           kind: str = CHANGE) -> str:
+        """Ask the user (or use a grant 'for this conversation'); emits the approval events and,
+        when not approved, the call's tool_end 'denied'."""
+        with self._lock:
+            if call_id in self._decisions:
+                return self._decisions[call_id]
+        self._start_event(turn, name, args, call_id, kind)
         if self.grants.has(key):
             decision = "granted"
         elif turn.get("cancelled"):
             decision = "cancelled"
         else:
-            ctx = self.ctx(turn, call_id)
-            try:
-                sentence = await asyncio.to_thread(spec.sentence, ctx, args) if spec.sentence else f"Run {name}."
-            except ToolError as exc:
-                sentence = f"Run {name} ({exc})."
-            except Exception as exc:  # noqa: BLE001 - never lose the approval because the sentence failed
-                sentence = f"Run {name} (the description failed: {exc})."
             aid = self.next_id("a")
             loop = asyncio.get_running_loop()
             fut = loop.create_future()
@@ -425,7 +433,7 @@ class AssistantService:
             self._set_state("running")
         with self._lock:
             self._decisions[call_id] = decision
-        if decision not in ("granted", "once", "session"):
+        if not self.approved(decision):
             why = {"deny": "The user declined", "timeout": "No answer from the user (treated as declined)",
                    "cancelled": "The turn was cancelled"}.get(decision, "Not approved")
             self.emit("tool_end", turnId=turn["id"], callId=call_id, tool=name, status="denied", summary=why,
@@ -449,9 +457,8 @@ class AssistantService:
         if spec.kind == CHANGE:
             decision = await self.authorize(turn, name, args, call_id)  # also when the runtime already asked
             if not self.approved(decision):
-                with self._lock:
-                    sent = "The user declined: nothing was changed." if decision == "deny" else \
-                        f"Not approved ({decision}): nothing was changed."
+                sent = "The user declined: nothing was changed." if decision == "deny" else \
+                    f"Not approved ({decision}): nothing was changed."
                 return "denied", sent
         self._start_event(turn, name, args, call_id, spec.kind)
         t0 = time.perf_counter()
@@ -511,6 +518,3 @@ class AssistantService:
         return asyncio.run_coroutine_threadsafe(self.ask_question(turn, question, choices, allow_freeform),
                                                 self._loop.ensure()).result()
 
-
-def view_kind() -> str:
-    return VIEW
