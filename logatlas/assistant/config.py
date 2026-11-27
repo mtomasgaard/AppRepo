@@ -21,6 +21,7 @@ LOGATLAS_ASSISTANT_AZURE_API_VERSION azureApiVersion                  -
 LOGATLAS_ASSISTANT_TOKEN_ENV   githubTokenEnv (NAME of the variable)  COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN
 LOGATLAS_ASSISTANT_TRANSPORT   transport: stdio | inprocess           stdio
 LOGATLAS_ASSISTANT_RUNTIME     runtimePath (a copilot-runtime binary) the SDK's cache
+LOGATLAS_ASSISTANT_HOME        runtimeHome (the runtime's own folder) <cache>/assistant/copilot-home
 LOGATLAS_ASSISTANT_RESULT_BYTES resultBytes                           12000
 LOGATLAS_ASSISTANT_TABLE_ROWS  tableRows                              40
 LOGATLAS_ASSISTANT_WEB         web: 0 | 1                             0
@@ -59,6 +60,7 @@ _FIELDS: dict[str, tuple[str, str, type]] = {
     "github_token_env": ("LOGATLAS_ASSISTANT_TOKEN_ENV", "githubTokenEnv", str),
     "transport": ("LOGATLAS_ASSISTANT_TRANSPORT", "transport", str),
     "runtime_path": ("LOGATLAS_ASSISTANT_RUNTIME", "runtimePath", str),
+    "runtime_home": ("LOGATLAS_ASSISTANT_HOME", "runtimeHome", str),
     "result_bytes": ("LOGATLAS_ASSISTANT_RESULT_BYTES", "resultBytes", int),
     "table_rows": ("LOGATLAS_ASSISTANT_TABLE_ROWS", "tableRows", int),
     "web": ("LOGATLAS_ASSISTANT_WEB", "web", bool),
@@ -85,6 +87,7 @@ class Settings:
     github_token_env: str | None = None
     transport: str = "stdio"
     runtime_path: str | None = None
+    runtime_home: str | None = None
     result_bytes: int = 12000
     table_rows: int = 40
     web: bool = False
@@ -114,7 +117,7 @@ class Settings:
 
     def home_dir(self) -> Path:
         """The runtime's own folder (session state, its config): never ``~/.copilot``."""
-        return assistant_dir() / "copilot-home"
+        return Path(self.runtime_home).expanduser() if self.runtime_home else assistant_dir() / "copilot-home"
 
     def reports_path(self) -> Path:
         return Path(self.reports_dir).expanduser() if self.reports_dir else assistant_dir() / "reports"
