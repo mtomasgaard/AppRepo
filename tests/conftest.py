@@ -7,6 +7,7 @@ the scripted stand-in for a language model; they are skipped (reason in the head
 or its runtime is not installed. They never download the runtime (``COPILOT_SKIP_CLI_DOWNLOAD``)."""
 
 import os
+from pathlib import Path
 
 from logatlas import kernels
 
@@ -31,8 +32,30 @@ def pytest_configure(config):
                                        "(skipped when they are not installed)")
 
 
+# Some tests open the samples in data/ and change them (a model run, a zonation or position-
+# uncertainty edit). The app saves such changes beside the project (logatlas.workflow.json,
+# logatlas.edits.json), and they would stay in data/ and change the sample for whoever opens it
+# next (other position uncertainty, an old model chain). The session leaves data/ as it found it.
+_DATA = Path(__file__).resolve().parent.parent / "data"
+_SIDECARS: dict[Path, bytes] = {}
+
+
+def _sidecars() -> list[Path]:
+    return sorted(_DATA.glob("*/logatlas.*.json")) if _DATA.is_dir() else []
+
+
 def pytest_sessionstart(session):  # noqa: ARG001 - pytest hook signature
+    _SIDECARS.update({f: f.read_bytes() for f in _sidecars()})
     kernels.warm_up(background=False)
+
+
+def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
+    for f in _sidecars():
+        if f not in _SIDECARS:
+            f.unlink(missing_ok=True)
+    for f, content in _SIDECARS.items():
+        if not f.is_file() or f.read_bytes() != content:
+            f.write_bytes(content)
 
 
 def pytest_report_header(config):  # noqa: ARG001

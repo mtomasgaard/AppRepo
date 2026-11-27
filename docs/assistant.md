@@ -701,10 +701,12 @@ field (600 - 2,500 wells: `app_state` lists 40 well names then cuts; `zone_table
   chart, 10 zones in a legend) - `legend()` shows the first 10 entries and does not wrap.
 * The views' layout breakpoints are container queries now (section 9.1): they need Chromium 105+
   in the web view.
-* Found while verifying (not the assistant's, not changed): `tests/test_perf_store.py::
-  test_zonation_and_geometry_changes_reach_the_store` writes `logatlas.edits.json` into the
-  checkout's `data/drogon/` (it opens `REPO/data/drogon` directly, ignoring `LOGATLAS_DATA`);
-  delete it after `pytest`.
+* Found while verifying, fixed after the merge: some Python tests open the samples in `data/` and
+  change them (a model run; `tests/test_perf_store.py` changes the position uncertainty), and the
+  app saved that beside the sample (`logatlas.workflow.json`, `logatlas.edits.json`), where it
+  stayed and changed the sample for whoever opened it next. `tests/conftest.py` now puts `data/`
+  back as it was when the session ends. The e2e suites that change a project already work on
+  temporary copies.
 * The e2e test needs the Drogon sample with its grid (`data/drogon/grid`, not in git); without it
   the grid / model checks fail.
 * Web access is wired but only checked as far as the tool being offered.
@@ -744,3 +746,19 @@ goes through. RESULT:
 | `npm run e2e` | smoke, linked views, chain, perf checks all passed |
 | desktop smoke | PASS (bridge from file:// with no listening TCP socket; `logatlas.show`) |
 | `assistant-check --simulated-model` | all 8 steps, exit 0; step 8 now asks "Load the 3D grid the project declares." |
+
+**A8 - everything merged (backend, review, panel, chart sizes), 2026-11-27, same machine.**
+WHAT / WHY: the last state of the branch, verified as a whole, because the panel changed shared
+code (the view breakpoints, the API client, the test hook) and the chart drawing changed after
+the panel's own run. HOW: the commands of A7. RESULT:
+
+| Run | Result |
+|---|---|
+| `python -m pytest -q` | **613 passed, 1 skipped** |
+| `LOGATLAS_NUMBA=0 python -m pytest -q` | **588 passed, 26 skipped** |
+| `npm run build` | 2,146 kB (2,092 kB before the panel) |
+| `npx svelte-check` | 0 errors, 0 warnings (782 files) |
+| `npm run e2e` | smoke, linked views, chain, perf checks and the assistant suite (104 checks) all passed |
+| desktop smoke | PASS - with the panel opened and one message answered in the real window, and no listening TCP socket |
+
+What none of this shows: a language model in the app (section 1, section 12).
