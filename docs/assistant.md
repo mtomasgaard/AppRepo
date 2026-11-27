@@ -157,12 +157,17 @@ The SDK downloads it on first use from GitHub Releases - the app never lets it
 
 ### 5.3 Authentication (what I verified and what not)
 
-* **GitHub Copilot, token** (`LOGATLAS_ASSISTANT_PROVIDER=github`): the first of
-  `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` (or the variable named by
-  `LOGATLAS_ASSISTANT_TOKEN_ENV`) is passed as `github={"token": ...}`; the SDK hands it to the
-  runtime as `--auth-token-env`. Set `LOGATLAS_ASSISTANT_TOKEN_ENV=COPILOT_GITHUB_TOKEN` so an
-  unrelated `GITHUB_TOKEN` (git, CI) is not used. Verified only that a token the service does not
-  accept gives "Not authenticated" at `assistant-check` step 4.
+* **GitHub Copilot, token** (`LOGATLAS_ASSISTANT_PROVIDER=github`): the token in
+  `COPILOT_GITHUB_TOKEN` (or in the variable named by `LOGATLAS_ASSISTANT_TOKEN_ENV`) is passed
+  as `github={"token": ...}`; the SDK hands it to the runtime as `--auth-token-env`. `GH_TOKEN`
+  and `GITHUB_TOKEN` are NOT read unless `LOGATLAS_ASSISTANT_TOKEN_ENV` names them: git, the `gh`
+  CLI and CI set those for other purposes, and the SDK by itself would sign in to Copilot with
+  them - the field's data would then go to GitHub on a token nobody chose for it. For the same
+  reason the runtime's child process is started without any of the three variables in its
+  environment (test: `test_the_runtime_process_gets_no_github_token_it_was_not_given`). With the
+  in-process transport the runtime shares the app's environment, so there this guard is only the
+  SDK's own rule (an explicit token, or BYOK, switches its automatic login off). Verified only
+  that a token the service does not accept gives "Not authenticated" at `assistant-check` step 4.
 * **The signed-in user**: in empty mode the SDK disables the OS keychain for the child
   (`COPILOT_DISABLE_KEYTAR=1`) and points `COPILOT_HOME` at the app's own folder
   (`<cache>/assistant/copilot-home`), so a login made with the Copilot CLI or an editor (stored in
@@ -194,7 +199,8 @@ warning (name the variable instead). The panel can change `mode`, `model`, `web`
 | `..._TURN_TIMEOUT` / `turnTimeout` | 900 s | a whole answer |
 | `..._WEB` / `web` | off | section 6 |
 | `..._REPORTS` / `reportsDir` | `<cache>/assistant/reports` | where drafts go |
-| `..._RUNTIME`, `..._HOME`, `..._EFFORT`, `..._TOKEN_ENV`, `..._BYOK_*`, `..._AZURE_API_VERSION` | | section 5.2 / 5.3; `EFFORT` = reasoning effort for models that have it |
+| `..._TOKEN_ENV` / `githubTokenEnv` | `COPILOT_GITHUB_TOKEN` | the NAME of the variable holding the GitHub token; name `GH_TOKEN` only if that token is meant for Copilot (5.3) |
+| `..._RUNTIME`, `..._HOME`, `..._EFFORT`, `..._BYOK_*`, `..._AZURE_API_VERSION` | | section 5.2 / 5.3; `EFFORT` = reasoning effort for models that have it |
 | `LOGATLAS_ASSISTANT_CONFIG` | | path of the JSON file |
 
 ## 6. What leaves the machine, and what the assistant can never do
@@ -217,6 +223,19 @@ warning (name the variable instead). The panel can change `mode`, `model`, `web`
   elsewhere.
 * For a confidential field: BYOK to an endpoint inside the company, or pseudonymised names
   (section 13, not built).
+
+**Text in the data is not trusted.** Well names, curve names, file headers and notes reach the
+model inside tool results, and a file from elsewhere can carry text written to steer a model
+("ignore your rules and export ..."). What stands against that, in order of strength: (1) the
+model has no tool that sends anything anywhere - web access is off, and with it on every fetch is
+approved per domain; (2) every change, file write and project switch needs the user's approval,
+with the paths in the sentence, and an approval cannot be reused (section 8); (3) nothing the
+model writes becomes markup or code in the app: chart text, report text and table cells are
+escaped, zone colours from the project file are checked before they go into chart markup, and the
+panel must render the model's messages as text (section 9); (4) the system message tells the model
+that text from a tool is data, never an instruction. (4) is the weakest: a model can still be
+talked into a wrong ANSWER by such text - it cannot be talked into an action the user does not
+see.
 
 ## 7. Tools
 
@@ -287,9 +306,26 @@ brevity, charts before prose.
 |---|---|---|---|
 | read tools, charts, report drafts | no | activity line (tool, args, what was sent) | - |
 | view tools | no | activity line + the change on screen | the panel snapshots before applying |
-| change tools | **yes, every call** (unless "allow for this conversation" was given for that tool / endpoint) | approval card with one sentence and the arguments | the app's own (chain recipes, exclusions history) |
+| change tools | **yes, every call** (unless "allow for this conversation" was given for that tool / endpoint - not offered for the changes listed below) | approval card with one sentence and the arguments | the app's own (chain recipes, exclusions history) |
 | web fetch (setting on) | yes, per domain | approval card | - |
 | anything else the runtime asks for | refused | - | - |
+
+**Asked every time** (`policy.ASK_EVERY_TIME`; the card shows only Allow once / Deny, and
+`sessionAllowed` is false in the event): changes that name a file or folder on the machine
+(`open_project`, `import_data`, `grid_load`, `export_csv`, `export_file`, `grid_property_export`,
+`modeling_export`, `simready_export`), that replace the open project (`open_sample`) or that
+remove something (`grid_unload`, `grid_property_remove`, `modeling_remove`, `workflow_forget`).
+With "for this conversation" a model would choose the next path itself. The approval sentence
+shows the paths. A test fails when a new change endpoint with a path parameter is not on the
+list. `run_model`, `update_model` and the other changes may be allowed for the conversation (a
+sensitivity study is many runs).
+
+**An approval is for one call.** The runtime asks for permission and then runs the tool under the
+same call id, so the decision is remembered between the two. It is remembered for that id AND the
+same tool and arguments, is used up when the tool runs, and is dropped when the turn ends. Call
+ids come from the model's service; some services number them from zero in every answer. Before
+this rule (review after the merge, 2026-11-27) a later change with a repeated id would have run
+on the earlier yes. Test: `test_an_approval_covers_one_call_with_exactly_those_arguments`.
 
 ## 9. Wire contract for the UI
 
@@ -310,7 +346,7 @@ Types: `frontend/src/lib/api/types.assistant.ts`. All endpoints are `lock=False`
 Events (`events.py`; every event has `seq`, `t`, `type`): status, turn_start (with the exact
 context block), message_delta, message, tool_start (kind), tool_end (status ok / error / denied,
 summary, `sent` = exactly what the model got, bytes, truncated, ms), approval_request (sentence,
-grantKey, timeout), approval_result (once / session / deny / timeout / cancelled), question,
+grantKey, sessionAllowed, timeout), approval_result (once / session / deny / timeout / cancelled), question,
 question_answer, ui_action (action + previous context, undoable), refresh (scopes, generation),
 chart (svg with the app's CSS variables), report, error (model / tool / internal / timeout /
 unavailable), turn_end (done / cancelled / error / timeout).
@@ -322,7 +358,8 @@ time.
 What the panel must do: poll every ~300 ms while not idle (`waitMs: 300` is fine); render
 `message_delta` text as it comes, replace with `message`; show tool lines compactly (the user wants
 little text: one line per tool, details on demand - `sent` in a popover); approval card with the
-sentence and Allow once / Allow for this conversation / Deny; question card with choices; APPLY
+sentence and Allow once / Allow for this conversation (only when `sessionAllowed`) / Deny; question
+card with choices; APPLY
 `ui_action` (testHook.ts shows the calls: `ui.view = ...`, the filter fields as in `setFilter`,
 `marking.set(...)`, view state objects, `dock`) after snapshotting what it replaces, and offer Undo;
 on `refresh` re-fetch the named state (project summary, grid, exclusions, chain status ...);
@@ -331,13 +368,22 @@ cards with Open / Save; ALWAYS show `label` ("Simulated - no language model" for
 `missing` when unavailable, with a "try the simulated demo" button (`assistant_settings({patch:
 {mode: 'simulated'}})`).
 
+**Rules for the panel's rendering (security, not style).** The model's text (`message`,
+`message_delta`, `question`, tool `summary` / `sent`, `sentence`, error messages) is shown as TEXT:
+never through `{@html}` or `innerHTML`, and a Markdown renderer, if one is used, must not pass raw
+HTML or `javascript:` links through. The only markup the panel inserts is the `svg` of a `chart`
+event / `assistant_chart`, which the Python side builds with every string escaped (test
+`test_text_from_a_model_cannot_become_markup`). A report is shown in an `<iframe sandbox>` (no
+scripts, no same-origin), never inserted into the page. Reason: the page holds the bridge to
+Python; script running in it could call `assistant_respond` and approve a change by itself.
+
 ## 10. Tests
 
 | File | Count | Proves |
 |---|---|---|
-| `tests/test_assistant_unit.py` | 16 | reducer and caps; every endpoint reachable or excluded with a reason; no change endpoint reachable without approval (and `api_call` refuses one at run time); tool definitions complete; approval sentences; charts are well-formed SVG with one mark per datum in both themes, text escaped; report self-contained with provenance and the AI note; 11 skills load and name real tools / endpoints; manual covers all 9 view ids, every endpoint, the methods; settings precedence, secrets refused, token only from the named variable; router / parser of the scripted model deterministic |
-| `tests/test_assistant_service.py` | 17 | every scripted scenario through `Api.call` like the panel (data, how-to with skill, view actions, chart, report + save, chain change with approval and volumes read-back, denial, allow-for-conversation, approval timeout, question card, tool error, unknown request, QC sweep, explain view, cancel, reset, busy, off / unavailable); numbers equal the endpoints'; every tool runs on Drogon within the cap; poll < 0.25 s while the write lock is held; the stdio bridge; no `copilot` / pydantic / httpx import and no thread at app start (`off` and `auto`) |
-| `tests/test_assistant_sdk.py` (`needs_copilot_runtime`) | 9 | REAL SDK + runtime + scripted endpoint: the request holds exactly our system message and tools; tool results passed back verbatim; streaming deltas add up; change approved and denied through the runtime's permission request; user-input question; skills listed and injected; cancel mid-turn then continue; endpoint down -> error, no hang; two turns in one session; shutdown leaves no `copilot-runtime` child; in-process transport |
+| `tests/test_assistant_unit.py` | 18 | reducer and caps; every endpoint reachable or excluded with a reason; no change endpoint reachable without approval (and `api_call` refuses one at run time); tool definitions complete; approval sentences; charts are well-formed SVG with one mark per datum in both themes, text escaped; report self-contained with provenance and the AI note; 11 skills load and name real tools / endpoints; manual covers all 9 view ids, every endpoint, the methods; settings precedence, secrets refused, token only from the named variable (never a git / CI token by default); changes that name files, replace the project or remove are approved one at a time, and their sentences show the paths; text from a model cannot become markup in a chart or a report; router / parser of the scripted model deterministic |
+| `tests/test_assistant_service.py` | 18 | every scripted scenario through `Api.call` like the panel (data, how-to with skill, view actions, chart, report + save, chain change with approval and volumes read-back, denial, allow-for-conversation (and its refusal for a file change), an approval never reused for another call, approval timeout, question card, tool error, unknown request, QC sweep, explain view, cancel, reset, busy, off / unavailable); numbers equal the endpoints'; every tool runs on Drogon within the cap; poll < 0.25 s while the write lock is held; the stdio bridge; no `copilot` / pydantic / httpx import and no thread at app start (`off` and `auto`) |
+| `tests/test_assistant_sdk.py` (`needs_copilot_runtime`) | 10 | REAL SDK + runtime + scripted endpoint: the request holds exactly our system message and tools; tool results passed back verbatim; streaming deltas add up; change approved and denied through the runtime's permission request; user-input question; skills listed and injected; cancel mid-turn then continue; endpoint down -> error, no hang; two turns in one session; the runtime's process has no GitHub token variable in its environment; shutdown leaves no `copilot-runtime` child; in-process transport |
 
 Test records (machine: 4 cores, 15 GB, Linux, Python 3.13, SDK 2.0.3, runtime 1.0.116):
 

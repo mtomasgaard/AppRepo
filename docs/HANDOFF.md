@@ -160,7 +160,7 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
 * Request 10: screenshots of every page were sent to the user for review (README gallery in
   `docs/img/`).
 
-## In progress: an AI assistant in the app (request 20, 2026-11-27)
+## An AI assistant in the app (request 20, 2026-11-27): backend done, panel in progress
 
 The user's words: "What about having an ai "plugged in" using the github copilot sdk? So the ai
 should have some appropriate skills, have full understanding of the app, be able to answer
@@ -184,13 +184,36 @@ What the look-into found (2026-11-27):
 * Installed for this in `.venv`: `uv pip install --python .venv/bin/python "microsoft-copilot-sdk>=2.0"`;
   the runtime is in `~/.cache/copilot-sdk/cli/1.0.116/`.
 
-Plan, one agent at a time: (1) backend - `logatlas/assistant/` (SDK adapter, tools over the API
-registry, skills, app manual, SVG charts, HTML reports, approvals for anything that changes the
-project, an in-process simulated backend, `assistant-check`, tests, `docs/assistant.md`); brief
-`assistant_backend.md`, running since 2026-11-27 08:20 UTC. (2) the UI panel against the
-contract in `docs/assistant.md` and `frontend/src/lib/api/types.assistant.ts`. (3) verify,
-screenshots, and the handover text on what is real and what is simulated. If the backend agent is
-cut off: commit what is in its worktree and resume it.
+Where it stands (2026-11-27):
+
+1. **Backend - done, merged, reviewed.** `logatlas/assistant/` (settings, the service, the
+   Copilot SDK backend in the one module that imports `copilot`, the in-process simulated
+   backend, 26 tools over the app's API, the permission policy, 11 skills, the app manual, SVG
+   charts, HTML reports, `python -m logatlas assistant-check`), the endpoints
+   `logatlas/api/endpoints_assistant.py`, the wire types `frontend/src/lib/api/types.assistant.ts`,
+   tests `tests/test_assistant_{unit,service,sdk}.py`. **Read `docs/assistant.md`**: its section 1
+   is the table of what is real and what is simulated, section 12 the procedure with a real
+   account. The optional extra is `pip install -e ".[assistant]"` (not in `all`).
+2. **Review after the merge** (mine, commit 0fae4fe; `docs/assistant.md` sections 5.3, 6, 8):
+   an approval was remembered by the model's call id alone and could have been reused by a later
+   change with a repeated id - it now holds for one call with the same tool and arguments;
+   "allow for this conversation" is not offered for changes that name a file or folder, replace
+   the project or remove something; only `COPILOT_GITHUB_TOKEN` is read by default (a `GH_TOKEN`
+   set for git is not used for Copilot unless named) and the runtime process gets no token
+   variable; text from tool results is declared data in the system message; zone colours are
+   checked before they go into chart markup.
+3. **The panel (UI) - next / running**: one agent, brief `assistant_ui.md` (in the session's
+   scratch folder; the contract it codes against is `docs/assistant.md` section 9). Until it is
+   merged the assistant has no user interface: it can be driven only through the endpoints and
+   `assistant-check`.
+4. Then: verify, screenshots for the user, and the open decisions below.
+
+Decisions the assistant leaves for the user: (a) which model service on the VDI - GitHub Copilot
+(a token in `COPILOT_GITHUB_TOKEN`) or a company endpoint (`LOGATLAS_ASSISTANT_PROVIDER=byok`);
+everything the assistant reads goes there: well, zone and curve names, statistics, well
+coordinates, volumes - never bulk log samples; (b) whether web access may ever be switched on
+(off by default); (c) whether names should be replaced by pseudonyms before they leave the
+machine (not built; estimated 1-2 days in `docs/assistant.md` section 13).
 
 ## Open (for the user to decide, or later work)
 
