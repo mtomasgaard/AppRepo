@@ -263,10 +263,12 @@ machine (not built; estimated 1-2 days in `docs/assistant.md` section 13).
    search neighbourhood (maximum number of conditioning data) would lift that limit but changes
    results; it would be a parameter that defaults to today's behaviour
    (`docs/performance.md` section 17.6). Not built.
-9. The cloud environment's setup script (item 4) now installs `.[desktop,grid,fast,dev]`
-   (changed 2026-11-27 with the user's approval; the install line was tried in a scratch copy,
-   but the script is unproven until a fresh session starts on the environment). If a session's
-   test header says "logatlas kernels: off", Numba is missing: the kernel tests are then skipped.
+9. The cloud environment's setup script (item 4) now installs
+   `.[desktop,grid,fast,assistant,dev]` and fetches the Copilot runtime
+   (`python -m copilot download-runtime`, about 250 MB into `~/.cache/copilot-sdk`), approved by
+   the user on 2026-11-27. Both new lines were run in a scratch clone (pip 36 s, download 5 s);
+   the script as a whole is unproven until a fresh session starts on the environment. Without
+   the SDK or the runtime, `tests/test_assistant_sdk.py` is skipped and the test header says why.
 
 ## Handing the performance work to another agent
 
