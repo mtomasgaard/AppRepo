@@ -34,7 +34,7 @@ push at every stable point; keep this file current.
 | 1 | Research (`research.md`) | subagent | done (commit 48a2556) |
 | 2 | Design (`design.md`) reconciled with the research | lead session | done (draft 2) |
 | 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | subagent | done (commits f35b119, ffc9729, 1a5dc13, 1e4853c) |
-| 4 | Method psf (vertical-time resolution function), depth output, tests, figures | subagent | running |
+| 4 | Method psf (vertical-time resolution function), depth output, tests, figures | subagent | running (core committed, see below) |
 | 5 | Adapters (xtgeo / zcorn, refinement), SEG-Y / npz, a 4D demo on a sample grid, benchmarks | subagent | not started |
 | 6 | Independent theory review, then fixes | reviewer subagent | not started |
 
@@ -86,6 +86,16 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
   oversampled time grid, error < 1e-4 of the peak) is yours too - 1d evaluates `t(z)` directly.
 * New Numba kernels go into `logatlas/seismic/_numba.py` `build()` (same on-demand entry); keep
   them bit-identical to the numpy path or document the tolerance.
+
+### Step 4 state (method psf) - updated at every push
+
+* Piece 1 (this commit): `logatlas/seismic/psf.py` (Illumination, Spectrum, Lattice, numpy reference,
+  run loop), Numba kernels `psf_dtft`, `psf_filter` in `_numba.py`, dispatch in `synth.py` (1d loop moved
+  to `_run_1d`), `tests/test_seismic_psf.py` (13 tests: invariant = 1d, H(k)-free = 1d, planar dips,
+  beyond aperture, lateral / time wrap-around, numba = numpy, recurrence, batch). Next: point-scatterer
+  and azimuth tests, 4D / depth / time_reference tests, figures, benchmark, methods.md PSF section,
+  design.md 12 deviations (pad cross-fade, 3-wavelength pad, automatic time pad, f_J from phi = 0,
+  alias warning at 1e-3, grid from the window only).
 
 ### Open for step 5 (performance and adapters)
 

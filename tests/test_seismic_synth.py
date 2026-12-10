@@ -127,13 +127,19 @@ def test_fill_rules():
 
 
 def test_api_rules():
+    """No invented defaults; unknown method; psf needs the lattice spacing."""
     geom = seis.TraceGeometry.from_interfaces(np.array([[[1000.0, 1010.0]]]))
     one = np.ones((1, 1, 1))
     with pytest.raises(ValueError, match="v_overburden"):
         seis.Earth(geom, one * 3000, one * 1500, one * 2.3)
     e = seis.Earth(geom, one * 3000, one * 1500, one * 2.3, v_overburden=2000.0)
-    with pytest.raises(NotImplementedError, match="PSF: next step"):
-        seis.synthesize(e, WAV, method="psf")
+    with pytest.raises(ValueError, match="method"):
+        seis.synthesize(e, WAV, method="fd")
+    assert np.all(seis.synthesize(e, WAV, method="psf").data == 0)  # one trace, no contrast
+    g2 = seis.TraceGeometry.from_interfaces(np.full((3, 2, 2), [1000.0, 1010.0]))  # no dx, dy
+    with pytest.raises(ValueError, match="dx, dy"):
+        seis.synthesize(seis.Earth(g2, np.ones((3, 2, 1)) * 3000, np.ones((3, 2, 1)) * 1500,
+                                   np.ones((3, 2, 1)) * 2.3, v_overburden=2000.0), WAV, method="psf")
     with pytest.raises(ValueError, match="dz"):
         seis.synthesize(e, WAV, domain="depth")
     out = seis.synthesize(e, WAV)

@@ -186,6 +186,144 @@ def conv_at(tk, Rr, Ri, has_imag, cq, wvd, w_t0, w_n, hvd, h_t0, h_n, inv, tz, p
             out[tr, n] = acc[n] * polarity
 
 
+# ---------------------------------------------------------------------------------------------- psf
+RESEED = 64  # = psf.RESEED
+
+
+@njit(cache=True, nogil=True, parallel=True, error_model="numpy")
+def psf_dtft(tk, Rr, Ri, has_imag, t_o, df, s_lo, s_hi, J1, rows, out):
+    """``out[q, j, rows[i]] = sum_k conj(R[i, q, k]) exp(-i 2 pi j df (tk[i, k] - t_o))`` over the
+    interfaces with ``s_lo <= tk <= s_hi`` and a nonzero coefficient (psf.dtft_numpy). The exponentials
+    by recurrence over j, re-seeded with cos / sin every RESEED steps; the zero-frequency bin keeps only
+    the real parts (the Hilbert part has no zero-frequency content)."""
+    n, ns, ni = Rr.shape
+    for i in prange(n):
+        act = np.empty(ni, dtype=np.int64)
+        na = 0
+        for k in range(ni):
+            t = tk[i, k]
+            if t < s_lo or t > s_hi:
+                continue
+            nz = False
+            for q in range(ns):
+                if Rr[i, q, k] != 0.0 or (has_imag and Ri[i, q, k] != 0.0):
+                    nz = True
+            if nz:
+                act[na] = k
+                na += 1
+        tau = np.empty(na)
+        er = np.empty(na)
+        ei = np.empty(na)
+        sr = np.empty(na)
+        si = np.empty(na)
+        rr = np.empty((na, ns))
+        rim = np.empty((na, ns))
+        for a in range(na):
+            k = act[a]
+            tau[a] = tk[i, k] - t_o
+            w = -2.0 * math.pi * df * tau[a]
+            sr[a] = math.cos(w)
+            si[a] = math.sin(w)
+            er[a] = 1.0
+            ei[a] = 0.0
+            for q in range(ns):
+                rr[a, q] = Rr[i, q, k]
+                rim[a, q] = Ri[i, q, k] if has_imag else 0.0
+        accr = np.empty(ns)
+        acci = np.empty(ns)
+        row = rows[i]
+        for j in range(J1):
+            if j > 0:
+                if j % RESEED == 0:
+                    fj = j * df
+                    for a in range(na):
+                        w = -2.0 * math.pi * fj * tau[a]
+                        er[a] = math.cos(w)
+                        ei[a] = math.sin(w)
+                else:
+                    for a in range(na):
+                        x = er[a] * sr[a] - ei[a] * si[a]
+                        ei[a] = er[a] * si[a] + ei[a] * sr[a]
+                        er[a] = x
+            for q in range(ns):
+                accr[q] = 0.0
+                acci[q] = 0.0
+            for a in range(na):
+                e1 = er[a]
+                e2 = ei[a]
+                for q in range(ns):
+                    r = rr[a, q]
+                    accr[q] += r * e1
+                    acci[q] += r * e2
+                if has_imag:
+                    for q in range(ns):
+                        r = rim[a, q]
+                        accr[q] += r * e2
+                        acci[q] -= r * e1
+            for q in range(ns):
+                out[q, j, row] = complex(accr[q], 0.0 if j == 0 else acci[q])
+
+
+@njit(cache=True, nogil=True, parallel=True, error_model="numpy")
+def psf_filter(F, kh, fj, cq, v, wtab, inv_dfw, dipcorr, tan_lo, tan_hi, phi0, inv_tap, A, use_A, out):
+    """``out[b] = sum_q H_q(k, f_b) F[q, b]`` with ``H = W(f / (c_q cos phi)) / (c_q cos phi) A(phi)``
+    (times cos phi without the dip correction), ``tan phi = v k_h / (4 pi f)``; ``W`` read from ``wtab``
+    by 4-point cubic Lagrange (psf.filter_numpy, the same arithmetic)."""
+    nq, nb, npx, npy = F.shape
+    nW = wtab.shape[0]
+    for r in prange(nb * npx):
+        b = r // npx
+        ix = r - b * npx
+        f = fj[b]
+        for iy in range(npy):
+            k = kh[ix, iy]
+            if f > 0.0:
+                t = (v * k) / (4.0 * math.pi * f)
+            elif k == 0.0:
+                t = 0.0
+            else:
+                out[b, ix, iy] = 0.0
+                continue
+            if use_A:
+                a = A[b, ix, iy]
+            elif t <= tan_lo[ix, iy]:
+                a = 1.0
+            elif t >= tan_hi[ix, iy]:
+                a = 0.0
+            else:
+                a = 0.5 * (1.0 + math.cos((math.atan(t) - phi0[ix, iy]) * inv_tap[ix, iy]))
+            if a == 0.0:
+                out[b, ix, iy] = 0.0
+                continue
+            cphi = 1.0 / math.sqrt(1.0 + t * t)
+            accr = 0.0
+            acci = 0.0
+            for q in range(nq):
+                c = cq[q] * cphi
+                x = f / c * inv_dfw + 1.0
+                m = int(math.floor(x))
+                if m < 1 or m + 2 >= nW:
+                    continue
+                u = x - m
+                um1 = u - 1.0
+                up1 = u + 1.0
+                um2 = u - 2.0
+                c0 = -u * um1 * um2 * (1.0 / 6.0)
+                c1 = up1 * um1 * um2 * 0.5
+                c2 = -up1 * u * um2 * 0.5
+                c3 = up1 * u * um1 * (1.0 / 6.0)
+                W = c0 * wtab[m - 1] + c1 * wtab[m] + c2 * wtab[m + 1] + c3 * wtab[m + 2]
+                h = a / c
+                if not dipcorr:
+                    h = h * cphi
+                z = F[q, b, ix, iy]
+                hr = W.real * h
+                hi = W.imag * h
+                accr += hr * z.real - hi * z.imag
+                acci += hr * z.imag + hi * z.real
+            out[b, ix, iy] = complex(accr, acci)
+
+
 def build():
     from logatlas.kernels import one_at_a_time
 
@@ -207,4 +345,15 @@ def build():
     ca(tk, one, one, False, np.array([1.0]), tab, -0.001, 3, tab, -0.001, 3, 1000.0,
        np.array([[0.0, 0.001, 0.002, 0.003]]), 1.0, out)
     assert out[0, 2] == 1.0
-    return {"zoe_stack": zoe, "conv_uniform": cu, "conv_at": ca}
+    pd, pf = one_at_a_time(psf_dtft), one_at_a_time(psf_filter)
+    D = np.zeros((1, 3, 1), dtype=np.complex128)
+    pd(np.array([[0.25]]), np.array([[[0.5]]]), np.array([[[0.0]]]), False, 0.0, 1.0, 0.0, 1.0, 3,
+       np.array([0]), D)
+    assert abs(D[0, 1, 0] - 0.5 * np.exp(-0.5j * np.pi)) < 1e-15 and D[0, 0, 0] == 0.5
+    one = np.ones((1, 1))
+    o = np.zeros((1, 1, 1), dtype=np.complex128)
+    tab = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0], dtype=np.complex128)
+    pf(np.ones((1, 1, 1, 1), dtype=np.complex128), np.zeros((1, 1)), np.array([1.0]), np.array([1.0]), 3000.0,
+       tab, 1.0, True, one, one * 2, one * 0.5, one, np.zeros((1, 1, 1)), False, o)
+    assert abs(o[0, 0, 0] - 1.0) < 1e-15
+    return {"zoe_stack": zoe, "conv_uniform": cu, "conv_at": ca, "psf_dtft": pd, "psf_filter": pf}

@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import conv1d
+from . import psf as psfmod
+from .psf import Illumination
 from .earth import Earth, Layers, shift_on_axis, times_at_depths
 from .reflection import METHODS, interface_reflectivity
 from .wavelets import Wavelet
@@ -175,10 +177,12 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
     ``shift, shift_base``) receives each element instead of keeping it; elements arrive with the
     step axis innermost. ``skip_unchanged``: copy traces whose column did not change from the
     previous step (exact)."""
-    if method == "psf":
-        raise NotImplementedError("PSF: next step")
-    if method != "1d":
+    if method not in ("1d", "psf"):
         raise ValueError("method: '1d' or 'psf'")
+    if method == "psf":
+        psf = Illumination() if psf is None else psf
+        if not isinstance(psf, Illumination):
+            raise ValueError("psf: an Illumination(...)")
     if reflectivity not in METHODS:
         raise ValueError(f"reflectivity must be one of {METHODS}")
     if domain not in ("time", "depth"):
@@ -199,9 +203,9 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
         raise ValueError("wavelet: a Wavelet or a list with one per stack")
     rep: dict = {"assumed": [], "warnings": [], "counts": {}, "wavelets": [], "timings": {}}
 
-    def warn(msg):
+    def warn(msg, depth=0):
         rep["warnings"].append(msg)
-        warnings.warn(msg, SeismicWarning, stacklevel=3)
+        warnings.warn(msg, SeismicWarning, stacklevel=3 + depth)
 
     # ---------------------------------------------------------------- what is assumed
     A = rep["assumed"]
@@ -237,22 +241,40 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
     hi_eff = max(float(np.max(w.w.hi / p.cq)) for w, p in zip(wavs, plans))
     order = element_order(earth)
     t0 = time.perf_counter()
-    if window is None:
+    pre = None
+    if window is None or method == "psf":
+        # one pass over every element's layer stacks: the automatic window; for psf also the time range of
+        # the reflectors, the reference velocity (first element) and whether any coefficient can be complex
         lo_v, hi_v = np.inf, -np.inf
-        for idx, _, _ in order:
+        tmin, tmax, vz, vt, post = np.inf, -np.inf, 0.0, 0.0, False
+        smax = [float(np.sin(np.max(p.theta))) for p in plans]
+        for e, (idx, _, _) in enumerate(order):
             for tr in _chunks(np.arange(earth.ntr), chunk):
                 lay = earth.layers(idx, tr)
                 ok = lay.valid
                 if not ok.any():
                     continue
-                if domain == "time":
+                if window is None and domain == "time":
                     lo_v = min(lo_v, float(lay.t[ok, 0].min() + lo_eff))
                     hi_v = max(hi_v, float(lay.t[ok, -1].max() + hi_eff))
-                else:
+                elif window is None:
                     lo_v = min(lo_v, float((lay.z[ok, 0] + 0.5 * lo_eff * lay.v_above[ok]).min()))
                     hi_v = max(hi_v, float((lay.z[ok, -1] + 0.5 * hi_eff * lay.vp[ok, -1]).max()))
-        if not np.isfinite(lo_v):
+                if method == "psf":
+                    tmin = min(tmin, float(lay.t[ok, 0].min()))
+                    tmax = max(tmax, float(lay.t[ok, -1].max()))
+                    if idx == tuple(0 for _ in earth.batch_shape):
+                        vz += float((lay.z[ok, -1] - lay.z[ok, 0]).sum())
+                        vt += float((lay.t[ok, -1] - lay.t[ok, 0]).sum())
+                    if reflectivity == "zoeppritz" and not post:
+                        a1, a2 = lay.vp[ok, :-1], lay.vp[ok, 1:]
+                        top = np.maximum(a2, lay.vs[ok, 1:])
+                        post = bool((max(smax) * top > a1).any())
+        if not np.isfinite(lo_v if window is None else tmin):
             raise ValueError("no valid trace: nothing to model")
+        if method == "psf":
+            pre = psfmod.Prepass(tmin, tmax, 2.0 * vz / vt if vt > 0 else None, post)
+    if window is None:
         step = dt if domain == "time" else dz
         n0 = math.floor(lo_v / step)
         n1 = math.ceil(hi_v / step)
@@ -275,6 +297,39 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
                      "peak - the samples are exact values of the continuous trace but under-sample it; use a smaller dt")
 
     # ---------------------------------------------------------------- run
+    need_base = time_reference == "base" or timeshift or (domain == "depth" and td_reference == "base")
+    if method == "psf":
+        data, tsh, tsb = psfmod.run(
+            earth, plans, wavs, psf, pre, reflectivity=reflectivity, zoe=zoe, kern=kern, domain=domain, start=start,
+            step=step, ns=ns, td_reference=td_reference, time_reference=time_reference, timeshift=timeshift,
+            polarity=float(polarity), dtype=dtype, batch_callback=batch_callback, skip_unchanged=skip_unchanged,
+            chunk=chunk, order=order, rep=rep, warn=warn, need_base=need_base)
+        counts = rep["counts"]
+    else:
+        data, tsh, tsb = _run_1d(earth, plans, wavs, reflectivity=reflectivity, zoe=zoe, kern=kern, domain=domain,
+                                 start=start, step=step, ns=ns, dt=dt, dz=dz, td_reference=td_reference,
+                                 time_reference=time_reference, timeshift=timeshift, polarity=polarity, dtype=dtype,
+                                 batch_callback=batch_callback, skip_unchanged=skip_unchanged, chunk=chunk,
+                                 order=order, rep=rep, need_base=need_base)
+        counts = rep["counts"]
+    if any(counts["postcritical_pairs"]):
+        A.append("post-critical coefficients are complex (Aki & Richards' convention); their pulse is "
+                 "Re(R) w + Im(R) H[w]")
+    if counts["empty_traces"]:
+        warn(f"{counts['empty_traces']} trace-elements are empty (NaN depths, or no valid cell and no half-space "
+             "to copy from): zero output")
+    if counts["filled_cells"]:
+        A.append(f"{counts['filled_cells']} cell-elements were missing and filled ({earth.fill if isinstance(earth.fill, str) else 'background'})")
+    rep["geometry"] = dict(earth.geom.report)
+    if earth.geom.report.get("negative_thickness_cells"):
+        warn(f"{earth.geom.report['negative_thickness_cells']} cells with negative thickness clamped to 0")
+    return Synthetic(data, axis, domain, earth.geom.x, earth.geom.y, [p.label for p in plans], rep,
+                     earth.batch_shape, tsh, tsb)
+
+
+def _run_1d(earth, plans, wavs, *, reflectivity, zoe, kern, domain, start, step, ns, dt, dz, td_reference,
+            time_reference, timeshift, polarity, dtype, batch_callback, skip_unchanged, chunk, order, rep, need_base):
+    """Method "1d" over every batch element (see ``synthesize``); returns ``(data, timeshift, timeshift_base)``."""
     nx, ny = earth.geom.shape
     ntr, nst = earth.ntr, len(plans)
     data = None
@@ -284,7 +339,6 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
     if timeshift and batch_callback is None:
         tsh = np.zeros(earth.batch_shape + (nx, ny, ns), dtype=dtype)
         tsb = np.zeros(earth.batch_shape + (nx, ny), dtype=np.float64)
-    need_base = time_reference == "base" or timeshift or (domain == "depth" and td_reference == "base")
     counts = rep["counts"]
     counts.update({"filled_cells": 0, "thin_cells_merged": 0, "empty_traces": 0, "traces_computed": 0,
                    "traces_copied": 0, "postcritical_pairs": [0] * nst})
@@ -361,19 +415,7 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
                 batch_callback(idx, out)
         prev_cube, prev_shift, prev_shift_base = cube, shift, shift_base
     rep["timings"].update({k: round(v, 3) for k, v in tim.items()})
-    if any(counts["postcritical_pairs"]):
-        A.append("post-critical coefficients are complex (Aki & Richards' convention); their pulse is "
-                 "Re(R) w + Im(R) H[w]")
-    if counts["empty_traces"]:
-        warn(f"{counts['empty_traces']} trace-elements are empty (NaN depths, or no valid cell and no half-space "
-             "to copy from): zero output")
-    if counts["filled_cells"]:
-        A.append(f"{counts['filled_cells']} cell-elements were missing and filled ({earth.fill if isinstance(earth.fill, str) else 'background'})")
-    rep["geometry"] = dict(earth.geom.report)
-    if earth.geom.report.get("negative_thickness_cells"):
-        warn(f"{earth.geom.report['negative_thickness_cells']} cells with negative thickness clamped to 0")
-    return Synthetic(data, axis, domain, earth.geom.x, earth.geom.y, [p.label for p in plans], rep,
-                     earth.batch_shape, tsh, tsb)
+    return data, tsh, tsb
 
 
 def reflectivity(earth: Earth, theta, method: str = "zoeppritz", index=None):

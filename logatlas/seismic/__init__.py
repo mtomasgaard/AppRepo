@@ -23,9 +23,10 @@ Method ``"psf"`` is the next step. Internal building blocks shared with it:
 
 from .earth import Earth, Layers
 from .geometry import TraceGeometry
+from .psf import Illumination
 from .reflection import METHODS, interface_reflectivity, rpp
 from .synth import SeismicWarning, Synthetic, angle_plan, reflectivity, synthesize
 from .wavelets import Wavelet, from_samples, ormsby, ricker
 
-__all__ = ["Earth", "Layers", "TraceGeometry", "Wavelet", "ricker", "ormsby", "from_samples", "rpp", "METHODS",
+__all__ = ["Illumination", "Earth", "Layers", "TraceGeometry", "Wavelet", "ricker", "ormsby", "from_samples", "rpp", "METHODS",
            "synthesize", "reflectivity", "Synthetic", "SeismicWarning", "angle_plan", "interface_reflectivity"]
