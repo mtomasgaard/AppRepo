@@ -33,7 +33,7 @@ push at every stable point; keep this file current.
 |---|------|-----|-------|
 | 1 | Research (`research.md`) | Opus agent | done (commit 48a2556) |
 | 2 | Design (`design.md`) reconciled with the research | lead session | done (draft 2) |
-| 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | Opus agent | done (commits f35b119, ffc9729, 1a5dc13 and the docs commit after them) |
+| 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | Opus agent | done (commits f35b119, ffc9729, 1a5dc13, 1e4853c) |
 | 4 | Method psf (vertical-time resolution function), depth output, tests | Opus agent | not started |
 | 5 | Adapters (xtgeo / zcorn, refinement), SEG-Y / npz, a 4D demo on a sample grid, benchmarks | Opus agent | not started |
 | 6 | Independent theory review, then fixes | Opus reviewer | not started |
