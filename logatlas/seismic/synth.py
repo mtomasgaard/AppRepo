@@ -92,6 +92,7 @@ class Synthetic:
     batch_shape: tuple = ()
     timeshift: np.ndarray | None = None
     timeshift_base: np.ndarray | None = None
+    lattice: object | None = None  # the geometry's Lattice (SEG-Y inline / crossline numbering)
 
     @property
     def t(self) -> np.ndarray | None:
@@ -100,6 +101,26 @@ class Synthetic:
     @property
     def z(self) -> np.ndarray | None:
         return self.axis if self.domain == "depth" else None
+
+    def to_npz(self, path, *, compress: bool = False):
+        """Everything (data, axes, positions, time shifts, report, lattice) in one ``.npz``; read it back with
+        :meth:`load_npz`. Returns the path written."""
+        from .output import to_npz
+
+        return to_npz(self, path, compress=compress)
+
+    @classmethod
+    def load_npz(cls, path) -> "Synthetic":
+        from .output import load_npz
+
+        return load_npz(path)
+
+    def to_segy(self, stem, *, elements=None, stacks=None, timeshift: bool = False):
+        """One SEG-Y file per batch element and stack (``<stem>[_e<i>-<j>]_s<stack>.sgy``; layout and headers in
+        ``logatlas/seismic/output.py``); needs segyio (``pip install logatlas[seismic]``). Returns the paths."""
+        from .output import to_segy
+
+        return to_segy(self, stem, elements=elements, stacks=stacks, timeshift=timeshift)
 
 
 def _kernels():
@@ -200,7 +221,7 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
     wavs = list(wavelet) if isinstance(wavelet, (list, tuple)) else [wavelet] * len(plans)
     if len(wavs) != len(plans) or not all(isinstance(w, Wavelet) for w in wavs):
         raise ValueError("wavelet: a Wavelet or a list with one per stack")
-    rep: dict = {"assumed": [], "warnings": [], "counts": {}, "wavelets": [], "timings": {}}
+    rep: dict = {"method": method, "assumed": [], "warnings": [], "counts": {}, "wavelets": [], "timings": {}}
 
     def warn(msg, depth=0):
         rep["warnings"].append(msg)
@@ -327,7 +348,7 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
     if earth.geom.report.get("negative_thickness_cells"):
         warn(f"{earth.geom.report['negative_thickness_cells']} cells with negative thickness clamped to 0")
     return Synthetic(data, axis, domain, earth.geom.x, earth.geom.y, [p.label for p in plans], rep,
-                     earth.batch_shape, tsh, tsb)
+                     earth.batch_shape, tsh, tsb, earth.geom.lattice)
 
 
 def _run_1d(earth, plans, wavs, *, reflectivity, zoe, kern, domain, start, step, ns, dt, dz, td_reference,

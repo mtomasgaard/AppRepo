@@ -30,8 +30,9 @@ from .earth import Earth, Layers
 from .geometry import Lattice, SeismicWarning, TraceGeometry
 from .psf import Illumination
 from .reflection import METHODS, interface_reflectivity, rpp
+from .output import load_npz
 from .synth import Synthetic, angle_plan, reflectivity, synthesize
 from .wavelets import Wavelet, from_samples, ormsby, ricker
 
 __all__ = ["Illumination", "Earth", "Layers", "TraceGeometry", "Lattice", "Wavelet", "ricker", "ormsby", "from_samples", "rpp", "METHODS",
-           "synthesize", "reflectivity", "Synthetic", "SeismicWarning", "angle_plan", "interface_reflectivity"]
+           "synthesize", "reflectivity", "Synthetic", "load_npz", "SeismicWarning", "angle_plan", "interface_reflectivity"]

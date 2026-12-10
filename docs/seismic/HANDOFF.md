@@ -137,7 +137,11 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
   lattice, `covering`, `from_segy`, `refined`), `TraceGeometry.from_zcorn(lattice=, pillars=auto|exact|vertical)`,
   `from_xtgeo`; `Earth` gathers per segment through `geom.cell`, thin missing cells need no fill, outside
   traces counted. Tests `tests/test_seismic_cornerpoint.py` (10). Drogon: pillars move up to 322 m (median
-  32 m) over the grid's depth range -> 'exact' is the default there. Next: outputs (npz, SEG-Y).
+  32 m) over the grid's depth range -> 'exact' is the default there. 
+* Piece 2: `output.py`: `Synthetic.to_npz` / `load_npz` (everything incl. report and lattice), `to_segy`
+  (one file per element and stack, inline / crossline / cdp x y from the Lattice, delay rounding warned, depth
+  interval in mm), `Synthetic.lattice`; extra `seismic = ["segyio"]` in pyproject; tests
+  `tests/test_seismic_output.py` (3). Next: `docs/seismic/README.md` quick start, then the Drogon 4D demo.
 
 ## Lead-session checks after step 4 (2026-12-10)
 
