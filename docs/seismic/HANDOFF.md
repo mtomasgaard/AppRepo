@@ -28,12 +28,15 @@ push at every stable point; keep this file current.
 
 | # | Step | Who | State |
 |---|------|-----|-------|
-| 1 | Research (`research.md`) | Opus agent | running |
-| 2 | Design (`design.md`) reconciled with the research | lead session | draft 1 written |
-| 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, tests | Opus agent | not started |
+| 1 | Research (`research.md`) | Opus agent | done (commit 48a2556) |
+| 2 | Design (`design.md`) reconciled with the research | lead session | done (draft 2) |
+| 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | Opus agent | running |
 | 4 | Method psf (vertical-time resolution function), depth output, tests | Opus agent | not started |
 | 5 | Adapters (xtgeo / zcorn, refinement), SEG-Y / npz, a 4D demo on a sample grid, benchmarks | Opus agent | not started |
 | 6 | Independent theory review, then fixes | Opus reviewer | not started |
 
 Assumptions not confirmed by the user: engine in this repo as `logatlas/seismic/`, usable from
 Python with numpy arrays, no UI; input arrays `(..., ni, nj, nk)` with batch dims in front.
+
+Environment notes: the research agent installed bruges 0.5.4, pylops 2.9.0 and `setuptools<80` into
+`.venv` for cross-checks (dev only, not dependencies; tests must skip when they are missing).
