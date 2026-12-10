@@ -131,8 +131,13 @@ def element_order(earth: Earth) -> list[tuple[tuple, tuple | None, tuple]]:
 
 
 def _chunks(idx: np.ndarray, size: int):
+    """Pieces of ``idx`` of at most ``size``; a contiguous run comes out as a slice (views, no gathers)."""
     for s in range(0, idx.size, size):
-        yield idx[s:s + size]
+        part = idx[s:s + size]
+        if part.size and part[-1] - part[0] == part.size - 1:
+            yield slice(int(part[0]), int(part[-1]) + 1)
+        else:
+            yield part
 
 
 def _nyquist_ratio(w: Wavelet, f_nyq: float) -> float:
@@ -295,9 +300,10 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
             changed = earth.changed_traces(idx, prev)
         else:
             changed = np.ones(ntr, dtype=bool)
-        cube = np.empty((nst, ntr, ns), dtype=dtype)
-        shift = np.empty((ntr, ns), dtype=dtype) if timeshift else None
-        shift_base = np.empty(ntr) if timeshift else None
+        # write straight into the result when it is kept (a view), else into a fresh cube per element
+        cube = data[idx].reshape(nst, ntr, ns) if data is not None else np.empty((nst, ntr, ns), dtype=dtype)
+        shift = tsh[idx].reshape(ntr, ns) if tsh is not None else (np.empty((ntr, ns), dtype=dtype) if timeshift else None)
+        shift_base = tsb[idx].reshape(ntr) if tsb is not None else (np.empty(ntr) if timeshift else None)
         if not changed.all():
             keep = ~changed
             cube[:, keep] = prev_cube[:, keep]
@@ -333,15 +339,18 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
                 shift[tr] = shift_on_axis(base["t"][tr], lay.t, earth.t_datum, start, dt, ns)
                 shift_base[tr] = lay.t[:, -1] - base["t"][tr, -1]
             tim["layers_s"] += time.perf_counter() - a
-            buf = np.empty((tr.size, ns), dtype=dtype)
+            sl = isinstance(tr, slice)
+            buf = None if sl else np.empty((lay.n, ns), dtype=dtype)
             for s, (p, w) in enumerate(zip(plans, wavs)):
                 a = time.perf_counter()
                 Rr, Ri, npost = interface_reflectivity(lay.vp, lay.vs, lay.rho, p.theta, p.weights, reflectivity,
                                                        p.average, kernel=zoe)
                 counts["postcritical_pairs"][s] += npost
                 b = time.perf_counter()
-                conv1d.synth(tk, Rr, Ri, p.cq, w, start, step, ns, float(polarity), buf, tz=tz, kernels=kern)
-                cube[s, tr] = buf
+                target = cube[s, tr] if sl else buf  # contiguous rows: the kernel writes in place
+                conv1d.synth(tk, Rr, Ri, p.cq, w, start, step, ns, float(polarity), target, tz=tz, kernels=kern)
+                if not sl:
+                    cube[s, tr] = buf
                 tim["reflectivity_s"] += b - a
                 tim["synthesis_s"] += time.perf_counter() - b
         out = cube.reshape(nst, nx, ny, ns)
@@ -350,11 +359,6 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
                 batch_callback(idx, out, shift.reshape(nx, ny, ns), shift_base.reshape(nx, ny))
             else:
                 batch_callback(idx, out)
-        else:
-            data[idx] = out
-            if timeshift:
-                tsh[idx] = shift.reshape(nx, ny, ns)
-                tsb[idx] = shift_base.reshape(nx, ny)
         prev_cube, prev_shift, prev_shift_base = cube, shift, shift_base
     rep["timings"].update({k: round(v, 3) for k, v in tim.items()})
     if any(counts["postcritical_pairs"]):

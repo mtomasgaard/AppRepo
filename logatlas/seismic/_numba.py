@@ -75,24 +75,36 @@ def zoe_stack(vp, vs, rho, s, w, average, Rr, flag):
 
 
 @njit(cache=True, nogil=True, inline="always")
-def _add(acc, n0, n1, r, t, c, ts, dt, tab, t0, inv, ntab):
-    """acc[n] += r * table((ts + n dt - t) c) for n in [n0, n1] inside the table."""
+def _add(acc, r, t, c, ts, dt, nt, vd, t0, ntab, inv):
+    """acc[n] += r * table(u_n), u_n = base + n step = table index of (ts + n dt - t) c, for the n
+    inside the table.
+
+    u is monotone in n, so the taps inside the table form one range: a superset [n0, n1] is trimmed
+    with the same arithmetic (the decisions are those of the numpy path's per-tap test) and the loop
+    over the taps has no branch."""
+    step = dt * c * inv
+    base = ((ts - t) * c - t0) * inv
+    n0 = max(int(math.floor((t + t0 / c - ts) / dt)) - 1, 0)
+    n1 = min(int(math.ceil((t + (t0 + ntab / inv) / c - ts) / dt)) + 1, nt - 1)
+    while n0 <= n1:
+        if base + n0 * step >= 0.0:
+            break
+        n0 += 1
+    while n1 >= n0:
+        if base + n1 * step < ntab:
+            break
+        n1 -= 1
     for n in range(n0, n1 + 1):
-        x = ((ts + n * dt) - t) * c
-        u = (x - t0) * inv
-        if u >= 0.0 and u < ntab:
-            i = int(u)
-            f = u - i
-            acc[n] += r * (tab[i] + f * (tab[i + 1] - tab[i]))
+        u = base + n * step
+        i = int(u)
+        f = u - i
+        acc[n] += r * (vd[i, 0] + f * vd[i, 1])
 
 
 @njit(cache=True, nogil=True, parallel=True, error_model="numpy")
-def conv_uniform(tk, Rr, Ri, has_imag, cq, wtab, w_t0, w_n, htab, h_t0, h_n, inv, t_start, dt, nt,
-                 polarity, out):
+def conv_uniform(tk, Rr, Ri, has_imag, cq, wvd, w_t0, w_n, hvd, h_t0, h_n, inv, t_start, dt, nt, polarity, out):
     """Exact-placement 1D synthesis on the uniform axis ``t_start + n dt`` (see conv1d.py)."""
     ntr, nq, nint = Rr.shape
-    w_len = w_n / inv
-    h_len = h_n / inv
     for tr in prange(ntr):
         acc = np.zeros(nt)
         for k in range(nint):
@@ -101,32 +113,13 @@ def conv_uniform(tk, Rr, Ri, has_imag, cq, wtab, w_t0, w_n, htab, h_t0, h_n, inv
                 c = cq[q]
                 r = Rr[tr, q, k]
                 if r != 0.0:
-                    lo = t + w_t0 / c
-                    hi = t + (w_t0 + w_len) / c
-                    n0 = max(int(math.floor((lo - t_start) / dt)), 0)
-                    n1 = min(int(math.ceil((hi - t_start) / dt)), nt - 1)
-                    _add(acc, n0, n1, r, t, c, t_start, dt, wtab, w_t0, inv, w_n)
+                    _add(acc, r, t, c, t_start, dt, nt, wvd, w_t0, w_n, inv)
                 if has_imag:
                     ri = Ri[tr, q, k]
                     if ri != 0.0:
-                        lo = t + h_t0 / c
-                        hi = t + (h_t0 + h_len) / c
-                        n0 = max(int(math.floor((lo - t_start) / dt)), 0)
-                        n1 = min(int(math.ceil((hi - t_start) / dt)), nt - 1)
-                        _add(acc, n0, n1, ri, t, c, t_start, dt, htab, h_t0, inv, h_n)
+                        _add(acc, ri, t, c, t_start, dt, nt, hvd, h_t0, h_n, inv)
         for n in range(nt):
             out[tr, n] = acc[n] * polarity
-
-
-@njit(cache=True, nogil=True, inline="always")
-def _add_at(acc, n0, n1, r, t, c, tz, tab, t0, inv, ntab):
-    for n in range(n0, n1 + 1):
-        x = (tz[n] - t) * c
-        u = (x - t0) * inv
-        if u >= 0.0 and u < ntab:
-            i = int(u)
-            f = u - i
-            acc[n] += r * (tab[i] + f * (tab[i + 1] - tab[i]))
 
 
 @njit(cache=True, nogil=True, inline="always")
@@ -152,12 +145,28 @@ def _range(tz, lo, hi):
     return n0, n1
 
 
+@njit(cache=True, nogil=True, inline="always")
+def _add_at(acc, r, t, c, tz, vd, t0, ntab, inv):
+    n0, n1 = _range(tz, t + t0 / c, t + (t0 + ntab / inv) / c)
+    while n0 <= n1:  # trim to the taps inside the table (u monotone in n, as tz ascends)
+        if ((tz[n0] - t) * c - t0) * inv >= 0.0:
+            break
+        n0 += 1
+    while n1 >= n0:
+        if ((tz[n1] - t) * c - t0) * inv < ntab:
+            break
+        n1 -= 1
+    for n in range(n0, n1 + 1):
+        u = ((tz[n] - t) * c - t0) * inv
+        i = int(u)
+        f = u - i
+        acc[n] += r * (vd[i, 0] + f * vd[i, 1])
+
+
 @njit(cache=True, nogil=True, parallel=True, error_model="numpy")
-def conv_at(tk, Rr, Ri, has_imag, cq, wtab, w_t0, w_n, htab, h_t0, h_n, inv, tz, polarity, out):
+def conv_at(tk, Rr, Ri, has_imag, cq, wvd, w_t0, w_n, hvd, h_t0, h_n, inv, tz, polarity, out):
     """The same synthesis evaluated at per-trace output times ``tz`` (ascending; depth output)."""
     ntr, nq, nint = Rr.shape
-    w_len = w_n / inv
-    h_len = h_n / inv
     nz = tz.shape[1]
     for tr in prange(ntr):
         acc = np.zeros(nz)
@@ -168,13 +177,11 @@ def conv_at(tk, Rr, Ri, has_imag, cq, wtab, w_t0, w_n, htab, h_t0, h_n, inv, tz,
                 c = cq[q]
                 r = Rr[tr, q, k]
                 if r != 0.0:
-                    n0, n1 = _range(row, t + w_t0 / c, t + (w_t0 + w_len) / c)
-                    _add_at(acc, n0, n1, r, t, c, row, wtab, w_t0, inv, w_n)
+                    _add_at(acc, r, t, c, row, wvd, w_t0, w_n, inv)
                 if has_imag:
                     ri = Ri[tr, q, k]
                     if ri != 0.0:
-                        n0, n1 = _range(row, t + h_t0 / c, t + (h_t0 + h_len) / c)
-                        _add_at(acc, n0, n1, ri, t, c, row, htab, h_t0, inv, h_n)
+                        _add_at(acc, ri, t, c, row, hvd, h_t0, h_n, inv)
         for n in range(nz):
             out[tr, n] = acc[n] * polarity
 
@@ -191,7 +198,7 @@ def build():
     flag = np.zeros((1, 1), dtype=np.bool_)
     zoe(vp, vs, rho, np.array([0.0]), np.array([1.0]), True, Rr, flag)
     assert abs(Rr[0, 0, 0] - (4000 * 2.6 - 2500 * 2.3) / (4000 * 2.6 + 2500 * 2.3)) < 1e-12
-    tab = np.array([0.0, 1.0, 0.0, 0.0])
+    tab = np.array([[0.0, 1.0], [1.0, -1.0], [0.0, 0.0], [0.0, 0.0]])  # (value, difference)
     out = np.empty((1, 4), dtype=np.float32)
     tk = np.array([[0.002]])
     one = np.ones((1, 1, 1))

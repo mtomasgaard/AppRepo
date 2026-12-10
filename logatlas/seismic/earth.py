@@ -118,6 +118,8 @@ class Earth:
         self.step_axis = step_axis
         self._ci = geom.ci.ravel()
         self._cj = geom.cj.ravel()
+        self._col = self._ci * cells[1] + self._cj  # flat column index of each trace
+        self._identity = bool(self._col.size == cells[0] * cells[1] and np.array_equal(self._col, np.arange(self._col.size)))
 
     # ------------------------------------------------------------------ sizes
     @property
@@ -162,13 +164,21 @@ class Earth:
         ``reflection.interface_reflectivity`` gives the R_k of every stack."""
         index = self.index(index)
         nk = self.nk
-        ci, cj = (self._ci, self._cj) if traces is None else (self._ci[traces], self._cj[traces])
-        n = ci.size
-        tr = np.arange(self.ntr) if traces is None else np.asarray(traces)
-        props = [np.asarray(self.cell_array(a, index)[ci, cj], dtype=np.float64) for a in (self.vp, self.vs, self.rho)]
+        if traces is None:
+            traces = slice(0, self.ntr)
+        tr = np.arange(self.ntr)[traces]
+        n = tr.size
+
+        def gather(a):  # (n, nk) rows of the traces' columns; a view for contiguous ranges of a 1:1 lattice
+            a = self.cell_array(a, index)
+            if self._identity and isinstance(traces, slice) and a.flags.c_contiguous:
+                return a.reshape(-1, nk)[traces]
+            return a.reshape(-1, nk)[self._col[traces]] if a.flags.c_contiguous else a[self._ci[traces], self._cj[traces]]
+
+        props = [np.array(gather(a), dtype=np.float64) for a in (self.vp, self.vs, self.rho)]
         miss = ~(np.isfinite(props[0]) & np.isfinite(props[1]) & np.isfinite(props[2]))
         if self.active is not None:
-            miss |= ~self.cell_array(self.active, index)[ci, cj]
+            miss |= ~gather(self.active)
         ok = ~miss
         bad = ok & ((props[0] <= 0) | (props[1] < 0) | (props[2] <= 0))
         if bad.any():
@@ -198,7 +208,7 @@ class Earth:
                     for i in range(3):
                         props[i][none] = spare[i][tr[none]][:, None]
         elif nmiss:
-            fv = [np.asarray(self.cell_array(f, index)[ci, cj], dtype=np.float64) for f in self.fill]
+            fv = [np.asarray(gather(f), dtype=np.float64) for f in self.fill]
             props = [np.where(miss, f, p) for p, f in zip(props, fv)]
         # empty traces: harmless constant medium, zero depths -> no reflections
         if not valid.all():

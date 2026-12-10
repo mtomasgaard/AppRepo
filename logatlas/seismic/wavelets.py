@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 from scipy import special
@@ -59,6 +60,15 @@ class _Table:
     @property
     def n(self) -> int:
         return self.values.shape[0] - 1
+
+    @cached_property
+    def vd(self) -> np.ndarray:
+        """(n + 1, 2): value and forward difference ``v[i+1] - v[i]`` side by side (the kernels read
+        both from one cache line; ``v[i] + f d[i]`` is bit for bit ``v[i] + f (v[i+1] - v[i])``)."""
+        out = np.zeros((self.values.shape[0], 2))
+        out[:, 0] = self.values
+        out[:-1, 1] = self.values[1:] - self.values[:-1]
+        return out
 
     @property
     def lo(self) -> float:

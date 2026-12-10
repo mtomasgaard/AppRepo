@@ -247,7 +247,9 @@ def test_causal_wavelet_nothing_before_the_reflector():
     R = r0(A, B)
     before = out.t < tk
     assert np.all(s[before] == 0.0) and np.abs(s[~before]).max() > 0.5 * abs(R)
-    assert np.abs(s - R * w(out.t - tk)).max() < 1e-15
+    # to rounding: the engine forms the table index as base + n step, a few ulps of an index ~ 1e4 apart
+    # from (t_n - t_k) / dt_tab
+    assert np.abs(s - R * w(out.t - tk)).max() < 1e-13
     # the reversed reading w(t_k - t_n) would put the energy before t_k
     assert np.abs(R * w(tk - out.t))[before].max() > 0.5 * abs(R)
 

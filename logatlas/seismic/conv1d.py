@@ -42,20 +42,20 @@ def _rows_search(tz: np.ndarray, v: np.ndarray, side: str) -> np.ndarray:
 
 
 def _add_numpy(acc, sel, ts, rs, c, tab, t_start, dt, tz):
-    """acc[tr, n] += r * table(c (t_n - t)) over the support, for the traces ``sel``."""
+    """acc[tr, n] += r * table(c (t_n - t)) over the support, for the traces ``sel`` - the arithmetic
+    of the kernels: on the uniform axis the table index is ``u = base + n step``."""
     inv = 1.0 / tab.dt
     nt = acc.shape[1]
-    t0, ntab, v = tab.t0, tab.n, tab.values
-    length = ntab / inv
-    lo = ts + t0 / c
-    hi = ts + (t0 + length) / c
+    t0, ntab, vd = tab.t0, tab.n, tab.vd
     if tz is None:
-        n0 = np.maximum(np.floor((lo - t_start) / dt).astype(np.int64), 0)
-        n1 = np.minimum(np.ceil((hi - t_start) / dt).astype(np.int64), nt - 1)
+        step = dt * c * inv
+        base = ((t_start - ts) * c - t0) * inv
+        n0 = np.maximum(np.floor((ts + t0 / c - t_start) / dt).astype(np.int64) - 1, 0)
+        n1 = np.minimum(np.ceil((ts + (t0 + ntab / inv) / c - t_start) / dt).astype(np.int64) + 1, nt - 1)
     else:
         rows = tz[sel]
-        n0 = np.maximum(_rows_search(rows, lo, "left") - 1, 0)
-        n1 = np.minimum(_rows_search(rows, hi, "right"), nt - 1)
+        n0 = np.maximum(_rows_search(rows, ts + t0 / c, "left") - 1, 0)
+        n1 = np.minimum(_rows_search(rows, ts + (t0 + ntab / inv) / c, "right"), nt - 1)
     if not n0.size:
         return
     M = int((n1 - n0).max()) + 1
@@ -64,17 +64,16 @@ def _add_numpy(acc, sel, ts, rs, c, tab, t_start, dt, tz):
         ok = n <= n1
         nn = np.minimum(n, nt - 1)
         if tz is None:
-            x = ((t_start + nn * dt) - ts) * c
+            u = base + nn * step
         else:
-            x = (tz[sel, nn] - ts) * c
-        u = (x - t0) * inv
+            u = ((tz[sel, nn] - ts) * c - t0) * inv
         ok &= (u >= 0.0) & (u < ntab)
         if not ok.any():
             continue
         u = u[ok]
         i = u.astype(np.int64)
         f = u - i
-        acc[sel[ok], nn[ok]] += rs[ok] * (v[i] + f * (v[i + 1] - v[i]))
+        acc[sel[ok], nn[ok]] += rs[ok] * (vd[i, 0] + f * vd[i, 1])
 
 
 def synth_numpy(tk, Rr, Ri, cq, wavelet: Wavelet, t_start, dt, nt, polarity, out, tz=None):
@@ -108,7 +107,7 @@ def synth(tk, Rr, Ri, cq, wavelet: Wavelet, t_start, dt, nt, polarity, out, tz=N
     tk = np.ascontiguousarray(tk, dtype=np.float64)
     cq = np.ascontiguousarray(cq, dtype=np.float64)
     inv = 1.0 / w.dt
-    args = (tk, Rc, Ic, has_imag, cq, w.values, w.t0, w.n, h.values, h.t0, h.n, inv)
+    args = (tk, Rc, Ic, has_imag, cq, w.vd, w.t0, w.n, h.vd, h.t0, h.n, inv)
     if tz is None:
         kernels["conv_uniform"](*args, float(t_start), float(dt), int(nt), float(polarity), out)
     else:
