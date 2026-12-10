@@ -190,7 +190,8 @@ def test_no_lateral_wraparound_from_a_reflector_at_one_lattice_edge():
     right edge (plain replication with the 2-wavelength pad of the design: 4.8e-3 of the peak). The pad
     is replicated over its inner half and cross-faded to the opposite edge over its outer half; with
     the default 3 wavelengths every trace is within 5e-4 of the peak of a run with a 6 km pad (measured
-    2.7e-4, the worst case: a 2D line termination with the sharp default 5 deg taper)."""
+    1.4e-4, of which 8.5e-5 lateral and the rest the default time pad; the worst case: a 2D line
+    termination with the sharp default 5 deg taper)."""
     e = edge_layer_model()
     kw = dict(method="psf", dt=0.002, window=(0.85, 1.3), dtype="float64")
     ref = seis.synthesize(e, WAV, psf=seis.Illumination(lateral_pad=6000.0, time_pad=0.5), **kw).data

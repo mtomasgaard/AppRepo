@@ -34,7 +34,7 @@ push at every stable point; keep this file current.
 | 1 | Research (`research.md`) | subagent | done (commit 48a2556) |
 | 2 | Design (`design.md`) reconciled with the research | lead session | done (draft 2) |
 | 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | subagent | done (commits f35b119, ffc9729, 1a5dc13, 1e4853c) |
-| 4 | Method psf (vertical-time resolution function), depth output, tests, figures | subagent | running (core committed, see below) |
+| 4 | Method psf (vertical-time resolution function), depth output, tests, figures | subagent | done (see "Step 4 state") |
 | 5 | Adapters (xtgeo / zcorn, refinement), SEG-Y / npz, a 4D demo on a sample grid, benchmarks | subagent | not started |
 | 6 | Independent theory review, then fixes | reviewer subagent | not started |
 
@@ -108,10 +108,24 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
   figures) and design.md 12 items 15-27 drafted. Benchmark rerun after the fix: 1e6 x 50 double 42 s,
   peak 7.7 GB (container restarted during the single-precision case). Next: rerun benchmark to JSON,
   methods.md 11-13 rows (tests, performance, limits).
+* Piece 7 (step 4 done): benchmark `docs/seismic/bench/bench_psf_2026-12-10.json` (writes after every
+  case), methods.md 11 (psf test rows), 12.1 (psf performance), 13 (psf limits), 14 (usage);
+  design.md 12 items 15-28. 20 psf tests (17 functions); suite 115 passed with Numba, 87 + 28 skipped without.
 
 ### Open for step 5 (performance and adapters)
 
 * At 1e5 traces x 150 layers, per element (with stretch): synthesis 3.4 s, layer stacks 1.25 s
   (numpy), reflectivity 0.8 s, automatic-window pre-pass 0.6 s. A compiled layer builder and a
   times-only pre-pass would save up to half the run without stretch.
-* Benchmarks not yet run: 1e6 traces, 300 layers, 1 core, psf.
+* psf (methods.md 12.1): 1.4x method 1d at 1e5 x 150; DTFT is the largest item. At 1e6 traces the
+  spectra of all sub-angle sets (13.7 GB) exceed `memory_gb` (default 4), so each stack is a pass that
+  recomputes layers, reflectivity and exponentials (DTFT 45 % of 64 s): sharing the exponentials
+  across passes, or a pass per sub-angle with an accumulator, are the next gains. Peak 7.7 GB at
+  1e6 x 50 (double), 5.3 GB single; 1e6 x 150 estimated 10.7 / 8.3 GB (not run).
+* psf needs a regular lattice (`dx`, `dy`): `TraceGeometry.from_zcorn` lattices are taken as regular
+  with the median spacing (reported). Real corner-point grids (rotated, irregular, faulted) need a
+  resampling onto a regular lattice before psf; refine laterally where the warning says (a 25 m grid
+  at 30 Hz, 45 + 5 deg aliases steep dips above 38 Hz; 8 m carries the whole band).
+* psf lattice edges continue flat into the pad: keep a few hundred metres of grid around the area
+  to be interpreted (diffractions of the lattice ends, methods.md 7a.2).
+* Benchmarks not yet run: 300 layers, 1e6 x 150, 1 core.

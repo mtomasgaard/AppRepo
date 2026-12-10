@@ -10,8 +10,8 @@ literature are in `research.md`.
 
 Scope of this step: elastic properties on a grid (with batch dims for realisations and time steps)
 -> layer stacks -> exact two-way times -> reflection coefficients -> method `"1d"` -> angle stacks,
-time or depth domain, 4D outputs. Method `"psf"` (simulated prestack-depth-migrated image) is the
-next step; `synthesize(method="psf")` raises `NotImplementedError("PSF: next step")`.
+time or depth domain, 4D outputs; and method `"psf"` (simulated prestack-depth-migrated image:
+lateral resolution, dip-limited aperture), section 7a.
 
 ## 1. The pipeline at a glance
 
@@ -334,14 +334,15 @@ events: times are each element's own exact `t_k` (or the base's, with `time_refe
   window only, so a batch equals element-by-element runs bit for bit.
 * **Lateral pad.** `lateral_pad` (default 3 dominant wavelengths `3 v / f_peak`, 300 m here): the edge
   traces are replicated over the inner half of the pad and cross-faded (cosine) to the opposite edge's
-  traces over the outer half, so the periodic FFT sees no step where the two pads meet. A layer that
-  ends at one lattice edge leaks into the far edge (against a 6 km pad, fraction of the peak):
+  traces over the outer half, so the periodic FFT sees no step where the two pads meet (plain
+  replication with 2 wavelengths leaked 4.9e-3 of the peak, measured during development). A layer that
+  ends at one lattice edge, largest difference from a run with a 6 km pad, fraction of the peak:
 
-  | pad | plain replication | replication + cross-fade |
+  | pad | lateral only (time pad 0.5 s in both) | with the default time pad |
   |---|---|---|
-  | 2 wavelengths | 4.9e-3 | 8.7e-4 |
-  | 3 wavelengths (default) | | 2.7e-4 (`test_no_lateral_wraparound_from_a_reflector_at_one_lattice_edge`) |
-  | 4 wavelengths | | 1.4e-4 |
+  | 2 wavelengths | 3.7e-4 | 3.6e-4 |
+  | 3 wavelengths (default) | 8.5e-5 | 1.4e-4 (`test_no_lateral_wraparound_from_a_reflector_at_one_lattice_edge`, limit 5e-4) |
+  | 4 wavelengths | 4.2e-5 | 1.2e-4 |
 
   This is the worst case (a 2D line termination with the sharp default taper). Replicated edges are a
   model assumption: the structure continues flat beyond the grid, so a dipping reflector bends at the
@@ -395,8 +396,8 @@ events: times are each element's own exact `t_k` (or the base's, with `time_refe
 *Layers dipping 6 deg, a 40 m normal fault and a low-impedance wedge pinching out (10 deg stack).
 1d draws the fault as a vertical cut; psf smears it over the lateral resolution and adds the
 diffractions a migration with a 45 deg aperture leaves; the difference (same colour scale) is largest
-at the fault (half the 1d peak) and small on the 6 deg layers (dip stretch and correction, about
-cos 6 deg = 0.5 %).*
+at the fault (half the 1d peak) and small on the 6 deg layers (the dip stretch, of the order of
+1 - cos 6 deg = 0.5 %).*
 
 ![4D: base, monitor with a velocity drop, difference and time shift](img/psf_4d.png)
 
@@ -499,12 +500,24 @@ or with `LOGATLAS_NUMBA=0`, `require` returns None and the numpy path runs (abou
 | Batch = element by element; streaming = in memory | `test_batch_equals_element_by_element`, `test_streaming_callback_equals_in_memory` | bit-identical |
 | Zero-thickness and 4 mm cells = model without them | `test_zero_thickness_cell_equals_model_without_it` | bit-identical |
 | Fill rules (copy, background, active mask) | `test_fill_rules` | bit-identical to the hand-filled model |
-| API rules (no v_overburden default, psf placeholder, dz needed, no half-spaces) | `test_api_rules` | raises / zeros |
+| API rules (no v_overburden default, unknown method, psf needs dx / dy, dz needed, no half-spaces) | `test_api_rules` | raises / zeros |
 | Report, Nyquist warning, thin-cell count | `test_report_records_choices_and_sampling_warning` | - |
 | Depth trace = continuous trace at `t(z)`; td_reference own / base | `test_depth_output_evaluates_the_continuous_trace_at_t_of_z`, `test_depth_reference_own_vs_base_4d` | 2e-5 r; 1e-12, within 1 m |
 | QC reflectivity | `test_reflectivity_qc_function` | 1e-15 |
 | On-demand kernel not in the warm-up | `test_on_demand_kernel_is_not_in_the_warm_up` | - |
 | Geometry: planar refine, corner convention, faults, cell tops, clamp, gathers | `test_seismic_geometry.py` (5 tests) | 1e-9; exact |
+| **psf**: laterally invariant model = 1d (stretch on / off; post-critical stack) | `test_laterally_invariant_model_equals_1d`, `test_laterally_invariant_postcritical_equals_1d` | 8.5e-7 / 1.2e-6; 4.4e-7 of sum \|R\| (limit sum \|R\| (1e-5 + table bound + band tail)) |
+| psf with H independent of k = 1d for a laterally varying model | `test_h_independent_of_k_equals_1d_for_a_laterally_varying_model` | 2.8e-6 of sum \|R\| (same limit) |
+| Planar dipping reflector 15 / 30 / 40 deg, theta 0 / 25: `r w(cos theta cos phi (tau - tau0))`, `r cos phi` without dip correction | `test_planar_dipping_reflector` | 1.1e-5 to 3e-5 r (limit 5e-5 r) |
+| Dips 52 / 60 deg beyond max dip + taper not imaged | `test_dip_beyond_the_aperture_is_not_imaged` | 3.9e-5, 1.8e-5 r (limit 5e-5) |
+| No lateral wrap-around (layer ending at one edge); no time wrap-around (fault tails) | `test_no_lateral_wraparound_from_a_reflector_at_one_lattice_edge`, `test_no_time_wraparound_of_fault_tails` | 1.4e-4, 2.7e-4 of the peak (limits 5e-4, 1e-3) |
+| psf Numba = numpy; exponential recurrence vs 80-bit | `test_numba_equals_numpy` (psf), `test_exponential_recurrence_error` | 7.6e-15 of the peak; 4.8e-13 (direct exp 5.1e-13) |
+| psf batch = element by element, output real | `test_batch_equals_element_by_element_and_output_is_real` | bit-identical |
+| Point scatterer: spectrum inside cone and band, symmetric; azimuthal max dip; dip-azimuth convention | `test_point_scatterer_spectrum_in_the_cone_and_band_and_symmetric`, `test_point_scatterer_azimuthal_max_dip`, `test_azimuth_convention_dip_direction_clockwise_from_north` | 3.5e-7 energy beyond 55 deg, 7.5e-11 beyond the band, symmetric 2.5e-16; amplitudes 1 / 0 / 0.5 to 5e-3 |
+| psf 4D (time_reference, time shift) and depth output vs 1d | `test_4d_outputs_and_depth_consistent_with_1d_for_a_laterally_invariant_model` | invariant bound; identical shifts; depth 9.3e-6 of the peak (limit 1e-4) |
+| psf whole-element skip = recomputation | `test_whole_element_skip_only` | bit-identical |
+| psf single precision | `test_single_precision_within_1e5_of_the_peak` | 1.1e-7 of the peak |
+| psf lattice sampling warning | `test_lattice_sampling_warning_and_report` | warns at 12.5 m, not at 4 m |
 
 Run: `.venv/bin/python -m pytest tests/test_seismic_*.py -q`, and again with `LOGATLAS_NUMBA=0`
 (the Numba-only comparisons then skip).
@@ -550,6 +563,56 @@ size is what budgets a run. The brief set the reference rates from the research:
 * Output memory: 1e5 traces x 3 stacks x ~90 samples x 4 B = 105 MB per element; stream with
   `batch_callback` for many elements.
 
+### 12.1 Method psf
+
+**What.** Seconds per realisation-step of `synthesize(method="psf")` and the peak resident memory of
+the process during the call (model arrays, output and Python included; high-water mark reset after
+the model is built), on the benchmark models above: lattices 100 x 100 and 316 x 316 at 25 m, 50 / 150
+cells, 3 stacks with `n_q=3`, max dip 45 deg, taper 5 deg, reference velocity from the grid (2871 m/s),
+Ricker 30 Hz, dt 4 ms, automatic window, 2 batch elements (1 for the numpy reference and the 1e6
+case); plus method 1d on the same model, single precision, and a 1000 x 1000 lattice (1e6 traces) x 50
+cells for the memory plan.
+
+**How.** `.venv/bin/python scripts/bench_seismic.py --method psf` (2026-12-10, commit 2578625), every
+case in its own process. 4 cores (Intel Xeon 2.3 GHz; the 1d run above had 2.1 GHz), 15.7 GB, Python
+3.13.18, numpy 2.5.5, scipy 1.18.1, numba 0.68.1 (4 threads, OpenMP). Raw numbers:
+`docs/seismic/bench/bench_psf_2026-12-10.json`. This container ran about 1.5x slower than the one
+before a restart (same code: 1e5 x 150 psf 5.4 s, 1d 3.2 s, 1e6 x 50 42 s), so compare cases within a
+run; timings on shared cloud machines vary by tens of percent.
+
+**Why.** The same budget question as for 1d; psf adds lateral FFTs per frequency and spectra that
+scale with traces x frequencies, so memory is the second limit.
+
+**Result.** Seconds per realisation-step, 3 stacks, peak memory with the stretch:
+
+| traces x layers | Numba, stretch | Numba, no stretch | numpy, stretch | numpy, no stretch | peak memory |
+|---|---|---|---|---|---|
+| 1e4 x 50 | 0.64 | 0.32 | 3.2 | 2.6 | 0.74 GB |
+| 1e4 x 150 | 0.80 | 0.57 | 6.7 | 6.5 | 1.0 GB |
+| 1e5 x 50 | 4.8 | 3.2 | - | - | 2.4 GB |
+| 1e5 x 150 | 7.0 | 5.1 | - | - | 3.1 GB |
+| 1e5 x 150, single precision | 6.4 | | | | 2.3 GB |
+| 1e5 x 150, method 1d (same run) | 4.9 | | | | 1.4 GB |
+| 1e6 x 50, double (3 passes, one per stack) | 64 | | | | 7.7 GB |
+| 1e6 x 50, single | 54 | | | | 5.3 GB |
+
+* psf costs 1.4x method 1d at 1e5 x 150 with the stretch (same run). Per element at 1e5 x 150:
+  DTFT 2.6 s, lateral FFTs 1.2 s, layer stacks 0.5 s, reflectivity 0.95 s, inverse DFT 0.6 s, filter
+  0.5 s, pre-pass 0.5 s. Padded lattice 343 x 343, period 0.84 s, 99 band frequencies up to 117 Hz.
+* Memory at 1e6 traces: spectra 4.6 GB per pass (3 sub-angle sets x 102 frequencies x 1e6 x 16 B),
+  model 1.5 GB (vp, vs, rho, interfaces in float64), output 1.1 GB (float32), ~0.6 GB else: 7.7 GB;
+  single precision 5.3 GB. With 150 layers the model is 4.5 GB: ~10.7 GB double, ~8.3 GB single
+  (estimated, not run). 16 GB holds 1e6 traces in either precision; beyond that, single precision or
+  `batch_callback` streaming (the output of only one element in memory).
+* The spectra of all 9 sub-angle sets (13.7 GB) exceed the 4 GB budget at 1e6 traces, so each stack is
+  a pass and the layer stacks, reflectivity and exponentials are recomputed per pass: the DTFT then
+  takes 45 % of the run. A pass per stack with shared exponentials, or a larger `memory_gb` where
+  memory allows, are the next gains.
+* The 25 m benchmark lattice is too coarse for 45 + 5 deg at 30 Hz: the steepest dips alias above
+  38 Hz, where the Ricker is still 0.89 of its peak (warning; 8 m needed for the whole band). The
+  cost does not depend on it; the image does (section 7a.2).
+* Not run: 300 layers, 1e6 traces with 150 layers, 1 core (step 5).
+
 ## 13. Approximations and limits, in one place
 
 * Primaries only: no multiples, transmission loss, attenuation, mode conversion in the output (the
@@ -557,8 +620,17 @@ size is what budgets a run. The brief set the reference rates from the research:
 * Angle domain: theta is the local incidence angle at every interface (as in migrated angle
   gathers), not derived from offsets by ray tracing; the same theta at every interface regardless of
   the layer velocities above it.
-* Vertical 1D: each trace sees only its own column; lateral resolution (Fresnel zone, migration
-  aperture, dip limits) is method "psf" (next step).
+* Method 1d: each trace sees only its own column; lateral resolution (Fresnel zone, migration
+  aperture, dip limits) is method "psf".
+* Method psf: a stationary resolution function (the same PSF everywhere: no overburden effects,
+  shadow zones or acquisition footprint); one constant reference velocity for the dip <-> wavenumber
+  mapping (a target 15 % faster than `v` has its dips misjudged by ~15 % in tan phi; times are exact
+  regardless); the illumination is a plain dip cone (or a user function of dip and azimuth), the same
+  for every stack angle; Born / primaries only, no transmission or multiples; the reflectivity is the
+  vertical contrast of vertically adjacent cells (staircase interfaces of a corner-point grid are
+  imaged as staircases, smoothed by the PSF); the lattice is taken as regular, its edges continue flat
+  into the pad (diffractions from the lattice ends: 2e-4 r at 1 km on a 30 deg reflector); lateral
+  sampling must carry the steepest illuminated dips (warning, refine laterally).
 * Wavelet tables: error `max(7.4e-10 f_p^2, 1e-5)` of the peak for the Ricker; Ormsby truncated at
   the user's `length`; `from_samples` assumes the wavelet is zero outside its samples.
 * Output samples are exact values of the continuous trace; aliasing is the user's choice of `dt`
@@ -586,7 +658,16 @@ out.timeshift       # (n_real, n_step, nx, ny, nt): t_own - t_base on the base t
 out.report          # what was assumed, filled, clamped, warned; timings; kernels used
 ```
 
-For the next method: `Earth.layers(index, traces)` gives the media and exact `t_k` of every trace;
+Method psf on the same earth:
+
+```python
+out = seis.synthesize(earth, seis.Wavelet.ricker(30), method="psf",
+                      psf=seis.Illumination(max_dip=45, taper=5),   # velocity=None: from the grid
+                      stacks=[(5, 15), (15, 25), (25, 35)], dt=0.004)
+out.report["psf"]   # reference velocity, pads, period, band, passes, lateral sampling check
+```
+
+Building blocks: `Earth.layers(index, traces)` gives the media and exact `t_k` of every trace;
 `reflection.interface_reflectivity(vp, vs, rho, theta, weights, method, average)` gives the
 weighted `R_k` per stack (real and imaginary parts); `synth.angle_plan` the sub-angles, weights and
 stretch factors; `Wavelet.spectrum` the exact spectrum of the wavelet the 1D path uses.

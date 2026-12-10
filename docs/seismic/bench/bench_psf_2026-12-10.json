@@ -1,0 +1,949 @@
+{
+ "environment": {
+  "date": "2026-12-10T11:00:11",
+  "commit": "2578625",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cores": 4,
+  "memory_gb": 15.7,
+  "python": "3.13.18",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "numba": "0.68.1",
+  "numba_threads": 4,
+  "numba_threading_layer": "omp",
+  "command": ".venv/bin/python scripts/bench_seismic.py --method psf"
+ },
+ "kernels": {
+  "wanted": true,
+  "numba": "0.68.1",
+  "error": null,
+  "ready": [
+   "seismic"
+  ],
+  "failed": {},
+  "compileSeconds": {
+   "seismic": 0.606
+  },
+  "cacheDir": "/root/.cache/logatlas/numba"
+ },
+ "records": [
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf",
+   "traces": 10000,
+   "layers": 50,
+   "angle_stretch": true,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    100,
+    100
+   ],
+   "interfaces": 51,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 93,
+   "seconds_total": 1.285,
+   "seconds_per_element": 0.642,
+   "timings": {
+    "window_pass_s": 0.068,
+    "layers_s": 0.033,
+    "reflectivity_s": 0.072,
+    "psf_dtft_s": 0.221,
+    "psf_fft_s": 0.489,
+    "psf_filter_s": 0.157,
+    "psf_inverse_s": 0.174,
+    "psf_total_s": 1.212
+   },
+   "model_gb": 0.022,
+   "output_gb": 0.021,
+   "rss_before_gb": 0.187,
+   "peak_rss_gb": 0.736,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2871.214673845287,
+    "padded_lattice": [
+     125,
+     125
+    ],
+    "period_s": 0.864,
+    "n_time": 216,
+    "n_freq": 102,
+    "f_band_hz": 117.10599353553809,
+    "passes": 1,
+    "freq_block": 102,
+    "spectra_bytes_per_pass": 146880000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39262440271227506,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69637764711622,
+     "spectrum_at_f_alias_rel": 0.8849957143836896,
+     "dx_needed_m": 8.00152163718675
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf numpy reference",
+   "traces": 10000,
+   "layers": 50,
+   "angle_stretch": true,
+   "numba": false,
+   "elements": 1,
+   "lattice": [
+    100,
+    100
+   ],
+   "interfaces": 51,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 92,
+   "seconds_total": 3.167,
+   "seconds_per_element": 3.167,
+   "timings": {
+    "window_pass_s": 0.023,
+    "layers_s": 0.02,
+    "reflectivity_s": 0.663,
+    "psf_dtft_s": 1.201,
+    "psf_fft_s": 0.228,
+    "psf_filter_s": 0.873,
+    "psf_inverse_s": 0.098,
+    "psf_total_s": 3.139
+   },
+   "model_gb": 0.015,
+   "output_gb": 0.01,
+   "rss_before_gb": 0.088,
+   "peak_rss_gb": 0.581,
+   "peak_is_during_synthesize": true,
+   "kernels": "numpy",
+   "psf": {
+    "velocity_m_s": 2871.0673536975123,
+    "padded_lattice": [
+     125,
+     125
+    ],
+    "period_s": 0.864,
+    "n_time": 216,
+    "n_freq": 102,
+    "f_band_hz": 117.10599353553809,
+    "passes": 1,
+    "freq_block": 102,
+    "spectra_bytes_per_pass": 146880000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.3926445490473839,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69444347062426,
+     "spectrum_at_f_alias_rel": 0.8850482842320481,
+     "dx_needed_m": 8.001111084342773
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf",
+   "traces": 10000,
+   "layers": 50,
+   "angle_stretch": false,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    100,
+    100
+   ],
+   "interfaces": 51,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 89,
+   "seconds_total": 0.63,
+   "seconds_per_element": 0.315,
+   "timings": {
+    "window_pass_s": 0.049,
+    "layers_s": 0.031,
+    "reflectivity_s": 0.04,
+    "psf_dtft_s": 0.113,
+    "psf_fft_s": 0.159,
+    "psf_filter_s": 0.053,
+    "psf_inverse_s": 0.129,
+    "psf_total_s": 0.577
+   },
+   "model_gb": 0.022,
+   "output_gb": 0.02,
+   "rss_before_gb": 0.187,
+   "peak_rss_gb": 0.455,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2871.214673845287,
+    "padded_lattice": [
+     125,
+     125
+    ],
+    "period_s": 0.84,
+    "n_time": 210,
+    "n_freq": 99,
+    "f_band_hz": 117.77877807617186,
+    "passes": 1,
+    "freq_block": 99,
+    "spectra_bytes_per_pass": 47520000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39488006547081894,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.48104564475439,
+     "spectrum_at_f_alias_rel": 0.8907931407445883,
+     "dx_needed_m": 7.9558147607275265
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf numpy reference",
+   "traces": 10000,
+   "layers": 50,
+   "angle_stretch": false,
+   "numba": false,
+   "elements": 1,
+   "lattice": [
+    100,
+    100
+   ],
+   "interfaces": 51,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 88,
+   "seconds_total": 2.644,
+   "seconds_per_element": 2.644,
+   "timings": {
+    "window_pass_s": 0.026,
+    "layers_s": 0.017,
+    "reflectivity_s": 0.65,
+    "psf_dtft_s": 1.425,
+    "psf_fft_s": 0.076,
+    "psf_filter_s": 0.311,
+    "psf_inverse_s": 0.083,
+    "psf_total_s": 2.615
+   },
+   "model_gb": 0.015,
+   "output_gb": 0.01,
+   "rss_before_gb": 0.087,
+   "peak_rss_gb": 0.345,
+   "peak_is_during_synthesize": true,
+   "kernels": "numpy",
+   "psf": {
+    "velocity_m_s": 2871.0673536975123,
+    "padded_lattice": [
+     125,
+     125
+    ],
+    "period_s": 0.84,
+    "n_time": 210,
+    "n_freq": 99,
+    "f_band_hz": 117.77877807617186,
+    "passes": 1,
+    "freq_block": 99,
+    "spectra_bytes_per_pass": 47520000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39490032754844784,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.47912251680669,
+     "spectrum_at_f_alias_rel": 0.8908444107589997,
+     "dx_needed_m": 7.9554065530735
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf",
+   "traces": 10000,
+   "layers": 150,
+   "angle_stretch": true,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    100,
+    100
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 87,
+   "seconds_total": 1.602,
+   "seconds_per_element": 0.801,
+   "timings": {
+    "window_pass_s": 0.119,
+    "layers_s": 0.087,
+    "reflectivity_s": 0.191,
+    "psf_dtft_s": 0.525,
+    "psf_fft_s": 0.376,
+    "psf_filter_s": 0.122,
+    "psf_inverse_s": 0.132,
+    "psf_total_s": 1.48
+   },
+   "model_gb": 0.067,
+   "output_gb": 0.019,
+   "rss_before_gb": 0.248,
+   "peak_rss_gb": 1.01,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2871.223835691639,
+    "padded_lattice": [
+     125,
+     125
+    ],
+    "period_s": 0.84,
+    "n_time": 210,
+    "n_freq": 99,
+    "f_band_hz": 117.10599353553809,
+    "passes": 1,
+    "freq_block": 99,
+    "spectra_bytes_per_pass": 142560000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.3926231498791079,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69649793363579,
+     "spectrum_at_f_alias_rel": 0.8849924447687869,
+     "dx_needed_m": 8.001547169485846
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf numpy reference",
+   "traces": 10000,
+   "layers": 150,
+   "angle_stretch": true,
+   "numba": false,
+   "elements": 1,
+   "lattice": [
+    100,
+    100
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 86,
+   "seconds_total": 6.723,
+   "seconds_per_element": 6.723,
+   "timings": {
+    "window_pass_s": 0.07,
+    "layers_s": 0.053,
+    "reflectivity_s": 2.019,
+    "psf_dtft_s": 3.726,
+    "psf_fft_s": 0.167,
+    "psf_filter_s": 0.57,
+    "psf_inverse_s": 0.066,
+    "psf_total_s": 6.649
+   },
+   "model_gb": 0.045,
+   "output_gb": 0.01,
+   "rss_before_gb": 0.115,
+   "peak_rss_gb": 0.858,
+   "peak_is_during_synthesize": true,
+   "kernels": "numpy",
+   "psf": {
+    "velocity_m_s": 2871.346148310924,
+    "padded_lattice": [
+     125,
+     125
+    ],
+    "period_s": 0.84,
+    "n_time": 210,
+    "n_freq": 99,
+    "f_band_hz": 117.10599353553809,
+    "passes": 1,
+    "freq_block": 99,
+    "spectra_bytes_per_pass": 142560000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.3926064250527118,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69810378454257,
+     "spectrum_at_f_alias_rel": 0.8849487914121409,
+     "dx_needed_m": 8.001888031170145
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf",
+   "traces": 10000,
+   "layers": 150,
+   "angle_stretch": false,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    100,
+    100
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 83,
+   "seconds_total": 1.137,
+   "seconds_per_element": 0.568,
+   "timings": {
+    "window_pass_s": 0.107,
+    "layers_s": 0.084,
+    "reflectivity_s": 0.128,
+    "psf_dtft_s": 0.392,
+    "psf_fft_s": 0.164,
+    "psf_filter_s": 0.062,
+    "psf_inverse_s": 0.153,
+    "psf_total_s": 1.026
+   },
+   "model_gb": 0.067,
+   "output_gb": 0.019,
+   "rss_before_gb": 0.248,
+   "peak_rss_gb": 0.674,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2871.223835691639,
+    "padded_lattice": [
+     125,
+     125
+    ],
+    "period_s": 0.784,
+    "n_time": 196,
+    "n_freq": 93,
+    "f_band_hz": 117.77877807617186,
+    "passes": 1,
+    "freq_block": 93,
+    "spectra_bytes_per_pass": 44640000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39487880544001175,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.48116524416451,
+     "spectrum_at_f_alias_rel": 0.8907899519609124,
+     "dx_needed_m": 7.955840147179159
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf numpy reference",
+   "traces": 10000,
+   "layers": 150,
+   "angle_stretch": false,
+   "numba": false,
+   "elements": 1,
+   "lattice": [
+    100,
+    100
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 82,
+   "seconds_total": 6.489,
+   "seconds_per_element": 6.489,
+   "timings": {
+    "window_pass_s": 0.078,
+    "layers_s": 0.062,
+    "reflectivity_s": 1.995,
+    "psf_dtft_s": 3.804,
+    "psf_fft_s": 0.077,
+    "psf_filter_s": 0.33,
+    "psf_inverse_s": 0.081,
+    "psf_total_s": 6.408
+   },
+   "model_gb": 0.045,
+   "output_gb": 0.009,
+   "rss_before_gb": 0.111,
+   "peak_rss_gb": 0.624,
+   "peak_is_during_synthesize": true,
+   "kernels": "numpy",
+   "psf": {
+    "velocity_m_s": 2871.346148310924,
+    "padded_lattice": [
+     125,
+     125
+    ],
+    "period_s": 0.784,
+    "n_time": 196,
+    "n_freq": 93,
+    "f_band_hz": 117.77877807617186,
+    "passes": 1,
+    "freq_block": 93,
+    "spectra_bytes_per_pass": 44640000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.394861984527973,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.48276192201243,
+     "spectrum_at_f_alias_rel": 0.8907473776569421,
+     "dx_needed_m": 7.9561790617684425
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf",
+   "traces": 99856,
+   "layers": 50,
+   "angle_stretch": true,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    316,
+    316
+   ],
+   "interfaces": 51,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 94,
+   "seconds_total": 9.619,
+   "seconds_per_element": 4.81,
+   "timings": {
+    "window_pass_s": 0.456,
+    "layers_s": 0.388,
+    "reflectivity_s": 0.679,
+    "psf_dtft_s": 2.458,
+    "psf_fft_s": 2.979,
+    "psf_filter_s": 1.21,
+    "psf_inverse_s": 1.353,
+    "psf_total_s": 9.16
+   },
+   "model_gb": 0.224,
+   "output_gb": 0.21,
+   "rss_before_gb": 0.39,
+   "peak_rss_gb": 2.437,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2871.00316231847,
+    "padded_lattice": [
+     343,
+     343
+    ],
+    "period_s": 0.864,
+    "n_time": 216,
+    "n_freq": 102,
+    "f_band_hz": 117.10599353553809,
+    "passes": 1,
+    "freq_block": 35,
+    "spectra_bytes_per_pass": 1466684928,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.3926533279980335,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69360069753309,
+     "spectrum_at_f_alias_rel": 0.8850711875566062,
+     "dx_needed_m": 8.000932195347461
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf",
+   "traces": 99856,
+   "layers": 50,
+   "angle_stretch": false,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    316,
+    316
+   ],
+   "interfaces": 51,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 90,
+   "seconds_total": 6.479,
+   "seconds_per_element": 3.24,
+   "timings": {
+    "window_pass_s": 0.47,
+    "layers_s": 0.382,
+    "reflectivity_s": 0.52,
+    "psf_dtft_s": 1.963,
+    "psf_fft_s": 1.268,
+    "psf_filter_s": 0.531,
+    "psf_inverse_s": 1.261,
+    "psf_total_s": 6.006
+   },
+   "model_gb": 0.224,
+   "output_gb": 0.201,
+   "rss_before_gb": 0.389,
+   "peak_rss_gb": 1.375,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2871.00316231847,
+    "padded_lattice": [
+     343,
+     343
+    ],
+    "period_s": 0.84,
+    "n_time": 210,
+    "n_freq": 99,
+    "f_band_hz": 117.77877807617186,
+    "passes": 1,
+    "freq_block": 71,
+    "spectra_bytes_per_pass": 474515712,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39490915693496415,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.47828455786554,
+     "spectrum_at_f_alias_rel": 0.8908667476581721,
+     "dx_needed_m": 7.955228685940976
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf",
+   "traces": 99856,
+   "layers": 150,
+   "angle_stretch": true,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    316,
+    316
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 88,
+   "seconds_total": 14.056,
+   "seconds_per_element": 7.028,
+   "timings": {
+    "window_pass_s": 1.028,
+    "layers_s": 0.98,
+    "reflectivity_s": 1.905,
+    "psf_dtft_s": 5.271,
+    "psf_fft_s": 2.466,
+    "psf_filter_s": 0.972,
+    "psf_inverse_s": 1.274,
+    "psf_total_s": 13.025
+   },
+   "model_gb": 0.67,
+   "output_gb": 0.196,
+   "rss_before_gb": 0.836,
+   "peak_rss_gb": 3.05,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2870.989756635208,
+    "padded_lattice": [
+     343,
+     343
+    ],
+    "period_s": 0.84,
+    "n_time": 210,
+    "n_freq": 99,
+    "f_band_hz": 117.10599353553809,
+    "passes": 1,
+    "freq_block": 35,
+    "spectra_bytes_per_pass": 1423547136,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39265516143757634,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69342469338284,
+     "spectrum_at_f_alias_rel": 0.8850759704578793,
+     "dx_needed_m": 8.00089483629324
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf",
+   "traces": 99856,
+   "layers": 150,
+   "angle_stretch": false,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    316,
+    316
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 84,
+   "seconds_total": 10.257,
+   "seconds_per_element": 5.128,
+   "timings": {
+    "window_pass_s": 1.131,
+    "layers_s": 0.84,
+    "reflectivity_s": 1.289,
+    "psf_dtft_s": 3.813,
+    "psf_fft_s": 1.255,
+    "psf_filter_s": 0.476,
+    "psf_inverse_s": 1.307,
+    "psf_total_s": 9.122
+   },
+   "model_gb": 0.67,
+   "output_gb": 0.187,
+   "rss_before_gb": 0.836,
+   "peak_rss_gb": 1.879,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2870.989756635208,
+    "padded_lattice": [
+     343,
+     343
+    ],
+    "period_s": 0.792,
+    "n_time": 198,
+    "n_freq": 94,
+    "f_band_hz": 117.77877807617186,
+    "passes": 1,
+    "freq_block": 71,
+    "spectra_bytes_per_pass": 450550272,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39491100090778325,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.47810955909905,
+     "spectrum_at_f_alias_rel": 0.8908714122635769,
+     "dx_needed_m": 7.955191540291873
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "single",
+   "case": "psf single precision",
+   "traces": 99856,
+   "layers": 150,
+   "angle_stretch": true,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    316,
+    316
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 88,
+   "seconds_total": 12.894,
+   "seconds_per_element": 6.447,
+   "timings": {
+    "window_pass_s": 1.311,
+    "layers_s": 0.967,
+    "reflectivity_s": 1.816,
+    "psf_dtft_s": 4.79,
+    "psf_fft_s": 1.713,
+    "psf_filter_s": 1.084,
+    "psf_inverse_s": 1.062,
+    "psf_total_s": 11.578
+   },
+   "model_gb": 0.67,
+   "output_gb": 0.196,
+   "rss_before_gb": 0.853,
+   "peak_rss_gb": 2.268,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2870.989756635208,
+    "padded_lattice": [
+     343,
+     343
+    ],
+    "period_s": 0.84,
+    "n_time": 210,
+    "n_freq": 99,
+    "f_band_hz": 117.10599353553809,
+    "passes": 1,
+    "freq_block": 35,
+    "spectra_bytes_per_pass": 711773568,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39265516143757634,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69342469338284,
+     "spectrum_at_f_alias_rel": 0.8850759704578793,
+     "dx_needed_m": 8.00089483629324
+    }
+   }
+  },
+  {
+   "method": "1d",
+   "precision": "double",
+   "case": "1d on the same model",
+   "traces": 99856,
+   "layers": 150,
+   "angle_stretch": true,
+   "numba": true,
+   "elements": 2,
+   "lattice": [
+    316,
+    316
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 88,
+   "seconds_total": 9.769,
+   "seconds_per_element": 4.885,
+   "timings": {
+    "window_pass_s": 1.005,
+    "layers_s": 0.872,
+    "reflectivity_s": 1.33,
+    "synthesis_s": 6.431
+   },
+   "model_gb": 0.67,
+   "output_gb": 0.196,
+   "rss_before_gb": 0.836,
+   "peak_rss_gb": 1.413,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba"
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "case": "psf 1e6 traces",
+   "traces": 1000000,
+   "layers": 50,
+   "angle_stretch": true,
+   "numba": true,
+   "elements": 1,
+   "lattice": [
+    1000,
+    1000
+   ],
+   "interfaces": 51,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 96,
+   "seconds_total": 63.942,
+   "seconds_per_element": 63.942,
+   "timings": {
+    "window_pass_s": 2.205,
+    "layers_s": 6.068,
+    "reflectivity_s": 2.215,
+    "psf_dtft_s": 28.586,
+    "psf_fft_s": 13.924,
+    "psf_filter_s": 4.647,
+    "psf_inverse_s": 6.172,
+    "psf_total_s": 61.733
+   },
+   "model_gb": 1.498,
+   "output_gb": 1.073,
+   "rss_before_gb": 1.751,
+   "peak_rss_gb": 7.682,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2870.967100471617,
+    "padded_lattice": [
+     1024,
+     1024
+    ],
+    "period_s": 0.864,
+    "n_time": 216,
+    "n_freq": 102,
+    "f_band_hz": 117.10599353553809,
+    "passes": 3,
+    "freq_block": 4,
+    "spectra_bytes_per_pass": 4896000000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39265826006576016,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69312723903136,
+     "spectrum_at_f_alias_rel": 0.8850840535929607,
+     "dx_needed_m": 8.00083169793412
+    }
+   }
+  },
+  {
+   "method": "psf",
+   "precision": "single",
+   "case": "psf 1e6 traces",
+   "traces": 1000000,
+   "layers": 50,
+   "angle_stretch": true,
+   "numba": true,
+   "elements": 1,
+   "lattice": [
+    1000,
+    1000
+   ],
+   "interfaces": 51,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 96,
+   "seconds_total": 53.781,
+   "seconds_per_element": 53.781,
+   "timings": {
+    "window_pass_s": 2.654,
+    "layers_s": 5.791,
+    "reflectivity_s": 2.16,
+    "psf_dtft_s": 25.781,
+    "psf_fft_s": 7.168,
+    "psf_filter_s": 4.328,
+    "psf_inverse_s": 5.754,
+    "psf_total_s": 51.122
+   },
+   "model_gb": 1.498,
+   "output_gb": 1.073,
+   "rss_before_gb": 1.766,
+   "peak_rss_gb": 5.343,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2870.967100471617,
+    "padded_lattice": [
+     1024,
+     1024
+    ],
+    "period_s": 0.864,
+    "n_time": 216,
+    "n_freq": 102,
+    "f_band_hz": 117.10599353553809,
+    "passes": 3,
+    "freq_block": 4,
+    "spectra_bytes_per_pass": 2448000000,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.39265826006576016,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69312723903136,
+     "spectrum_at_f_alias_rel": 0.8850840535929607,
+     "dx_needed_m": 8.00083169793412
+    }
+   }
+  }
+ ]
+}

@@ -215,6 +215,9 @@ def psf_main(a) -> None:
             cases.append({"case": "psf 1e6 traces", "traces": 1_000_000, "layers": 50, "angle_stretch": True,
                           "numba": True, "elements": 1, "precision": prec})
     records = []
+    stem = f"bench_psf_{dt.date.today().isoformat()}{'_quick' if a.quick else ''}.json"
+    out = a.out or REPO / "docs" / "seismic" / "bench" / stem
+    out.parent.mkdir(parents=True, exist_ok=True)
     for c in cases:
         res = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--psf-case", json.dumps(c)],
                              cwd=REPO, capture_output=True, text=True)
@@ -225,10 +228,8 @@ def psf_main(a) -> None:
         print(json.dumps({k: rec.get(k) for k in ("case", "traces", "layers", "angle_stretch", "precision",
                                                   "seconds_per_element", "peak_rss_gb")}), flush=True)
         records.append(rec)
-    stem = f"bench_psf_{dt.date.today().isoformat()}{'_quick' if a.quick else ''}.json"
-    out = a.out or REPO / "docs" / "seismic" / "bench" / stem
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"environment": env, "kernels": kernels.status(), "records": records}, indent=1))
+        # written after every case: a run cut short keeps what it measured
+        out.write_text(json.dumps({"environment": env, "kernels": kernels.status(), "records": records}, indent=1))
     print("wrote", out)
 
 

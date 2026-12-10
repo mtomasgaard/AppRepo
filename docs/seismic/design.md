@@ -393,8 +393,8 @@ numbers):
 16. Lateral pad (7.3 step 2): edge traces replicated over the inner half of each pad, then cross-faded
     (cosine) to the opposite edge over the outer half. Plain replication leaves a step where the two
     pads meet in the periodic FFT; its image leaked 4.9e-3 of the peak into the far lattice edge.
-    Default pad 3 dominant wavelengths `3 v / f_peak` (design: 2); leakage measured against a 6 km
-    pad: 8.7e-4 (2 wavelengths), 2.1e-4 (3), 1.4e-4 (4) of the peak.
+    Default pad 3 dominant wavelengths `3 v / f_peak` (design: 2); lateral leakage of a layer ending
+    at one edge, against a 6 km pad: 3.7e-4 (2 wavelengths), 8.5e-5 (3), 4.2e-5 (4) of the peak.
 17. Period (7.3 step 1): `T` = window + one stretched wavelet span at the steepest illuminated dip
     (`[lo, hi] / (min c_theta cos phi_lim)`, plus the Hilbert support when the pre-pass finds a
     post-critical pair) + `2 time_pad`. The design's "window + stretched wavelet length" leaves out
@@ -433,8 +433,12 @@ numbers):
     against the time path in the test); this grid depends on the batch (depth output of an element
     alone can differ in the last bits from the batch run).
 25. Precision: complex128 by default; `precision="single"` (complex64 spectra and FFTs) differs by
-    1.1e-7 of the peak (below 1e-5, test) and saves 25 % peak memory; it is offered, not the default.
+    1.1e-7 of the peak (below 1e-5, test) and lowers the peak memory by 26 % (1e5 traces) to 30 %
+    (1e6) at 8-16 % less time; it is offered, not the default.
 26. Reference velocity: the default (thickness-weighted `2 dz / dt` of element 0) needs the pre-pass,
     which now always runs for psf (it also gives the reflector time range for the period).
 27. `from_zcorn` lattices: the trace positions are taken as a regular lattice with the median spacing
     (noted in the report); a strongly irregular corner-point grid needs resampling first (step 5).
+28. Benchmarks (10) for psf: 1e4 / 1e5 traces x 50 / 150 layers x 3 stacks, Numba on / off, single
+    precision, 1d on the same model, and 1e6 traces x 50 layers (64 s, 7.7 GB double; 54 s, 5.3 GB
+    single). 300 layers, 1e6 x 150 and 1-core runs are left to step 5.
