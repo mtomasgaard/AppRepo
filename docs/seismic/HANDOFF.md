@@ -152,8 +152,8 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
 * Piece 5 (speed-ups, `tests/test_seismic_speed.py`, 19 tests, all bit-identical to the replaced code):
   compiled `layers_build` (Earth.layers; numpy kept as `_layers_numpy`), `shift_build` (time-shift volume),
   `line_sort` (vertical-line crossing order), Zoeppritz terms hoisted, psf inverse block copy, vertical
-  lines on threads; `NUMBA_NUM_THREADS` also sets FFT workers. Demo: 233 -> 120 s (1d 52 -> 12 s, geometry
-  47 -> 17 s, psf 124 -> 85 s). design.md items 36-37 (what was not done and why). Next: large benchmarks
+  lines on threads; `NUMBA_NUM_THREADS` also sets FFT workers. Demo: 233 -> 108 s (1d 52 -> 13 s, geometry
+  47 -> 17 s, psf 124 -> 73 s), outputs identical. design.md items 36-37 (what was not done and why). Next: large benchmarks
   `scripts/bench_seismic.py --suite step5` (bench_step5_<date>.json, `--resume`), then performance.md.
 
 ## Lead-session checks after step 4 (2026-12-10)

@@ -532,8 +532,8 @@ inverse along time copies the frequency bins in one block when none needs foldin
 = the bin loop, test). Vertical-line chunks run on threads (`NUMBA_NUM_THREADS`, else all cores; the
 same arrays). Measured on the Drogon demo (12.5 m lattice, 485070 traces, 92 segments, 4 elements,
 4 cores; `bench/demo4d_*.json`): method 1d 52 -> 12 s (layer build 28.3 -> 2.4 s, automatic-window
-pre-pass 14.9 -> 1.2 s), geometry 47 -> 17 s, psf 124 -> 85 s before the block copy (psf inverse
-3.6 -> 2.1 s per element on its own). On the 1e5 x 150 bench model the layer build per element went
+pre-pass 14.9 -> 1.2 s), geometry 47 -> 17 s, psf 124 -> 73 s (inverse along time 15.1 -> 6.3 s),
+the whole demo 233 -> 108 s; outputs identical (the record's attributes match to the last digit). On the 1e5 x 150 bench model the layer build per element went
 from 0.50 to 0.077 s. The pre-pass needs no separate kernel: it is the compiled layer build, ~10 %
 of a 1d run and ~2 % of a psf run.
 

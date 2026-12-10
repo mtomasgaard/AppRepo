@@ -137,7 +137,7 @@ deliberately simple rock-physics model (Gassmann on a porosity-dependent dry fra
 vp, vs, rho: replace it with yours. Figures: [sections](img/demo4d_sections.png), [maps](img/demo4d_maps.png).
 
 Size: 92 x 146 x 67 cells, 4 steps, a 12.5 m lattice of 555 x 874 = 485070 traces (92 segments each), one
-stack of 3 sub-angles, 121 samples at 4 ms. Run record with timings and machine:
-[bench/demo4d_2026-12-10.json](bench/demo4d_2026-12-10.json); before the step-5 speed-ups (4 cores, 11.3 GB
-peak): geometry 47 s, 1d 52 s, psf 124 s, 233 s in all
+stack of 3 sub-angles, 121 samples at 4 ms. On 4 cores (Xeon 2.3 GHz, 15.7 GB): **108 s** in all - geometry
+17 s, 1d 13 s, psf 73 s for the 4 steps; 11.8 GB peak (both methods' cubes kept for the figures). Record:
+[bench/demo4d_2026-12-10.json](bench/demo4d_2026-12-10.json); before the step-5 speed-ups 233 s
 ([record](bench/demo4d_2026-12-10_numpy_layers.json)).
