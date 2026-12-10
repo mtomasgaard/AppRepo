@@ -1,7 +1,7 @@
 # Seismic forward modelling - design
 
-Status: draft 1 (2026-12-10), written before `research.md` came back; section 11 lists what the
-research must confirm or change. The implementers follow this document; deviations are recorded
+Status: draft 2 (2026-12-10), reconciled with `research.md` (its section 0.2 answers the open
+points of draft 1; section 11 below says what changed). The implementers follow this document; deviations are recorded
 in section 12 with the reason.
 
 ## 1. Scope
@@ -80,13 +80,16 @@ Negative cell thickness (inverted corner-point cells) is clamped to 0 and counte
 ### 3.2 Media per trace
 
 * Cell properties `vp, vs, rho (..., ni, nj, nk)` gathered to traces through the cell index.
-* NaN / inactive cells: `fill=None` (default) raises with the count and the options; `fill="above"`
-  takes the nearest valid cell above in the column (else below, else the `above` half-space);
-  `fill=(vp, vs, rho)` a constant medium. No silent default: the properties of inactive cells
-  change the seismic and only the user knows what they are.
+* NaN / inactive cells (an optional `active` mask, and any NaN in vp / vs / rho): `fill=None`
+  (default) raises with the count and the options when there are any; `fill="copy"` takes the
+  nearest valid cell above in the column (else below, else the `above` half-space) and so invents
+  no contrast; `fill=(vp, vs, rho)` (scalars or arrays broadcastable to the cells) a background
+  medium. No silent default: the properties of inactive cells change the seismic and only the user
+  knows what they are (research 2.3; seismic-forward changed its defaults in 5.0 because of
+  artificial contrasts).
 * Half-spaces: `above=(vp, vs, rho)` and `below=(vp, vs, rho)` - scalars or per-trace arrays.
   `None` means "the first / last cell continues" (no top / base reflection), reported.
-* Zero-thickness cells (pinch-outs, `h < h_min`, default 1e-6 m) are removed from the stack: the
+* Zero-thickness cells (pinch-outs, `h < h_min`, default 0.01 m; seismic-forward uses 0.1 m) are removed from the stack: the
   interface above them gets R = 0 and the next interface sees the contrast between the media that
   actually touch. Test: a model with a zero-thickness cell equals the same model without it.
 
@@ -109,16 +112,19 @@ Negative cell thickness (inverted corner-point cells) is clamped to 0 and counte
 * `"zoeppritz"` (default): exact P-P, explicit Aki & Richards form; complex beyond critical.
 * `"aki-richards"`: A&R (1980) linearisation; `theta` = average of incidence and transmission
   angles, `p = sin(theta1) / vp1`, arithmetic means of the two media.
-* `"shuey"` (3-term, same angle and means as A&R: an exact rearrangement of A&R, tested to 1e-14)
-  and `"shuey2"` (2-term).
+* `"shuey"` (3-term, Shuey 1985 as usually written: `A + B sin^2 + C (tan^2 - sin^2)` at the
+  average angle, `K = beta_bar / alpha_bar`) and `"shuey2"` (2-term). Not an exact rearrangement of
+  A&R (that needs `beta_bar^2 p^2` in place of `K^2 sin^2`; 5e-4 apart at 40 deg - research 0.2);
+  tested to agree with A&R to second order in the contrasts.
 * `"normal"`: `(Z2 - Z1) / (Z2 + Z1)` at every angle (acoustic, for comparisons).
 
 ### 4.2 Angle stacks
 
 A stack `(theta_a, theta_b)` is the average of the angle-dependent trace over the range:
 `s = 1/(theta_b - theta_a) int s_theta d theta`, computed with `n_q` Gauss-Legendre points
-(default 3 per stack; the convergence is a test). Because the wavelet may depend on theta
-(stretch), the average is over traces, not over R. `angles=[...]` gives single-angle sections.
+(default 3 per stack; the convergence is a test). When one wavelet serves all sub-angles of a stack
+(`angle_stretch=False`), R is averaged first and the stack costs one convolution (exact, by
+linearity); with stretch the average is over traces. `angles=[...]` gives single-angle sections.
 
 ### 4.3 Complex R in the time domain (derivation to be checked)
 
@@ -163,6 +169,14 @@ support are visited. Imaginary parts are skipped when all R are real (the common
 
 Output window: given `(t_start, t_end)` or automatic `[min t_top - L, max t_bottom + L]` over all
 traces and batch elements, rounded to `dt`, so all batch elements share one time axis.
+
+Time orientation: the wavelet is evaluated as `w(t_n - t_k)` (seismic-forward evaluates
+`w(t_k - t_n)`, which time-reverses non-symmetric wavelets - research 4.1); a test with a causal
+wavelet checks that nothing arrives before `t_k`.
+
+4D shortcut (exact): along a time-step axis, a trace whose cells did not change from the previous
+step is copied, not recomputed (unswept regions, aquifer); any velocity change makes every
+interface below it move, so the test is per trace, over the whole column.
 
 Kernel: Numba `prange` over traces (through `logatlas.kernels`, the numpy path the reference;
 results identical or within 1e-12 relative, documented which); numpy path vectorised over traces,
@@ -240,6 +254,19 @@ become depth shifts). Method 1d evaluates the continuous trace at `t(z)` exactly
 band-limited result through an oversampled time grid with cubic interpolation (error a test,
 < 1e-4 of the peak).
 
+## 8a. 4D outputs (research 0.1 item 9)
+
+Batch dims may include a time-step axis, named by `step_axis` (default None; index 0 along it is
+the base). Then:
+
+* `time_reference="own"` (default): each element in its own two-way time - contains the 4D time
+  shifts.
+* `time_reference="base"`: each element's reflection coefficients placed at the base element's
+  interface times (time shifts removed, amplitude changes only) - what seismic-forward's
+  `timeshift-twt` does and what is compared with warped / aligned 4D data.
+* `timeshift=True`: the exact time-shift volume `t_own - t_base` on the base time axis
+  (interface values, linear between interfaces; above the grid 0), and the shift at the grid base.
+
 ## 9. API sketch
 
 ```python
@@ -279,28 +306,39 @@ Tests in `tests/test_seismic_*.py`; every accuracy claim in the methods note is 
    (model at 0.005 ms, convolution, decimation) to its accuracy.
 7. Two-way times of a layered model vs hand computation.
 8. Wedge: synthetic vs the analytic two-wavelet sum at every thickness; tuning thickness of the
-   Ricker wavelet vs the published closed form.
+   Ricker wavelet = 0.38985 / f_p two-way, amplitude 1.44626 r (section 11).
 9. 4D time shift below a reservoir whose velocity changes: measured by cross-correlation with
    sub-sample interpolation, equals `2 h (1/v2 - 1/v1)` to 0.01 ms at 4 ms sampling.
 10. Angle stretch: `R w(cos(theta) (t - t_k))`; stack quadrature convergence.
 11. Post-critical: time path (`Re R w + Im R H[w]`) = frequency path.
 12. PSF limiting cases (7.4).
 13. Numba = numpy; batch result = element-by-element results; zero-thickness and fill rules.
+14. Causal (minimum-phase) wavelet: nothing before `t_k`; `time_reference="base"` removes the
+    time shift exactly; the time-shift volume equals the analytic shift; unchanged-trace skip gives
+    results identical to full recomputation.
 
 Benchmarks (`scripts/bench_seismic.py`, results in `docs/seismic/bench/`, recorded as the user
 asks: what, how, why, result): 1e4 / 1e5 / 1e6 traces x 50 / 150 / 300 layers x 3 stacks, 1d and
 psf, numba on / off, 1 / 4 cores; time per realisation-step and per trace-interface-angle.
 
-## 11. Open points for the research to settle
+## 11. What the research settled (research.md 0.2) and what changed from draft 1
 
-* Sign / convention of the complex Zoeppritz coefficient and 4.3.
-* Aki-Richards angle: average angle vs incidence angle - what the standard tools do.
-* Whether the stretch factor is exactly `1/cos(theta)` (half-opening angle) and what published
-  sim2seis tools do by default.
-* How the published PSF workflow defines the reflectivity grid and normalises the PSF; whether a
-  dip correction is used anywhere; published validation against full-wave modelling.
-* Ricker tuning thickness closed form; reference AVO numbers.
-* Equinor seismic-forward choices (overburden, inactive cells, resampling, stretch, output).
+* Confirmed: the complex-R convention (2, 4.3); the 1/cos(theta) stretch for the half-opening
+  angle and 1/(cos theta cos phi) on vertical traces through dipping reflectors; the vertical-time
+  PSF formulas, its normalisation and the 1/cos(phi) dip correction (numerical checks in research
+  3.2-3.3); exact placement (snapping removes 8.6 % of the peak from a 0.5 ms 4D shift at 4 ms).
+* Changed: Shuey is not an exact rearrangement of A&R (4.1); `fill="copy"` named; zero-thickness
+  limit 0.01 m; 4D outputs added (8a); averaging R over sub-angles when the wavelet is shared;
+  per-trace skip of unchanged columns along the step axis; wavelet orientation test.
+* Reference numbers for tests: research 1.4 (Zoeppritz / AVO table), Appendix A (the independent
+  4x4 boundary-condition solver - copy it into the tests as the oracle), Ricker tuning: opposite-
+  polarity wedge tunes at two-way thickness `sqrt(1.5) / (pi f_p) = 0.38985 / f_p`, amplitude
+  `1.44626 r`.
+* PSF lattice: `dx <= v / (4 f_max sin(phi_max))` (12-16 m at 45 deg): simulation cells must be
+  refined laterally for "psf" (warning when violated).
+* Known limitation (stated in the methods note): no published dip correction exists; ours follows
+  from the derivation and is switchable. Toxopeus et al. report peaks = reflectivity to 60 deg dip
+  without saying how their reflectivity was defined.
 
 ## 12. Deviations from this design
 
