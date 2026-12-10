@@ -181,6 +181,7 @@ class Spectrum:
         self.table = tabv
         self.name = wavelet.name
         self._abs = a[:m_hi + 1]
+        self.f_1e3 = float(f[int(np.nonzero(a >= ALIAS_LEVEL * peak)[0][-1])])  # band top at the warning level
 
     def level(self, f) -> float:
         """|W(f)| / max|W| (0 beyond f_max)."""
@@ -491,7 +492,8 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
         lev = s.level(f_alias)
         rec = {"wavelet": s.name, "k_h_max_at_band_top": k_top, "k_nyquist": knyq, "f_alias_hz": f_alias,
                "spectrum_at_f_alias_rel": lev,
-               "dx_needed_m": v / (4.0 * c * s.f_max * smax)}
+               "dx_needed_m": v / (4.0 * c * s.f_max * smax),  # the whole band (to 1e-5 of the peak)
+               "dx_needed_for_warning_level_m": v / (4.0 * c * s.f_1e3 * smax)}  # no aliasing above 1e-3 of the peak
         if worst is None or lev > worst["spectrum_at_f_alias_rel"]:
             worst = rec
     if nx == 1 and ny == 1:
@@ -526,7 +528,8 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
     if worst["spectrum_at_f_alias_rel"] > ALIAS_LEVEL:
         warn(f"psf: the lattice ({lat.dx:g} x {lat.dy:g} m) aliases dips near {phi_lim:g} deg above {worst['f_alias_hz']:.0f} Hz, "
              f"where the wavelet spectrum is still {worst['spectrum_at_f_alias_rel']:.1e} of its peak: refine laterally "
-             f"(TraceGeometry.from_zcorn(..., refine=(rx, ry))) to dx <= {worst['dx_needed_m']:.1f} m "
+             f"(a finer Lattice, or refine=(rx, ry)) to dx <= {worst['dx_needed_for_warning_level_m']:.1f} m "
+             f"({worst['dx_needed_m']:.1f} m for the whole band to 1e-5) "
              f"(or reduce max_dip)", 1)
     if geom.report.get("refine") is not None:
         A_.append("psf: corner-point trace positions taken as a regular lattice (median spacing); a Lattice "

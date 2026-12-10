@@ -115,11 +115,16 @@ class Lattice:
                                               "inline0", "inline_step", "xline0", "xline_step")}
 
     @classmethod
-    def covering(cls, coords, zcorn, dx: float, dy: float | None = None, *, azimuth: float | None = None,
-                 right_handed: bool | None = None, margin: float = 0.0) -> "Lattice":
+    def covering(cls, coords, zcorn=None, dx: float | None = None, dy: float | None = None, *,
+                 azimuth: float | None = None, right_handed: bool | None = None, margin: float = 0.0) -> "Lattice":
         """The smallest lattice of spacing ``dx`` (``dy``, default ``dx``) that covers a corner-point grid's
         map footprint (every corner point at every depth) plus ``margin`` (m; negative shrinks it).
-        Default orientation: the grid's own i axis (mean pillar spacing at the mean depth) and handedness."""
+        ``coords, zcorn`` the xtgeo arrays, or an xtgeo ``Grid`` / grid file path alone. Default orientation:
+        the grid's own i axis (mean pillar spacing at the mean depth) and handedness."""
+        if zcorn is None:
+            coords, zcorn = xtgeo_arrays(coords)
+        if dx is None or not dx > 0:
+            raise ValueError("covering needs dx > 0 (m)")
         dy = dx if dy is None else dy
         c = np.asarray(coords, dtype=np.float64)
         zc = np.asarray(zcorn, dtype=np.float64)

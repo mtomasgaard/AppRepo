@@ -141,7 +141,10 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
 * Piece 2: `output.py`: `Synthetic.to_npz` / `load_npz` (everything incl. report and lattice), `to_segy`
   (one file per element and stack, inline / crossline / cdp x y from the Lattice, delay rounding warned, depth
   interval in mm), `Synthetic.lattice`; extra `seismic = ["segyio"]` in pyproject; tests
-  `tests/test_seismic_output.py` (3). Next: `docs/seismic/README.md` quick start, then the Drogon 4D demo.
+  `tests/test_seismic_output.py` (3).
+* Piece 3: `docs/seismic/README.md` quick start (snippets run on a synthetic grid); `Lattice.covering` takes a
+  grid file; psf report adds `dx_needed_for_warning_level_m` (no aliasing above 1e-3). Next: Drogon 4D demo
+  `scripts/seismic_demo_4d.py` -> `img/demo4d_sections.png`, `img/demo4d_maps.png` (README links them).
 
 ## Lead-session checks after step 4 (2026-12-10)
 
