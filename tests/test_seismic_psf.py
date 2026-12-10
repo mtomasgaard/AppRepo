@@ -205,7 +205,7 @@ def test_no_time_wraparound_of_fault_tails():
     dips that reach far in time at large lateral offsets. The period holds the window, one wavelet
     stretched at the steepest dip, and the tails out to two wavelengths laterally on each side
     (4 tan(phi_lim) / f_peak = 0.16 s here): within 1e-3 of the peak of a run with a 1 s time pad
-    (measured 5.9e-4; 9.4e-3 with no time pad)."""
+    (measured 2.7e-4; 3.6e-3 with no time pad)."""
     nx, dx = 300, 10.0
     zi = np.empty((nx, 1, 3))
     zi[..., 0] = 1500.0

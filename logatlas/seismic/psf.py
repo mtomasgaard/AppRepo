@@ -458,15 +458,16 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
     if domain == "time":
         dtg = step
         t_end = start + (ns - 1) * step
-        # reflectors that can reach the window; the grid depends on the window only, so a batch element
-        # gives the same bits alone or in a batch
+        # reflectors that can reach the window: [start - hi_e, t_end - lo_e]; their signal spans
+        # U = [start - hi_e + lo_e, t_end - lo_e + hi_e], and no replica U + m T (m != 0) meets the window
+        # when T > (t_end - start) + (hi_e - lo_e) (replicas may overlap U outside the window: never read).
+        # The grid depends on the window only, so an element gives the same bits alone or in a batch.
         s_lo = start - hi_e
         s_hi = t_end - lo_e
-        a = s_lo + lo_e
-        b = s_hi + hi_e
-        m0 = int(math.ceil((start - a) / dtg - 1e-9))
+        a, b = start, t_end
+        N = sfft.next_fast_len(int(math.ceil((t_end - start + hi_e - lo_e) / dtg)) + 2)
+        m0 = (N - ns) // 2
         t_o = start - m0 * dtg
-        N = sfft.next_fast_len(int(math.ceil((b - t_o) / dtg)) + 2)
     else:
         dtg = 1.0 / (DEPTH_OVERSAMPLE * f_band)
         s_lo, s_hi = pre.t_min, pre.t_max

@@ -97,6 +97,8 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
   Next: figures (`scripts/seismic_figures.py`), benchmark psf cases, methods.md PSF section, design.md 12
   deviations (pad cross-fade, 3-wavelength pad, automatic time pad, f_J from phi = 0, alias warning at
   1e-3, time grid from the window only, tolerance includes the table cut).
+* Piece 3: period T = window + (hi_e - lo_e) (was counting the wavelet margins twice): 1e5 traces x
+  150 layers x 3 stacks 5.6 s per element (n_freq 99), peak RSS 2.8 GB. Figures next.
 
 ### Open for step 5 (performance and adapters)
 
