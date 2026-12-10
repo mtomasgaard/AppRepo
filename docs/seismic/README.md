@@ -135,3 +135,9 @@ given machine (threads, precision, chunk, memory): [performance.md](performance.
 `.venv/bin/python scripts/seismic_demo_4d.py` - the Drogon sample grid, a made-up waterflood (3 monitors) and a
 deliberately simple rock-physics model (Gassmann on a porosity-dependent dry frame) that exists only to produce
 vp, vs, rho: replace it with yours. Figures: [sections](img/demo4d_sections.png), [maps](img/demo4d_maps.png).
+
+Size: 92 x 146 x 67 cells, 4 steps, a 12.5 m lattice of 555 x 874 = 485070 traces (92 segments each), one
+stack of 3 sub-angles, 121 samples at 4 ms. Run record with timings and machine:
+[bench/demo4d_2026-12-10.json](bench/demo4d_2026-12-10.json); before the step-5 speed-ups (4 cores, 11.3 GB
+peak): geometry 47 s, 1d 52 s, psf 124 s, 233 s in all
+([record](bench/demo4d_2026-12-10_numpy_layers.json)).

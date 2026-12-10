@@ -56,8 +56,11 @@ for a lattice `dx, dy` and azimuth. Constructors:
   `nw = zc[i, j+1, k, 1]`, `ne = zc[i+1, j+1, k, 0]`. Sub-trace `(a, b)` of a column sits at
   `u = (a + 0.5)/rx`, `v = (b + 0.5)/ry` and takes the bilinear interpolation of the four corners -
   exact for planar interfaces and vertical pillars; faults stay sharp because zcorn is discontinuous
-  across columns. Trace `x, y` from the pillars at the grid's mean depth (an approximation for
-  inclined pillars).
+  across columns. Trace `x, y` from the pillars at the grid's mean depth. Inclined pillars: see
+  3.1a (`pillars=`).
+* `from_zcorn(coords, zcorn, lattice=Lattice(...))` - traces at the nodes of a regular, possibly
+  rotated lattice instead of per column (3.1a); `from_xtgeo(grid | path, refine= | lattice=)` reads
+  an xtgeo grid or a ROFF / EGRID / GRDECL file and sets `geom.active` from ACTNUM.
 * `from_cell_tops(top, bottom, dx, dy, gap_tol=0.01)` - interface k = `top[k]`, last = `bottom[-1]`;
   gaps / overlaps between `bottom[k-1]` and `top[k]` larger than `gap_tol` are counted and the
   largest reported (the gap belongs to the cell above).
@@ -67,6 +70,65 @@ Negative thickness (inverted corner-point cells, NaN-free) is removed with a run
 down each column: an interface above its predecessor is moved down to it, the cells below keep
 their depths. Count and the most negative thickness are reported.
 
+### 3.1a Real grids: lattices, vertical lines through inclined pillars (`geometry.py`, `gridmap.py`)
+
+**Lattice.** `Lattice(x0, y0, azimuth, dx, dy, nx, ny, right_handed=True, inline0=, inline_step=,
+xline0=, xline_step=)`: node `(a, b)` at `(x0, y0) + a dx e_i + b dy e_j`, `e_i` at `azimuth`
+(degrees clockwise from north), `e_j` 90 deg clockwise from it (right-handed) or anticlockwise;
+inline `inline0 + a inline_step`, crossline likewise (SEG-Y numbering). `Lattice.covering(grid, dx)`
+aligns it with the grid's first column direction and handedness and covers all pillars at all
+depths (`nx = ceil(L / dx) + 1`); `Lattice.from_segy(path)` fits one to a SEG-Y's inline / crossline
+/ CDP x, y headers by least squares and raises if the residual exceeds 1 % of a bin (cm coordinate
+rounding: azimuth to 0.003 deg, spacing to 2e-3 m on a 9 x 4 test cube).
+
+**Pillar deviation.** For every pillar the horizontal distance its line moves between the shallowest
+and deepest corner depth on it; max / median / p90 in `report["pillar_deviation_*_m"]`.
+
+**`pillars="exact"`** (default `"auto"`: exact when any pillar moves more than 1 mm, else
+`"vertical"`). A trace is the vertical line through its node. For each interface k and each column
+whose horizontal bounding box (all depths) holds the node, the crossing of the line with the
+interface patch is computed: the patch is the bilinear surface through the four corner points, each
+corner on its own pillar at its own depth; `(u, v)` from the inverse bilinear map in `x, y` (closed
+form, cancellation-free root), crossing depth = bilinear corner depths at `(u, v)`. The crossings are
+sorted by depth; duplicates (the same interface seen from two columns at < 1 mm) dropped. The segment
+between two crossings takes the cell below the upper one when both belong to the same column;
+otherwise (a fault, or a column switch where pillars lean) the column holding the line at the
+segment's mid-depth (pillar positions at that depth) decides: the upper crossing's cell if it is
+that crossing's column, the lower crossing's cell (layer above it) if the lower's, a third column's
+layer of the upper crossing when the two layers are consecutive. The switch depth is thus placed to
+within one segment (at most about one cell thickness). Exactly-zero-thickness segments are dropped (they cannot change the output),
+lists padded at the base with zero-thickness segments repeating the last cell. So a trace's medium
+list follows its line: column switches, repeated sections at reverse faults, gaps between grid parts
+(cell -1, a missing cell for Earth's fill rule). `geom.nk` is the largest number of segments
+(Drogon: 89 for 67 layers), `geom.cell (..., n, nk)` the flat cell index `(i nj + j) nlay + k` of
+each. A line with fewer than two crossings misses the grid: `geom.outside`, an empty trace (the
+`above` medium throughout, output 0), counted in `report["counts"]["outside_traces"]`, no warning.
+A line can also miss the grid inside its footprint: where it passes a fault plane between the top
+of one wall and the base of the other (a missing section thicker than the grid); such a line is
+treated as outside although it physically passes from the `above` to the `below` medium at the
+fault plane, and a line entering or leaving through a fault plane or the grid's side has the
+half-space up to its first / from its last crossing (the same within-one-segment placement as
+above). Drogon: 735 such gap lines at 12.5 m (0.15 % of the traces in the grid; 46 at 50 m), the
+thin white lines along faults in `img/demo4d_maps.png`.
+Cost (numpy, one thread): ~100 microseconds per trace on Drogon: 2.4 s at 50 m (30800 nodes),
+10 s at 25 m, 47 s at 12.5 m (485070 nodes).
+
+**`pillars="vertical"`**: each trace's column and `(u, v)` are found once at the grid's mean depth
+and every interface is the bilinear corner-depth interpolation there - exact for vertical pillars
+only. A `SeismicWarning` when the largest pillar move exceeds a quarter of the trace spacing.
+
+**Measured** (tests in `tests/test_seismic_cornerpoint.py`, numbers below): on a synthetic grid with
+a normal or reverse fault and pillars leaning 0.4 to 0.8 m per m, every crossing depth equals the
+analytic plane crossing to 1e-9 m and every segment has the true cell (at most one segment per case
+differs at a reverse fault, where the mid-depth rule picks the other side of a three-column
+segment); a lattice reproduces the refine traces at the same positions to 1e-9 m; on the same grid
+`"vertical"` puts interfaces 0.1 to 2 m off. On Drogon (pillars move up to 322 m, median 32 m, over
+a median 43 m depth range; 64 % move more than a quarter of the 75 m cells) the base 1d stack with
+`"vertical"` differs from `"exact"` by 0.69 of the data's RMS over all traces (per trace: median
+0.24, p90 1.27; 62 % of the traces above 0.1), the grid top moves by 0.4 m median, 6.8 m p90, 79 m
+at most (12.5 m lattice, 480608 traces; `scripts/seismic_demo_4d.py --check-pillars`,
+`docs/seismic/bench/demo4d_*.json`): the approximation is not usable on such grids.
+
 ### 3.2 Media per trace (`earth.py`)
 
 `Earth(geom, vp, vs, rho, above=, below=, fill=, active=, v_overburden= | twt_top=, ...)`.
@@ -74,8 +136,11 @@ their depths. Count and the most negative thickness are reported.
 `[above, cells..., below]` and interface times `t (n, nk + 1)`; interface k lies between columns
 k and k + 1.
 
+* With a cell map (3.1a) segment s of trace n takes cell `geom.cell[n, s]`; -1 (a line between
+  grid parts) is a missing cell.
 * Missing cells (NaN in any of vp / vs / rho, or `active == False`): `fill=None` (default) raises
-  with the count and the options; `fill="copy"` takes the nearest valid cell above in the column,
+  with the count of missing cells at least `h_min` thick and the options (thinner ones take the
+  medium above anyway: Drogon's 246180 inactive cells all have zero thickness and need no fill); `fill="copy"` takes the nearest valid cell above in the column,
   else below (invents no contrast; an all-invalid column copies the `above` half-space, else `below`,
   else the trace is empty and its output 0); `fill=(vp, vs, rho)` a background medium, scalars or
   arrays over the cells. Only the user knows what inactive cells are; seismic-forward changed its
@@ -506,6 +571,13 @@ or with `LOGATLAS_NUMBA=0`, `require` returns None and the numpy path runs (abou
 | QC reflectivity | `test_reflectivity_qc_function` | 1e-15 |
 | On-demand kernel not in the warm-up | `test_on_demand_kernel_is_not_in_the_warm_up` | - |
 | Geometry: planar refine, corner convention, faults, cell tops, clamp, gathers | `test_seismic_geometry.py` (5 tests) | 1e-9; exact |
+| Vertical lines through inclined pillars and a normal / reverse fault: crossing depths, cells | `test_vertical_lines_exact_through_inclined_pillars_and_faults` (4 cases) | 1e-9 m; every segment's cell (1 allowed at reverse faults) |
+| Vertical pillars: exact = vertical mode; lattice = refine at the same positions | `test_vertical_pillars_exact_equals_vertical_mode_and_lattice_equals_refine` | 1e-6 of the peak (traces), identical cells |
+| Inclined pillars: lattice = refine; vertical mode warns and is 0.1-2 m off | `test_inclined_pillars_lattice_vs_refine_and_vertical_mode_error` | 1e-9 m |
+| Lattice ij <-> xy, inline numbering, covering; nodes outside the grid empty, no warning | `test_lattice_round_trips_and_covering`, `test_outside_nodes_are_empty_and_reported` | 1e-9 m; output 0 |
+| Earth cell map; thin missing cells need no fill; thick inactive raises; changed traces | `test_earth_cell_map_gathers_each_segment_and_thin_missing_cells_need_no_fill` | exact |
+| Drogon via xtgeo: ACTNUM, pillar deviation, exact chosen | `test_from_xtgeo_drogon_reads_pillars_actnum_and_chooses_exact` | 653764 active; 322 m max, 32 m median |
+| npz and SEG-Y round trips; `Lattice.from_segy`; depth interval, delay rounding | `test_seismic_output.py` (3 tests) | bit-identical data; azimuth 0.003 deg, spacing 2e-3 m (cm headers) |
 | **psf**: laterally invariant model = 1d (stretch on / off; post-critical stack) | `test_laterally_invariant_model_equals_1d`, `test_laterally_invariant_postcritical_equals_1d` | 8.5e-7 / 1.2e-6; 4.4e-7 of sum \|R\| (limit sum \|R\| (1e-5 + table bound + band tail)) |
 | psf with H independent of k = 1d for a laterally varying model | `test_h_independent_of_k_equals_1d_for_a_laterally_varying_model` | 2.8e-6 of sum \|R\| (same limit) |
 | Planar dipping reflector 15 / 30 / 40 deg, theta 0 / 25: `r w(cos theta cos phi (tau - tau0))`, `r cos phi` without dip correction | `test_planar_dipping_reflector` | 1.1e-5 to 3e-5 r (limit 5e-5 r) |
@@ -636,7 +708,11 @@ scale with traces x frequencies, so memory is the second limit.
 * Output samples are exact values of the continuous trace; aliasing is the user's choice of `dt`
   (warning above 2e-3 relative spectrum beyond Nyquist).
 * Thin cells (< 0.01 m) traversed at the velocity of the medium above: < 0.013 ms.
-* `x, y` of traces from inclined pillars are taken at the grid's mean depth.
+* Corner-point grids: exact vertical lines (3.1a); where a line switches column between two
+  crossings, the switch depth is placed within that segment. `pillars="vertical"` (column at the
+  mean depth) only for vertical pillars. Lattice nodes outside the grid are empty traces, and so
+  are lines through a fault gap (no interface crossed; 0.15 % of Drogon's traces at 12.5 m), which
+  physically pass from `above` to `below` at the fault plane.
 * Exact Zoeppritz needs `vs > 0` (no fluid layers).
 * Automatic window: built from the support of `w`; long `H[w]` tails of post-critical events beyond
   it are not shown (values inside the window are complete).

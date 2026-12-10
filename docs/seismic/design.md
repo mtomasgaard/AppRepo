@@ -442,3 +442,33 @@ numbers):
 28. Benchmarks (10) for psf: 1e4 / 1e5 traces x 50 / 150 layers x 3 stacks, Numba on / off, single
     precision, 1d on the same model, and 1e6 traces x 50 layers (64 s, 7.7 GB double; 54 s, 5.3 GB
     single). 300 layers, 1e6 x 150 and 1-core runs are left to step 5.
+
+Step 5:
+
+29. Inclined pillars (3.1, "x, y at the grid's mean depth"): replaced by exact vertical lines through
+    the corner-point cells (`pillars="exact"`, chosen automatically when any pillar moves more than
+    1 mm; methods.md 3.1a). The old mapping stays as `pillars="vertical"`, with a warning when the
+    largest pillar move exceeds a quarter of the trace spacing. On Drogon (pillars move up to 322 m)
+    it is far off (methods.md 3.1a, `--check-pillars` of the demo).
+30. A trace's layer stack is its line's segments, not the grid's layers: `geom.nk` = the largest
+    number of segments (Drogon 89 for 67 layers: column switches, repeated sections), `geom.cell`
+    maps segments to cells and Earth gathers through it. Exactly-zero-thickness segments are dropped
+    (same output bits) and the lists padded at the base with zero-thickness segments.
+31. A segment between crossings of two different columns goes to the column holding the line at the
+    segment's mid-depth; the switch depth is placed only to within that segment. At a reverse fault
+    one segment in a few thousand can get the other side's cell (test allows 1 per case).
+32. Lattice nodes whose line misses the grid are empty traces (`geom.outside`, `above` throughout,
+    output 0), counted as `outside_traces`, without the empty-trace warning; a line between grid
+    parts gets cell -1 there, a missing cell for the fill rule. A line entering through the grid's
+    side or a fault plane has the half-space until its first crossing; a line passing a fault plane
+    between the top of one wall and the base of the other crosses no interface and is outside,
+    although physically it goes from `above` to `below` there (Drogon: 0.15 % of the traces at
+    12.5 m; the fault-plane crossing would need the pillar surfaces - not done).
+33. Missing cells thinner than `h_min` need no fill: they take the medium above anyway (3.2), so
+    `fill=None` raises only for thick missing cells (Drogon's inactive cells all have zero thickness).
+34. `SeismicWarning` is defined in `geometry.py` (exported unchanged) so geometry can warn without an
+    import cycle; psf's internal padded lattice class is `PaddedLattice` (the public `Lattice` is the
+    trace lattice). The psf lattice warning gives the spacing for the 1e-3 level and for the whole band.
+35. Outputs: `Synthetic.to_npz` / `load_npz` (arrays + JSON report + lattice); `to_segy` writes one
+    file per batch element and stack (`<stem>[_e<i>-<j>]_s<stack>.sgy`) and the time shifts in ms
+    (`_timeshift.sgy`); coordinates in cm (scalar -100), segyio as the optional extra `seismic`.

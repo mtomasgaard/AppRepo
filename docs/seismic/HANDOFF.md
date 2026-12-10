@@ -145,6 +145,11 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
 * Piece 3: `docs/seismic/README.md` quick start (snippets run on a synthetic grid); `Lattice.covering` takes a
   grid file; psf report adds `dx_needed_for_warning_level_m` (no aliasing above 1e-3). Next: Drogon 4D demo
   `scripts/seismic_demo_4d.py` -> `img/demo4d_sections.png`, `img/demo4d_maps.png` (README links them).
+* Piece 4: Drogon 4D demo `scripts/seismic_demo_4d.py` (12.5 m lattice, 485070 traces x 4 steps, 1d + psf,
+  `--check-pillars`): 233 s before speed-ups (geometry 47, 1d 52, psf 124 s; 11.3 GB). 'vertical' pillars vs
+  exact: 0.69 of the data RMS -> unusable on Drogon. Fault gap lines (0.15 %) are empty traces (documented).
+  methods.md 3.1a, design.md 12 items 29-35. Next: speed-ups (compiled layer builder and time shift done,
+  uncommitted until the next push).
 
 ## Lead-session checks after step 4 (2026-12-10)
 
