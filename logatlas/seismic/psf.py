@@ -214,7 +214,7 @@ def _cubic(tab: np.ndarray, x: np.ndarray) -> np.ndarray:
 
 
 # ------------------------------------------------------------------------------------------ lattice
-class Lattice:
+class PaddedLattice:
     """The padded lattice and its wavenumbers; dip-azimuth plane and cone limits per wavenumber."""
 
     def __init__(self, geom, pad_m: float, ill: Illumination):
@@ -444,7 +444,7 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
     specs = [spectra[id(w)] for w in wavs]
     f_dom = min(s.f_peak for s in specs)
     pad_m = float(ill.lateral_pad) if ill.lateral_pad is not None else PAD_WAVELENGTHS * v / f_dom
-    lat = Lattice(geom, pad_m, ill)
+    lat = PaddedLattice(geom, pad_m, ill)
     phi_lim = ill.dip_limit()
     cmax = [float(np.max(p.cq)) for p in plans]
     cmin = min(float(np.min(p.cq)) for p in plans) * math.cos(math.radians(phi_lim))
@@ -529,7 +529,8 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
              f"(TraceGeometry.from_zcorn(..., refine=(rx, ry))) to dx <= {worst['dx_needed_m']:.1f} m "
              f"(or reduce max_dip)", 1)
     if geom.report.get("refine") is not None:
-        A_.append("psf: corner-point trace positions taken as a regular lattice (median spacing)")
+        A_.append("psf: corner-point trace positions taken as a regular lattice (median spacing); a Lattice "
+                  "(TraceGeometry.from_zcorn / from_xtgeo(lattice=...)) is regular by construction")
 
     # ---------------------------------------------------------------- kernels
     k_dtft = kern["psf_dtft"] if kern is not None else None
@@ -560,8 +561,8 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
         tsh = np.zeros(earth.batch_shape + (nx, ny, ns), dtype=dtype)
         tsb = np.zeros(earth.batch_shape + (nx, ny), dtype=np.float64)
     counts = rep["counts"]
-    counts.update({"filled_cells": 0, "thin_cells_merged": 0, "empty_traces": 0, "traces_computed": 0,
-                   "traces_copied": 0, "elements_copied": 0, "postcritical_pairs": [0] * nst})
+    counts.update({"filled_cells": 0, "thin_cells_merged": 0, "empty_traces": 0, "outside_traces": 0,
+                   "traces_computed": 0, "traces_copied": 0, "elements_copied": 0, "postcritical_pairs": [0] * nst})
     base_idx = None
     base: dict = {}
     prev_cube = prev_shift = prev_shift_base = None
@@ -600,6 +601,7 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
                         counts["filled_cells"] += lay.filled
                         counts["thin_cells_merged"] += lay.thin
                         counts["empty_traces"] += int((~lay.valid).sum())
+                        counts["outside_traces"] += lay.outside
                         if is_base:
                             for key in base:
                                 base[key][tr] = getattr(lay, key)

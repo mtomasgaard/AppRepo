@@ -26,12 +26,9 @@ from . import conv1d
 from . import psf as psfmod
 from .psf import Illumination
 from .earth import Earth, Layers, shift_on_axis, times_at_depths
+from .geometry import SeismicWarning
 from .reflection import METHODS, interface_reflectivity
 from .wavelets import Wavelet
-
-
-class SeismicWarning(UserWarning):
-    pass
 
 
 @dataclass
@@ -317,9 +314,13 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
     if any(counts["postcritical_pairs"]):
         A.append("post-critical coefficients are complex (Aki & Richards' convention); their pulse is "
                  "Re(R) w + Im(R) H[w]")
-    if counts["empty_traces"]:
-        warn(f"{counts['empty_traces']} trace-elements are empty (NaN depths, or no valid cell and no half-space "
-             "to copy from): zero output")
+    n_out = counts.get("outside_traces", 0)
+    if n_out:
+        A.append(f"{n_out} trace-elements lie outside the grid's footprint: no reflectivity (zero in method 1d); "
+                 "geometry.outside marks them")
+    if counts["empty_traces"] > n_out:
+        warn(f"{counts['empty_traces'] - n_out} trace-elements are empty (NaN depths, or no valid cell and no "
+             "half-space to copy from): zero output")
     if counts["filled_cells"]:
         A.append(f"{counts['filled_cells']} cell-elements were missing and filled ({earth.fill if isinstance(earth.fill, str) else 'background'})")
     rep["geometry"] = dict(earth.geom.report)
@@ -342,8 +343,8 @@ def _run_1d(earth, plans, wavs, *, reflectivity, zoe, kern, domain, start, step,
         tsh = np.zeros(earth.batch_shape + (nx, ny, ns), dtype=dtype)
         tsb = np.zeros(earth.batch_shape + (nx, ny), dtype=np.float64)
     counts = rep["counts"]
-    counts.update({"filled_cells": 0, "thin_cells_merged": 0, "empty_traces": 0, "traces_computed": 0,
-                   "traces_copied": 0, "postcritical_pairs": [0] * nst})
+    counts.update({"filled_cells": 0, "thin_cells_merged": 0, "empty_traces": 0, "outside_traces": 0,
+                   "traces_computed": 0, "traces_copied": 0, "postcritical_pairs": [0] * nst})
     tim = {"layers_s": 0.0, "reflectivity_s": 0.0, "synthesis_s": 0.0}
     base_idx = None
     base: dict = {}
@@ -379,6 +380,7 @@ def _run_1d(earth, plans, wavs, *, reflectivity, zoe, kern, domain, start, step,
             counts["filled_cells"] += lay.filled
             counts["thin_cells_merged"] += lay.thin
             counts["empty_traces"] += int((~lay.valid).sum())
+            counts["outside_traces"] += lay.outside
             if is_base:
                 for key in base:
                     base[key][tr] = getattr(lay, key)

@@ -43,6 +43,7 @@ class Layers:
     valid: np.ndarray  # (n,) False: empty trace (zero output)
     filled: int  # cells filled (missing -> fill rule)
     thin: int  # cells merged (thickness < h_min)
+    outside: int = 0  # empty traces that miss the grid (lattice nodes beyond its footprint)
 
     @property
     def n(self) -> int:
@@ -74,8 +75,8 @@ class Earth:
         cells = self.vp.shape[-3:]
         if self.vp.ndim < 3 or self.vs.shape[-3:] != cells or self.rho.shape[-3:] != cells:
             raise ValueError("vp, vs, rho must be (..., ni, nj, nk) with the same cell shape")
-        if tuple(geom.ncol) != tuple(cells[:2]) or geom.nk != cells[2]:
-            raise ValueError(f"cells {cells} do not match the geometry (columns {geom.ncol}, {geom.nk} layers)")
+        if tuple(geom.grid_shape) != tuple(cells):
+            raise ValueError(f"cells {cells} do not match the geometry's grid {geom.grid_shape}")
         self.cells = cells
         self.active = None if active is None else np.asarray(active, dtype=bool)
         if self.active is not None and self.active.shape[-3:] != cells:
@@ -105,6 +106,8 @@ class Earth:
         self.z_datum, self.t_datum = float(z_datum), float(t_datum)
         self.h_min = float(h_min)
         shapes = [self.vp.shape[:-3], self.vs.shape[:-3], self.rho.shape[:-3], geom.zi.shape[:-3]]
+        if geom.cell is not None:
+            shapes.append(geom.cell.shape[:-3])
         if self.active is not None:
             shapes.append(self.active.shape[:-3])
         if isinstance(self.fill, tuple):
@@ -128,7 +131,8 @@ class Earth:
 
     @property
     def nk(self) -> int:
-        return self.cells[2]
+        """Segments (layers) per trace: the grid's layers unless the geometry maps segments to cells."""
+        return self.geom.nk
 
     @property
     def n_elements(self) -> int:
@@ -151,10 +155,20 @@ class Earth:
         return np.broadcast_to(a[sub], self.cells) if b else np.broadcast_to(a, self.cells)
 
     def depths(self, index: tuple, traces=None) -> np.ndarray:
-        zi = self.geom.zi
-        b = zi.shape[:-3]
+        return self._per_trace(self.geom.zi, index, traces)
+
+    def cellmap(self, index: tuple, traces=None) -> np.ndarray | None:
+        """Flat grid cell index of every segment ``(n, nk)`` (-1: none), or None (segment k = layer k of
+        the trace's column)."""
+        if self.geom.cell is None:
+            return None
+        return self._per_trace(self.geom.cell, index, traces)
+
+    @staticmethod
+    def _per_trace(a, index, traces):
+        b = a.shape[:-3]
         sub = tuple(0 if n == 1 else i for n, i in zip(b, index[len(index) - len(b):])) if b else ()
-        z = zi[sub].reshape(-1, zi.shape[-1])
+        z = a[sub].reshape(-1, a.shape[-1])
         return z if traces is None else z[traces]
 
     # ------------------------------------------------------------------ the layer stack
@@ -169,14 +183,26 @@ class Earth:
         tr = np.arange(self.ntr)[traces]
         n = tr.size
 
-        def gather(a):  # (n, nk) rows of the traces' columns; a view for contiguous ranges of a 1:1 lattice
-            a = self.cell_array(a, index)
-            if self._identity and isinstance(traces, slice) and a.flags.c_contiguous:
-                return a.reshape(-1, nk)[traces]
-            return a.reshape(-1, nk)[self._col[traces]] if a.flags.c_contiguous else a[self._ci[traces], self._cj[traces]]
+        cm = self.cellmap(index, traces)
+        if cm is not None:  # segment s of a trace is the grid cell cm[:, s] (inclined pillars)
+            none = cm < 0
+            cmi = np.where(none, 0, cm)
+
+            def gather(a):
+                return np.ascontiguousarray(self.cell_array(a, index)).reshape(-1)[cmi]
+        else:
+            none = None
+
+            def gather(a):  # (n, nk) rows of the traces' columns; a view for contiguous ranges of a 1:1 lattice
+                a = self.cell_array(a, index)
+                if self._identity and isinstance(traces, slice) and a.flags.c_contiguous:
+                    return a.reshape(-1, nk)[traces]
+                return a.reshape(-1, nk)[self._col[traces]] if a.flags.c_contiguous else a[self._ci[traces], self._cj[traces]]
 
         props = [np.array(gather(a), dtype=np.float64) for a in (self.vp, self.vs, self.rho)]
         miss = ~(np.isfinite(props[0]) & np.isfinite(props[1]) & np.isfinite(props[2]))
+        if none is not None:
+            miss |= none
         if self.active is not None:
             miss |= ~gather(self.active)
         ok = ~miss
@@ -185,14 +211,19 @@ class Earth:
             raise ValueError(f"batch element {index}: {int(bad.sum())} cells with vp <= 0, vs < 0 or rho <= 0")
         z = np.array(self.depths(index, traces), dtype=np.float64)
         valid = np.isfinite(z).all(axis=1)
-        nmiss = int(miss[valid].sum())
+        h = z[:, 1:] - z[:, :-1]
+        thin = (h < self.h_min) & valid[:, None]
+        # a missing cell thinner than h_min needs no fill: it is merged into the medium above (inactive
+        # pinch-outs of corner-point grids); it is still no source for fill="copy"
+        need = miss & ~thin & valid[:, None]
+        nmiss = int(need.sum())
         if nmiss and self.fill is None:
             raise ValueError(
                 f"batch element {index}: {nmiss} cells are inactive or have NaN vp / vs / rho. Choose how to fill "
                 "them - the seismic depends on it: fill='copy' (nearest valid cell above in the column, else below, "
                 "else the 'above' half-space: invents no contrast) or fill=(vp, vs, rho) (a background medium, "
                 "scalars or arrays over the cells).")
-        if nmiss and self.fill == "copy":
+        if miss.any() and (self.fill is None or self.fill == "copy"):  # fill=None: only thin cells are missing
             k = np.arange(nk)
             up = np.maximum.accumulate(np.where(ok, k, -1), axis=1)
             down = np.minimum.accumulate(np.where(ok, k, nk)[:, ::-1], axis=1)[:, ::-1]
@@ -207,16 +238,19 @@ class Earth:
                 else:
                     for i in range(3):
                         props[i][none] = spare[i][tr[none]][:, None]
-        elif nmiss:
+        elif miss.any():
             fv = [np.asarray(gather(f), dtype=np.float64) for f in self.fill]
             props = [np.where(miss, f, p) for p, f in zip(props, fv)]
         # empty traces: harmless constant medium, zero depths -> no reflections
+        n_out = 0
         if not valid.all():
+            if self.geom.outside is not None:
+                n_out = int((self.geom.outside.reshape(-1)[np.arange(self.ntr)[traces]] & ~valid).sum())
             z[~valid] = 0.0
+            h[~valid] = 0.0
             for p in props:
                 p[~valid] = 1.0
-        h = z[:, 1:] - z[:, :-1]
-        thin = (h < self.h_min) & valid[:, None]
+        thin &= valid[:, None]
         nthin = int(thin.sum())
         ext = []
         for i, p in enumerate(props):
@@ -259,14 +293,14 @@ class Earth:
         t = np.cumsum(steps, axis=1)
         if not valid.all():
             t[~valid] = 0.0
-        return Layers(t, z, ext[0], ext[1], ext[2], v_above, valid, nmiss, nthin)
+        return Layers(t, z, ext[0], ext[1], ext[2], v_above, valid, nmiss, nthin, n_out)
 
     # ------------------------------------------------------------------ change detection
     def changed_traces(self, index: tuple, prev: tuple) -> np.ndarray:
         """Per trace: does anything its layer stack depends on differ between two elements?
         (cell properties of its column, active mask, fill arrays, interface depths). Exact,
         NaN-aware; inputs without batch dims are equal by construction."""
-        col = np.zeros(self.cells[:2], dtype=bool)
+        cell = np.zeros(self.cells, dtype=bool)  # cells whose inputs differ
         arrays = [self.vp, self.vs, self.rho]
         if self.active is not None:
             arrays.append(self.active)
@@ -276,12 +310,12 @@ class Earth:
             if np.ndim(a) <= 3:
                 continue
             x, y = self.cell_array(a, index), self.cell_array(a, prev)
-            if x.dtype == bool:
-                d = x != y
-            else:
-                d = ~((x == y) | (np.isnan(x) & np.isnan(y)))
-            col |= d.any(axis=2)
-        out = col[self._ci, self._cj]
+            cell |= (x != y) if x.dtype == bool else ~((x == y) | (np.isnan(x) & np.isnan(y)))
+        if self.geom.cell is not None:  # the cells each trace's segments sample
+            ca, cb = self.cellmap(index), self.cellmap(prev)
+            out = (cell.reshape(-1)[np.where(ca < 0, 0, ca)] & (ca >= 0)).any(axis=1) | (ca != cb).any(axis=1)
+        else:
+            out = cell.any(axis=2)[self._ci, self._cj]
         if self.geom.zi.ndim > 3:
             a, b = self.depths(index), self.depths(prev)
             out |= (~((a == b) | (np.isnan(a) & np.isnan(b)))).any(axis=1)

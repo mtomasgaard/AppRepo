@@ -130,6 +130,15 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
   to be interpreted (diffractions of the lattice ends, methods.md 7a.2).
 * Benchmarks not yet run: 300 layers, 1e6 x 150, 1 core.
 
+### Step 5 state - updated at every push
+
+* Piece 1: `gridmap.py` (vertical lines through a corner-point grid: exact crossings with every interface of
+  every column met, inclined pillars and faults; segment -> grid cell map), `Lattice` (regular rotated
+  lattice, `covering`, `from_segy`, `refined`), `TraceGeometry.from_zcorn(lattice=, pillars=auto|exact|vertical)`,
+  `from_xtgeo`; `Earth` gathers per segment through `geom.cell`, thin missing cells need no fill, outside
+  traces counted. Tests `tests/test_seismic_cornerpoint.py` (10). Drogon: pillars move up to 322 m (median
+  32 m) over the grid's depth range -> 'exact' is the default there. Next: outputs (npz, SEG-Y).
+
 ## Lead-session checks after step 4 (2026-12-10)
 
 * Independent spot check of method 1d through the public API (3 layers, 2 steps, 0 and 30 deg,

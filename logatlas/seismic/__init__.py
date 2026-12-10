@@ -27,11 +27,11 @@ batch element) and ``reflection.interface_reflectivity`` (R_k of every interface
 """
 
 from .earth import Earth, Layers
-from .geometry import TraceGeometry
+from .geometry import Lattice, SeismicWarning, TraceGeometry
 from .psf import Illumination
 from .reflection import METHODS, interface_reflectivity, rpp
-from .synth import SeismicWarning, Synthetic, angle_plan, reflectivity, synthesize
+from .synth import Synthetic, angle_plan, reflectivity, synthesize
 from .wavelets import Wavelet, from_samples, ormsby, ricker
 
-__all__ = ["Illumination", "Earth", "Layers", "TraceGeometry", "Wavelet", "ricker", "ormsby", "from_samples", "rpp", "METHODS",
+__all__ = ["Illumination", "Earth", "Layers", "TraceGeometry", "Lattice", "Wavelet", "ricker", "ormsby", "from_samples", "rpp", "METHODS",
            "synthesize", "reflectivity", "Synthetic", "SeismicWarning", "angle_plan", "interface_reflectivity"]
