@@ -35,7 +35,7 @@ push at every stable point; keep this file current.
 | 2 | Design (`design.md`) reconciled with the research | lead session | done (draft 2) |
 | 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | subagent | done (commits f35b119, ffc9729, 1a5dc13, 1e4853c) |
 | 4 | Method psf (vertical-time resolution function), depth output, tests, figures | subagent | done (see "Step 4 state") |
-| 5 | Adapters (xtgeo / zcorn, refinement), SEG-Y / npz, a 4D demo on a sample grid, benchmarks | subagent | not started |
+| 5 | Adapters (xtgeo / zcorn, lattice resampling), SEG-Y / npz, quick-start, a 4D demo on a sample grid, speed-ups, large benchmarks | subagent | running |
 | 6 | Independent theory review, then fixes | reviewer subagent | not started |
 
 Assumptions not confirmed by the user: engine in this repo as `logatlas/seismic/`, usable from
@@ -129,3 +129,19 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
 * psf lattice edges continue flat into the pad: keep a few hundred metres of grid around the area
   to be interpreted (diffractions of the lattice ends, methods.md 7a.2).
 * Benchmarks not yet run: 300 layers, 1e6 x 150, 1 core.
+
+## Lead-session checks after step 4 (2026-12-10)
+
+* Independent spot check of method 1d through the public API (3 layers, 2 steps, 0 and 30 deg,
+  exact Zoeppritz from bruges, analytic Ricker with stretch): max error 1.4e-6 at peak 0.17; 4D
+  time shift equal to the analytic value to 2.5e-11 s.
+* PSF cross-implementation check: lateral FWHM / first zero / side lobe of the point-scatterer image
+  (30 Hz Ricker, 3000 m/s, dip correction off) 42.9 / 48.5 m / -1.6 %, 30.6 / 33.7 m / -2.3 %,
+  24.8 / 26.3 m / -2.9 % for max dip 30 / 45 / 60 deg, against the research agent's separate
+  depth-domain code (research 3.6: 44 / 50 / -1.6, 31 / 38 / -2.1, 19 / 31 / -3.1, quantised to
+  6.25 m): consistent within that quantisation. With the dip correction on, steep-dip content is
+  boosted (FWHM 42.1 / 29.5 / 23.3 m, side lobes -2.2 / -3.5 / -5.6 %), as intended.
+* Justification of the dip correction beyond planar reflectors (for the methods note at review):
+  the Born image at scattering wavenumber K is proportional to the derivative of the (elastic)
+  impedance along K; vertical differencing gives K_z = |K| cos(phi_K) times that, so dividing by
+  cos(phi_K) is right for any linearised medium, not only for planar interfaces.
