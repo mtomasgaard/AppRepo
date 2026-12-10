@@ -382,3 +382,59 @@ outputs; `docs/seismic/methods.md` describes the result):
     never by `warm_up`); reasons in methods.md 10.
 14. Benchmarks (10): this step ran 1e4 / 1e5 traces x 50 / 150 layers x 3 stacks, method 1d, Numba on /
     off, 4 cores; 1e6 traces, 300 layers, method psf and 1-core runs are left to steps 4-5.
+
+PSF step (method `"psf"`, `logatlas/seismic/psf.py`; methods.md 7a has the result and the measured
+numbers):
+
+15. Band top (7.3): `f_J` is where `|W(f / c_theta)|` falls below 1e-5 of its peak, i.e. at dip 0, not
+    at `phi_max`. The design's `f / (cos theta cos phi_max)` would cut the band of flat reflectors
+    (whose spectrum reaches the highest `f_tau`) at `cos(phi_max)` of its width; steep dips only
+    compress the band, they never extend it.
+16. Lateral pad (7.3 step 2): edge traces replicated over the inner half of each pad, then cross-faded
+    (cosine) to the opposite edge over the outer half. Plain replication leaves a step where the two
+    pads meet in the periodic FFT; its image leaked 4.9e-3 of the peak into the far lattice edge.
+    Default pad 3 dominant wavelengths `3 v / f_peak` (design: 2); leakage measured against a 6 km
+    pad: 8.7e-4 (2 wavelengths), 2.1e-4 (3), 1.4e-4 (4) of the peak.
+17. Period (7.3 step 1): `T` = window + one stretched wavelet span at the steepest illuminated dip
+    (`[lo, hi] / (min c_theta cos phi_lim)`, plus the Hilbert support when the pre-pass finds a
+    post-critical pair) + `2 time_pad`. The design's "window + stretched wavelet length" leaves out
+    the PSF's aperture-edge tails, which reach large time offsets at large lateral offsets (a fault's
+    image wrapped 9.4e-3 of the peak with no pad); default `time_pad = 2 x 2 tan(phi_lim) / f_peak`
+    (the tails out to two wavelengths laterally): 2.7e-4 against a 1 s pad. Reflectors outside
+    `[t_start - hi, t_end - lo]` cannot reach the window and are left out. The time grid depends on
+    the window only, so batch = element by element bit for bit.
+18. Lattice warning (7.3): the literal check "illuminated `k_h` at `f_J` above `pi / dx`" fires for
+    every practical lattice (at 30 Hz Ricker, 45 + 5 deg, 3000 m/s it asks for dx <= 7.9 m), because
+    `f_J` is where the spectrum is 1e-5 of its peak. Implemented: warn when the wavelet spectrum at the
+    frequency where the steepest illuminated dip starts to alias, `f_alias = v k_Nyq / (4 pi c sin
+    phi_lim)`, exceeds 1e-3 of its peak; the report gives that level, `f_alias` and the `dx` needed.
+19. Spectrum `W` (7.2): the exact spectrum of the 1d path's table function (zero-padded FFT, times the
+    `sinc^2` of its linear interpolation and the origin phase), on a grid `df <= 1 / (256 max|t|)`, read
+    by 4-point cubic Lagrange (1e-10 of the peak), zero above the frequency where it falls below 1e-5.
+    The laterally invariant psf therefore equals 1d to the table cut, `sum |R| (1e-5 + table bound)`:
+    the band limit at 1e-5 also removes the table's 1e-5 support-cut step (measured 5e-6 |R| for one
+    reflector); "rtol 1e-6" in 7.4 is below what any band-limited path can give.
+20. Dip correction (7.2): implemented as designed (`1/cos phi` in H, `dip_correction=False` multiplies
+    by `cos phi`). The design's "published ray-based workflow" does not state a dip correction; this
+    is derived here (vertical spikes of a dipping interface carry `r cos phi` per unit normal length).
+21. theta at a dipping reflector: theta is read as the half-opening angle about the reflector normal
+    (as in migrated angle gathers), so `cos theta cos phi` in H is exact for dipping reflectors too and
+    R(theta) of the vertically adjacent media is the R of the interface (same media). Not modelled:
+    the illumination A depends on dip and azimuth only, not on theta (in a real survey the steepest
+    dip imaged at a given opening angle depends on the offsets recorded); one A serves every stack.
+22. Dip azimuth: the azimuth passed to a user function / `max_dip(azimuth)` is that of the direction
+    in which the reflector deepens, degrees clockwise from north. For `f > 0` a plane wave
+    `exp(i (k . x - 2 pi f tau))` deepens opposite to `k`; lattice axes from `TraceGeometry.azimuth`
+    and the trace positions (left-handed lattices included). Tested with a reflector dipping east.
+23. Skip of unchanged elements (8a): a lateral filter mixes traces, so only a batch element whose
+    every column is unchanged is copied (the 1d per-trace skip does not apply).
+24. Depth output (8) for psf: the inverse DFT goes to a fine time grid `dt = 1 / (16 f_band)` over the
+    whole batch's reflector time range, read at `t(z)` by 4-point cubic Lagrange (9.3e-6 of the peak
+    against the time path in the test); this grid depends on the batch (depth output of an element
+    alone can differ in the last bits from the batch run).
+25. Precision: complex128 by default; `precision="single"` (complex64 spectra and FFTs) differs by
+    1.1e-7 of the peak (below 1e-5, test) and saves 25 % peak memory; it is offered, not the default.
+26. Reference velocity: the default (thickness-weighted `2 dz / dt` of element 0) needs the pre-pass,
+    which now always runs for psf (it also gives the reflector time range for the period).
+27. `from_zcorn` lattices: the trace positions are taken as a regular lattice with the median spacing
+    (noted in the report); a strongly irregular corner-point grid needs resampling first (step 5).

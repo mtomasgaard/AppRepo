@@ -104,6 +104,10 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
 * Piece 5: `bench_seismic.py --method psf` (each case in its own process, peak RSS during synthesize);
   fix: a view of the spectra kept the previous pass's spectra alive (peak was 2x the spectra: 12.1 GB
   at 1e6 traces x 50 layers). Next: rerun of the benchmark, methods.md 7a, design.md 12 items 15-27.
+* Piece 6: methods.md 7a (psf equations, normalisation, dip correction, discretisation, accuracy,
+  figures) and design.md 12 items 15-27 drafted. Benchmark rerun after the fix: 1e6 x 50 double 42 s,
+  peak 7.7 GB (container restarted during the single-precision case). Next: rerun benchmark to JSON,
+  methods.md 11-13 rows (tests, performance, limits).
 
 ### Open for step 5 (performance and adapters)
 

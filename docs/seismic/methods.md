@@ -243,6 +243,166 @@ it both sides read the table at the same points. A sub-angle beyond critical sim
 complex R (counted in `report["counts"]["postcritical_pairs"]`). `angles=[...]` gives single-angle
 sections; the default is `angles=[0]`.
 
+## 7a. Method "psf" (`psf.py`, `_numba.py`)
+
+The image a prestack depth migration would make of the model's primaries (Born), simulated by
+filtering the reflectivity with a resolution function: lateral resolution, a dip-limited aperture and
+the wavelet stretch of dipping reflectors. It works in vertical two-way time `tau`: the vertical axis
+is then exact for any layering, as in method "1d", and the reference velocity enters only the mapping
+of lateral wavenumbers to dips (design.md 7.1). `synthesize(..., method="psf", psf=seis.Illumination(...))`;
+everything else (stacks, `time_reference`, `timeshift`, depth output, batches, `batch_callback`,
+polarity) works as for "1d".
+
+![Point-scatterer image for max dip 30, 45, 60 deg and its kx-f spectrum](img/psf_sections.png)
+
+*The image of a point scatterer (the PSF), 30 Hz Ricker, v = 3000 m/s: a wider aperture narrows it
+laterally; the dashed line is the cone edge (max dip + taper), the spectrum's arc the wavelet band.*
+
+### 7a.1 Equations as implemented
+
+Per batch element and stack sub-angle q (angle theta_q with its weight folded into R as in section 7,
+`c_q = cos theta_q` with the angle stretch, 1 without):
+
+```
+1. D_q(x, f_j) = sum_k conj(R_kq) exp(-i 2 pi f_j (t_k - t_o)),  f_j = j / T,  j = 0..J   (D(0) = sum_k Re R_kq)
+2. F_q(k, f_j) = FFT2 over the padded lattice of D_q(., f_j)
+3. Y(k, f_j)   = sum_q H_q(k, f_j) F_q(k, f_j)
+       tan(phi) = v |k| / (4 pi f_j),   psi = azimuth of the dip direction
+       H_q      = W(f_j / (c_q cos phi)) / (c_q cos phi) * A(phi, psi)      [* cos(phi) if dip_correction=False]
+4. inverse FFT2, crop the pad
+5. s(t_o + m dt) = sum over j of Y_j exp(+i 2 pi f_j m dt) and its conjugate, / T     (times polarity)
+```
+
+* Step 1 is the exact DTFT of each trace's spike train at the band frequencies: every reflector at
+  its exact time, no sampling of the reflectivity. `conj(R)`: R is in Aki & Richards' convention (time
+  factor `exp(-i omega t)`), numpy's positive frequencies carry its conjugate; this is the frequency
+  form of the 1d path's `Re R w + Im R H[w]` (H[w] has no zero-frequency content, hence D(0) = sum Re R).
+  The exponentials come from a recurrence `E_{j+1} = E_j exp(-i 2 pi df tau)`, re-seeded with cos / sin
+  every 64 frequencies: 4.8e-13 from an 80-bit evaluation over 400 frequencies (the direct float64
+  exp: 5.1e-13; without re-seed 2.8e-13 at j = 399, growing linearly) - `test_exponential_recurrence_error`.
+* `W` is the exact spectrum of the table function the 1d path reads (zero-padded FFT times the
+  `sinc^2` of its linear interpolation and the origin phase, on a grid `df <= 1 / (256 max|t|)`), read by
+  4-point cubic Lagrange (1e-10 of the peak); zero above the band top `f_max`, where `|W|` stays below
+  1e-5 of its peak (117.8 Hz for the 30 Hz Ricker). The band is `f_J = max_q c_q f_max` (dips only
+  compress it).
+* Step 5 is an inverse real FFT of length N with the bins beyond N/2 folded onto their aliases, so the
+  output samples are exact values of the band-limited periodic trace, as in 1d (section 6). Depth output:
+  step 5 goes to a fine grid `dt = 1 / (16 f_J)` read at `t(z)` by 4-point cubic Lagrange (section 8).
+* Sign of the dip azimuth: for `f > 0` the plane wave `exp(i (k.x - 2 pi f tau))` is a reflector
+  deepening opposite to k. The lattice axes come from `TraceGeometry.azimuth` (clockwise from north) and
+  the trace positions; `psi` is the azimuth (clockwise from north) of the direction in which the
+  reflector deepens (`test_azimuth_convention_dip_direction_clockwise_from_north`).
+
+**Normalisation.** A planar reflector of coefficient r and dip phi inside the aperture has its 3D
+spectrum on the plane `k = 4 pi f tan(phi) / v` (along the dip direction); there H integrates to
+`r w(c cos phi (tau - tau_0))` on every vertical trace: peak r, the wavelet stretched by
+`1 / (cos theta cos phi)` (Toxopeus et al. 2008; research 3.2). For phi = 0 it is the 1d trace with angle
+stretch; for a laterally invariant model only k = 0 carries energy and psf = 1d.
+
+**Dip correction, and why it is switchable.** The reflectivity is the contrast between vertically
+adjacent cells, as in 1d. On vertical traces a planar interface of dip phi then carries r per unit
+*vertical* length, i.e. `r cos(phi)` per unit length along its normal, which is the direction the
+resolution function images along; without a correction the image peak is `r cos(phi)` (research 3.3:
+1.5 % low at 10 deg, 13 % at 30 deg, 50 % at 60 deg). The `1 / cos(phi)` in H restores r
+(`dip_correction=True`, default). No published PSF workflow states this factor; Toxopeus et al. report
+peaks equal to the reflectivity up to 60 deg, which holds if their reflectivity was defined per normal
+length (not stated). `dip_correction=False` gives `r cos(phi)` for comparison with tools that filter the
+vertical reflectivity grid without it. Both are tested (`test_planar_dipping_reflector`).
+
+**Illumination A(phi, psi).** `max_dip` (default 45 deg; a number or a function of the dip azimuth),
+cosine taper over `taper` degrees (default 5): `A = 1` up to `max_dip`,
+`0.5 (1 + cos(pi (phi - max_dip) / taper))` in the taper, 0 beyond; or a user function `A(dip_deg,
+azimuth_deg)` (`function=`), which must vanish below 89 deg. One A serves every stack (it does not
+depend on theta). The sharp default taper gives the PSF long tails along the aperture-edge dips
+(line-scatterer amplitude 7 %, 1.8 %, 0.53 % of the peak at 50, 150, 300 m laterally); a wider taper
+shortens them.
+
+**Reference velocity.** `v` maps lateral wavenumber to dip: default the thickness-weighted
+`2 sum dz / sum dt` over the grid of the first batch element (reported), fixed for every batch element
+(one migration velocity for base and monitors), or `Illumination(velocity=...)`. It does not move
+events: times are each element's own exact `t_k` (or the base's, with `time_reference="base"`).
+
+### 7a.2 Discretisation: no wrap-around, lattice sampling, memory
+
+* **Period.** `T` = output window + one wavelet span stretched at the steepest illuminated dip
+  (`[lo, hi] / (min c_q cos phi_lim)`, `phi_lim` = max dip + taper; plus the Hilbert support when the
+  pre-pass finds a post-critical pair) + `2 time_pad`. Default `time_pad = 2 x 2 tan(phi_lim) / f_peak`:
+  the two-way time the PSF's aperture-edge tails need to reach two wavelengths laterally (0.16 s for
+  the 30 Hz Ricker at 45 + 5 deg). Measured on a fault: wrap-around 2.7e-4 of the peak with the default,
+  3.6e-3 with no time pad (`test_no_time_wraparound_of_fault_tails`). Reflectors outside
+  `[t_start - hi, t_end - lo]` cannot reach the window and are left out. The grid depends on the
+  window only, so a batch equals element-by-element runs bit for bit.
+* **Lateral pad.** `lateral_pad` (default 3 dominant wavelengths `3 v / f_peak`, 300 m here): the edge
+  traces are replicated over the inner half of the pad and cross-faded (cosine) to the opposite edge's
+  traces over the outer half, so the periodic FFT sees no step where the two pads meet. A layer that
+  ends at one lattice edge leaks into the far edge (against a 6 km pad, fraction of the peak):
+
+  | pad | plain replication | replication + cross-fade |
+  |---|---|---|
+  | 2 wavelengths | 4.9e-3 | 8.7e-4 |
+  | 3 wavelengths (default) | | 2.7e-4 (`test_no_lateral_wraparound_from_a_reflector_at_one_lattice_edge`) |
+  | 4 wavelengths | | 1.4e-4 |
+
+  This is the worst case (a 2D line termination with the sharp default taper). Replicated edges are a
+  model assumption: the structure continues flat beyond the grid, so a dipping reflector bends at the
+  lattice ends and diffracts back into the grid (on a 30 deg reflector 2e-4 r at 1 km from an end,
+  3e-5 r at 2 km, 6e-6 r at 4 km). Keep a margin of the order of the PSF width (a few hundred metres) of
+  grid outside the area to be interpreted.
+* **Lattice sampling.** The steepest illuminated dip aliases on the lattice above the wavelet frequency
+  `f_alias = v k_Nyq / (4 pi c sin phi_lim)`. When the wavelet spectrum there exceeds 1e-3 of its peak,
+  a `SeismicWarning` says to refine laterally (`TraceGeometry.from_zcorn(..., refine=(rx, ry))`) and the
+  report gives the level, `f_alias` and the spacing needed: dx <= `v / (4 f_max sin phi_lim)` for the
+  whole band (7.9 m at 30 Hz, 3000 m/s, 45 + 5 deg; 12.5 m warns, 4 m does not -
+  `test_lattice_sampling_warning_and_report`). On a 25 m reservoir grid either refine or accept that
+  the steepest dips at the top of the band fold back (the report says how much).
+* **Memory.** The spectra of one pass, `n_sets x J x n_traces` complex (16 B in double precision,
+  8 B in single; `n_sets` = stacks x n_q with the stretch, stacks without), are the large item. All
+  stacks go in one pass when they fit in `memory_gb` (default 4), else one stack per pass (the layer
+  stacks and reflectivity are recomputed per pass). The lateral FFTs work in frequency blocks of at
+  most 256 MB. Peak = model arrays + output + one pass's spectra + ~0.5 GB. For 1e6 traces, 3 stacks
+  with stretch, J = 99: 4.4 GB of spectra per pass in double precision (measured peaks in section 12).
+* **Precision.** complex128 by default. `precision="single"` (complex64 spectra and FFTs; the DTFT and
+  the filter accumulate in float64) differs by 1.1e-7 of the peak (`test_single_precision_within_1e5_of_the_peak`)
+  and halves the spectra; it is an option, not the default.
+* **Batches.** A lateral filter mixes traces, so the unchanged-trace skip of 1d becomes a whole-element
+  skip: an element is copied only when none of its cells changed (`test_whole_element_skip_only`).
+
+### 7a.3 Accuracy (tests in `tests/test_seismic_psf.py`)
+
+* Laterally invariant model = 1d, with and without stretch: within `sum_k |R_k| (1e-5 + table bound +
+  band tail)` per sample; measured 8.5e-7 / 1.2e-6 of `sum |R|` (4.4e-6 / 5.9e-6 of the trace peak).
+  Both read the same table; psf drops what lies above the band top and the table's 1e-5 support-cut
+  step (band-limited: 5e-6 |R| for one reflector), so "1e-6" cannot be reached by any band-limited
+  path. Post-critical stack: 4.4e-7 of `sum |R|`.
+* H made independent of k (reference velocity 1e-9 m/s: every k maps to zero dip) on a laterally
+  varying model = 1d to the same bound (2.8e-6 of `sum |R|`): the pad, lateral FFT, filter and crop
+  add nothing.
+* Planar dipping reflector (density contrast, uniform Vp = reference velocity), dips 15 / 30 / 40 deg,
+  theta 0 / 25 deg, dip correction on / off: the middle 80 traces of an 8 km line equal
+  `r w(cos theta cos phi (tau - tau_0))` (on) and `r cos phi` times it (off) within 5e-5 r (measured
+  1.1e-5 to 3e-5 r, the lattice-end diffractions); the other hypothesis is off by >= 50 % of the dip
+  factor. Dips 52 / 55 / 60 deg (beyond 45 + 5): < 5e-5 r (3.9e-5, 2.7e-5, 1.8e-5).
+* Point scatterer: the image is symmetric under (x, y) -> (-x, -y) and x <-> y to 2.5e-16; its 3D
+  spectrum (Hann-windowed) has 3.5e-7 of its energy beyond 55 deg, 7.5e-9 beyond 60 deg, 7.5e-11 beyond
+  the band; with `max_dip` 30 deg east-west and 55 deg north-south the spectrum stops at the right dips
+  in each direction (`test_point_scatterer_azimuthal_max_dip`).
+* Numba = numpy: 7.6e-15 of the peak (recurrence vs exact exponentials; not bit-identical, unlike 1d).
+* 4D and depth: with `time_reference` own / base psf = 1d to the invariant bound and the time-shift
+  volumes are identical; depth output within 1e-4 of the 1d depth traces (measured 9.3e-6).
+
+![1d and psf on a model with dipping layers, a fault and a pinching-out wedge](img/psf_vs_1d.png)
+
+*Layers dipping 6 deg, a 40 m normal fault and a low-impedance wedge pinching out (10 deg stack).
+1d draws the fault as a vertical cut; psf smears it over the lateral resolution and adds the
+diffractions a migration with a 45 deg aperture leaves; the difference (same colour scale) is largest
+at the fault (half the 1d peak) and small on the 6 deg layers (dip stretch and correction, about
+cos 6 deg = 0.5 %).*
+
+![4D: base, monitor with a velocity drop, difference and time shift](img/psf_4d.png)
+
+*Vp -8 % in a 600 m long part of a 30 m reservoir layer (psf, 10 deg): the monitor brightens and
+pushes everything below by up to 2.0 ms; the difference shows the amplitude change and the shift.*
+
 ## 8. Depth output
 
 `domain="depth"`, `dz` required, window in metres (or automatic). Each depth sample is the
