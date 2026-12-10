@@ -282,3 +282,167 @@ def test_batch_equals_element_by_element_and_output_is_real():
         one = seis.Earth(geom, vp[idx], vs[idx], rho, **kw0)
         single = quiet(seis.synthesize, one, WAV, window=(out.t[0], out.t[-1]), **kw)
         assert np.array_equal(single.data, out.data[idx])
+
+
+def point_scatterer(n=81, dx=10.0, **ill):
+    """A 2 m density anomaly in the centre trace of an n x n lattice (uniform Vp = V elsewhere): two
+    opposite spikes 1.33 ms apart, laterally a delta."""
+    zi = np.empty((n, n, 3))
+    zi[..., 0], zi[..., 1], zi[..., 2] = 1500.0, 1502.0, 1800.0
+    rho = np.full((n, n, 2), 2.3)
+    rho[n // 2, n // 2, 0] = 2.5
+    vp = np.full((n, n, 2), V)
+    geom = seis.TraceGeometry.from_interfaces(zi, dx, dx)
+    e = seis.Earth(geom, vp, vp / 2, rho, above=(V, V / 2, 2.3), below=(V, V / 2, 2.3), v_overburden=V)
+    return quiet(seis.synthesize, e, WAV, method="psf", dt=0.001, window=(0.7, 1.3), dtype="float64",
+                 psf=seis.Illumination(**ill))
+
+
+def test_point_scatterer_spectrum_in_the_cone_and_band_and_symmetric():
+    """design 7.4: the image of a point scatterer is the PSF; its 3D spectrum (output Hann-windowed over x,
+    y and t against the crop's leakage) lies inside the illumination cone and the wavelet band: energy at
+    dips beyond max_dip + taper + 5 deg < 1e-6 (measured 3.5e-7, the window's leakage; 7.5e-9 at +10 deg),
+    beyond the band top (radial wavelet frequency sqrt(f^2 + (v k / 4 pi)^2) > f_max) < 1e-9 (7.5e-11);
+    and the cone is filled (> 1 % of the energy at dips 30-45 deg). With an azimuth-independent cone the
+    image is symmetric under (x, y) -> (-x, -y) and x <-> y to rounding."""
+    out = point_scatterer()
+    img = out.data[0]
+    n = img.shape[0]
+    peak = np.abs(img).max()
+    assert np.abs(img - img[::-1, ::-1]).max() < 1e-13 * peak
+    assert np.abs(img - img.transpose(1, 0, 2)).max() < 1e-13 * peak
+    wx, wt = np.hanning(n), np.hanning(img.shape[-1])
+    E = np.abs(np.fft.fftn(img * wx[:, None, None] * wx[None, :, None] * wt[None, None, :])) ** 2
+    k = 2 * np.pi * np.fft.fftfreq(n, 10.0)
+    kh = np.sqrt(k[:, None, None] ** 2 + k[None, :, None] ** 2)
+    f = np.abs(np.fft.fftfreq(img.shape[-1], 0.001))[None, None, :]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        dip = np.degrees(np.arctan(V * kh / (4 * np.pi * f)))
+    fw = np.sqrt(f ** 2 + (V * kh / (4 * np.pi)) ** 2)
+    tot = E.sum()
+    assert E[dip > 55.0].sum() < 1e-6 * tot
+    assert E[fw > P.Spectrum(WAV).f_max].sum() < 1e-9 * tot
+    assert E[(dip > 30.0) & (dip < 45.0)].sum() > 1e-2 * tot
+
+
+def test_point_scatterer_azimuthal_max_dip():
+    """max_dip as a function of the dip azimuth, symmetric under +180 deg (30 deg east-west, 55 deg
+    north-south): the image keeps the (x, y) -> (-x, -y) symmetry but not x <-> y; the x lattice axis
+    points east (azimuth 90), so the spectrum along kx (east-west dips) stops near 35 deg and along ky
+    (north-south) near 60 deg."""
+    out = point_scatterer(max_dip=lambda az: 30.0 + 25.0 * np.abs(np.cos(np.radians(az))))
+    img = out.data[0]
+    peak = np.abs(img).max()
+    assert np.abs(img - img[::-1, ::-1]).max() < 1e-13 * peak
+    assert np.abs(img - img.transpose(1, 0, 2)).max() > 1e-2 * peak
+    n = img.shape[0]
+    S = np.abs(np.fft.fftn(img * np.hanning(n)[:, None, None] * np.hanning(n)[None, :, None])) ** 2
+    k = 2 * np.pi * np.fft.fftfreq(n, 10.0)
+    f = np.abs(np.fft.fftfreq(img.shape[-1], 0.001))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        dip = np.degrees(np.arctan(V * np.abs(k)[:, None] / (4 * np.pi * f[None, :])))
+    ex, ny_ = S[:, 0, :], S[0, :, :]  # ky = 0 (dips along x = east-west), kx = 0 (north-south)
+    assert ex[(dip > 40) & (dip < 55)].sum() < 1e-5 * ex.sum()
+    assert ny_[(dip > 40) & (dip < 55)].sum() > 1e-2 * ny_.sum()
+
+
+def test_azimuth_convention_dip_direction_clockwise_from_north():
+    """A user illumination that sees only reflectors deepening towards the east, A = cone x (1 + sin az)/2
+    (az = azimuth of the dip direction, clockwise from north): on a line whose x axis points east a
+    reflector deepening along +x (east) images with r, one deepening along -x (west) is removed; with the
+    x axis pointing north (lattice azimuth 0) the same reflector deepens north and gets A = 1/2."""
+    def east(dip, az):
+        cone = np.where(dip <= 45, 1.0, np.where(dip >= 50, 0.0, 0.5 + 0.5 * np.cos(np.pi * (dip - 45) / 5)))
+        return cone * 0.5 * (1.0 + np.sin(np.radians(az)))
+
+    R = seis.rpp(V, 1500.0, 2.2, V, 1500.0, 2.4, 0.0).real
+    for sign, azim, expect in ((1, 90.0, 1.0), (-1, 90.0, 0.0), (1, 0.0, 0.5)):
+        nx, dx = 1600, 5.0
+        x = np.arange(nx) * dx
+        z0 = 1500.0 + sign * (x - x.mean()) * math.tan(math.radians(20.0))
+        zi = np.stack([z0, z0 + 600.0], axis=-1)[:, None, :]
+        geom = seis.TraceGeometry.from_interfaces(zi, dx, dx, azimuth=azim)
+        one = np.ones((nx, 1, 1))
+        e = seis.Earth(geom, one * V, one * 1500.0, one * 2.4, above=(V, 1500.0, 2.2), below=None, v_overburden=V)
+        out = seis.synthesize(e, WAV, method="psf", dt=0.001, dtype="float64", psf=seis.Illumination(function=east))
+        amp = np.abs(out.data[0, nx // 2 - 40:nx // 2 + 40, 0]).max()
+        assert abs(amp / abs(R) - expect) < 5e-3, (sign, azim, amp / abs(R))
+
+
+def lateral_4d(nx=6, ny=5):
+    """four_d_earth of test_seismic_conv1d on a small laterally invariant lattice."""
+    cells = np.array([[(2600, 1200, 2.3), (3000, 1500, 2.2), (2600, 1200, 2.3), (3600, 1900, 2.5)]] * 2,
+                     dtype=np.float64)
+    cells[1, 1, 0] = 3150.0
+    zi = 2000.0 + np.concatenate([[0.0], np.cumsum([100.0, 50.0, 300.0, 200.0])])
+    geom = seis.TraceGeometry.from_interfaces(np.broadcast_to(zi, (nx, ny, 5)).copy(), 12.5, 12.5)
+    b = lambda a: np.broadcast_to(a[:, None, None, :], (2, nx, ny, 4)).copy()  # noqa: E731
+    return seis.Earth(geom, b(cells[..., 0]), b(cells[..., 1]), b(cells[..., 2]), v_overburden=2200.0, step_axis=0)
+
+
+def test_4d_outputs_and_depth_consistent_with_1d_for_a_laterally_invariant_model():
+    """time_reference "own" / "base" and the time-shift volume: psf = 1d to the bound of the invariant test
+    (the time-shift volume is the same function: identical). Depth output (td_reference own and base):
+    psf reads its band-limited trace on a time grid of 1 / (16 f_band) by 4-point cubic interpolation:
+    within 1e-4 of the peak of the 1d depth traces, which evaluate t(z) exactly (design 8)."""
+    e = lateral_4d()
+    R, _ = seis.reflectivity(e, [0.0])
+    lim = np.abs(R).max(axis=(0, 1)).sum(axis=-1).max() * (CUT + TAB + band_tail())
+    for tref in ("own", "base"):
+        kw = dict(dt=0.004, dtype="float64", time_reference=tref, timeshift=True)
+        a = seis.synthesize(e, WAV, **kw)
+        b = quiet(seis.synthesize, e, WAV, method="psf", window=(a.t[0], a.t[-1]), **kw)
+        assert np.abs(a.data - b.data).max() <= lim
+        assert np.array_equal(a.timeshift, b.timeshift) and np.array_equal(a.timeshift_base, b.timeshift_base)
+    for td in ("own", "base"):
+        kw = dict(domain="depth", dz=2.0, dtype="float64", td_reference=td)
+        a = seis.synthesize(e, WAV, **kw)
+        b = quiet(seis.synthesize, e, WAV, method="psf", window=(a.z[0], a.z[-1]), **kw)
+        assert np.abs(a.data - b.data).max() < 1e-4 * np.abs(a.data).max(), (td, np.abs(a.data - b.data).max())
+
+
+def test_whole_element_skip_only():
+    """Along the step axis a psf element is copied only when none of its cells changed: a lateral filter
+    makes every trace depend on its neighbours, so one changed column changes traces whose own column did
+    not change (checked: they differ), and the result equals full recomputation bit for bit."""
+    rng = np.random.default_rng(11)
+    nx, ny, nk = 12, 10, 5
+    vp = np.repeat(rng.uniform(2500, 3400, (1, nx, ny, nk)), 3, axis=0)
+    vp[2, 5, 5, 2] *= 1.08  # step 2 changes one column; step 1 = step 0
+    rho = rng.uniform(2.1, 2.5, (nx, ny, nk))
+    zi = 1500.0 + np.cumsum(rng.uniform(5, 20, (nx, ny, nk + 1)), axis=-1)
+    geom = seis.TraceGeometry.from_interfaces(zi, 12.5, 12.5)
+    e = seis.Earth(geom, vp, vp / 1.9, rho, above=(2400, 1100, 2.2), below=(3800, 2000, 2.5), v_overburden=2000.0,
+                   step_axis=0)
+    kw = dict(method="psf", dt=0.004, stacks=[(5, 15)])
+    a = quiet(seis.synthesize, e, WAV, skip_unchanged=True, **kw)
+    b = quiet(seis.synthesize, e, WAV, skip_unchanged=False, **kw)
+    assert np.array_equal(a.data, b.data)
+    assert a.report["counts"]["elements_copied"] == 1 and a.report["counts"]["traces_copied"] == nx * ny
+    d = np.abs(a.data[2] - a.data[1])[0].max(axis=-1)
+    assert d[5, 7] > 1e-6
+
+
+def test_single_precision_within_1e5_of_the_peak():
+    """precision="single" (complex64 spectra and FFTs, DTFT and filter accumulated in float64): within
+    1e-5 of the peak of the double-precision result (measured in methods.md)."""
+    e = layered(40, 36, 12, seed=5, invariant=False)
+    kw = dict(method="psf", stacks=[(5, 15), (25, 35)], dt=0.002, dtype="float64")
+    d = quiet(seis.synthesize, e, WAV, **kw)
+    s = quiet(seis.synthesize, e, WAV, psf=seis.Illumination(precision="single"), **kw)
+    assert np.abs(d.data - s.data).max() < 1e-5 * np.abs(d.data).max()
+
+
+def test_lattice_sampling_warning_and_report():
+    """The steepest illuminated dip reaches the lattice Nyquist at wavelet frequency v / (4 dx c sin phi):
+    12.5 m, 3000 m/s, 45 + 5 deg -> 78 Hz, where the 30 Hz Ricker is still 2 % of its peak: warned, with
+    the spacing that would do (dx <= v / (4 f_max sin phi) at the 1e-5 band top); 4 m is fine."""
+    e = layered(10, 8, 4, dx=12.5)
+    with pytest.warns(seis.SeismicWarning, match="refine laterally"):
+        out = seis.synthesize(e, WAV, method="psf", dt=0.004, psf=seis.Illumination(velocity=V))
+    ls = out.report["psf"]["lateral_sampling"]
+    assert ls["f_alias_hz"] == pytest.approx(V / (4 * 12.5 * math.sin(math.radians(50))), rel=1e-9)
+    assert ls["spectrum_at_f_alias_rel"] > 1e-2 and ls["dx_needed_m"] < 12.5
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", seis.SeismicWarning)
+        seis.synthesize(layered(10, 8, 4, dx=4.0), WAV, method="psf", dt=0.004, psf=seis.Illumination(velocity=V))

@@ -89,13 +89,14 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
 
 ### Step 4 state (method psf) - updated at every push
 
-* Piece 1 (this commit): `logatlas/seismic/psf.py` (Illumination, Spectrum, Lattice, numpy reference,
+* Piece 1 (8abfc29): `logatlas/seismic/psf.py` (Illumination, Spectrum, Lattice, numpy reference,
   run loop), Numba kernels `psf_dtft`, `psf_filter` in `_numba.py`, dispatch in `synth.py` (1d loop moved
-  to `_run_1d`), `tests/test_seismic_psf.py` (13 tests: invariant = 1d, H(k)-free = 1d, planar dips,
-  beyond aperture, lateral / time wrap-around, numba = numpy, recurrence, batch). Next: point-scatterer
-  and azimuth tests, 4D / depth / time_reference tests, figures, benchmark, methods.md PSF section,
-  design.md 12 deviations (pad cross-fade, 3-wavelength pad, automatic time pad, f_J from phi = 0,
-  alias warning at 1e-3, grid from the window only).
+  to `_run_1d`), `tests/test_seismic_psf.py` core tests.
+* Piece 2: tests for the point scatterer (spectrum in cone and band, symmetry), azimuthal max dip,
+  azimuth convention, 4D / depth vs 1d, whole-element skip, single precision, lattice warning (20 tests).
+  Next: figures (`scripts/seismic_figures.py`), benchmark psf cases, methods.md PSF section, design.md 12
+  deviations (pad cross-fade, 3-wavelength pad, automatic time pad, f_J from phi = 0, alias warning at
+  1e-3, time grid from the window only, tolerance includes the table cut).
 
 ### Open for step 5 (performance and adapters)
 
