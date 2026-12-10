@@ -26,9 +26,11 @@ and sub-angle,
    output onto a fine time grid read at ``t(z)`` by 4-point cubic interpolation.
 
 The period ``T`` holds the output window plus one stretched wavelet length at the steepest
-illuminated dip (no time wrap-around of the wavelet); reflectors more than one stretched wavelet
-outside the window cannot reach it and are left out. The lattice is padded by ``lateral_pad`` (default
-two dominant wavelengths) with replicated edge traces.
+illuminated dip plus ``time_pad`` on each side (default: the time the aperture-edge tails of the PSF
+need to reach two dominant wavelengths laterally), so nothing wraps around in time; reflectors more
+than one stretched wavelet outside the window cannot reach it and are left out. The lattice is padded
+by ``lateral_pad`` (default three dominant wavelengths ``3 v / f_peak``): edge traces replicated, then
+cross-faded to the opposite edge, so nothing wraps around laterally (leakage measured in methods.md).
 
 The numpy functions here are the reference; ``_numba.py`` has compiled versions of the DTFT and the
 filter (``psf_dtft``, ``psf_filter``), equal to rounding (tested).
@@ -53,9 +55,9 @@ RESEED = 64  # recurrence steps between exact re-seeds of exp(-i 2 pi f_j tau) (
 FOUR_PI = 4.0 * math.pi
 TWO_PI = 2.0 * math.pi
 DEPTH_OVERSAMPLE = 16  # fine time grid for depth output: dt_f = 1 / (16 f_band)
-ALIAS_LEVEL = 1e-3
+ALIAS_LEVEL = 1e-3  # warn when the wavelet spectrum at the lattice's aliasing onset exceeds this
 PAD_WAVELENGTHS = 3.0  # default lateral pad, dominant wavelengths v / f_peak (edge leakage, methods.md)
-TAIL_WAVELENGTHS = 2.0  # default time pad: aperture-edge tails out to this many wavelengths laterally  # warn when the wavelet spectrum at the lattice's aliasing onset exceeds this
+TAIL_WAVELENGTHS = 2.0  # default time pad: aperture-edge tails out to this many wavelengths laterally
 
 
 # ------------------------------------------------------------------------------------------ settings
@@ -72,9 +74,10 @@ class Illumination:
     thickness-weighted average ``2 dz / dt`` over the grid of the first batch element, fixed for all
     batch elements (one migration velocity for base and monitors). ``dip_correction`` (default True):
     the 1/cos(phi) that makes a dipping reflector image with its own coefficient (False: the image of
-    the vertical-difference reflectivity, peak r cos(phi)). ``lateral_pad`` (m): default two dominant
-    wavelengths ``2 v / f_peak``. ``time_pad`` (s): extra time added to each side of the period,
-    default 0. ``precision``: ``"double"`` (complex128, default) or ``"single"`` (complex64 spectra
+    the vertical-difference reflectivity, peak r cos(phi)). ``lateral_pad`` (m): default three dominant
+    wavelengths ``3 v / f_peak``. ``time_pad`` (s): extra time added to each side of the period; default
+    ``2 x 2 tan(phi_lim) / f_peak``, the two-way time the aperture-edge tails of the PSF take to reach two
+    wavelengths laterally (``phi_lim`` = max_dip + taper). ``precision``: ``"double"`` (complex128, default) or ``"single"`` (complex64 spectra
     and FFTs). ``memory_gb``: budget for the spectra of one pass (all stacks at once if they fit,
     else one stack per pass)."""
 
@@ -670,7 +673,9 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
                             tz = times_at_depths(rel, start, step, ns)
                             cube[s, tr] = cubic_at(sig, t_o, dtg, tz, a, b) * polarity
                     tim["psf_inverse_s"] += time.perf_counter() - t0
-                del D
+                # release the pass's spectra and blocks before the next pass / element allocates its own
+                # (a view such as Y keeps the whole D alive: twice the spectra at the peak otherwise)
+                D = Y = buf = F = out = img = sig = None
         out_c = cube.reshape(nst, nx, ny, ns)
         if batch_callback is not None:
             if timeshift:

@@ -70,9 +70,10 @@ def test_laterally_invariant_model_equals_1d(stretch):
     """design 7.4: for a laterally invariant model only k = 0 carries energy, H(0, f) = W(f / c)/c, so the
     psf image is the 1d trace. Both read the same table function (psf through its exact spectrum), so
     they differ only by what psf leaves out: the spectrum above the band top (|W| < 1e-5 of its peak;
-    ``band_tail`` = 1.2e-6 of the wavelet peak) and the table's interpolation ripple, which sits far
-    above the band (<= TAB = 6.7e-7 of the peak inside the support, 0 outside): per sample
-    sum_k |R_k| (TAB + band_tail)."""
+    ``band_tail`` = 1.2e-6 of the wavelet peak), the table's interpolation ripple, which sits far above
+    the band (<= TAB = 6.7e-7 of the peak inside the support), and the band-limited version of the
+    table's support-cut step (<= CUT = 1e-5; measured 5e-6 |R| for one reflector): per sample
+    sum_k |R_k| (CUT + TAB + band_tail). Measured 8.5e-7 sum|R| with stretch, 1.2e-6 without."""
     e = layered(16, 12, 10)
     stacks = [(5, 15), (25, 35)]
     kw = dict(stacks=stacks, dt=0.002, dtype="float64", angle_stretch=stretch)
@@ -425,7 +426,7 @@ def test_whole_element_skip_only():
 
 def test_single_precision_within_1e5_of_the_peak():
     """precision="single" (complex64 spectra and FFTs, DTFT and filter accumulated in float64): within
-    1e-5 of the peak of the double-precision result (measured in methods.md)."""
+    1e-5 of the peak of the double-precision result (measured 1.1e-7)."""
     e = layered(40, 36, 12, seed=5, invariant=False)
     kw = dict(method="psf", stacks=[(5, 15), (25, 35)], dt=0.002, dtype="float64")
     d = quiet(seis.synthesize, e, WAV, **kw)

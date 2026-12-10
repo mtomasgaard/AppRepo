@@ -101,6 +101,9 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
   150 layers x 3 stacks 5.6 s per element (n_freq 99), peak RSS 2.8 GB. Figures next.
 * Piece 4: `scripts/seismic_figures.py` -> `docs/seismic/img/psf_sections.png`, `psf_vs_1d.png`,
   `psf_4d.png` (5 s). Next: psf cases in `scripts/bench_seismic.py`, methods.md PSF section, design.md 12.
+* Piece 5: `bench_seismic.py --method psf` (each case in its own process, peak RSS during synthesize);
+  fix: a view of the spectra kept the previous pass's spectra alive (peak was 2x the spectra: 12.1 GB
+  at 1e6 traces x 50 layers). Next: rerun of the benchmark, methods.md 7a, design.md 12 items 15-27.
 
 ### Open for step 5 (performance and adapters)
 

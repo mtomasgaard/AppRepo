@@ -1,4 +1,4 @@
-"""Benchmark of the seismic engine, method "1d" (``logatlas.seismic``).
+"""Benchmark of the seismic engine, methods "1d" and "psf" (``logatlas.seismic``).
 
 What it measures: wall time of ``synthesize`` per batch element (one realisation at one time step)
 for synthetic layered models of ``traces`` x ``layers`` with 3 angle stacks, Numba kernels on and
@@ -16,6 +16,14 @@ given grid size, so a run time can be budgeted (docs/seismic/methods.md, "Perfor
 How: ``.venv/bin/python scripts/bench_seismic.py`` (``--quick`` for a smoke run); writes
 ``docs/seismic/bench/bench_<date>.json`` with the environment (cores, memory, library versions,
 Numba threading layer) and every configuration's numbers.
+
+Method psf (``--method psf``, writes ``bench_psf_<date>.json``): lattices 100 x 100 and 316 x 316 at
+25 m, 50 and 150 layers, the same 3 stacks, max dip 45 deg (taper 5), angle stretch on and off, double
+precision, Numba on (numpy reference at 1e4 traces); plus single precision, the 1d method on the same
+model for comparison, and a 1000 x 1000 lattice x 50 layers (1e6 traces) for the memory plan. Every
+case runs in its own process: ``peak_rss_gb`` is that process's peak resident memory during
+``synthesize`` (the high-water mark is reset after the model is built and the kernels are warm; it
+includes the model arrays and the output), ``model_gb`` the bytes of vp, vs, rho and the interfaces.
 """
 
 from __future__ import annotations
@@ -130,13 +138,115 @@ def environment() -> dict:
             "command": " ".join([".venv/bin/python"] + [Path(sys.argv[0]).as_posix()] + sys.argv[1:])}
 
 
+# ------------------------------------------------------------------------------------------ psf
+def _rss_gb(key: str) -> float | None:
+    try:
+        for line in open("/proc/self/status"):
+            if line.startswith(key):
+                return round(int(line.split()[1]) / 1024 ** 2, 3)
+    except OSError:
+        pass
+    return None
+
+
+def psf_case(spec: dict) -> dict:
+    """One psf (or 1d) case, run in this process; returns the record."""
+    os.environ["LOGATLAS_NUMBA"] = "1" if spec["numba"] else "0"
+    w = seis.Wavelet.ricker(30.0)
+    ill = seis.Illumination(max_dip=45.0, taper=5.0, precision=spec.get("precision", "double"))
+    method = spec.get("method", "psf")
+    kw = dict(stacks=STACKS, n_q=3, angle_stretch=spec["angle_stretch"], dt=0.004, method=method)
+    if method == "psf":
+        kw["psf"] = ill
+    seis.synthesize(model(400, 10, 1), w, **kw)  # warm: load the kernels, touch every path
+    e = model(spec["traces"], spec["layers"], spec["elements"])
+    model_gb = sum(a.nbytes for a in (e.vp, e.vs, e.rho, e.geom.zi)) / 1024 ** 3
+    try:  # reset the peak-RSS high-water mark (Linux)
+        with open("/proc/self/clear_refs", "w") as fh:
+            fh.write("5")
+        reset = True
+    except OSError:
+        reset = False
+    rss0 = _rss_gb("VmRSS")
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", seis.SeismicWarning)
+        t0 = time.perf_counter()
+        out = seis.synthesize(e, w, **kw)
+        total = time.perf_counter() - t0
+    import resource
+
+    peak = _rss_gb("VmHWM") if reset else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2
+    r = out.report
+    rec = {"method": method, "precision": "double", **spec}
+    rec.update({"traces": e.ntr, "lattice": list(e.geom.shape), "interfaces": e.nk + 1, "stacks": len(STACKS),
+                "n_q": 3, "dt": 0.004, "samples": int(out.axis.size),
+                "seconds_total": round(total, 3), "seconds_per_element": round(total / e.n_elements, 3),
+                "timings": r["timings"], "model_gb": round(model_gb, 3), "output_gb": round(out.data.nbytes / 1024 ** 3, 3),
+                "rss_before_gb": rss0, "peak_rss_gb": peak, "peak_is_during_synthesize": reset,
+                "kernels": r["kernels"]})
+    if method == "psf":
+        p = r["psf"]
+        rec["psf"] = {k: p[k] for k in ("velocity_m_s", "padded_lattice", "period_s", "n_time", "n_freq", "f_band_hz",
+                                        "passes", "freq_block", "spectra_bytes_per_pass", "lateral_sampling")}
+    return rec
+
+
+def psf_main(a) -> None:
+    env = environment()
+    cases = []
+    traces = [2_000] if a.quick else [10_000, 100_000]
+    layers = [50] if a.quick else [50, 150]
+    for ntr in traces:
+        for nk in layers:
+            for stretch in (True, False):
+                cases.append({"case": "psf", "traces": ntr, "layers": nk, "angle_stretch": stretch, "numba": True,
+                              "elements": 2})
+                if ntr <= a.numpy_max_traces:
+                    cases.append({"case": "psf numpy reference", "traces": ntr, "layers": nk,
+                                  "angle_stretch": stretch, "numba": False, "elements": 1})
+    if not a.quick:
+        cases.append({"case": "psf single precision", "traces": 100_000, "layers": 150, "angle_stretch": True,
+                      "numba": True, "elements": 2, "precision": "single"})
+        cases.append({"case": "1d on the same model", "method": "1d", "traces": 100_000, "layers": 150,
+                      "angle_stretch": True, "numba": True, "elements": 2})
+        for prec in ("double", "single"):
+            cases.append({"case": "psf 1e6 traces", "traces": 1_000_000, "layers": 50, "angle_stretch": True,
+                          "numba": True, "elements": 1, "precision": prec})
+    records = []
+    for c in cases:
+        res = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--psf-case", json.dumps(c)],
+                             cwd=REPO, capture_output=True, text=True)
+        if res.returncode != 0:
+            print("case failed:", c, res.stderr[-2000:], flush=True)
+            continue
+        rec = json.loads(res.stdout.strip().splitlines()[-1])
+        print(json.dumps({k: rec.get(k) for k in ("case", "traces", "layers", "angle_stretch", "precision",
+                                                  "seconds_per_element", "peak_rss_gb")}), flush=True)
+        records.append(rec)
+    stem = f"bench_psf_{dt.date.today().isoformat()}{'_quick' if a.quick else ''}.json"
+    out = a.out or REPO / "docs" / "seismic" / "bench" / stem
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"environment": env, "kernels": kernels.status(), "records": records}, indent=1))
+    print("wrote", out)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--quick", action="store_true", help="small sizes only")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--method", choices=("1d", "psf"), default="1d")
+    ap.add_argument("--psf-case", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--numpy-max-traces", type=int, default=10_000,
                     help="largest trace count run with the numpy path (it is the reference, ~30x slower)")
     a = ap.parse_args()
+    if a.psf_case is not None:
+        print(json.dumps(psf_case(json.loads(a.psf_case))))
+        return
+    if a.method == "psf":
+        psf_main(a)
+        return
     traces = [2_000] if a.quick else [10_000, 100_000]
     layers = [50] if a.quick else [50, 150]
     env = environment()

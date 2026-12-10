@@ -16,9 +16,14 @@ Engine only (arrays in, arrays out); imports numpy, scipy and, optionally, Numba
                           dt=0.004)
     out.data      # (..., n_stack, nx, ny, nt) float32;  out.t, out.x, out.y, out.report
 
-Method ``"psf"`` is the next step. Internal building blocks shared with it:
-``Earth.layers`` (layer stack and interface times of one batch element) and
-``reflection.interface_reflectivity`` (R_k of every interface for one stack).
+Method ``"psf"`` (the simulated prestack-depth-migrated image: the reflectivity filtered by a
+resolution function with a dip-limited aperture, in vertical two-way time)::
+
+    out = seis.synthesize(earth, seis.Wavelet.ricker(30), method="psf",
+                          psf=seis.Illumination(max_dip=45, taper=5), stacks=[(5, 15), (15, 25)])
+
+Building blocks shared by the methods: ``Earth.layers`` (layer stack and interface times of one
+batch element) and ``reflection.interface_reflectivity`` (R_k of every interface for one stack).
 """
 
 from .earth import Earth, Layers

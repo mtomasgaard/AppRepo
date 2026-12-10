@@ -164,7 +164,9 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
                chunk: int = 16384) -> Synthetic:
     """Seismic traces (angle stacks) for every batch element of ``earth``.
 
-    ``method``: ``"1d"`` (exact-placement convolution); ``"psf"`` is the next step.
+    ``method``: ``"1d"`` (exact-placement convolution, each trace its own column) or ``"psf"`` (the
+    simulated PSDM image: lateral resolution and dip-limited aperture; settings in ``psf``, an
+    :class:`Illumination`, default ``Illumination()``: max dip 45 deg, taper 5 deg; needs ``dx, dy``).
     ``stacks=[(a, b), ...]`` (degrees; mean over ``n_q`` Gauss-Legendre angles) or ``angles=[...]``
     (default ``angles=[0]``). ``wavelet``: one :class:`Wavelet` or one per stack.
     ``reflectivity`` in ``METHODS``. ``angle_stretch``: ``w(t cos theta)`` (set False for wavelets
