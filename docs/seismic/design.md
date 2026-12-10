@@ -472,3 +472,16 @@ Step 5:
 35. Outputs: `Synthetic.to_npz` / `load_npz` (arrays + JSON report + lattice); `to_segy` writes one
     file per batch element and stack (`<stem>[_e<i>-<j>]_s<stack>.sgy`) and the time shifts in ms
     (`_timeshift.sgy`); coordinates in cm (scalar -100), segyio as the optional extra `seismic`.
+36. Speed-ups (step 5, all checked against the replaced code in `tests/test_seismic_speed.py`): compiled
+    layer build, time-shift volume and per-line crossing order (bit for bit); Zoeppritz's
+    angle-independent terms once per interface (same values); psf time inverse by block copy (bit
+    for bit); vertical-line chunks on threads (same arrays). Not done, with the reason: (a) psf
+    "share the DTFT exponentials across stacks and sub-angles" - already so within a pass since
+    step 4 (one kernel call per chunk for every set of the pass; layers and reflectivity once per
+    chunk); only when the spectra exceed `memory_gb` does each stack get its own pass and repeat the
+    layer build and the exponentials (the bench measures 1 vs 3 passes); (b) 1d across stacks: the
+    stacks share only the interface times, already built once per chunk; the per-stack synthesis
+    (different stretch per sub-angle) is the work; (c) a times-only pre-pass kernel: the compiled
+    layer build already makes the pre-pass ~10 % of a 1d run.
+37. Threads: `NUMBA_NUM_THREADS` also sets the scipy.fft workers of psf and the vertical-line threads
+    (`_threads.n_threads`; before: always every core), so one variable sets a run's cores.

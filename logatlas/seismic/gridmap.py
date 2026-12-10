@@ -27,8 +27,11 @@ the cell SW, SE, NW, NE of the pillar. Column ``(i, j)``: SW corner = pillar ``(
 from __future__ import annotations
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+
+from ._threads import n_threads
 
 EPS_UV = 1e-9  # inside test in bilinear coordinates (a point on a shared edge is found in both columns)
 DUP_DZ = 1e-6  # m: two crossings of the same interface closer than this are one (a shared edge)
@@ -208,14 +211,36 @@ def column_depths(zcorn: np.ndarray, col: np.ndarray, u: np.ndarray, v: np.ndarr
 
 
 # ------------------------------------------------------------------------------------------ vertical lines
-def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.ndarray, *, chunk: int = 65536):
+def line_order(nn, kk, zz, cc, n: int, *, depth_first: bool, kernel=True) -> np.ndarray:
+    """The permutation sorting crossings by line, then (depth, interface, column) or (interface, depth,
+    column): ``np.lexsort``, or with the kernels on a stable sort by line followed by an insertion sort within
+    each line (``_numba.line_sort``; the crossings of a line arrive nearly ordered) - the same permutation,
+    as (line, interface, column) is unique."""
+    k = None
+    if kernel and nn.size:
+        from logatlas import kernels
+
+        kk_ = kernels.require("seismic")
+        k = None if kk_ is None else kk_.get("line_sort")
+    if k is None:
+        return np.lexsort((cc, kk, zz, nn) if depth_first else (cc, zz, kk, nn))
+    o = np.argsort(nn, kind="stable")
+    cnt = np.bincount(nn, minlength=n)
+    start = np.cumsum(cnt) - cnt
+    k(o, start, cnt, zz, kk, cc, bool(depth_first))
+    return o
+
+
+def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.ndarray, *, chunk: int = 32768,
+                   workers: int | None = None):
     """Exact crossings of the vertical lines at ``(x, y)`` with the grid's layer interfaces.
 
     Returns ``zi (n, m + 1)`` the depths of the crossings in order (NaN rows: the line misses the
     grid), ``cell (n, m)`` the flat cell index ``(i * nrow + j) * nlay + k`` of the segment below each
     crossing (-1: outside the grid between two of its parts), and a report. ``m`` is the largest
     number of segments over the lines; shorter lines are padded at the base with zero-thickness
-    segments that repeat the last cell (merged as thin cells by ``Earth``)."""
+    segments that repeat the last cell (merged as thin cells by ``Earth``). ``workers``: threads over the
+    node chunks (default: ``NUMBA_NUM_THREADS`` if set, else all cores; the result does not depend on it)."""
     c = np.asarray(coords, dtype=np.float64)
     zc = np.asarray(zcorn, dtype=np.float64)
     ncol, nrow, nk1 = zc.shape[0] - 1, zc.shape[1] - 1, zc.shape[2]
@@ -244,12 +269,14 @@ def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.n
     # pillars of the four corners of every column (SW, SE, NW, NE) and their zcorn value index
     ci, cj = np.divmod(np.arange(ncol * nrow), nrow)
     pil = [(ci, cj, 3), (ci + 1, cj, 2), (ci, cj + 1, 1), (ci + 1, cj + 1, 0)]
-    rec_n, rec_z, rec_c, rec_k = [], [], [], []
     bounds = np.searchsorted(P, np.arange(0, n + chunk, chunk))
-    for s in range(bounds.size - 1):
+
+    def crossings(s):
+        """The crossings of the candidate pairs of node chunk ``s``: (node, depth, column, interface) lists."""
+        out = ([], [], [], [])
         a, b = bounds[s], bounds[s + 1]
         if a == b:
-            continue
+            return out
         p, col = P[a:b], C[a:b]
         px, py = x[p], y[p]
         pars = []
@@ -269,10 +296,22 @@ def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.n
                 continue
             uu, vv = np.clip(u[ins], 0.0, 1.0), np.clip(v[ins], 0.0, 1.0)
             z = _bilinear(uu, vv, czs[0][ins], czs[1][ins], czs[2][ins], czs[3][ins])
-            rec_n.append(p[ins])
-            rec_z.append(z)
-            rec_c.append(col[ins])
-            rec_k.append(np.full(z.size, k, np.int32))
+            out[0].append(p[ins])
+            out[1].append(z)
+            out[2].append(col[ins])
+            out[3].append(np.full(z.size, k, np.int32))
+        return out
+
+    # node chunks are independent and numpy releases the GIL in its loops: threads, results joined in chunk
+    # order (the same arrays as one thread)
+    n_chunks = bounds.size - 1
+    nw = max(1, min(int(workers) if workers else n_threads(), n_chunks))
+    if nw > 1:
+        with ThreadPoolExecutor(nw) as ex:
+            parts = list(ex.map(crossings, range(n_chunks)))
+    else:
+        parts = [crossings(s) for s in range(n_chunks)]
+    rec_n, rec_z, rec_c, rec_k = ([a for part in parts for a in part[i]] for i in range(4))
     if rec_n:
         nn, zz = np.concatenate(rec_n), np.concatenate(rec_z)
         cc, kk = np.concatenate(rec_c), np.concatenate(rec_k)
@@ -282,13 +321,13 @@ def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.n
         kk = np.zeros(0, np.int32)
     # one interface found twice at (almost) the same depth: a point on an edge shared by two columns
     # (sorted by node, interface, depth, column: such pairs are neighbours; the lower column index stays)
-    order = np.lexsort((cc, zz, kk, nn))
+    order = line_order(nn, kk, zz, cc, n, depth_first=False)
     nn, zz, cc, kk = nn[order], zz[order], cc[order], kk[order]
     if nn.size > 1:
         dup = np.zeros(nn.size, bool)
         dup[1:] = (nn[1:] == nn[:-1]) & (kk[1:] == kk[:-1]) & (np.abs(zz[1:] - zz[:-1]) < DUP_DZ)
         nn, zz, cc, kk = nn[~dup], zz[~dup], cc[~dup], kk[~dup]
-    order = np.lexsort((cc, kk, zz, nn))  # along each line by depth (equal depths: interface order)
+    order = line_order(nn, kk, zz, cc, n, depth_first=True)  # along each line by depth (equal: interface order)
     nn, zz, cc, kk = nn[order], zz[order], cc[order], kk[order]
     cnt = np.bincount(nn, minlength=n)
     m = max(int(cnt.max()) - 1 if cnt.size else 0, 1)

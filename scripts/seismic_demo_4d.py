@@ -354,6 +354,10 @@ def _env():
     import subprocess
 
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain", "--", "logatlas", "scripts"], cwd=REPO, capture_output=True,
+                           text=True).stdout.strip()
+    if dirty:
+        commit += " + uncommitted changes"
     return {"date": dt.datetime.now().isoformat(timespec="seconds"), "commit": commit, "cpu": cpu,
             "cores": os.cpu_count(), "memory_gb": mem, "python": platform.python_version(), "numpy": np.__version__,
             "scipy": scipy.__version__, "numba": numba.__version__, "numba_threads": numba.get_num_threads()}

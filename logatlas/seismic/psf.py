@@ -39,7 +39,6 @@ filter (``psf_dtft``, ``psf_filter``), equal to rounding (tested).
 from __future__ import annotations
 
 import math
-import os
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -47,6 +46,7 @@ from typing import Callable
 import numpy as np
 from scipy import fft as sfft
 
+from ._threads import n_threads
 from .earth import Layers, shift_on_axis, times_at_depths
 from .reflection import interface_reflectivity
 from .wavelets import CUT, Wavelet
@@ -369,13 +369,17 @@ def filter_numpy(F, kh, fj, cq, v, wtab, inv_dfw, dipcorr, cone, A, out):
         out[b] = acc
 
 
-def fold_inverse(Y: np.ndarray, N: int, dtg: float) -> np.ndarray:
+def fold_inverse(Y: np.ndarray, N: int, dtg: float, *, loop: bool = False) -> np.ndarray:
     """Samples ``s(t_o + m dtg)``, m < N, of the trace with continuous spectrum ``Y[:, j]`` at
     ``f_j = j / (N dtg)`` (j < J1; negative frequencies the conjugates): bins beyond N / 2 are folded
     onto their aliases, so the samples are exact values of the band-limited periodic trace."""
     n, J1 = Y.shape
     h = N // 2
     Z = np.zeros((n, h + 1), dtype=np.complex128)
+    if J1 <= h and not loop:  # the usual case, the period holds the band: no bin to fold, one block copy (the same values)
+        Z[:, 0] = Y[:, 0].real
+        Z[:, 1:J1] = Y[:, 1:J1]
+        return sfft.irfft(Z, n=N, axis=1, workers=_workers()) * (1.0 / dtg)
     for j in range(J1):
         m = j % N
         y = Y[:, j]
@@ -407,7 +411,8 @@ def cubic_at(s: np.ndarray, t_o: float, dtg: float, tz: np.ndarray, lo: float, h
 
 
 def _workers() -> int:
-    return max(1, os.cpu_count() or 1)
+    """scipy.fft workers: ``NUMBA_NUM_THREADS`` when set, else every core (``_threads.n_threads``)."""
+    return n_threads()
 
 
 # ------------------------------------------------------------------------------------------ the run
@@ -666,7 +671,7 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
                     t0 = time.perf_counter()
                     Y = D[first[s]]
                     for tr in _chunks(ntr, inv_chunk):
-                        sig = fold_inverse(np.ascontiguousarray(Y[:, tr].T, dtype=np.complex128), N, dtg)
+                        sig = fold_inverse(Y[:, tr].T, N, dtg)  # a view: fold_inverse copies into its own array
                         if domain == "time":
                             cube[s, tr] = sig[:, m0:m0 + ns] * polarity
                         else:

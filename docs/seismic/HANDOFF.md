@@ -148,8 +148,13 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
 * Piece 4: Drogon 4D demo `scripts/seismic_demo_4d.py` (12.5 m lattice, 485070 traces x 4 steps, 1d + psf,
   `--check-pillars`): 233 s before speed-ups (geometry 47, 1d 52, psf 124 s; 11.3 GB). 'vertical' pillars vs
   exact: 0.69 of the data RMS -> unusable on Drogon. Fault gap lines (0.15 %) are empty traces (documented).
-  methods.md 3.1a, design.md 12 items 29-35. Next: speed-ups (compiled layer builder and time shift done,
-  uncommitted until the next push).
+  methods.md 3.1a, design.md 12 items 29-35.
+* Piece 5 (speed-ups, `tests/test_seismic_speed.py`, 19 tests, all bit-identical to the replaced code):
+  compiled `layers_build` (Earth.layers; numpy kept as `_layers_numpy`), `shift_build` (time-shift volume),
+  `line_sort` (vertical-line crossing order), Zoeppritz terms hoisted, psf inverse block copy, vertical
+  lines on threads; `NUMBA_NUM_THREADS` also sets FFT workers. Demo: 233 -> 120 s (1d 52 -> 12 s, geometry
+  47 -> 17 s, psf 124 -> 85 s). design.md items 36-37 (what was not done and why). Next: large benchmarks
+  `scripts/bench_seismic.py --suite step5` (bench_step5_<date>.json, `--resume`), then performance.md.
 
 ## Lead-session checks after step 4 (2026-12-10)
 

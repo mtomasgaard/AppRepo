@@ -521,6 +521,22 @@ index). Results are therefore **bit-identical** with and without Numba, time and
 including post-critical stacks (`test_numba_equals_numpy`, `np.array_equal`). The post-critical
 complex fix-up of flagged pairs is numpy in both paths.
 
+Step 5 added three kernels with the same rule, each compared bit for bit with the numpy code it
+replaces (`tests/test_seismic_speed.py`): `layers_build` (`Earth.layers`: gather through the cell map
+or column, fill, thin-cell merge, half-spaces, times as the running sum of `np.cumsum`;
+`Earth._layers_numpy` is the reference), `shift_build` (`earth.shift_on_axis`, the 4D time-shift
+volume) and `line_sort` (the per-line ordering of vertical-line crossings, a stable sort by line and
+an insertion sort within each line, = `np.lexsort`). `zoe_stack` now computes the angle-independent
+terms (`1 / v^2`, `vs^2`, `d`) once per interface instead of per sub-angle (the same values). The psf
+inverse along time copies the frequency bins in one block when none needs folding (the usual case;
+= the bin loop, test). Vertical-line chunks run on threads (`NUMBA_NUM_THREADS`, else all cores; the
+same arrays). Measured on the Drogon demo (12.5 m lattice, 485070 traces, 92 segments, 4 elements,
+4 cores; `bench/demo4d_*.json`): method 1d 52 -> 12 s (layer build 28.3 -> 2.4 s, automatic-window
+pre-pass 14.9 -> 1.2 s), geometry 47 -> 17 s, psf 124 -> 85 s before the block copy (psf inverse
+3.6 -> 2.1 s per element on its own). On the 1e5 x 150 bench model the layer build per element went
+from 0.50 to 0.077 s. The pre-pass needs no separate kernel: it is the compiled layer build, ~10 %
+of a 1d run and ~2 % of a psf run.
+
 Registry decision. The repo's `logatlas.kernels` compiles the kernels listed in `_MODULES` at
 application start (`warm_up`), wraps `prange` kernels with `one_at_a_time` (one parallel kernel at
 a time, so two never oversubscribe the cores), caches compiled code on disk, self-checks every build
@@ -578,6 +594,7 @@ or with `LOGATLAS_NUMBA=0`, `require` returns None and the numpy path runs (abou
 | Earth cell map; thin missing cells need no fill; thick inactive raises; changed traces | `test_earth_cell_map_gathers_each_segment_and_thin_missing_cells_need_no_fill` | exact |
 | Drogon via xtgeo: ACTNUM, pillar deviation, exact chosen | `test_from_xtgeo_drogon_reads_pillars_actnum_and_chooses_exact` | 653764 active; 322 m max, 32 m median |
 | npz and SEG-Y round trips; `Lattice.from_segy`; depth interval, delay rounding | `test_seismic_output.py` (3 tests) | bit-identical data; azimuth 0.003 deg, spacing 2e-3 m (cm headers) |
+| Step-5 speed-ups = the code they replace: compiled layer build (every fill rule, half-space choice, cell map, errors), time-shift volume, per-line crossing order, psf time inverse by block copy, vertical lines on threads | `test_seismic_speed.py` (19 tests) | bit-identical |
 | **psf**: laterally invariant model = 1d (stretch on / off; post-critical stack) | `test_laterally_invariant_model_equals_1d`, `test_laterally_invariant_postcritical_equals_1d` | 8.5e-7 / 1.2e-6; 4.4e-7 of sum \|R\| (limit sum \|R\| (1e-5 + table bound + band tail)) |
 | psf with H independent of k = 1d for a laterally varying model | `test_h_independent_of_k_equals_1d_for_a_laterally_varying_model` | 2.8e-6 of sum \|R\| (same limit) |
 | Planar dipping reflector 15 / 30 / 40 deg, theta 0 / 25: `r w(cos theta cos phi (tau - tau0))`, `r cos phi` without dip correction | `test_planar_dipping_reflector` | 1.1e-5 to 3e-5 r (limit 5e-5 r) |

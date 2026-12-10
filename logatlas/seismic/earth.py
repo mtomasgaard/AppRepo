@@ -50,6 +50,21 @@ class Layers:
         return self.t.shape[0]
 
 
+_FILL_MESSAGE = (
+    "batch element {index}: {nmiss} cells are inactive or have NaN vp / vs / rho. Choose how to fill "
+    "them - the seismic depends on it: fill='copy' (nearest valid cell above in the column, else below, "
+    "else the 'above' half-space: invents no contrast) or fill=(vp, vs, rho) (a background medium, "
+    "scalars or arrays over the cells).")
+
+
+def _kernel():
+    """The compiled layer builder, or None (kernels off / unavailable)."""
+    from logatlas import kernels
+
+    k = kernels.require("seismic")
+    return None if k is None else k.get("layers_build")
+
+
 def _medium(v, shape) -> np.ndarray | None:
     if v is None:
         return None
@@ -122,6 +137,8 @@ class Earth:
         self._ci = geom.ci.ravel()
         self._cj = geom.cj.ravel()
         self._col = self._ci * cells[1] + self._cj  # flat column index of each trace
+        self._ci64 = np.ascontiguousarray(self._ci, dtype=np.int64)
+        self._cj64 = np.ascontiguousarray(self._cj, dtype=np.int64)
         self._identity = bool(self._col.size == cells[0] * cells[1] and np.array_equal(self._col, np.arange(self._col.size)))
 
     # ------------------------------------------------------------------ sizes
@@ -175,7 +192,53 @@ class Earth:
     def layers(self, index, traces=None) -> Layers:
         """The layer stack of batch element ``index`` for ``traces`` (flat trace indices, default
         all). This is what both methods start from: ``Layers.t`` and the media, from which
-        ``reflection.interface_reflectivity`` gives the R_k of every stack."""
+        ``reflection.interface_reflectivity`` gives the R_k of every stack.
+
+        Runs the compiled builder (``_numba.layers_build``) when the kernels are on, else
+        :meth:`_layers_numpy`, the reference: the same bits (``tests/test_seismic_speed.py``)."""
+        kern = _kernel()
+        if kern is None:
+            return self._layers_numpy(index, traces)
+        index = self.index(index)
+        nk = self.nk
+        rows = np.ascontiguousarray(np.arange(self.ntr)[traces] if traces is not None else np.arange(self.ntr),
+                                    dtype=np.int64)
+        n = rows.size
+        zi = self._per_trace(self.geom.zi, index, None)
+        cm = self.cellmap(index, None)
+        ni, nj, nlay = self.cells
+        props = [self.cell_array(a, index) for a in (self.vp, self.vs, self.rho)]
+        dummy3 = np.zeros((1, 1, 1))
+        act = self.cell_array(self.active, index) if self.active is not None else np.ones((1, 1, 1), dtype=bool)
+        if isinstance(self.fill, tuple):
+            mode, fv = 2, [self.cell_array(f, index) for f in self.fill]
+        else:
+            mode, fv = (0 if self.fill is None else 1), [dummy3] * 3
+        none2 = np.ones((3, 1))
+        out_flag = self.geom.outside
+        t = np.empty((n, nk + 1))
+        z = np.empty((n, nk + 1))
+        ext = [np.empty((n, nk + 2)) for _ in range(3)]
+        v_above = np.empty(n)
+        valid = np.empty(n, dtype=bool)
+        cnt = np.zeros((n, 4), dtype=np.int64)
+        kern(rows, zi, cm if cm is not None else np.zeros((1, 1), dtype=np.int64), cm is not None,
+             self._ci64, self._cj64, int(nj), int(nlay), props[0], props[1], props[2], act, self.active is not None,
+             mode, fv[0], fv[1], fv[2], self.above if self.above is not None else none2, self.above is not None,
+             self.below if self.below is not None else none2, self.below is not None,
+             out_flag.reshape(-1) if out_flag is not None else np.zeros(1, dtype=bool), out_flag is not None,
+             self.v_overburden if self.v_overburden is not None else np.ones(1),
+             self.twt_top if self.twt_top is not None else np.ones(1), self.v_overburden is not None,
+             self.z_datum, self.t_datum, self.h_min, t, z, ext[0], ext[1], ext[2], v_above, valid, cnt)
+        nbad, nmiss, nthin, n_out = (int(v) for v in cnt.sum(axis=0))
+        if nbad:
+            raise ValueError(f"batch element {index}: {nbad} cells with vp <= 0, vs < 0 or rho <= 0")
+        if nmiss and self.fill is None:
+            raise ValueError(_FILL_MESSAGE.format(index=index, nmiss=nmiss))
+        return Layers(t, z, ext[0], ext[1], ext[2], v_above, valid, nmiss, nthin, n_out)
+
+    def _layers_numpy(self, index, traces=None) -> Layers:
+        """:meth:`layers` in numpy (the reference; used when the kernels are off)."""
         index = self.index(index)
         nk = self.nk
         if traces is None:
@@ -218,11 +281,7 @@ class Earth:
         need = miss & ~thin & valid[:, None]
         nmiss = int(need.sum())
         if nmiss and self.fill is None:
-            raise ValueError(
-                f"batch element {index}: {nmiss} cells are inactive or have NaN vp / vs / rho. Choose how to fill "
-                "them - the seismic depends on it: fill='copy' (nearest valid cell above in the column, else below, "
-                "else the 'above' half-space: invents no contrast) or fill=(vp, vs, rho) (a background medium, "
-                "scalars or arrays over the cells).")
+            raise ValueError(_FILL_MESSAGE.format(index=index, nmiss=nmiss))
         if miss.any() and (self.fill is None or self.fill == "copy"):  # fill=None: only thin cells are missing
             k = np.arange(nk)
             up = np.maximum.accumulate(np.where(ok, k, -1), axis=1)
@@ -351,7 +410,21 @@ def shift_on_axis(t_base: np.ndarray, t_own: np.ndarray, t_datum: float, t_start
                   nt: int) -> np.ndarray:
     """Time shift ``t_own - t_base`` at the base times ``t_start + i dt`` (n, nt): the interface
     values, linear between interfaces (exact inside a cell), linear from 0 at the datum to the top
-    value above the grid, constant below the base."""
+    value above the grid, constant below the base. Compiled (``_numba.shift_build``) when the
+    kernels are on: the same bits as :func:`_shift_on_axis_numpy`."""
+    from logatlas import kernels
+
+    k = kernels.require("seismic")
+    if k is None or "shift_build" not in k:
+        return _shift_on_axis_numpy(t_base, t_own, t_datum, t_start, dt, nt)
+    out = np.empty((t_base.shape[0], int(nt)))
+    k["shift_build"](np.ascontiguousarray(t_base, dtype=np.float64), np.ascontiguousarray(t_own, dtype=np.float64),
+                     float(t_datum), float(t_start), float(dt), int(nt), out)
+    return out
+
+
+def _shift_on_axis_numpy(t_base, t_own, t_datum, t_start, dt, nt):
+    """:func:`shift_on_axis` in numpy (the reference)."""
     n, K = t_base.shape
     d = t_own - t_base
     seg = _segments(t_base, t_start, dt, nt)
