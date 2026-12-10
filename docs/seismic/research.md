@@ -238,8 +238,19 @@ Case H - hard interface 2500/1200/2.3 over 4000/2200/2.6 (post-critical values i
 | Fatti | 0.28793 | 0.27396 | 0.23642 | 0.18923 | 0.16976 |
 
 Case B - bruges' own unit test (ft/s): 12250/6200/2.66 over 11600/6650/2.34 at 40 deg asserts
-`zoeppritz = -0.112236` (5 places) [P bruges/reflection/test/reflection_test.py]. Not yet
-evaluated with our oracle - a test should.
+`zoeppritz = -0.112236` (5 places) [P bruges/reflection/test/reflection_test.py]; our explicit
+form gives -0.1122361 [N].
+
+AVO classes (Rutherford & Williams 1989 I-III, Castagna & Swan 1997 IV [M for the class
+definitions]). Parameter sets **constructed here** to fall in each class (not taken from a
+publication); A, B = Shuey intercept and gradient (1.3); R exact [N]:
+
+| class | upper Vp/Vs/rho | lower Vp/Vs/rho | A | B | R 0 | R 10 | R 20 | R 30 | R 40 |
+|---|---|---|---|---|---|---|---|---|---|
+| I | 3000/1400/2.40 | 3600/2100/2.35 | +0.0804 | -0.3472 | 0.08046 | 0.07095 | 0.04433 | 0.00718 | -0.02410 |
+| II | 3000/1400/2.40 | 3150/1900/2.25 | -0.0079 | -0.2875 | -0.00787 | -0.01557 | -0.03777 | -0.07171 | -0.11250 |
+| III | 3000/1400/2.40 | 2500/1600/2.10 | -0.1576 | -0.1702 | -0.15663 | -0.16086 | -0.17379 | -0.19624 | -0.23030 |
+| IV | 3240/1620/2.34 | 2300/1150/2.12 | -0.2190 | +0.2190 | -0.21718 | -0.21074 | -0.19343 | -0.17131 | -0.15443 |
 
 Further oracle checks that need no numbers: (i) explicit form = BC solve for random media
 (0.5 < alpha2/alpha1 < 2, 0.3 < beta/alpha < 0.65, density ratio 0.8-1.25) and theta 0-89 deg,
@@ -253,7 +264,7 @@ both branches; (ii) continuity of R at the critical angle; (iii) R(theta) for id
 * Exact R is non-linear in sin^2 theta, so `mean R(theta) != R(theta_mid)`; with Shuey 2-term
   averaging equals evaluation at `theta_eff = arcsin(sqrt(mean sin^2 theta))` [D].
 * seismic-forward models a list of single angles (`theta-0, dtheta, theta-max`) and can write
-  their stack [P manual `<angle>`, `<seismic-stack>`-type outputs]; fmu-sim2seis models
+  their stack [P manual `<angle>`, `<seismic-stack>`]; fmu-sim2seis models
   near/far stacks as separate model files (offset ranges with NMO stretch) [P configs].
 * Recommendation: stack = mean over n_q sub-angles (Gauss-Legendre in theta or uniform 1-2 deg);
   without stretch, average R first (exact by linearity); with stretch each sub-angle needs its own
@@ -291,7 +302,7 @@ both branches; (ii) continuity of R at the critical angle; (iii) R(theta) for id
 * Fine-sampling the earth model (e.g. 0.1 ms) then decimating still has up to half a fine step of
   placement error, needs an anti-alias filter, and costs more [D].
 * Output sampling: the wavelet must be band-limited below Nyquist. Ricker amplitude spectrum
-  relative to its peak is `(f/f_p)^2 exp(1 - (f/f_p)^2)` [M, standard]: at 125 Hz (dt = 4 ms) it is
+  relative to its peak is `(f/f_p)^2 exp(1 - (f/f_p)^2)` [N: FFT of the sampled Ricker agrees to 1e-12]: at 125 Hz (dt = 4 ms) it is
   1.3e-6 for f_p = 30 Hz, 1.5e-3 for 40 Hz, 3.3e-2 for 50 Hz -> 4 ms is fine up to f_p ~ 40 Hz;
   warn above.
 
@@ -511,7 +522,7 @@ Not stated explicitly in the sources I could read; derived [D] and checked [N]:
 
 * Largest lateral wavenumber: `k_h,max = (4 pi f_max cos(theta)/v) sin(phi_max)`; Nyquist pi/dx
   -> `dx <= v / (4 f_max cos(theta) sin(phi_max))` [D]. For a 30 Hz Ricker the amplitude spectrum
-  is 3.3 % of peak at 75 Hz, 0.3 % at 90 Hz [M formula, see 2.1]; with f_max = 75 Hz and theta = 0:
+  is 3.3 % of peak at 75 Hz, 0.3 % at 90 Hz [N, formula in 2.1]; with f_max = 75 Hz and theta = 0:
 
   | phi_max | v = 2500 | v = 3000 | v = 3500 |
   |---|---|---|---|
