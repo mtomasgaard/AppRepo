@@ -1,0 +1,445 @@
+# Seismic forward modelling in LogAtlas - methods note
+
+This note describes what the seismic engine (`logatlas/seismic/`) computes, how, and where it
+approximates. It is written for someone who knows convolutional modelling (seismic-forward, bruges,
+the Petrel / RMS synthetic tools) and wants to judge whether the traces it makes from a simulation
+grid can be trusted, and how fast they come. Every accuracy claim below is demonstrated by a test in
+`tests/test_seismic_*.py`; section 11 lists them with the measured numbers. The design the code
+follows is `design.md`; its section 12 lists where the code deviates and why. Equations and
+literature are in `research.md`.
+
+Scope of this step: elastic properties on a grid (with batch dims for realisations and time steps)
+-> layer stacks -> exact two-way times -> reflection coefficients -> method `"1d"` -> angle stacks,
+time or depth domain, 4D outputs. Method `"psf"` (simulated prestack-depth-migrated image) is the
+next step; `synthesize(method="psf")` raises `NotImplementedError("PSF: next step")`.
+
+## 1. The pipeline at a glance
+
+```
+vp, vs, rho (..., ni, nj, nk) + interface depths ------------ TraceGeometry, Earth (fill, half-spaces)
+  -> per trace and batch element: media [above, cells, below], t_k exact ---------- Earth.layers
+  -> R_k per stack sub-angle (exact Zoeppritz, complex beyond critical) -- interface_reflectivity
+  -> s(t_n) = sum_k Re R_k w(c (t_n - t_k)) + Im R_k H[w](c (t_n - t_k)) ---------- conv1d.synth
+  -> (..., n_stack, nx, ny, nt) float32, or streamed per element; report of every choice made
+```
+
+Nothing is snapped to a sample: each reflection is placed at its exact time, and the output samples
+are exact values (to the wavelet table's error, 1e-5 of the peak) of the continuous band-limited
+trace. A 0.5 ms 4D shift snapped to 4 ms samples loses 8.6 % of the difference amplitude
+(research 2.1); here the shift is measured back to 6e-12 s (section 11).
+
+## 2. Conventions
+
+| Item | Convention |
+|---|---|
+| Units | SI: m, s, m/s. Density in any unit (only ratios enter R). Angles in degrees in the API, radians inside |
+| Depth, time | `z` positive down; two-way vertical time `t` positive down |
+| Arrays | `(..., ni, nj, nk)`, `k = 0` the top cell; leading dims are batch dims (realisations, time steps), broadcast against each other and against the geometry's |
+| Angle | `theta` = P incidence angle in the medium above each interface (angle-domain, as in migrated angle gathers), the same at every interface. Not offset |
+| Polarity | impedance increase downwards -> R > 0 -> positive peak with a positive zero-phase wavelet (`polarity=+1`); `-1` flips |
+| Fourier | numpy's, `X(f) = sum x(t) exp(-i 2 pi f t)` |
+| Complex R | Aki & Richards' convention (time factor `exp(-i omega t)`, evanescent vertical slowness with `Im q > 0`); pulse `Re R w + Im R H[w]`, `H[cos] = sin` (section 4.3) |
+| Wavelet orientation | `w(t_n - t_k)`: a causal wavelet arrives after the reflector (seismic-forward reads `w(t_k - t_n)`, which time-reverses non-symmetric wavelets; research 4.1) |
+| Precision | float64 inside; output `dtype="float32"` by default |
+
+## 3. Geometry and the layer stack
+
+### 3.1 Traces (`geometry.py`)
+
+A `TraceGeometry` holds interface depths `zi (..., nx, ny, nk + 1)` per trace (batch dims allowed:
+structural realisations, compaction), the cell column `(ci, cj)` of every trace, trace `x, y`, and
+for a lattice `dx, dy` and azimuth. Constructors:
+
+* `from_zcorn(coords, zcorn, refine=(rx, ry))` - the xtgeo layout used by `logatlas/kernels/cells.py`
+  (`zcorn (ncol+1, nrow+1, nlay+1, 4)`, value index 0..3 = SW, SE, NW, NE cell around the pillar).
+  A cell's four corners on interface k are `sw = zc[i, j, k, 3]`, `se = zc[i+1, j, k, 2]`,
+  `nw = zc[i, j+1, k, 1]`, `ne = zc[i+1, j+1, k, 0]`. Sub-trace `(a, b)` of a column sits at
+  `u = (a + 0.5)/rx`, `v = (b + 0.5)/ry` and takes the bilinear interpolation of the four corners -
+  exact for planar interfaces and vertical pillars; faults stay sharp because zcorn is discontinuous
+  across columns. Trace `x, y` from the pillars at the grid's mean depth (an approximation for
+  inclined pillars).
+* `from_cell_tops(top, bottom, dx, dy, gap_tol=0.01)` - interface k = `top[k]`, last = `bottom[-1]`;
+  gaps / overlaps between `bottom[k-1]` and `top[k]` larger than `gap_tol` are counted and the
+  largest reported (the gap belongs to the cell above).
+* `from_interfaces(zi, dx, dy, ...)` - direct.
+
+Negative thickness (inverted corner-point cells, NaN-free) is removed with a running maximum
+down each column: an interface above its predecessor is moved down to it, the cells below keep
+their depths. Count and the most negative thickness are reported.
+
+### 3.2 Media per trace (`earth.py`)
+
+`Earth(geom, vp, vs, rho, above=, below=, fill=, active=, v_overburden= | twt_top=, ...)`.
+`Earth.layers(index, traces)` returns for one batch element the media `(n, nk + 2)` =
+`[above, cells..., below]` and interface times `t (n, nk + 1)`; interface k lies between columns
+k and k + 1.
+
+* Missing cells (NaN in any of vp / vs / rho, or `active == False`): `fill=None` (default) raises
+  with the count and the options; `fill="copy"` takes the nearest valid cell above in the column,
+  else below (invents no contrast; an all-invalid column copies the `above` half-space, else `below`,
+  else the trace is empty and its output 0); `fill=(vp, vs, rho)` a background medium, scalars or
+  arrays over the cells. Only the user knows what inactive cells are; seismic-forward changed its
+  default for this reason (research 2.3).
+* Half-spaces `above` / `below`: `(vp, vs, rho)`, scalars or per trace. `None` = the first / last
+  thick cell continues (no top / base reflection; recorded in `report["assumed"]`).
+* Thin cells, `h < h_min` (default 0.01 m): the cell takes the medium of the nearest thicker cell
+  above, so the interfaces around it have R = 0 except the one where the media that actually touch
+  meet. Its thickness is traversed at that medium's velocity: the time error is at most
+  `2 h_min |1/v_above - 1/v_cell|`, below 0.013 ms for velocities above 1500 m/s.
+* `vp <= 0`, `vs < 0` or `rho <= 0` in a valid cell raises; exact Zoeppritz needs `vs > 0` in both
+  media of every interface (a fluid layer is outside this engine's scope).
+
+### 3.3 Two-way time
+
+`t_0 = t_datum + 2 (z_0 - z_datum) / v_overburden` (scalar or per trace; required, no invented
+default) or `twt_top` given per trace; then `t_{k+1} = t_k + 2 h_k / vp_k` as a running sum in
+float64. The overburden is the same for all batch elements, so a velocity change in the reservoir
+delays everything below it exactly (the 4D time shift). Test: hand computation to 1e-15 s.
+
+## 4. Reflection coefficients (`reflection.py`)
+
+### 4.1 Exact P-P Zoeppritz
+
+Aki & Richards' explicit form with vertical slownesses, no inverse trigonometric functions:
+`p = sin(theta) / a1`, `q_v = sqrt(1/v^2 - p^2)` for `v` = a1, b1, a2, b2, and
+
+```
+a = r2 (1 - 2 b2^2 p^2) - r1 (1 - 2 b1^2 p^2)      b = r2 (1 - 2 b2^2 p^2) + 2 r1 b1^2 p^2
+c = r1 (1 - 2 b1^2 p^2) + 2 r2 b2^2 p^2            d = 2 (r2 b2^2 - r1 b1^2)
+E = b qa1 + c qa2   F = b qb1 + c qb2   G = a - d qa1 qb2   H = a - d qa2 qb1   D = E F + G H p^2
+R_PP = [ (b qa1 - c qa2) F - (a + d qa1 qb2) H p^2 ] / D
+```
+
+Real arithmetic while every `1/v^2 - p^2 >= 0`; entries where one is negative (beyond a critical
+angle) are flagged and recomputed in complex arithmetic with `q = +i sqrt(p^2 - 1/v^2)` (Im q > 0:
+the transmitted wave decays downwards for A&R's `exp(-i omega t)`). Identical media give exactly 0
+(`a = d = 0`, `b = c`). The formula is checked against an independent solve of the 4x4 boundary-
+condition system (research Appendix A.1, copied into the test as the oracle) for 3000 random media
+at 0-89 deg, 931 of them beyond critical: largest difference 1.8e-15. The opposite branch
+(Im q < 0) of the oracle equals `conj(R)` (1e-13), which is what numpy's positive frequencies use.
+
+### 4.2 Linearised forms (options)
+
+| `reflectivity=` | Formula | Notes |
+|---|---|---|
+| `"aki-richards"` | `1/2 (1 - 4 b^2 p^2) dr/r + 1/(2 cos^2 tb) da/a - 4 b^2 p^2 db/b` | means of the two media; `tb` = mean of incidence and transmission angle; `b^2 p^2` = mean Vs squared x p^2 |
+| `"shuey"` | `A + B sin^2 tb + C (tan^2 tb - sin^2 tb)`, `B = 1/2 da/a - 2 K^2 (dr/r + 2 db/b)`, `C = 1/2 da/a` | `K = mean Vs / mean Vp`, at the mean angle |
+| `"shuey2"` | Shuey without C | |
+| `"normal"` | `(Z2 - Z1)/(Z2 + Z1)` at every angle | acoustic comparison |
+
+Shuey with `K^2 sin^2 tb` replaced by `b^2 p^2` is A&R term by term (tested to 1e-14); as usually
+written it is not (5e-4 apart at 40 deg, research 0.2). The linear forms are second order in the
+contrasts from Zoeppritz (log-log slope 1.95-2.02 measured at 10-30 deg; error 1.2e-3 at 30 deg for
+10 % contrasts). At normal incidence they give `1/2 (da/a + dr/r)`, which differs from the impedance
+ratio by the third-order term `R_lin (r a/4) / (1 + r a/4)` (an identity, tested to 1e-15); only
+`"zoeppritz"` and `"normal"` equal `(Z2 - Z1)/(Z2 + Z1)` exactly at 0 deg. Beyond a critical angle
+the linear forms are undefined: `rpp` returns NaN there and `synthesize` raises rather than
+inventing a value.
+
+### 4.3 Complex R in the time domain
+
+A&R synthesise with `exp(-i omega t)`, so in numpy's convention a positive frequency of the
+reflected pulse is `conj(R) W(f)` and, with `R = a + i b`,
+
+```
+s(t) = 2 Re int_0^inf conj(R) W(f) exp(i 2 pi f t) df = a w(t) + b H[w](t),
+```
+
+`H[w]` having the spectrum `-i sign(f) W(f)`. Both pieces are evaluated in the time domain, so
+post-critical reflections cost one more table pass and nothing else; the pass is skipped when all R
+of a block are real (the common case). Test: the time path equals the frequency path (direct
+summation of `conj(R) W(f)` from the closed-form Ricker spectrum) for case H at 45 deg,
+`R = -0.23938 - 0.63453 i`, to 1.7e-6 |R| without stretch and 3.3e-6 |R| with it - the two table
+errors. bruges returns `conj(R)` and pylops drops the imaginary part (research 1.2), so neither is
+used as a post-critical oracle; pre-critically they agree with us to 1e-5 (bruges' rounding) and
+1e-12 (A&R).
+
+## 5. Wavelets (`wavelets.py`)
+
+A `Wavelet` is a pair of continuous functions, `w(t)` and `H[w](t)`, each a table on a 0.01 ms
+lattice read by linear interpolation (zero outside the table). The table function's spectrum is
+known exactly, `W(f) = dt sum_n v_n exp(-i 2 pi f t_n) sinc^2(f dt)` (`Wavelet.spectrum`), so a
+later method that works in frequency uses the same wavelet as the time-domain path.
+
+* Table error inside the support: `h^2/8 max|w''|`, for the Ricker `7.4e-10 f_p^2` of the peak
+  (6.7e-7 at 30 Hz, 2.7e-6 at 60 Hz; measured 6.66e-7 and 2.66e-6 - the bound is attained at the
+  peak). Outside it the wavelet is cut where `|w|` stays below `1e-5` of its peak over the rest of
+  the tail; one sample below the cut is kept at each end, so the interpolation never ramps from a
+  value above the cut to 0. Overall error 9.97e-6 of the peak (the brief asked for < 3e-5).
+* `w` and `H[w]` have separate supports: `H[w]` decays algebraically (like `1/t^3` for the Ricker,
+  from a 0.83 peak) where `w` decays like a Gaussian, so at the same cut its support is about ten
+  times longer (30 Hz Ricker: `w` +-40.9 ms, `H[w]` +-434 ms). Only post-critical reflections read it.
+* `ricker(f_p)`: `w = (1 - 2x^2) exp(-x^2)`, `x = pi f_p t`; `H[w] = (2x + (2 - 4x^2) F(x)) / sqrt(pi)`
+  with `F` Dawson's integral (closed form; agrees with a numerical Hilbert transform to 1e-11).
+* `ormsby(f1, f2, f3, f4, length=)`: closed form from `sin^2(pi f t) / (pi t^2)` terms and
+  `H[sin^2(pi f t)/(pi t^2)] = 2 pi f^2 (x - sin x) / x^2`, `x = 2 pi f t`. Its tails decay only as
+  `1/t^2`, so `length` must be given (`None` = cut at 1e-5, seconds long); truncation recorded.
+* `from_samples(samples, dt, t0)`: any phase. Band-limited interpolation by FFT zero-padding (Nyquist
+  bin split so the interpolant is real and passes through the samples, 1e-12); `H[w]` from the same
+  spectrum on a period 16 times the wavelet's length. `t0` = time of the first sample relative to
+  the reflector.
+* `phase(deg)`: `cos(phi) w + sin(phi) H[w]` (and `H` rotated likewise); `scale(a)`;
+  `normalise("peak" | "rms" | "energy")`.
+
+Angle stretch: the angle-domain image at half-opening angle theta has vertical wavenumber
+`2 omega cos(theta) / v`, so the wavelet seen on a vertical trace is `w(t cos(theta))` (peak kept,
+spectrum `W(f / cos theta) / cos theta`). Since the Hilbert transform commutes with a positive
+dilation, `H[w(ct)] = H[w](ct)` and the stretch is a factor `c = cos(theta)` on the table argument.
+On by default; `angle_stretch=False` when the wavelets were estimated from the real angle stacks
+(which contain the stretch); then `wavelet` may be one per stack.
+
+## 6. Method "1d" (`conv1d.py`, `_numba.py`)
+
+For every trace, batch element and stack:
+
+```
+s(t_n) = polarity * sum_q sum_k [ Re R_kq w(c_q (t_n - t_k)) + Im R_kq H[w](c_q (t_n - t_k)) ]
+```
+
+at `t_n = t_start + n dt`, with the stack weights folded into `R_kq` (section 7). Only output
+samples inside a wavelet's stretched support are visited. With the table origin `t0`, inverse step
+`inv = 1/dt_tab`, the table index of sample n is the affine function
+
+```
+u_n = base + n step,   base = ((t_start - t_k) c - t0) inv,   step = dt c inv,
+```
+
+and the value `vd[i, 0] + (u - i) vd[i, 1]`, `i = floor(u)`, from an interleaved (value, slope)
+table (one cache line per tap). The first and last tap are found from the monotonicity of `u_n`, so
+the tap loop has no branch. Accuracy is that of the table: the single-interface test gives
+`R w(t_n - t_k)` to 2.6e-7 |R| inside the support (7e-6 outside, the cut) for a reflector 1.3712 ms
+after a sample (between table nodes); a brute-force reference (spikes on a 0.005 ms grid, convolution, decimation) agrees
+to its own snapping error, which the test also shows is real (2.2e-4 |R| for an off-grid time).
+
+* Output window: `window=(t_start, t_end)` or automatic, `[min t_0 + lo, max t_bottom + hi]` over
+  all traces and batch elements (`lo, hi` the stretched support of `w`), rounded outward to `dt`, so
+  every batch element shares one time axis. The automatic window costs a pre-pass over the layer
+  stacks (10-20 % of the run time; pass `window` to avoid it). `H[w]` tails of post-critical
+  events are evaluated wherever they fall inside the window but are not a reason to widen it.
+* Sampling check: the output samples are exact values of the continuous trace, but they
+  under-sample it when the wavelet has energy above the output Nyquist. The ratio
+  `max |W(f >= f_N)| / max |W(f < f_N)|` of the table function (zero-padded FFT, times the `sinc^2` of
+  the interpolation) is reported for each wavelet; above 2e-3 a `SeismicWarning` is issued. At
+  4 ms: Ricker 30 Hz 1.3e-6, 40 Hz 1.5e-3 (no warning), 50 Hz 3.3e-2 (warning) - research 2.1.
+* Time orientation: a causal wavelet gives exactly 0 at every sample before `t_k` (test).
+
+## 7. Angle stacks
+
+A stack `(theta_a, theta_b)` is the mean of the single-angle traces over the range,
+`s = 1/(theta_b - theta_a) int s_theta dtheta`, by `n_q` Gauss-Legendre points (default 3) with weights
+`omega_q / 2` folded into R. With the stretch each sub-angle has its own wavelet `w(c_q t)`, so a stack
+costs `n_q` syntheses; without it the wavelet is shared and, by linearity, R is averaged first and a
+stack costs one synthesis (exact: equal to the weighted sum of the sub-angle traces to 1e-15).
+Convergence for a class III interface (R varies by 30 % over 20-40 deg) against a 2000-point
+midpoint rule, error relative to the trace peak:
+
+| n_q | 1 | 2 | 3 | 4 | 6 |
+|---|---|---|---|---|---|
+| with stretch | 1.4e-2 | 2.5e-4 | 4.2e-6 | 1.5e-6 | 7.6e-7 |
+| without stretch | 9.7e-3 | 4.4e-5 | 1.9e-7 | 2.2e-9 | 2.5e-9 |
+
+With the stretch the floor (~1e-6) is the table error, which differs between sub-angles; without
+it both sides read the table at the same points. A sub-angle beyond critical simply contributes its
+complex R (counted in `report["counts"]["postcritical_pairs"]`). `angles=[...]` gives single-angle
+sections; the default is `angles=[0]`.
+
+## 8. Depth output
+
+`domain="depth"`, `dz` required, window in metres (or automatic). Each depth sample is the
+continuous time trace evaluated at `t(z)`, the trace's piecewise-linear time-depth relation
+(overburden average velocity above the grid, cell velocities, the `below` velocity), evaluated
+exactly - no intermediate time grid (`conv_at`, a binary search per trace for the tap range).
+`td_reference="own"` maps every batch element with its own velocities (a depth image with exact
+velocities: no 4D shift in depth); `"base"` maps every element with its base's relation (like 4D
+PSDM with one velocity model: time shifts become depth shifts). Tests: the depth trace equals
+`R w(t(z) - t_k)` to 2e-5 r; with `"own"` the monitor's deep reflector stays at its depth (1e-12),
+with `"base"` it moves by the analytic `v/2 x time shift` (within the 1 m sampling).
+
+## 9. Batches, 4D outputs and streaming
+
+* Batch dims broadcast (properties, geometry, `fill`, `active`); the output is
+  `(..., n_stack, nx, ny, nt)` with one shared axis. Elements are processed one at a time in chunks
+  of `chunk` traces (default 16384); `batch_callback(index, cube)` receives each element instead of
+  storing it (`data` is then None), so memory does not grow with the number of realisations. The
+  batch result equals element-by-element runs bit for bit, and the streamed cubes equal the in-memory
+  result bit for bit.
+* `step_axis` names the time-step axis; "base" is step 0 of the same realisation (without a step
+  axis, element 0). Steps of one realisation are processed consecutively.
+* `time_reference="base"` places each element's R at the base element's interface times: time
+  shifts removed, amplitude changes kept (seismic-forward's `timeshift-twt`). The deep reflection of
+  a monitor with a velocity change above it is then bit-identical to the base's.
+* `timeshift=True` also returns `t_own - t_base` on the base time axis (exact at interfaces, linear
+  inside cells - exact there too, since the time in a cell is linear in depth -, linear from 0 at the
+  datum above the grid, constant below) and the shift at the grid base. Test: equals the analytic
+  shift to 1e-15 s; the shift measured by cross-correlation of 4 ms traces equals
+  `2 h (1/v2 - 1/v1) = -1.5873 ms` to 6e-12 s (tolerance 0.01 ms).
+* Unchanged-trace skip (`skip_unchanged=True`): along the step axis a trace whose column inputs
+  (properties, `active`, fill arrays, interface depths; NaN-aware, exact comparison) equal the
+  previous step's is copied, not recomputed. Any change in a column recomputes the whole trace,
+  because a velocity change moves every interface below it. Test: identical to full recomputation.
+  Keeping the base for `time_reference` / `timeshift` / `td_reference="base"` costs 24 bytes per
+  trace-interface (360 MB for 1e5 traces x 150 layers).
+* `report`: `assumed` (half-space, overburden and fill choices), `warnings`, `counts` (filled, thin,
+  empty, computed, copied, post-critical), `wavelets` (supports, truncation notes), `sampling`,
+  `window`, `geometry` (gaps, clamps), `timings`, `kernels` ("numba" or "numpy").
+* QC: `seis.reflectivity(earth, theta)` returns R `(..., n_theta, nx, ny, nk + 1)` (complex) and the
+  interface times.
+
+## 10. Kernels: numpy reference, optional Numba
+
+The numpy path is the reference: vectorised over traces, looping over interfaces (each trace
+writes its own row, no collisions). The Numba kernels (`_numba.py`: `zoe_stack`, `conv_uniform`,
+`conv_at`) run `prange` over traces, no fastmath, and repeat the numpy arithmetic operation for
+operation (only `+ - * /` and `sqrt`, correctly rounded, in the same order; the same affine table
+index). Results are therefore **bit-identical** with and without Numba, time and depth domain,
+including post-critical stacks (`test_numba_equals_numpy`, `np.array_equal`). The post-critical
+complex fix-up of flagged pairs is numpy in both paths.
+
+Registry decision. The repo's `logatlas.kernels` compiles the kernels listed in `_MODULES` at
+application start (`warm_up`), wraps `prange` kernels with `one_at_a_time` (one parallel kernel at
+a time, so two never oversubscribe the cores), caches compiled code on disk, self-checks every build
+and honours `LOGATLAS_NUMBA=0`. Adding the seismic kernels to `_MODULES` would compile them at every
+start for users who never model seismic; a local equivalent inside `logatlas/seismic/` would
+duplicate the switch, cache and self-check, and a second lock would let a seismic and a modelling
+kernel run in parallel at the same time. Chosen: a three-line hook, `_ON_DEMAND = {"seismic":
+"logatlas.seismic._numba"}`, built only by `kernels.require("seismic")` (first call of
+`synthesize`), never by `warm_up` / `wait_ready`. The seismic kernels share the lock, cache, switch
+and status report; loading them from the disk cache took 0.14 s in the benchmark. Without Numba,
+or with `LOGATLAS_NUMBA=0`, `require` returns None and the numpy path runs (about 25x slower).
+
+## 11. What the tests demonstrate
+
+| Claim | Test | Measured |
+|---|---|---|
+| Exact Zoeppritz = independent 4x4 boundary-condition solve, both branches | `test_zoeppritz_equals_boundary_condition_solve_random_media_both_branches` | 1.8e-15 (3000 media, 931 post-critical; asserted 1e-13) |
+| Reference numbers (research 1.4): Ostrander-type case O, case H pre/post-critical, bruges' unit-test case, AVO classes I-IV | `test_case_O_reference_numbers`, `test_case_H_reference_numbers_pre_and_post_critical`, `test_bruges_unit_test_case_B`, `test_avo_class_table` | within the tables' rounding (5e-6; bruges 5e-7) |
+| Identical media exactly 0; swap flips the sign; continuity at the critical angle | `test_zoeppritz_simple_properties` | exact; 1e-4 at +-1e-9 deg |
+| theta = 0: exact and normal = impedance ratio; linear forms differ by a third-order identity | `test_normal_incidence_all_methods` | 1e-15 |
+| Linear forms second order in the contrast | `test_linear_forms_error_is_second_order_in_the_contrast` | slopes 1.95-2.02 |
+| Shuey with `b^2 p^2` = A&R; research tables of A&R, Shuey, Shuey-2 | `test_shuey_is_aki_richards_with_the_same_angle_and_means` | 1e-14; 5e-6 |
+| Stack R average, complex fix-up, numba = numpy | `test_stack_reflectivity_average_and_postcritical_fixup` | 1e-15; bit-identical |
+| bruges / pylops agree pre-critically (skipped if absent) | `test_cross_check_bruges_and_pylops_precritical` | 1e-5; 1e-12 |
+| Ricker table error | `test_ricker_table_error_below_1e5_of_peak` (10, 30, 60 Hz) | 7.4e-8, 6.7e-7, 2.7e-6 inside; 1.0e-5 overall |
+| Ricker zeros, spectrum of the table function | `test_ricker_closed_form_properties` | 2.3e-6 of the spectral peak |
+| Ricker Hilbert closed form = numerical Hilbert; its table | `test_ricker_hilbert_closed_form_vs_numerical_hilbert` | 1e-11; 5.9e-7 |
+| Phase rotation (90, 180, 37 deg, round trip) | `test_phase_rotation` | 1e-12; 2e-5 (two cuts) |
+| `from_samples` reproduces samples, interpolates band-limited, its H | `test_from_samples_reproduces_samples_and_interpolates_band_limited` | 1e-12; 1e-5; 1e-4 |
+| Causal wavelet zero before 0; normalisation; Ormsby spectrum and H | `test_causal_wavelet_is_zero_before_time_zero`, `test_normalise`, `test_ormsby_closed_form_spectrum_and_hilbert` | exact; 1e-12; 1e-3, 1e-4 |
+| One interface at a sub-sample time = `R w(t_n - t_k)`; brute force agrees to its snapping | `test_single_interface_at_a_subsample_time_and_brute_force` | 2.6e-7 inside, 7.3e-6 outside the support (per \|R\|) |
+| Two-way times by hand | `test_two_way_times_by_hand` | 1e-15 s |
+| Wedge at 120 thicknesses = two-wavelet sum; tuning thickness and amplitude | `test_wedge_every_thickness_and_tuning` | per-sample table bound; 0.38970 / f_p (0.389848, flat maximum), 1.4462600 r (1.446260) |
+| 4D shift by cross-correlation at 4 ms | `test_4d_time_shift_measured_by_cross_correlation` | 6e-12 s off `2 h (1/v2 - 1/v1)` |
+| Angle stretch `R w(cos theta (t - t_k))` | `test_angle_stretch_single_angle` | per-sample table bound |
+| Stack quadrature convergence; average-first exact | `test_stack_quadrature_convergence_and_average_first` | section 7 table; 1e-15 |
+| Post-critical time path = frequency path | `test_postcritical_time_path_equals_frequency_path` | 1.7e-6 / 3.3e-6 \|R\| |
+| Causal wavelet: nothing before `t_k`, not time-reversed | `test_causal_wavelet_nothing_before_the_reflector` | exactly 0 before; 1e-13 after |
+| `time_reference="base"`, time-shift volume | `test_time_reference_base_and_timeshift_volume` | bit-identical; 1e-15 s |
+| Unchanged-trace skip = recomputation | `test_unchanged_trace_skip_is_exact` | bit-identical, 44 traces copied |
+| Numba = numpy (time and depth, post-critical included) | `test_numba_equals_numpy` | bit-identical |
+| Batch = element by element; streaming = in memory | `test_batch_equals_element_by_element`, `test_streaming_callback_equals_in_memory` | bit-identical |
+| Zero-thickness and 4 mm cells = model without them | `test_zero_thickness_cell_equals_model_without_it` | bit-identical |
+| Fill rules (copy, background, active mask) | `test_fill_rules` | bit-identical to the hand-filled model |
+| API rules (no v_overburden default, psf placeholder, dz needed, no half-spaces) | `test_api_rules` | raises / zeros |
+| Report, Nyquist warning, thin-cell count | `test_report_records_choices_and_sampling_warning` | - |
+| Depth trace = continuous trace at `t(z)`; td_reference own / base | `test_depth_output_evaluates_the_continuous_trace_at_t_of_z`, `test_depth_reference_own_vs_base_4d` | 2e-5 r; 1e-12, within 1 m |
+| QC reflectivity | `test_reflectivity_qc_function` | 1e-15 |
+| On-demand kernel not in the warm-up | `test_on_demand_kernel_is_not_in_the_warm_up` | - |
+| Geometry: planar refine, corner convention, faults, cell tops, clamp, gathers | `test_seismic_geometry.py` (5 tests) | 1e-9; exact |
+
+Run: `.venv/bin/python -m pytest tests/test_seismic_*.py -q`, and again with `LOGATLAS_NUMBA=0`
+(the Numba-only comparisons then skip).
+
+## 12. Performance
+
+**What.** Wall time of `synthesize` per batch element (one realisation at one time step) and the
+kernel rates: placements/s (one reflection coefficient's wavelet added to one trace; ~20 taps at
+4 ms for the 30 Hz Ricker, `20/cos(theta)` with stretch) and Zoeppritz evaluations/s.
+
+**How.** `.venv/bin/python scripts/bench_seismic.py` (2026-12-10, commit ffc9729): random layered
+models of 1e4 / 1e5 traces (100 x 100, 316 x 316) x 50 / 150 cells over a 300 m interval, half-spaces
+above and below, 3 stacks (5-15, 15-25, 25-35 deg), `n_q=3`, Ricker 30 Hz, dt 4 ms, automatic window,
+float32 output in memory; 2 batch elements with Numba, 1 without; Numba on and off
+(`LOGATLAS_NUMBA`); stretch on and off. Machine: 4 cores (Intel Xeon 2.1 GHz), 15.7 GB, Python
+3.13.18, numpy 2.5.5, scipy 1.18.1, numba 0.68.1 (4 threads, OpenMP layer). Raw numbers:
+`docs/seismic/bench/bench_2026-12-10.json`.
+
+**Why.** The user runs many realisations x time steps; seconds per realisation-step for a given grid
+size is what budgets a run. The brief set the reference rates from the research: 1D placement
+2.9e7/s with 32 taps on 4 threads (9e8 taps/s) and Zoeppritz 2.6e8/s.
+
+**Result.** Seconds per realisation-step, 3 stacks:
+
+| traces x layers | Numba, stretch (default) | Numba, no stretch | numpy, stretch | numpy, no stretch |
+|---|---|---|---|---|
+| 1e4 x 50 | 0.21 | 0.11 | 4.7 | 2.0 |
+| 1e4 x 150 | 0.74 | 0.27 | 18.1 | 7.7 |
+| 1e5 x 50 | 1.92 | 1.07 | - | - |
+| 1e5 x 150 | 6.23 | 3.84 | - | - |
+| 1e5 x 150, dt 2 ms | 7.87 | | | |
+| 1e5 x 150, 4D: 5 steps, 20 % of columns change per step | 2.98 (64 % of traces copied) | | | |
+
+* Rates (Numba): 3.6-4.9e7 placements/s at 4 ms (0.8-1.0e9 taps/s), 2.5e7/s at 2 ms (~1.1e9 taps/s):
+  the research rate. Zoeppritz 1.5-2.2e8/s (0.6-0.85 of the research rate; reflectivity is 12-22 %
+  of the run, so not worth more work). The numpy path: 1.0-1.2e6 placements/s, 3-6e6 Zoeppritz/s.
+* Where the time goes, 1e5 x 150 with stretch, per element: synthesis 3.4 s, layer stacks 1.25 s
+  (numpy gathers, fill, thin cells, times), reflectivity 0.8 s, automatic-window pre-pass 0.6 s.
+  Without stretch synthesis drops to 1.1 s and the layer stacks plus the pre-pass are half the run:
+  a compiled layer builder and a given `window` are the next gains (not done).
+* Stretch costs `n_q` syntheses per stack against one without; choose `angle_stretch=False` only when
+  it is physically right (wavelets from the real angle stacks), not for speed.
+* Output memory: 1e5 traces x 3 stacks x ~90 samples x 4 B = 105 MB per element; stream with
+  `batch_callback` for many elements.
+
+## 13. Approximations and limits, in one place
+
+* Primaries only: no multiples, transmission loss, attenuation, mode conversion in the output (the
+  converted waves enter only through the exact P-P coefficient), noise.
+* Angle domain: theta is the local incidence angle at every interface (as in migrated angle
+  gathers), not derived from offsets by ray tracing; the same theta at every interface regardless of
+  the layer velocities above it.
+* Vertical 1D: each trace sees only its own column; lateral resolution (Fresnel zone, migration
+  aperture, dip limits) is method "psf" (next step).
+* Wavelet tables: error `max(7.4e-10 f_p^2, 1e-5)` of the peak for the Ricker; Ormsby truncated at
+  the user's `length`; `from_samples` assumes the wavelet is zero outside its samples.
+* Output samples are exact values of the continuous trace; aliasing is the user's choice of `dt`
+  (warning above 2e-3 relative spectrum beyond Nyquist).
+* Thin cells (< 0.01 m) traversed at the velocity of the medium above: < 0.013 ms.
+* `x, y` of traces from inclined pillars are taken at the grid's mean depth.
+* Exact Zoeppritz needs `vs > 0` (no fluid layers).
+* Automatic window: built from the support of `w`; long `H[w]` tails of post-critical events beyond
+  it are not shown (values inside the window are complete).
+
+## 14. Using it
+
+```python
+import logatlas.seismic as seis
+
+geom = seis.TraceGeometry.from_zcorn(coords, zcorn, refine=(2, 2))
+earth = seis.Earth(geom, vp, vs, rho,                      # (n_real, n_step, ni, nj, nk)
+                   above=(2600, 1200, 2.35), below=(2700, 1300, 2.40),
+                   fill="copy", v_overburden=2000.0, step_axis=1)
+out = seis.synthesize(earth, seis.Wavelet.ricker(30),
+                      stacks=[(5, 15), (15, 25), (25, 35)], dt=0.004,
+                      time_reference="own", timeshift=True)
+out.data            # (n_real, n_step, 3, nx, ny, nt) float32; out.t, out.x, out.y
+out.timeshift       # (n_real, n_step, nx, ny, nt): t_own - t_base on the base time axis
+out.report          # what was assumed, filled, clamped, warned; timings; kernels used
+```
+
+For the next method: `Earth.layers(index, traces)` gives the media and exact `t_k` of every trace;
+`reflection.interface_reflectivity(vp, vs, rho, theta, weights, method, average)` gives the
+weighted `R_k` per stack (real and imaginary parts); `synth.angle_plan` the sub-angles, weights and
+stretch factors; `Wavelet.spectrum` the exact spectrum of the wavelet the 1D path uses.
+
+## References
+
+Aki, K. and Richards, P. G. (1980, 2002). Quantitative Seismology, ch. 5 (explicit P-P coefficient;
+complex coefficients beyond critical).
+Shuey, R. T. (1985). A simplification of the Zoeppritz equations. Geophysics 50, 609-614.
+Ostrander, W. J. (1984). Geophysics 49, 1637-1648 (the shale / gas-sand case O of research.md 1.4).
+Rutherford, S. R. and Williams, R. H. (1989); Castagna, J. P. and Swan, H. W. (1997) (AVO classes;
+the parameter sets of the class table were constructed in research.md 1.4).
+Kallweit, R. S. and Wood, L. C. (1982). The limits of resolution of zero-phase wavelets. Geophysics
+47, 1035-1046 (Ricker tuning; research.md 5).
+NR seismic-forward documentation (orientation of the wavelet, fill defaults; research.md 2.3, 4.1).
+Full list and equations: `docs/seismic/research.md`.

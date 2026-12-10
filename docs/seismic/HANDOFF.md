@@ -23,6 +23,9 @@ push at every stable point; keep this file current.
 
 * `docs/seismic/research.md` - literature and open-source review (equations, conventions, sources).
 * `docs/seismic/design.md` - the design the implementation follows; section 12 records deviations.
+* `docs/seismic/methods.md` - what the engine computes, measured accuracies (each a named test),
+  performance (what / how / why / result), limits.
+* `docs/seismic/bench/` - raw benchmark JSON (`scripts/bench_seismic.py`).
 
 ## Plan and state
 
@@ -30,7 +33,7 @@ push at every stable point; keep this file current.
 |---|------|-----|-------|
 | 1 | Research (`research.md`) | Opus agent | done (commit 48a2556) |
 | 2 | Design (`design.md`) reconciled with the research | lead session | done (draft 2) |
-| 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | Opus agent | running |
+| 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | Opus agent | done (commits f35b119, ffc9729, 1a5dc13 and the docs commit after them) |
 | 4 | Method psf (vertical-time resolution function), depth output, tests | Opus agent | not started |
 | 5 | Adapters (xtgeo / zcorn, refinement), SEG-Y / npz, a 4D demo on a sample grid, benchmarks | Opus agent | not started |
 | 6 | Independent theory review, then fixes | Opus reviewer | not started |
@@ -40,3 +43,53 @@ Python with numpy arrays, no UI; input arrays `(..., ni, nj, nk)` with batch dim
 
 Environment notes: the research agent installed bruges 0.5.4, pylops 2.9.0 and `setuptools<80` into
 `.venv` for cross-checks (dev only, not dependencies; tests must skip when they are missing).
+
+## State after step 3 (core)
+
+Package `logatlas/seismic/`: `wavelets.py` (tables, Ricker / Ormsby / sampled, Hilbert pairs,
+exact table spectrum), `reflection.py` (exact Zoeppritz + linear forms, `interface_reflectivity`),
+`geometry.py` (`TraceGeometry`), `earth.py` (`Earth`, `Layers`, time-depth helpers), `conv1d.py`
+(numpy reference of method 1d), `_numba.py` (kernels `zoe_stack`, `conv_uniform`, `conv_at`),
+`synth.py` (`synthesize`, `angle_plan`, `element_order`, `reflectivity` QC). Tests: 5 files
+`tests/test_seismic_*.py` (68 with Numba; with `LOGATLAS_NUMBA=0` two Numba comparisons skip).
+Kernel hook: `_ON_DEMAND = {"seismic": "logatlas.seismic._numba"}` in `logatlas/kernels/__init__.py`
+(built by `require("seismic")` only). Deviations: design.md 12 (14 items). segyio not used, no extra
+added to pyproject.
+
+Before every commit touching code: `.venv/bin/python -m pytest tests/test_seismic_*.py
+tests/test_kernels.py -q` and again with `LOGATLAS_NUMBA=0` (pyproject already adds `-q`, so a
+second `-q` hides the summary line: drop it, or look for F / E in the progress dots). The full benchmark takes ~15 minutes.
+
+### For step 4 (method psf)
+
+* Building blocks (documented in methods.md 14): `Earth.layers(index, traces)` -> `Layers` with
+  `t (n, nk+1)` exact interface times, `z`, media `vp, vs, rho (n, nk+2)` = [above, cells, below]
+  (interface k between columns k and k+1), `v_above`, `valid`. `reflection.interface_reflectivity(
+  vp, vs, rho, theta_rad, weights, method, average, kernel)` -> `(Rr (n, nq_out, nk+1), Ri or None,
+  n_post)`, stack weights already folded in (`average=True`: summed over sub-angles, nq_out = 1).
+  `synth.angle_plan(stacks, angles, n_q, angle_stretch)` -> per stack `theta` (rad), `weights`,
+  `cq = cos(theta)`, `average`. `synth.element_order(earth)` -> (index, previous step, base).
+* R is in Aki & Richards' convention: the spike-train DTFT of design 7.3 step 1 in numpy's
+  convention uses `conj(R) = Rr - i Ri`. `Wavelet.spectrum(f)` is the exact spectrum of the table
+  function the 1d path reads (time zero = the reflector), so psf and 1d use the same wavelet; the
+  stretched spectrum is `W(f / c) / c`.
+* `synthesize` processes an element in trace chunks (`chunk`, default 16384) - psf needs the whole
+  lattice of an element per frequency (lateral FFT), so its loop differs; reuse the window,
+  report, base caching, time-reference, timeshift, skip-unchanged (careful: a lateral filter makes
+  a trace depend on its neighbours, so the per-trace skip is not exact for psf) and streaming code.
+  `method="psf"` currently raises right after argument checking.
+* Limiting case 7.4 "laterally invariant = 1d with stretch": compare with `angle_stretch=True` and
+  the same window; 1d accuracy is the table's (6.7e-7 of the peak inside the support, 1e-5 at the
+  cut), so a tolerance of 1e-6 relative may need the cut taken into account (see `bound()` in
+  `tests/test_seismic_conv1d.py`).
+* Test 12 (design 10) is yours; depth output for psf (design 8: cubic interpolation from an
+  oversampled time grid, error < 1e-4 of the peak) is yours too - 1d evaluates `t(z)` directly.
+* New Numba kernels go into `logatlas/seismic/_numba.py` `build()` (same on-demand entry); keep
+  them bit-identical to the numpy path or document the tolerance.
+
+### Open for step 5 (performance and adapters)
+
+* At 1e5 traces x 150 layers, per element (with stretch): synthesis 3.4 s, layer stacks 1.25 s
+  (numpy), reflectivity 0.8 s, automatic-window pre-pass 0.6 s. A compiled layer builder and a
+  times-only pre-pass would save up to half the run without stretch.
+* Benchmarks not yet run: 1e6 traces, 300 layers, 1 core, psf.

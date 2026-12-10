@@ -342,4 +342,43 @@ psf, numba on / off, 1 / 4 cores; time per realisation-step and per trace-interf
 
 ## 12. Deviations from this design
 
-(none yet)
+Core step (wavelets, reflectivity, geometry, earth, method 1d, stacks, depth output for 1d, 4D
+outputs; `docs/seismic/methods.md` describes the result):
+
+1. Module `reflectivity.py` is called `reflection.py`: `seis.reflectivity` is the public QC function
+   (section 9), and a module of the same name in the package shadowed it on import.
+2. Test 2 (theta = 0): only `"zoeppritz"` and `"normal"` equal `(Z2 - Z1)/(Z2 + Z1)`. The linear forms
+   give `1/2 (dVp/Vp + drho/rho)` with arithmetic means, which differs by the third-order term
+   `R_lin (r a / 4) / (1 + r a / 4)`; the test checks that identity (1e-15) instead.
+3. Zero-thickness cells (3.2): implemented as "the thin cell takes the medium of the nearest thicker
+   cell above" (its R are 0, the contrast moves to where the touching media meet). Its thickness
+   (< h_min) is traversed at that medium's velocity: <= 2 h_min |1/v1 - 1/v2| (< 0.013 ms) of time.
+   A model with a zero-thickness cell equals the model without it bit for bit.
+4. Wavelet table (5): the error bound is `max(h^2/8 max|w''|, cut)` = `max(7.4e-10 f_p^2, 1e-5)` of the
+   peak, both measured; one sample below the cut is kept at each end of the support so the linear
+   interpolation never ramps from an above-cut value to 0 (without it the edge error was 1.002e-5).
+   `w` and `H[w]` have separate supports, each cut at 1e-5 of its own peak (`H` of a 30 Hz Ricker:
+   +-434 ms against +-41 ms).
+5. Kernel arithmetic (6): the table index is formed as `base + n step` (affine in the sample index,
+   branch-free tap loop) instead of `(t_n - t_k) / dt_tab`; the two differ by a few ulps of an index
+   ~1e4 (1e-13 relative, see the causal-wavelet test). numpy and Numba use the same form and are
+   bit-identical (the design allowed 1e-12).
+6. `ormsby(...)` needs an explicit `length=` (its tails decay as 1/t^2; `None` = cut at 1e-5, several
+   seconds long): no invented default length.
+7. `domain="depth"` needs `dz` (no default); `synthesize` without `stacks` / `angles` models `angles=[0]`.
+8. 4D (8a): "base" = step 0 of the same realisation along `step_axis`; without a step axis, element 0
+   (flat order). The time-shift volume above the grid is linear from 0 at the datum to the shift at
+   the grid top (0 when the overburden is shared, as in 3.3; non-zero only for structural batches).
+9. Sampling check (6): warning when the table function's spectrum above the output Nyquist exceeds
+   2e-3 of its peak (Ricker at 4 ms: 40 Hz 1.5e-3 passes, 50 Hz 3.3e-2 warns; research 2.1).
+10. Automatic window (6): needs a pre-pass over all elements' layer stacks (10-20 % of the run time);
+    it is built from the support of `w`, so the long `H[w]` tails of post-critical events may extend
+    beyond it (values inside the window are complete).
+11. `fill="copy"` (3.2) for a column without any valid cell copies the `above` half-space, else
+    `below`, else the trace is empty (zero output, counted and warned).
+12. Negative thickness (3.1) is clamped by a running maximum down the column (an interface above its
+    predecessor moves down to it; the cells below keep their depths) - "clamped to 0" made precise.
+13. Kernel registry (6): on-demand entry `_ON_DEMAND` in `logatlas/kernels` (built by `require` only,
+    never by `warm_up`); reasons in methods.md 10.
+14. Benchmarks (10): this step ran 1e4 / 1e5 traces x 50 / 150 layers x 3 stacks, method 1d, Numba on /
+    off, 4 cores; 1e6 traces, 300 layers, method psf and 1-core runs are left to steps 4-5.
