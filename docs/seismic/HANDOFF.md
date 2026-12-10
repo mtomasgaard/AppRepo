@@ -99,6 +99,8 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
   1e-3, time grid from the window only, tolerance includes the table cut).
 * Piece 3: period T = window + (hi_e - lo_e) (was counting the wavelet margins twice): 1e5 traces x
   150 layers x 3 stacks 5.6 s per element (n_freq 99), peak RSS 2.8 GB. Figures next.
+* Piece 4: `scripts/seismic_figures.py` -> `docs/seismic/img/psf_sections.png`, `psf_vs_1d.png`,
+  `psf_4d.png` (5 s). Next: psf cases in `scripts/bench_seismic.py`, methods.md PSF section, design.md 12.
 
 ### Open for step 5 (performance and adapters)
 
