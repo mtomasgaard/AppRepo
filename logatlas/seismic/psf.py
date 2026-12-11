@@ -525,7 +525,13 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
         "reflector_time_range_s": [s_lo, s_hi], "hilbert_support_in_period": bool(pre.post),
         "precision": ill.precision, "passes": len(groups), "freq_block": nb,
         "spectra_bytes_per_pass": peak_sets * per_set, "lateral_sampling": worst,
+        "memory_gb_for_one_pass": round(sum(nsets) * per_set / 1024 ** 3, 2),
     }
+    if len(groups) > 1:
+        A_note = (f"psf: spectra in {len(groups)} passes (one per stack; memory_gb={ill.memory_gb:g}); one pass needs "
+                  f"memory_gb >= {sum(nsets) * per_set / 1024 ** 3:.1f} and shares the layer stacks and DTFT "
+                  "exponentials of all stacks (1.8x faster at 1e5 traces x 150 layers, docs/seismic/performance.md)")
+        rep["assumed"].append(A_note)
     A_ = rep["assumed"]
     A_.append(f"psf: stationary resolution function, constant reference velocity {v:.1f} m/s for the dip <-> lateral "
               "wavenumber mapping, Born / primaries only, vertical-time reflectivity of vertically adjacent cells")

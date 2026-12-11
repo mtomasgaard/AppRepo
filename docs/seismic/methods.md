@@ -646,7 +646,8 @@ size is what budgets a run. The brief set the reference rates from the research:
 * Where the time goes, 1e5 x 150 with stretch, per element: synthesis 3.4 s, layer stacks 1.25 s
   (numpy gathers, fill, thin cells, times), reflectivity 0.8 s, automatic-window pre-pass 0.6 s.
   Without stretch synthesis drops to 1.1 s and the layer stacks plus the pre-pass are half the run:
-  a compiled layer builder and a given `window` are the next gains (not done).
+  the compiled layer builder of step 5 (section 10) took the layer build from 0.50 to 0.077 s per
+  element; settings and the step-5 measurements: [performance.md](performance.md).
 * Stretch costs `n_q` syntheses per stack against one without; choose `angle_stretch=False` only when
   it is physically right (wavelets from the real angle stacks), not for speed.
 * Output memory: 1e5 traces x 3 stacks x ~90 samples x 4 B = 105 MB per element; stream with
@@ -695,12 +696,13 @@ scale with traces x frequencies, so memory is the second limit.
   `batch_callback` streaming (the output of only one element in memory).
 * The spectra of all 9 sub-angle sets (13.7 GB) exceed the 4 GB budget at 1e6 traces, so each stack is
   a pass and the layer stacks, reflectivity and exponentials are recomputed per pass: the DTFT then
-  takes 45 % of the run. A pass per stack with shared exponentials, or a larger `memory_gb` where
-  memory allows, are the next gains.
+  takes 45 % of the run. A larger `memory_gb` where memory allows puts all stacks in one pass
+  (measured in [performance.md](performance.md)).
 * The 25 m benchmark lattice is too coarse for 45 + 5 deg at 30 Hz: the steepest dips alias above
   38 Hz, where the Ricker is still 0.89 of its peak (warning; 8 m needed for the whole band). The
   cost does not depend on it; the image does (section 7a.2).
-* Not run: 300 layers, 1e6 traces with 150 layers, 1 core (step 5).
+* 300 layers, 1e6 traces with 150 layers, 1 / 2 / 4 threads and the Drogon multi-realisation run:
+  step 5, [performance.md](performance.md).
 
 ## 13. Approximations and limits, in one place
 

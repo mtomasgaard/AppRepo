@@ -164,7 +164,8 @@ def psf_case(spec: dict) -> dict:
     ill = seis.Illumination(max_dip=45.0, taper=5.0, precision=spec.get("precision", "double"),
                             memory_gb=spec.get("memory_gb", 4.0))
     method = spec.get("method", "psf")
-    kw = dict(stacks=STACKS, n_q=3, angle_stretch=spec["angle_stretch"], dt=0.004, method=method)
+    kw = dict(stacks=STACKS, n_q=3, angle_stretch=spec["angle_stretch"], dt=0.004, method=method,
+              chunk=spec.get("chunk", 16384))
     if method == "psf":
         kw["psf"] = ill
     seis.synthesize(model(400, 10, 1), w, **kw)  # warm: load the kernels, touch every path
@@ -259,7 +260,9 @@ def estimate_gb(spec: dict) -> float:
     chunk_b = 16384 * (nk + 2) * 8 * 12
     spec_b = 0
     if spec.get("method", "psf") == "psf":
-        spec_b = 3 * 100 * ntr * (8 if spec.get("precision") == "single" else 16) + 0.6 * 1024 ** 3
+        per_set = 100 * ntr * (8 if spec.get("precision") == "single" else 16)
+        sets = 9 if 9 * per_set <= spec.get("memory_gb", 4.0) * 1024 ** 3 else 3  # one pass, or one per stack
+        spec_b = sets * per_set + 0.6 * 1024 ** 3
     return (model_b + out_b + chunk_b + spec_b) / 1024 ** 3 + 0.6
 
 
@@ -336,14 +339,26 @@ def step5_cases(quick: bool) -> list[dict]:
     for prec in ("double", "single"):
         c.append({"id": f"psf_1e6x150_{prec}", "method": "psf", "traces": 1_000_000, "layers": 150, "elements": 1,
                   "angle_stretch": True, "numba": True, "precision": prec, "model_dtype": "float32"})
+    c.append({"id": "psf_1e6x150_single_1pass", "method": "psf", "traces": 1_000_000, "layers": 150, "elements": 1,
+              "angle_stretch": True, "numba": True, "precision": "single", "model_dtype": "float32", "memory_gb": 8.0})
     for th in (1, 2, 4):
         c.append({"id": f"1d_1e5x150_threads{th}", "method": "1d", "traces": 100_000, "layers": 150, "elements": 2,
                   "angle_stretch": True, "numba": True, "threads": th})
         c.append({"id": f"psf_1e5x150_threads{th}", "method": "psf", "traces": 100_000, "layers": 150,
                   "elements": 1, "angle_stretch": True, "numba": True, "threads": th})
+    for ch in (2048, 65536):  # traces per layer-build block (default 16384: the threads4 cases)
+        c.append({"id": f"1d_1e5x150_chunk{ch}", "method": "1d", "traces": 100_000, "layers": 150, "elements": 2,
+                  "angle_stretch": True, "numba": True, "chunk": ch})
+        c.append({"id": f"psf_1e5x150_chunk{ch}", "method": "psf", "traces": 100_000, "layers": 150,
+                  "elements": 1, "angle_stretch": True, "numba": True, "chunk": ch})
     for passes, mem in ((1, 8.0), (3, 0.5)):  # all stacks in one pass vs one stack per pass (memory_gb)
         c.append({"id": f"psf_1e5x150_passes{passes}", "method": "psf", "traces": 100_000, "layers": 150,
                   "elements": 1, "angle_stretch": True, "numba": True, "memory_gb": mem})
+    # throughput: 4 one-thread processes at once (each its own element) vs one 4-thread process (threads4)
+    c.append({"id": "1d_1e5x150_4procs_x_1thread", "method": "1d", "traces": 100_000, "layers": 150, "elements": 2,
+              "angle_stretch": True, "numba": True, "threads": 1, "concurrent": 4})
+    c.append({"id": "psf_1e5x150_4procs_x_1thread", "method": "psf", "traces": 100_000, "layers": 150, "elements": 1,
+              "angle_stretch": True, "numba": True, "threads": 1, "concurrent": 4})
     for pressure in (True, False):
         for skip in (True, False):
             c.append({"id": f"drogon_1d_10x4_{'pressure' if pressure else 'saturation_only'}_skip{int(skip)}",
@@ -356,7 +371,8 @@ def step5_cases(quick: bool) -> list[dict]:
 def step5_main(a) -> None:
     """Every case in its own process (threads set before Numba loads; peak memory per case); the JSON is
     rewritten after every case, and ``--resume`` skips the ids already in it (the machine may restart)."""
-    out = a.out or REPO / "docs" / "seismic" / "bench" / f"bench_step5_{dt.date.today().isoformat()}{'_quick' if a.quick else ''}.json"
+    tag = "_quick" if a.quick else ("_only" if a.only and not a.resume else "")  # --only never overwrites a full run
+    out = a.out or REPO / "docs" / "seismic" / "bench" / f"bench_step5_{dt.date.today().isoformat()}{tag}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     records, env = [], environment()
     if a.resume and out.exists():
@@ -380,6 +396,30 @@ def step5_main(a) -> None:
         sub_env = {**os.environ, "NUMBA_NUM_THREADS": th, "OMP_NUM_THREADS": th, "OPENBLAS_NUM_THREADS": th,
                    "MKL_NUM_THREADS": th}
         t0 = time.perf_counter()
+        if c.get("concurrent"):  # n processes started together, each the whole case on its own
+            spec = {k: v for k, v in c.items() if k != "concurrent"}
+            procs = [subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--case", json.dumps(spec)],
+                                      cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=sub_env)
+                     for _ in range(c["concurrent"])]
+            outs = [pr.communicate() for pr in procs]
+            wall = time.perf_counter() - t0
+            if any(pr.returncode for pr in procs):
+                rec = {**c, "failed": " | ".join(o[1][-500:] for o in outs if o[1])}
+            else:
+                subs = [json.loads(o[0].strip().splitlines()[-1]) for o in outs]
+                per = [r["seconds_per_element"] for r in subs]
+                n_el = sum(r["elements"] for r in subs)
+                rec = {**c, "processes": subs, "seconds_per_element_each": per,
+                       "synthesize_seconds_max": max(r["seconds_total"] for r in subs),
+                       "elements_total": n_el,
+                       "throughput_seconds_per_element": round(max(r["seconds_total"] for r in subs) / n_el, 3),
+                       "peak_rss_gb_sum": round(sum(r["peak_rss_gb"] for r in subs), 2)}
+            rec["wall_s_incl_model_build"] = round(wall, 1)
+            print(json.dumps({k: rec.get(k) for k in ("id", "seconds_per_element_each", "throughput_seconds_per_element",
+                                                      "peak_rss_gb_sum", "failed")}), flush=True)
+            records.append(rec)
+            out.write_text(json.dumps({"environment": env, "kernels": kernels.status(), "records": records}, indent=1))
+            continue
         res = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--case", json.dumps(c)], cwd=REPO,
                              capture_output=True, text=True, env=sub_env)
         if res.returncode != 0:

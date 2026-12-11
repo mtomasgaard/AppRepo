@@ -3,6 +3,8 @@ gives the same numbers as the reference it replaces, to the stated tolerance."""
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -11,6 +13,7 @@ from logatlas import kernels
 from logatlas.seismic import earth as earthmod
 
 needs_numba = pytest.mark.skipif(not kernels.available(), reason="Numba off or not installed")
+WAV = seis.Wavelet.ricker(30.0)
 FIELDS = ("t", "z", "vp", "vs", "rho", "v_above", "valid", "filled", "thin", "outside")
 
 
@@ -192,3 +195,25 @@ def test_psf_time_inverse_block_copy_equals_bin_loop(cdt):
     c = fold_inverse(D[:, :50].T, 300, 0.004)
     d = fold_inverse(np.ascontiguousarray(D[:, :50].T, dtype=np.complex128), 300, 0.004, loop=True)
     assert np.array_equal(c, d)
+
+
+def test_psf_passes_do_not_change_the_result():
+    """psf with the spectra in one pass per stack (small memory_gb) = all stacks in one pass, bit for bit (each
+    sub-angle set is transformed and filtered on its own); the report says how much one pass needs."""
+    rng = np.random.default_rng(4)
+    ni, nj, nk = 12, 10, 8
+    vp = rng.uniform(2400, 3400, (ni, nj, nk))
+    h = rng.uniform(2.0, 15.0, (ni, nj, nk))
+    zi = 1800.0 + np.concatenate([np.zeros((ni, nj, 1)), np.cumsum(h, axis=-1)], axis=-1)
+    geom = seis.TraceGeometry.from_interfaces(zi, 20.0, 20.0)
+    e = seis.Earth(geom, vp, vp / 1.9, rng.uniform(2.1, 2.5, vp.shape), above=(2300, 1000, 2.2),
+                   below=(3900, 2100, 2.55), v_overburden=2100.0)
+    kw = dict(method="psf", stacks=[(5, 15), (15, 25), (25, 35)], dt=0.004)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", seis.SeismicWarning)  # the 20 m lattice aliases the steepest dips
+        one = seis.synthesize(e, WAV, psf=seis.Illumination(max_dip=30.0, memory_gb=8.0), **kw)
+        three = seis.synthesize(e, WAV, psf=seis.Illumination(max_dip=30.0, memory_gb=1e-6), **kw)
+    assert one.report["psf"]["passes"] == 1 and three.report["psf"]["passes"] == 3
+    assert np.array_equal(one.data, three.data) and np.abs(one.data).max() > 0.01
+    assert any("one pass needs" in a for a in three.report["assumed"])
+    assert not any("one pass needs" in a for a in one.report["assumed"])
