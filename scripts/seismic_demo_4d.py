@@ -26,7 +26,7 @@ shifts; psf with max dip 30 deg + 5 deg taper. ``--check-pillars`` also runs the
 ``pillars="vertical"`` (each trace's column fixed at the grid's mean depth) and records how far it is from the
 exact geometry.
 
-Run: ``.venv/bin/python scripts/seismic_demo_4d.py`` (about 2 minutes on 4 cores, 12 GB). Writes
+Run: ``.venv/bin/python scripts/seismic_demo_4d.py`` (1.5-2 minutes on 4 cores, 11.4 GB peak). Writes
 ``docs/seismic/img/demo4d_sections.png``, ``docs/seismic/img/demo4d_maps.png`` and the run record
 ``docs/seismic/bench/demo4d_<date>.json`` (timings, sizes, environment, the pillar check).
 """

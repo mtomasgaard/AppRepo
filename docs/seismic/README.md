@@ -143,8 +143,12 @@ given machine (threads, precision, chunk, memory): [performance.md](performance.
 deliberately simple rock-physics model (Gassmann on a porosity-dependent dry frame) that exists only to produce
 vp, vs, rho: replace it with yours. Figures: [sections](img/demo4d_sections.png), [maps](img/demo4d_maps.png).
 
-Size: 92 x 146 x 67 cells, 4 steps, a 12.5 m lattice of 555 x 874 = 485070 traces (92 segments each), one
-stack of 3 sub-angles, 121 samples at 4 ms. On 4 cores (Xeon 2.3 GHz, 15.7 GB): **108 s** in all - geometry
-17 s, 1d 13 s, psf 73 s for the 4 steps; 11.8 GB peak (both methods' cubes kept for the figures). Record:
-[bench/demo4d_2026-12-10.json](bench/demo4d_2026-12-10.json); before the step-5 speed-ups 233 s
-([record](bench/demo4d_2026-12-10_numpy_layers.json)).
+Size: 92 x 146 x 67 cells, 4 steps, a 12.5 m lattice of 555 x 874 = 485070 traces (94 segments each), one
+stack of 3 sub-angles, 121 samples at 4 ms. On 4 cores (Xeon 2.3 GHz, 15.7 GB): **88 s** in all - geometry
+17 s, 1d 11 s, psf 56 s for the 4 steps; 11.4 GB peak (both methods' cubes kept for the figures). Record:
+[bench/demo4d_2026-12-11.json](bench/demo4d_2026-12-11.json) (after the step-6 review, which made the
+vertical lines and the near-critical stacks exact: methods.md 15); before it 108 s
+([record](bench/demo4d_2026-12-10.json), on a slower day of the VM), before the step-5 speed-ups 233 s
+([record](bench/demo4d_2026-12-10_numpy_layers.json)). Over the 4 steps 149512 (trace, interface) pairs are
+post-critical somewhere in the 5-25 deg range and 4.4 million have a critical angle near it (soft oil sand on calcite stringers,
+critical at 21-23 deg): their stack coefficients are integrated exactly over the range (methods.md 7).

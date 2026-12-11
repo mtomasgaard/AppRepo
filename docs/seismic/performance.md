@@ -6,13 +6,14 @@ raw records are committed in [bench/](bench/).
 
 ![Cores and the Drogon 10 x 4 run](img/perf_step5.png)
 
-**In short** (4-core VM, numbers from the 2026-12-11 run):
+**In short** (4-core VM, numbers from the 2026-12-11 run; Drogon re-measured after the step-6 review,
+last section):
 
 * 1d: ~4e7 wavelet placements per second. 1e6 traces x 150 layers x 3 stacks: 33 s per
-  realisation-step; the Drogon grid (485070 traces): 2.5-2.7 s per step, 10-11 s per realisation of 4
-  steps.
+  realisation-step; the Drogon grid (485070 traces): 2.8 s per step, 11 s per realisation of 4
+  steps (2.5-2.7 s per step before the review).
 * psf: 1.25-2.3x the 1d time on the benchmark model, more when post-critical angles double its
-  frequencies (Drogon: 5.5x).
+  frequencies (Drogon: 4.9x).
 * Cores: one process with 4 threads is 3.6x (1d) and 2.7-3.1x (psf) faster than one thread; 4
   one-thread processes give 3.9x and 4.2x throughput at 4x the memory.
 * Memory: about model + output + work (estimate below); psf all stacks in one pass is 1.4-1.8x faster
@@ -27,7 +28,10 @@ raw records are committed in [bench/](bench/).
 | [bench_step5_2026-12-11.json](bench/bench_step5_2026-12-11.json) | **The main record, all 24 cases in one run**: 1e6 traces x 150 / 300 layers (1d); 1e6 x 150 psf double / single (3 passes) and single in 1 pass; 1e5 x 150 with 1 / 2 / 4 threads, 4 one-thread processes at once, chunk 2048 / 16384 / 65536, psf 1 vs 3 passes; Drogon 10 realisations x 4 steps (1d with and without the skip, pressure + saturation or saturation only; psf) | `.venv/bin/python scripts/bench_seismic.py --suite step5 --resume` (2026-12-11, commit 94c6034; 27 minutes) |
 | [bench_step5_2026-12-10.json](bench/bench_step5_2026-12-10.json) | First run of 17 of these cases, another instance of the same VM type: the repeat (variance) | `.venv/bin/python scripts/bench_seismic.py --suite step5` (2026-12-10, commit 7ea957a) |
 | [bench_step5_2026-12-11_only.json](bench/bench_step5_2026-12-11_only.json) | The new-machine recipe (last section) run here: 1 thread and all cores, 1d and psf, 1e5 x 150 | `--suite step5 --only 1d_1e5x150_threads1,psf_1e5x150_threads1,1d_1e5x150_allcores,psf_1e5x150_allcores` |
-| [demo4d_2026-12-10.json](bench/demo4d_2026-12-10.json) | Drogon demo: geometry, 1d and psf, 4 steps | `.venv/bin/python scripts/seismic_demo_4d.py --check-pillars` |
+| [bench_step6_2026-12-11.json](bench/bench_step6_2026-12-11.json) | After the step-6 review (commit ecd933a): 1d 1e6 x 150, 1d and psf 1e5 x 150 (4 threads), Drogon 10 x 4 1d (pressure + saturation, saturation only) and psf, all with the skip | `.venv/bin/python scripts/bench_seismic.py --suite step5 --only 1d_1e6x150,1d_1e5x150_threads4,psf_1e5x150_threads4,drogon_1d_10x4_pressure_skip1,drogon_1d_10x4_saturation_only_skip1,drogon_psf_10x4_pressure_skip1 --out docs/seismic/bench/bench_step6_2026-12-11.json` |
+| [bench_step6_2026-12-11_first.json](bench/bench_step6_2026-12-11_first.json) | The same cases at commit f92a1fd, before the near-critical pairs were integrated once per distinct pair (the cost that change removed) | the same |
+| [demo4d_2026-12-11.json](bench/demo4d_2026-12-11.json) | Drogon demo after the step-6 review (commit ecd933a) | `.venv/bin/python scripts/seismic_demo_4d.py --check-pillars` |
+| [demo4d_2026-12-10.json](bench/demo4d_2026-12-10.json) | Drogon demo: geometry, 1d and psf, 4 steps (step 5) | `.venv/bin/python scripts/seismic_demo_4d.py --check-pillars` |
 | [bench_2026-12-10.json](bench/bench_2026-12-10.json), [bench_psf_2026-12-10.json](bench/bench_psf_2026-12-10.json) | steps 3 and 4, before the step-5 speed-ups (methods.md 12) | `scripts/bench_seismic.py`, `--method psf` |
 
 The engine code is the same in both step-5 runs (94c6034 only adds a note to the psf report); the
@@ -70,8 +74,9 @@ known here; these numbers turn "cores, GB, traces, layers" into a run time and a
 | 1e5 traces x 150 layers, 3 stacks | 2.9 | 5.2-6.0 (1 pass) | 1.3 / 2.6 GB |
 | 1e6 x 150, 3 stacks | 33 | 76 double, 70 single (3 passes, `memory_gb=4`); **42** single in 1 pass (`memory_gb=8`) | 4.4 / 8.8 / 6.5 / 10.9 GB |
 | 1e6 x 300, 3 stacks | 64 | - | 7.3 GB |
-| Drogon, 485070 traces x 92 segments, 1 stack, time shifts | 2.5-2.7; 1.9 with the skip when only Sw changes | 14.9 | 5.9 / 10.9 GB |
-| Drogon geometry (vertical lines, once per grid) | 18-19 s (15.5-16.6 s before the step-6 side surfaces, same machine) | | |
+| Drogon, 485070 traces x 94 segments, 1 stack, time shifts (after step 6) | 2.8; 1.85 with the skip when only Sw changes | 13.6 | 5.2 / 10.2 GB |
+| the same before step 6 (92 segments) | 2.5-2.7; 1.9 | 14.9 | 5.9 / 10.9 GB |
+| Drogon geometry (vertical lines, once per grid) | 16-19 s (step 6; 15.5-16.6 s before its side surfaces, 18.2-18.8 s after, same machine and day) | | |
 
 1d scales with traces x (non-zero) interfaces x stacks x sub-angles: 4.1e7 placements per second at
 1e6 x 150 (1e6 x 151 x 9 / 33.5 s), 4.7e7 at 1e5 x 150; twice the layers 1.9x the time; 10x the traces
@@ -83,8 +88,9 @@ reflectivity 8.5 s, FFTs 6.5 s, filter 3.4 s, inverse 3.0 s.
 **Budget rule.** Run time = seconds per realisation-step (table; scale 1d by traces x layers, psf by
 traces x frequencies) x realisations x steps, plus the geometry once per grid (it does not depend on
 the properties: build one `TraceGeometry` and reuse it, or put the realisations in the batch dims of
-one `Earth`). Drogon 10 x 4 in 1d: 98-108 s plus 19 s geometry, about 11 s per realisation of 4
-steps; psf: 598 s, 60 s per realisation.
+one `Earth`). Drogon 10 x 4 in 1d: 112 s plus 17-19 s geometry, about 11 s per realisation of 4
+steps; psf: 543 s, 54 s per realisation (after step 6; 98-108 s and 598 s before it, on another day of
+the VM: compare within a run).
 
 ## Method: 1d or psf
 
@@ -93,8 +99,8 @@ steps; psf: 598 s, 60 s per realisation.
 | 1e5 x 150, 3 stacks, one pass | 1.8-2.1 (1.4 on 2026-12-10) |
 | 1e6 x 150, 3 stacks, double, 3 passes | 2.3 |
 | 1e6 x 150, 3 stacks, single, 1 pass | 1.25 |
-| Drogon 10 x 4, 1 stack, post-critical far angle | 5.5 (598 s / 108 s, both with the skip) |
-| Drogon demo, same model, 4 steps | 5.8 (73 s / 13 s) |
+| Drogon 10 x 4, 1 stack, post-critical far angle | 4.9 (543 s / 112 s, both with the skip; 5.5 before step 6) |
+| Drogon demo, same model, 4 steps | 5.0 (56 s / 11 s; 5.8 before step 6) |
 
 The psf cost grows with the number of frequencies, i.e. the period: the model's time span plus the
 wavelet, and the Hilbert tails (+-0.43 s for the 30 Hz Ricker) when any interface can be post-critical
@@ -143,7 +149,7 @@ per pass, and each pass repeats the layer build and the DTFT exponentials. One p
 split); if one pass does not fit in double, try single.
 
 **Streaming.** Many realisations x steps: `batch_callback` (README section 7). The Drogon 10 x 4 run
-held 5.9 GB with streaming; kept in memory its 40 cubes alone would take 8.8 GB.
+held 5.2 GB with streaming (5.9 GB before step 6); kept in memory its 40 cubes alone would take 8.8 GB.
 
 ## Chunk
 
@@ -210,6 +216,27 @@ recipe below.
 * dt 2 ms instead of 4 ms: 1.26x (twice the taps; methods.md 12).
 * First run on a machine, or a new dtype of your arrays: the kernels compile once (a few seconds,
   then cached on disk).
+
+## After the step-6 review
+
+The review (methods.md 15) made two parts exact that cost time, and then made them cheaper:
+
+* Stacks whose range is near a critical angle are integrated exactly (methods.md 7). Drogon has 44
+  million such (trace, interface) pairs over the 40 elements of the 10 x 4 run, but only ~1 in 60 is a
+  distinct media pair (a grid cell pair is seen by every lattice trace through it): each distinct pair is
+  integrated once (1.8 microseconds in numpy), and the compiled kernel flags them. Drogon 1d
+  reflectivity 20 -> 38 s of the 112 s run (0.45 s more per element); psf 26 -> 44 s of 543 s; the
+  1e6 x 150 benchmark model: 5.8 s (5.9 s before). Before the once-per-pair integration
+  (`bench_step6_2026-12-11_first.json`): Drogon 1d 191 s, psf 657 s.
+* Vertical lines are cut at the column side surfaces (methods.md 3.1a): geometry +17 % (same machine
+  and day), once per grid. The pass's freed work memory is given back to the system at its end (glibc
+  only; the Drogon demo's psf stage peaked 1.6 GB higher without it, and a run was killed for lack of
+  memory on this 15.7 GB VM).
+
+Totals in the step-6 run: Drogon 1d 10 x 4 112 s (step-5 run 108 s), saturation only 74 s (75 s), psf
+543 s (598 s), peaks 5.2 / 5.3 / 10.2 GB (5.9 / 6.0 / 10.9); demo 88 s (108 s), 11.4 GB (11.8 GB). The
+VM ran this day ~1.3x faster on the unchanged parts (1e6 x 150 synthesis 19.3 vs 26.0 s), so the
+reflectivity times above are the comparison to use.
 
 ## A recipe for a new machine (the user's VDI, CPU only)
 

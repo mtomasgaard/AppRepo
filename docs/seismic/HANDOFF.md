@@ -39,7 +39,7 @@ push at every stable point; keep this file current.
 | 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | subagent | done (commits f35b119, ffc9729, 1a5dc13, 1e4853c) |
 | 4 | Method psf (vertical-time resolution function), depth output, tests, figures | subagent | done (see "Step 4 state") |
 | 5 | Adapters (xtgeo / zcorn, lattice resampling), SEG-Y / npz, quick-start, a 4D demo on a sample grid, speed-ups, large benchmarks | subagent | done (commits a7e1dfa, e890478, a2abe9d, b9f4f50, 7ea957a, 02cd3db, 94c6034 and the step-5 close; see "Step 5 state") |
-| 6 | Independent theory review, then fixes | reviewer subagent | running (see "Step 6 state") |
+| 6 | Independent theory review, then fixes | reviewer subagent | done (commits 896b2ef ... ecd933a and the closing push; see "Step 6 state", methods.md 15) |
 
 Assumptions not confirmed by the user: engine in this repo as `logatlas/seismic/`, usable from
 Python with numpy arrays, no UI; input arrays `(..., ni, nj, nk)` with batch dims in front.
@@ -220,73 +220,50 @@ references (`tests/test_seismic_speed.py`), so the theory can be checked on the 
 
 ## Step 6 state (independent theory review) - updated at every push
 
-Baseline at e20f548: 148 passed with Numba, 105 passed + 43 skipped with `LOGATLAS_NUMBA=0`.
-Scratch checks (independent of the engine) live outside the repo; their results are copied into
-methods.md "Review" as items are closed.
+**Done.** The full record is methods.md 15 "Review" (every item, how it was checked, the verdict, the open
+questions); design.md 38-39 are the two deviations. Baseline at e20f548: 148 passed with Numba, 105 passed
++ 43 skipped with `LOGATLAS_NUMBA=0`; final: **154 passed with Numba, 111 passed + 43 skipped without**.
+Scratch checks independent of the engine were kept outside the repo; their results are in methods.md 15.
 
-Commits so far: 896b2ef (this section), 0f1ed5e (stack quadrature near a critical angle), 49f1ed4
-(vertical-line side surfaces), 1b5239d (psf dip-correction justification, aliasing note, docs),
-cf2f6a5 / a906c6e / ac8aa43 (near-critical integration cheaper: 0.75-width window, 12 / 8 nodes, real
-arithmetic below critical, chunks of pairs), f92a1fd (lead: snapshot of the demo re-run after a usage-limit
-stop; record and figures checked: they are the final-code run, commit ac8aa43), 5c7f0dd (near-critical
-pairs integrated once per distinct media pair, the near test inside the compiled kernel), this push (freed
-vertical-line work memory given back; gridmap module docstring brought up to date with 49f1ed4).
+Commits: 896b2ef (this section started), 0f1ed5e (stack quadrature near a critical angle), 49f1ed4
+(vertical-line side surfaces), 1b5239d (psf dip-correction justification, aliasing note, docs), cf2f6a5 /
+a906c6e / ac8aa43 (near-critical integration cheaper: 0.75-width window, 12 / 8 nodes, real arithmetic below
+critical, chunks of pairs), f92a1fd (lead: snapshot after a usage-limit stop; its demo record and figures
+were the ac8aa43 run, checked), 5c7f0dd (near-critical pairs once per distinct media pair, flagged inside
+`zoe_stack`), ecd933a (freed vertical-line work memory given back; gridmap docstring), and the closing push
+(benchmark and demo records, performance / README / methods / design numbers, this section).
 
-Cost of the exact near-critical integration (measured, `bench/bench_step6_2026-12-11_first.json`, at
-ac8aa43): Drogon 1d 10 x 4 108 -> 191 s (reflectivity 20 -> 109 s; 44 million near pairs), psf 598 -> 657 s;
-the 1e6 x 150 benchmark's reflectivity 5.9 -> 11.1 s. Drogon's near pairs repeat (one grid cell pair is
-seen by ~60 lattice traces: 1106162 pairs, 18805 distinct per element), so this push integrates each
-distinct pair once (same bits, `test_near_critical_pairs_integrated_once_and_flagged_in_the_kernel`, fails
-before: 1175 pairs integrated for 47 distinct) and moves `branch_near` into `zoe_stack`: Drogon reflectivity
-per element 3.1 -> 1.0 s (0.6 s before the review). Tests: 153 passed with Numba, 110 passed + 43 skipped
-without. Benchmark and demo re-run next.
+* **Item 1, reflectivity - one defect fixed.** Exact Zoeppritz, branch, `conj(R)` and the Hilbert part are
+  right (own 4x4 solve 3.8e-15; end to end 6e-6 of the peak); A&R / Shuey = bruges to 8e-17. Defect: a stack
+  whose range contains or nearly reaches a critical angle was integrated by Gauss-Legendre up to 23 % off (R
+  has a square-root branch point). Now product integration for pairs with a critical angle within 0.75
+  range widths (design.md 38; `test_stack_across_a_critical_angle`, the window test, the chunk and
+  once-per-pair tests).
+* **Item 2, wavelets and stretch - correct** (table error = the documented bound; stretch convention).
+* **Item 3, time-depth and 4D - correct** (public-API TWT spot check; time shift, skip, fill read against
+  the equations). Note: `fill="copy"` may copy from a valid cell thinner than `h_min`.
+* **Item 4, psf - correct**; the Born justification of the `1 / cos phi` dip correction written into 7a,
+  the aliasing of model dips steeper than the aperture into 7a.2.
+* **Item 5, real grids - one defect fixed.** Column switches inside a layer were placed at the next
+  interface crossing (0.5-1.0 % of line length in a wrong cell; 4.0 % in the lead's grid) and fault-gap
+  lines were empty. Now exact side-surface cuts (design.md 39; 0 wrong on six analytic grids,
+  `scripts/seismic_check_pillars.py` 0.0000 from 0.0404); Drogon base stack changes 3.0 % RMS, 568 gap
+  traces get their reflection, trilinear-hexahedron mismatch 0.41 % -> 0.045 % (the side-surface convention).
+* **Item 6, the demo - answered.** Post-critical pairs: soft oil upper-shoreface sand (Krief-type exponent
+  4.5) on calcite stringers, critical 20.9-22.7 deg. The time-shift stripes are the grid's net-sand pattern
+  (per-column sum from the cells alone shows them).
+* **Item 7, docs against code - corrected** (README "followed exactly", psf cost ratio, 3.1a / 13, the
+  gridmap docstring, geometry timings, demo and benchmark numbers).
 
-At 5c7f0dd the benchmark subset (`bench/bench_step6_2026-12-11.json`, to be re-run on the final code):
-Drogon 1d 10 x 4 120 s (108 s before the review), saturation only 77 s (75 s), psf 565 s (598 s, VM
-spread); 1e6 x 150 1d 30.4 s (33.5 s).
+Cost and memory of the fixes (`bench/bench_step6_2026-12-11.json` at ecd933a; performance.md "After the
+step-6 review"): Drogon 1d 10 x 4 112 s (step-5 run 108 s; reflectivity 20 -> 38 s, the comparable part, the
+VM ran ~1.3x faster on unchanged parts that day), psf 543 s (598 s), peaks 5.2 / 10.2 GB (5.9 / 10.9);
+geometry +17 % (same machine and day). Before the once-per-pair integration: 1d 191 s, psf 657 s
+(`bench_step6_2026-12-11_first.json`). Demo (`bench/demo4d_2026-12-11.json`): 88 s, 11.4 GB, no warnings,
+94 segments, 3723 outside traces; figures unchanged since f92a1fd (same bits). Without the memory release
+(5c7f0dd) the demo peaked 13.3 GB and one run was killed for lack of memory in its psf stage.
 
-Peak memory of the demo 11.8 -> 13.3 GB, and a demo run at 5c7f0dd was killed for lack of memory in its
-psf stage: not live data (the geometry's arrays are 0.75 GB before and after 49f1ed4) but freed
-vertical-line work memory that glibc keeps in its per-thread arenas (RSS after the geometry 1.85 -> 3.27
-GB; `malloc_trim(0)` brings both to 1.2 GB). This push calls `malloc_trim(0)` at the end of
-`gridmap.vertical_lines` where the C library has it (`_release_freed_memory`; Linux glibc only, Windows'
-heap returns large blocks itself; `test_vertical_lines_give_freed_work_memory_back`): demo stage peaks
-geometry 8.7 / 1d 6.4 -> 4.6 / psf 13.0 -> 11.4 GB (pre-review 7.4 / 5.3 / 11.9). Demo at this code:
-93.7 s, 11.4 GB peak, attributes identical to the ac8aa43 run. The near-pass chunking (ac8aa43) did not
-change the demo's peak; it bounds that pass's work arrays on larger models. Tests: 154 passed with Numba,
-111 passed + 43 skipped without.
-
-* Item 1 (reflectivity), done: exact Zoeppritz = an own 4x4 solve in numpy's convention
-  (exp(+i w t), evanescent branch Im q < 0, P polarisation along the slowness) conjugated, 3.8e-15 over
-  3000 random media (1118 complex); bruges agrees (it returns the numpy-convention value). End to end, the
-  engine's 1d trace for a post-critical interface (case H, 40 / 45 / 60 deg) equals an FFT synthesis of the
-  own-solve coefficient with the analytic Ricker spectrum to 6e-6 of the peak; the opposite Hilbert sign is
-  off by 0.26-1.1. A&R and Shuey = bruges to 1e-16. **Defect fixed (0f1ed5e, design.md 38):** a stack
-  whose angle range contains (or ends within ~2 deg below) a critical angle was integrated badly by
-  Gauss-Legendre (R has a square-root branch point): case H, stack 30-45, 3 points 23 % off the stack mean.
-  Now product integration for those interfaces (`test_stack_across_a_critical_angle`).
-* Item 5 (real grids), done: **defect fixed (design.md 39):** the column switch inside a layer was placed
-  at the next interface crossing (0.5-1.0 % of the line length in a wrong cell on the analytic grids, 4.0 %
-  inside the lead's grid); fault-gap lines were empty. Now the lines are cut at the exact side-surface
-  crossings (pillar quad at each depth), columns passed through without an interface crossing get their
-  layer, fault-gap lines get one `above` / `below` reflection at the fault plane: 0 wrong on six analytic
-  grids (`test_vertical_lines_exact_through_inclined_pillars_and_faults`, `scripts/seismic_check_pillars.py`
-  0.0000, was 0.0404). Drogon: geometry 15.5-16.6 s -> 18.2-18.8 s; base 1d stack changes by 3.0 % of the
-  data RMS; 568 fault-gap traces get a reflection; against trilinear hexahedra 0.045 % of the line length is
-  outside its cell (0.41 % before) - the side-surface convention for non-parallel pillars (methods 3.1a).
-  README "followed exactly" now holds (with the convention stated).
-* Item 6 (demo), answered: the post-critical pairs are upper-shoreface sand (facies 12, oil, porosity up to
-  0.38, Vp 1850-2010 m/s) on calcite stringers (5200 m/s): critical angle 20.9-22.7 deg. Units, Gassmann and
-  Wood are right; the Krief-type frame uses exponent 4.5 (Krief's own is 3), which makes the high-porosity
-  sands soft: plausible (soft sand on a cemented stringer) but at the soft end for 1.7 km. The stripes in
-  the time-shift map are the grid's net-sand pattern along its rows: a per-column sum of
-  `2 h (1/v_mon - 1/v_base)` over the cells (no vertical lines involved) shows them, and so does the net
-  sand thickness map; engine vs per-column sum: median 0.002 ms, p90 0.06 ms. Demo re-run pending (both
-  fixes change its outputs).
-* Item 2 (wavelets, stretch), checked: table error = the documented bound (w: 1e-5 cut dominates at 10-100
-  Hz; H: 1e-5 of its peak); stretch `w(cos theta_q t)` with the peak kept, the sub-angle's own theta.
-* Item 4 (psf), checked: H, the dip mapping, the dip stretch and the dip correction (the lead's Born
-  argument verified and written into methods 7a); steeper model dips than the aperture alias into it at the
-  top of the band (note added to 7a.2).
-* Item 3 (time-depth, 4D), checked: correct (methods "Review"). Remaining: benchmark and demo re-run after
-  this push, performance.md / README numbers, the "Review" section, step 6 marked done.
+Open questions (methods.md 15): `n_q = 5` default for stacks reaching a critical angle (4e-4 vs 2e-6 of the
+peak with the stretch); the demo's Krief exponent 4.5; the side-surface convention vs exact hexahedral
+faces; `fill="copy"` from thin cells, per-trace half-spaces, interior -1 stretches taking the fill rule; a
+compiled near-critical path (not needed for the measured models).

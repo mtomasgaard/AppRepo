@@ -497,7 +497,8 @@ Step 6 (independent theory review; methods.md "Review" lists every item checked)
     bit-identical; cost only for the flagged interfaces (first a whole range width and 16 nodes in
     complex arithmetic: the demo's 1d reflectivity took 73 s for 5.3 million flagged pairs; now 12
     nodes, 8 well below critical, real arithmetic below critical, 1.8 instead of 18.8 microseconds per
-    pair). The linear forms
+    pair, each distinct media pair once - Drogon has ~60 traces per distinct pair - and the pairs
+    flagged inside the compiled kernel: Drogon 1d 10 x 4 reflectivity 20 -> 38 s of 112 s). The linear forms
     now raise when a stack's range reaches beyond a critical angle (before, only when a sub-angle
     did). `StackPlan.span` carries the range; the psf pre-pass tests the range's upper angle for
     complex coefficients.
@@ -512,4 +513,6 @@ Step 6 (independent theory review; methods.md "Review" lists every item checked)
     reflection; geometry +17 % time. Convention: the side surface is ruled by horizontal segments (one
     surface per column side); for non-parallel pillars the trilinear hexahedron's face differs from it
     by `t (1 - t) dz ds` (Drogon p99 0.45 m laterally; methods.md 3.1a); measured against trilinear
-    hexahedra, 0.045 % of Drogon's line length is outside its cell (0.41 % before).
+    hexahedra, 0.045 % of Drogon's line length is outside its cell (0.41 % before). The pass ends by
+    giving its freed work memory back where the C library keeps it (glibc `malloc_trim`): without that
+    the demo's later stages peaked 1.6-1.8 GB higher (13.3 GB; a run was killed for lack of memory).

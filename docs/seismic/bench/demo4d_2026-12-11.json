@@ -2,8 +2,8 @@
  "what": "Drogon 4D demo (scripts/seismic_demo_4d.py): base + 3 monitors, one stack 5-25 deg, illustrative rock physics and waterflood",
  "command": ".venv/bin/python scripts/seismic_demo_4d.py --check-pillars",
  "environment": {
-  "date": "2026-12-11T18:05:10",
-  "commit": "ac8aa43",
+  "date": "2026-12-11T22:59:00",
+  "commit": "ecd933a",
   "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
   "cores": 4,
   "memory_gb": 15.7,
@@ -14,12 +14,12 @@
   "numba_threads": 4
  },
  "timings_s": {
-  "inputs_and_rock_physics_s": 1.25,
-  "geometry_s": 18.66,
-  "synthesize_1d_s": 19.24,
-  "synthesize_psf_s": 68.63,
-  "attributes_and_figures_s": 2.5,
-  "total_s": 110.31
+  "inputs_and_rock_physics_s": 1.16,
+  "geometry_s": 17.22,
+  "synthesize_1d_s": 11.26,
+  "synthesize_psf_s": 56.36,
+  "attributes_and_figures_s": 2.18,
+  "total_s": 88.2
  },
  "lattice": {
   "x0": 456057.8038472738,
@@ -88,10 +88,10 @@
     ]
    },
    "timings": {
-    "window_pass_s": 0.945,
-    "layers_s": 2.02,
-    "reflectivity_s": 10.775,
-    "synthesis_s": 4.103
+    "window_pass_s": 0.886,
+    "layers_s": 1.807,
+    "reflectivity_s": 3.688,
+    "synthesis_s": 3.657
    },
    "window": {
     "domain": "time",
@@ -118,14 +118,14 @@
     ]
    },
    "timings": {
-    "window_pass_s": 0.938,
-    "layers_s": 2.188,
-    "reflectivity_s": 12.086,
-    "psf_dtft_s": 27.587,
-    "psf_fft_s": 16.239,
-    "psf_filter_s": 2.923,
-    "psf_inverse_s": 5.49,
-    "psf_total_s": 67.679
+    "window_pass_s": 0.889,
+    "layers_s": 1.906,
+    "reflectivity_s": 4.41,
+    "psf_dtft_s": 26.386,
+    "psf_fft_s": 14.563,
+    "psf_filter_s": 2.768,
+    "psf_inverse_s": 4.307,
+    "psf_total_s": 55.466
    },
    "window": {
     "domain": "time",
@@ -222,7 +222,7 @@
    6.894857729964541,
    78.63042027215783
   ],
-  "seconds": 5.8
+  "seconds": 3.12
  },
- "peak_rss_gb": 13.32
+ "peak_rss_gb": 11.35
 }

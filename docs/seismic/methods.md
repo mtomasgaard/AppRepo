@@ -6,7 +6,8 @@ the Petrel / RMS synthetic tools) and wants to judge whether the traces it makes
 grid can be trusted, and how fast they come. Every accuracy claim below is demonstrated by a test in
 `tests/test_seismic_*.py`; section 11 lists them with the measured numbers. The design the code
 follows is `design.md`; its section 12 lists where the code deviates and why. Equations and
-literature are in `research.md`.
+literature are in `research.md`. Section 15 is the independent theory review (step 6): what was
+checked and how, two defects fixed, the open questions.
 
 Scope of this step: elastic properties on a grid (with batch dims for realisations and time steps)
 -> layer stacks -> exact two-way times -> reflection coefficients -> method `"1d"` -> angle stacks,
@@ -363,7 +364,9 @@ the stack is exact at any n_q; with it, across the critical angle, 4e-4 of the p
 at n_q = 5 (the report notes this: use `n_q=5` for such stacks). Other interfaces are unchanged (the
 same bits as before). Their count is `report["counts"]["near_critical_pairs"]`; those with a complex
 coefficient (any part of the range beyond critical) are in `postcritical_pairs`. The linear forms
-raise when any angle of a stack's range is beyond a critical angle.
+raise when any angle of a stack's range is beyond a critical angle. Cost: 1.8 microseconds per distinct
+media pair in numpy; Drogon (44 million near pairs in the 10 x 4 run, ~60 traces per distinct pair) 1d
+reflectivity 20 -> 38 s of 112 s (`bench/bench_step6_2026-12-11.json`).
 
 ## 7a. Method "psf" (`psf.py`, `_numba.py`)
 
@@ -649,7 +652,8 @@ or with `LOGATLAS_NUMBA=0`, `require` returns None and the numpy path runs (abou
 | 4D shift by cross-correlation at 4 ms | `test_4d_time_shift_measured_by_cross_correlation` | 6e-12 s off `2 h (1/v2 - 1/v1)` |
 | Angle stretch `R w(cos theta (t - t_k))` | `test_angle_stretch_single_angle` | per-sample table bound |
 | Stack quadrature convergence; average-first exact | `test_stack_quadrature_convergence_and_average_first` | section 7 table; 1e-15 |
-| Stack across / just below a critical angle (product integration) | `test_stack_across_a_critical_angle` | Gauss-Legendre alone 0.23; now 2.6e-7 without stretch, 4e-4 / 2e-6 with it at n_q 3 / 5; coefficient 1e-8 of adaptive quadrature |
+| Stack across / just below a critical angle (product integration) | `test_stack_across_a_critical_angle` | Gauss-Legendre alone 0.23; now 2.6e-7 without stretch, 4e-4 / 2e-6 with it at n_q 3 / 5; coefficient 1e-8 of adaptive quadrature (1e-11 measured); at the window's edge (0.74 / 0.76 widths) inside 1e-6, outside 3e-5 (Gauss-Legendre) |
+| Near-critical pairs: any chunk size, each distinct media pair once, the compiled kernel's flags | `test_near_critical_chunks_do_not_change_the_result`, `test_near_critical_pairs_integrated_once_and_flagged_in_the_kernel` | bit-identical; 47 integrations for 1175 pairs (1175 before) |
 | Post-critical time path = frequency path | `test_postcritical_time_path_equals_frequency_path` | 1.7e-6 / 3.3e-6 \|R\| |
 | Causal wavelet: nothing before `t_k`, not time-reversed | `test_causal_wavelet_nothing_before_the_reflector` | exactly 0 before; 1e-13 after |
 | `time_reference="base"`, time-shift volume | `test_time_reference_base_and_timeshift_volume` | bit-identical; 1e-15 s |
@@ -665,6 +669,7 @@ or with `LOGATLAS_NUMBA=0`, `require` returns None and the numpy path runs (abou
 | On-demand kernel not in the warm-up | `test_on_demand_kernel_is_not_in_the_warm_up` | - |
 | Geometry: planar refine, corner convention, faults, cell tops, clamp, gathers | `test_seismic_geometry.py` (5 tests) | 1e-9; exact |
 | Vertical lines through inclined pillars, faults (normal, reverse, steep reverse, none, a fault gap) and the lead's thick-layer grid: crossing depths, side-surface boundaries, cells, fault-gap lines | `test_vertical_lines_exact_through_inclined_pillars_and_faults` (6 grids, 3000 lines over and around each) | crossings on their planes to 1e-9 m, every other boundary at a true column change; 0 of the line length in a wrong cell (0.05 m sampling; 0.5-1.0 % before step 6); the fault-gap lines exactly the true ones, at the fault plane to 1e-6 m |
+| The vertical-line pass gives its freed work memory back (glibc), output unchanged | `test_vertical_lines_give_freed_work_memory_back` | called once per pass; bit-identical |
 | Vertical pillars: exact = vertical mode; lattice = refine at the same positions | `test_vertical_pillars_exact_equals_vertical_mode_and_lattice_equals_refine` | 1e-6 of the peak (traces), identical cells |
 | Inclined pillars: lattice = refine; vertical mode warns and is 0.1-2 m off | `test_inclined_pillars_lattice_vs_refine_and_vertical_mode_error` | 1e-9 m |
 | Lattice ij <-> xy, inline numbering, covering; nodes outside the grid empty, no warning | `test_lattice_round_trips_and_covering`, `test_outside_nodes_are_empty_and_reported` | 1e-9 m; output 0 |
@@ -780,6 +785,9 @@ scale with traces x frequencies, so memory is the second limit.
   cost does not depend on it; the image does (section 7a.2).
 * 300 layers, 1e6 traces with 150 layers, 1 / 2 / 4 threads and the Drogon multi-realisation run:
   step 5, [performance.md](performance.md).
+* Step 6 (review, section 15): the exact near-critical stacks (section 7) and side-surface cuts (3.1a)
+  cost Drogon 0.45 s of reflectivity per element and +17 % geometry; measured in performance.md, "After the
+  step-6 review" (Drogon 1d 10 x 4 112 s, psf 543 s; demo 88 s).
 
 ## 13. Approximations and limits, in one place
 
@@ -845,6 +853,42 @@ Building blocks: `Earth.layers(index, traces)` gives the media and exact `t_k` o
 `reflection.interface_reflectivity(vp, vs, rho, theta, weights, method, average)` gives the
 weighted `R_k` per stack (real and imaginary parts); `synth.angle_plan` the sub-angles, weights and
 stretch factors; `Wavelet.spectrum` the exact spectrum of the wavelet the 1D path uses.
+
+## 15. Review (step 6)
+
+An independent theory review of every part of the engine (2026-12-11), with checks that do not use the
+engine's own code where possible (scripts kept outside the repository; their results are here). Verdicts:
+**correct** (checked, nothing to change), **fixed** (a defect, with a test that failed before and passes
+after), **note** (correct, documentation added).
+
+| # | Item | How it was checked | Verdict |
+|---|---|---|---|
+| 1 | Exact Zoeppritz, sign and phase incl. post-critical; `conj(R)` for numpy's positive frequencies; `Re R w + Im R H[w]` | Own 4x4 boundary-condition solve in numpy's convention (`exp(+i w t)`, evanescent `Im q < 0`), conjugated: 3.8e-15 over 3000 random media (1118 complex); bruges returns the numpy-convention value. End to end: the 1d trace of case H at 40 / 45 / 60 deg = an FFT synthesis of the own-solve coefficient with the analytic Ricker spectrum to 6e-6 of the peak; the opposite Hilbert sign is off by 0.26-1.1 | correct |
+| 1 | Aki-Richards, Shuey (angle definitions) | bruges to 8e-17; the forms derived again (both at the mean of the incidence and transmission angles, as documented; `shuey_at` at a given angle) | correct |
+| 1 | Angle stacks: Gauss-Legendre sub-angles, R averaged first | Mean of 3000 single-angle traces vs the stack: a range containing (or ending within ~2 deg below) a critical angle was 23 % off at n_q 3 (10 % at 5, 2 % at 21): R has a square-root branch point | **fixed** (section 7, design.md 38): product integration for interfaces with a critical angle within 0.75 range widths (`test_stack_across_a_critical_angle`, 0.214 before); each distinct media pair once, flagged in the compiled kernel (`test_near_critical_pairs_integrated_once_and_flagged_in_the_kernel`). Cost: Drogon 1d 10 x 4 reflectivity 20 -> 38 s of 112 s (44 million near pairs, ~60 traces per distinct pair) |
+| 2 | Wavelet tables (0.01 ms), angle stretch `w(t cos theta)`, normalisation | Table vs closed form at 10-100 Hz: w within the 1e-5 cut (the interpolation bound `7.4e-10 f_p^2` is below it), H[w] within 1e-5 of its peak; stretch: each sub-angle its own `cos theta_q`, peak kept (NMO-stretch convention) | correct |
+| 3 | TWT, `v_overburden` / `twt_top`, depth output, `td_reference` / `time_reference`, time-shift volume | Public-API spot check against hand-computed times (a 5 mm cell at the medium above, as documented); read against the equations: cumulative `2 h / v` from the datum, merged thin cells at the medium above (< 0.013 ms), the shift linear in base time inside a cell (exact: both times are linear in depth there), linear from the datum, constant below the base | correct |
+| 3 | `skip_unchanged` (1d per trace, psf whole element), thin-cell merge, fill modes, cell -1 | A 1d trace depends only on the cells its own segments sample (incl. the fill source, which is one of them), the active mask and its depths - exactly what `changed_traces` compares; psf mixes traces, so only whole elements are skipped | correct; note: `fill="copy"` may copy from a valid cell thinner than `h_min` (merged into the medium above for its own interface, but still the nearest valid cell) |
+| 4 | psf: `H(k, f_tau)`, `tan phi = v k / (4 pi f_tau)`, dip stretch, `1 / cos phi` dip correction, illumination, period, Hilbert-tail period | Derivations repeated; the lead's Born argument for the dip correction verified and written into 7a; the period covers window + stretched support (+ the Hilbert support when the pre-pass finds a complex coefficient - with item 1's fix that includes ranges reaching a critical angle) | correct; note added (7a.2): model dips steeper than the aperture alias into it at the top of the band (60 deg into a 50 deg cone from 0.815 `f_max`, Ricker ~1e-3) |
+| 5 | Real grids: column switch at leaning pillars, entries / exits, fault-gap lines | Analytic grids (exact truth): 0.5-1.0 % of the line length in a wrong cell (4.0 % inside the lead's grid); fault-gap lines empty | **fixed** (3.1a, design.md 39): exact side-surface crossings; 0 wrong on six grids, the fault-gap lines exact (`test_vertical_lines_exact_through_inclined_pillars_and_faults`, `scripts/seismic_check_pillars.py`); Drogon: trilinear-hexahedron mismatch 0.41 % -> 0.045 % of the line length, base stack 3.0 % RMS change, geometry +17 %. The pass's freed work memory is given back (glibc; `test_vertical_lines_give_freed_work_memory_back`): without it every later stage's peak was 1.5-2 GB higher |
+| 6 | Demo: post-critical pairs; stripes in the time-shift map | Per-facies properties and critical angles from the demo's own rock physics; a per-column sum of `2 h (1/v_mon - 1/v_base)` from the cells alone | answered: soft oil sand (Krief-type exponent 4.5, porosity to 0.38, Vp 1850-2010 m/s) on calcite stringers, critical 20.9-22.7 deg - plausible but at the soft end; the stripes are the grid's net-sand pattern along its rows (median 0.002 ms from the per-column sum), not an artefact |
+| 7 | Docs against code | Every number touched by items 1-6 re-measured (`bench/bench_step6_2026-12-11.json`, `bench/demo4d_2026-12-11.json`) | corrected: README "followed exactly" (now true, with the convention), psf cost ratio 1.4x -> 1.8-2.1x, 3.1a / 13 vertical-line text, the gridmap module docstring (it still described the mid-depth rule), geometry timings, the demo and Drogon benchmark numbers |
+
+**Open (not changed; for the user or the lead).**
+
+* `n_q = 5` as the default for a stack whose range reaches a critical angle: with the stretch, n_q = 3 is
+  4e-4 of the peak off there, 5 gives 2e-6 (the report says so); it costs 5/3 of the synthesis.
+* The demo's rock physics (Krief-type exponent 4.5 instead of Krief's 3) makes its high-porosity sands
+  soft enough to be post-critical at 21-23 deg on calcite: illustrative, but a reason for its
+  post-critical and near-critical counts.
+* The side-surface convention (horizontal rulings between two pillars) against the trilinear hexahedron's
+  face: 0.045 % of Drogon's line length; exact hexahedral faces are possible (one quadratic per cell side
+  instead of one per column side) at more cost.
+* `fill="copy"` may copy from a valid cell thinner than `h_min`; a line's half-spaces are per trace
+  (section 13); an interior missing stretch (cell -1) takes the fill rule.
+* The near-critical integration runs in numpy (1.8 microseconds per distinct pair, Drogon 0.45 s more
+  per element); a compiled version would matter only for models whose near-critical pairs rarely repeat
+  (not the benchmark models: 1e6 x 150 reflectivity 5.8 s, 5.9 s before the review).
 
 ## References
 
