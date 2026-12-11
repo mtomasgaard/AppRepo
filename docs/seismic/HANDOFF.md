@@ -194,3 +194,26 @@ references (`tests/test_seismic_speed.py`), so the theory can be checked on the 
   the Born image at scattering wavenumber K is proportional to the derivative of the (elastic)
   impedance along K; vertical differencing gives K_z = |K| cos(phi_K) times that, so dividing by
   cos(phi_K) is right for any linearised medium, not only for planar interfaces.
+
+## Lead-session checks after step 5 (2026-12-11)
+
+* The step-5 subagent stopped once at the usage limit (2026-12-10 12:46 UTC) with work uncommitted; the
+  lead session committed it as 94c6034 and resumed the same subagent, which closed the step (47f65bc).
+* Tests: lead re-run in progress (subagent: 148 passed with Numba; 105 passed + 43 skipped without).
+* SEG-Y round trip (rotated lattice, azimuth 30 deg, left-handed, inline step 2, dx 12.5 / dy 25 m, two
+  stacks), read back with segyio: samples identical, inline / crossline numbering right, CDP x / y within
+  the centimetre rounding of the header (5 mm), delay and interval right; `Lattice.from_segy` recovers the
+  lattice (azimuth to 0.0007 deg, spacing to 3e-4 m).
+* Vertical lines through inclined pillars, analytic case (parallel pillars leaning 0.3 / 0.15 m per m,
+  planar tilted horizons 40 m apart, 100 m columns; cells are then parallelepipeds and the true cell of
+  any point is known): every crossing depth on its horizon plane to 7e-13 m. But a column switch inside
+  a layer (the line leaving a column through a side face) is placed at the next horizon crossing, not at
+  the side face: 4.0 % of the line length is assigned to the neighbouring column's cell of the same layer.
+  methods 3.1a says so ("placed to within one segment"), the README says inclined pillars are "followed
+  exactly". For the reviewer: decide between exact side-face crossings and a documented approximation with
+  its measured error (and correct the README either way). Check script: `scripts/seismic_check_pillars.py`.
+* Figures looked at: `img/demo4d_sections.png`, `img/demo4d_maps.png`, `img/perf_step5.png`. Two things
+  for the reviewer from the demo: 55773 post-critical interface pairs in a 5-25 deg stack (the
+  illustrative rock physics gives a very strong contrast somewhere: plausible or a unit / frame error?),
+  and stripes along the grid rows in the "time shift below reservoir" map (layer-thickness pattern of the
+  grid, or an artefact of the vertical-line segmentation or the time-shift volume?).
