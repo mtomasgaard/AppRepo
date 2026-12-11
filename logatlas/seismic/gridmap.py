@@ -5,12 +5,16 @@ for column ``c`` and interface ``k`` the four corner points (each on its pillar,
 span a bilinear patch; the line meets that patch where the patch's map-view bilinear map equals
 ``(X, Y)`` (inverse bilinear, one quadratic), at the depth of the patch there. Collecting every such
 crossing over the candidate columns and sorting by depth gives the line's own sequence of
-interfaces and, between consecutive crossings, the cell it passes through. This is exact for
-inclined pillars and for faults (a normal fault's missing section and a reverse fault's repeated
-section come out as such); the only approximation is inside the segment between two crossings that
-belong to different columns, where the line crosses a pillar surface: the whole segment is given to
-the column that contains the line at the segment's mid depth (pillar quad at that depth), so the
-switch depth is placed to within that segment (at most about one cell thickness).
+interfaces. Where the line changes column (two consecutive crossings of different columns, or a column
+entered or left through its side, or passed through without crossing any of its interfaces) it is also
+cut where it meets the column's side surfaces - the pillar quad at each depth, one quadratic per side -
+and each piece gets the layer of the column it is in, from that column's corner depths at the point.
+A line through a fault gap (above one wall's top, below the other wall's base) gets one zero-thickness
+missing segment where it crosses the fault plane. This is exact for inclined pillars and for faults (a
+normal fault's missing section and a reverse fault's repeated section come out as such), given the
+convention that a column's side is ruled by horizontal segments between its two pillars; for
+non-parallel pillars the trilinear hexahedron's face differs from it by ``t (1 - t) dz ds`` (step 6;
+methods.md 3.1a, design.md 39).
 
 With vertical pillars the map-view column of a point does not depend on depth; the result is then
 the column's corner depths interpolated bilinearly at the point (``mode="vertical"`` does that for
@@ -26,7 +30,9 @@ the cell SW, SE, NW, NE of the pillar. Column ``(i, j)``: SW corner = pillar ``(
 
 from __future__ import annotations
 
+import ctypes
 import math
+import sys
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 
@@ -40,6 +46,23 @@ NONE, ABOVE, BELOW = -1, -2, -3  # codes of a vertical line's pieces outside eve
 
 
 # ------------------------------------------------------------------------------------------ pillars
+def _release_freed_memory() -> bool:
+    """Give freed heap memory back to the operating system where the C library keeps it (glibc's
+    ``malloc_trim``; elsewhere nothing, False). The threaded vertical-line pass frees many medium-sized
+    work arrays that glibc keeps in its per-thread arenas for the rest of the process: on Drogon 2 GB
+    beyond the 1.2 GB the process needs after the pass, which raised the peak of every later stage by
+    that much (the demo's psf stage: 13.0 GB without this, 11.4 GB with it; methods.md 3.1a). Windows'
+    heap returns large blocks itself."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        trim = ctypes.CDLL(None).malloc_trim  # the process's C library
+    except (OSError, AttributeError):  # not glibc (musl has no malloc_trim)
+        return False
+    trim(0)
+    return True
+
+
 def pillar_params(coords: np.ndarray):
     """Per pillar ``(x1, y1, z1, sx, sy)`` with ``x(z) = x1 + (z - z1) sx`` (sx = 0 for a flat pillar)."""
     c = np.asarray(coords, dtype=np.float64)
@@ -523,7 +546,14 @@ def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.n
     through a fault gap, at the fault plane), and a report. ``m`` is the largest
     number of segments over the lines; shorter lines are padded at the base with zero-thickness
     segments that repeat the last cell (merged as thin cells by ``Earth``). ``workers``: threads over the
-    node chunks (default: ``NUMBA_NUM_THREADS`` if set, else all cores; the result does not depend on it)."""
+    node chunks (default: ``NUMBA_NUM_THREADS`` if set, else all cores; the result does not depend on it).
+    The freed work memory is given back at the end (:func:`_release_freed_memory`)."""
+    out = _vertical_lines(coords, zcorn, x, y, chunk=chunk, workers=workers)
+    _release_freed_memory()  # after the pass's own arrays are gone
+    return out
+
+
+def _vertical_lines(coords, zcorn, x, y, *, chunk, workers):
     c = np.asarray(coords, dtype=np.float64)
     zc = np.asarray(zcorn, dtype=np.float64)
     ncol, nrow, nk1 = zc.shape[0] - 1, zc.shape[1] - 1, zc.shape[2]

@@ -352,7 +352,8 @@ Gauss-Legendre error `~rho^-2n` from the branch point equals the 3-point value a
 get product-integration weights `W_q = 1/(b - a) int_a^b R(theta) L_q(theta) dtheta` (`L_q` the Lagrange
 basis of the sub-angles; the range cut at the critical angles and each piece mapped by
 `theta = l + (u - l) sin^2(pi s / 2)`, which makes the branch point analytic; 12 Gauss nodes per piece,
-8 for a piece 0.1 widths or more below both critical angles, real arithmetic below them) in place of `omega_q / 2 R(theta_q)`; `sum_q W_q w(c_q t)` is
+8 for a piece 0.1 widths or more below both critical angles, real arithmetic below them; each distinct
+media pair once: a grid cell pair is seen by many lattice traces) in place of `omega_q / 2 R(theta_q)`; `sum_q W_q w(c_q t)` is
 then the stack mean up to the interpolation of the stretched wavelet between sub-angles. Just beyond the
 window Gauss-Legendre is within 2.4e-5 of |R| (case H; Drogon's base 4e-6 absolute; at half a width
 8e-5). Measured (`test_stack_across_a_critical_angle`; coefficient against adaptive quadrature: 1e-11
@@ -593,7 +594,8 @@ writes its own row, no collisions). The Numba kernels (`_numba.py`: `zoe_stack`,
 operation (only `+ - * /` and `sqrt`, correctly rounded, in the same order; the same affine table
 index). Results are therefore **bit-identical** with and without Numba, time and depth domain,
 including post-critical stacks (`test_numba_equals_numpy`, `np.array_equal`). The post-critical
-complex fix-up of flagged pairs is numpy in both paths.
+complex fix-up of flagged pairs is numpy in both paths, and so is the near-critical product integration
+(section 7; `zoe_stack` only flags those pairs, with `reflection.branch_near`'s comparisons: step 6).
 
 Step 5 added three kernels with the same rule, each compared bit for bit with the numpy code it
 replaces (`tests/test_seismic_speed.py`): `layers_build` (`Earth.layers`: gather through the cell map

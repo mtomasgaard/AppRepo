@@ -139,6 +139,27 @@ def test_vertical_lines_exact_through_inclined_pillars_and_faults(name):
     assert (cell[g] == -1).all()
 
 
+def test_vertical_lines_give_freed_work_memory_back(monkeypatch):
+    """Review (step 6): the threaded vertical-line pass frees many medium-sized work arrays that glibc keeps
+    for the rest of the process (Drogon: 2 GB, the demo's later peaks 1.7 GB higher); the pass ends by giving
+    them back (``malloc_trim`` where the C library has it, nothing elsewhere) and its output is unchanged."""
+    import sys
+
+    coords, zc, plane, truth = inclined_grid(**GRIDS["normal"])
+    rng = np.random.default_rng(2)
+    x, y = rng.uniform(440, 860, 200), rng.uniform(760, 1000, 200)
+    calls = []
+    real = gridmap._release_freed_memory
+    monkeypatch.setattr(gridmap, "_release_freed_memory", lambda: calls.append(1) or real())
+    zi, cell, rep = gridmap.vertical_lines(coords, zc, x, y)
+    assert calls == [1]
+    monkeypatch.setattr(gridmap, "_release_freed_memory", lambda: False)
+    zi2, cell2, _ = gridmap.vertical_lines(coords, zc, x, y)
+    assert np.array_equal(zi, zi2, equal_nan=True) and np.array_equal(cell, cell2)
+    if not sys.platform.startswith("linux"):
+        assert real() is False
+
+
 def test_vertical_pillars_exact_equals_vertical_mode_and_lattice_equals_refine():
     """With vertical pillars the map-view column is exact: pillars='exact' (vertical lines) gives the same
     segments and depths as 'vertical' (bilinear corner depths of the column, the original from_zcorn), and a
