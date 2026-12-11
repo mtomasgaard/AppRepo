@@ -182,6 +182,7 @@ def rpp(vp1, vs1, rho1, vp2, vs2, rho2, theta, method: str = "zoeppritz"):
 
 NEAR_NODES = 12  # Gauss-Legendre nodes per piece of the stack range in the near-critical integration
 NEAR_NODES_FAR = 8  # for a piece below both critical angles, 0.1 widths or more from the nearest
+NEAR_CHUNK = 131072  # pairs per call of stack_weights_near (its work arrays: ~0.2 GB)
 
 
 def near_width(n_q: int) -> float:
@@ -349,7 +350,9 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
         if near is not None:
             tr, k = np.nonzero(near)
             m = [v[tr, k] for v in (vp, vs, rho)] + [v[tr, k + 1] for v in (vp, vs, rho)]
-            W = stack_weights_near(*m, span, theta)
+            W = np.empty((tr.size, nq), dtype=np.complex128)
+            for c0 in range(0, tr.size, NEAR_CHUNK):  # bounded work arrays (pairs are independent: same bits)
+                W[c0:c0 + NEAR_CHUNK] = stack_weights_near(*(v[c0:c0 + NEAR_CHUNK] for v in m), span, theta)
             if average:
                 W = W.sum(axis=1, keepdims=True)
             cplx = (W.imag != 0.0).any(axis=1)

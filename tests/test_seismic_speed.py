@@ -217,3 +217,22 @@ def test_psf_passes_do_not_change_the_result():
     assert np.array_equal(one.data, three.data) and np.abs(one.data).max() > 0.01
     assert any("one pass needs" in a for a in three.report["assumed"])
     assert not any("one pass needs" in a for a in one.report["assumed"])
+
+
+def test_near_critical_chunks_do_not_change_the_result(monkeypatch):
+    """Review (step 6): the near-critical product integration runs in chunks of pairs (bounded work arrays);
+    the pairs are independent, so any chunk size gives the same bits."""
+    from logatlas.seismic import reflection
+
+    rng = np.random.default_rng(5)
+    n, ne = 300, 8
+    vp = rng.uniform(1800.0, 5200.0, (n, ne))
+    vs = vp / rng.uniform(1.7, 2.1, (n, ne))
+    rho = rng.uniform(2.0, 2.7, (n, ne))
+    p = seis.angle_plan(stacks=[(5, 25)], n_q=3)[0]
+    info = {}
+    ref = reflection.interface_reflectivity(vp, vs, rho, p.theta, p.weights, span=p.span, info=info)
+    assert info["near"] > 100
+    monkeypatch.setattr(reflection, "NEAR_CHUNK", 7)
+    got = reflection.interface_reflectivity(vp, vs, rho, p.theta, p.weights, span=p.span)
+    assert np.array_equal(ref[0], got[0]) and np.array_equal(ref[1], got[1]) and ref[2] == got[2]
