@@ -485,3 +485,14 @@ Step 5:
     layer build already makes the pre-pass ~10 % of a 1d run.
 37. Threads: `NUMBA_NUM_THREADS` also sets the scipy.fft workers of psf and the vertical-line threads
     (`_threads.n_threads`; before: always every core), so one variable sets a run's cores.
+
+Step 6 (independent theory review; methods.md "Review" lists every item checked):
+
+38. Stack quadrature near a critical angle: interfaces with a critical angle within one range width
+    of the stack get product-integration weights (exact R integrated against the Lagrange basis of
+    the Gauss-Legendre sub-angles, the range cut at the branch points) instead of Gauss-Legendre,
+    which is up to 23 % off there (R has a square-root branch point). Clearly better: exact without
+    the stretch, 4e-4 / 2e-6 of the peak with it at n_q 3 / 5, other interfaces bit-identical; cost
+    only for the flagged interfaces. The linear forms now raise when a stack's range reaches beyond
+    a critical angle (before, only when a sub-angle did). `StackPlan.span` carries the range; the psf
+    pre-pass tests the range's upper angle for complex coefficients.

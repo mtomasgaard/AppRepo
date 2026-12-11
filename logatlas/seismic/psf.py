@@ -577,7 +577,8 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
         tsb = np.zeros(earth.batch_shape + (nx, ny), dtype=np.float64)
     counts = rep["counts"]
     counts.update({"filled_cells": 0, "thin_cells_merged": 0, "empty_traces": 0, "outside_traces": 0,
-                   "traces_computed": 0, "traces_copied": 0, "elements_copied": 0, "postcritical_pairs": [0] * nst})
+                   "traces_computed": 0, "traces_copied": 0, "elements_copied": 0, "postcritical_pairs": [0] * nst,
+                   "near_critical_pairs": [0] * nst})
     base_idx = None
     base: dict = {}
     prev_cube = prev_shift = prev_shift_base = None
@@ -631,9 +632,12 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
                     anyi = False
                     for s in group:
                         p = plans[s]
+                        info = {}
                         Rr, Ri, npost = interface_reflectivity(lay.vp, lay.vs, lay.rho, p.theta, p.weights,
-                                                               reflectivity, p.average, kernel=zoe)
+                                                               reflectivity, p.average, kernel=zoe, span=p.span,
+                                                               info=info)
                         counts["postcritical_pairs"][s] += npost
+                        counts["near_critical_pairs"][s] += info.get("near", 0)
                         rr.append(Rr)
                         ri.append(Ri)
                         anyi |= Ri is not None

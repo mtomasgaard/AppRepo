@@ -30,6 +30,8 @@ Linearised forms (options; undefined beyond the critical angle, NaN there):
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 METHODS = ("zoeppritz", "aki-richards", "shuey", "shuey2", "normal")
@@ -178,8 +180,62 @@ def rpp(vp1, vs1, rho1, vp2, vs2, rho2, theta, method: str = "zoeppritz"):
     return normal(*args[:6]) + 0.0 * args[6]
 
 
+NEAR_NODES = 16  # Gauss-Legendre nodes per piece of the stack range in the near-critical integration
+
+
+def branch_near(a1, b1, a2, b2, span) -> np.ndarray:
+    """Pairs with a branch point of R(theta) (a critical angle: ``sin theta = a1 / a2`` or ``a1 / b2``)
+    within one range width of the stack ``span = (lo, hi)`` (radians): ``[lo - w, hi + w]``, ``w = hi - lo``.
+    There R(theta) has a square-root singularity that Gauss-Legendre over the range integrates badly
+    (methods.md 7)."""
+    lo, hi = float(span[0]), float(span[1])
+    w = hi - lo
+    s_lo = math.sin(max(lo - w, 0.0))
+    s_hi = math.sin(min(hi + w, 0.5 * math.pi))
+    return ((a2 * s_lo <= a1) & (a1 <= a2 * s_hi)) | ((b2 * s_lo <= a1) & (a1 <= b2 * s_hi))
+
+
+def stack_weights_near(a1, b1, r1, a2, b2, r2, span, theta, m: int = NEAR_NODES) -> np.ndarray:
+    """``W[i, q] = 1 / (hi - lo) int_lo^hi R_i(theta) L_q(theta) dtheta`` (complex, Aki & Richards'
+    convention) for pairs ``i``: product integration of the exact R against the Lagrange basis ``L_q`` of
+    the stack's sub-angles ``theta`` (radians). ``sum_q W[i, q] w(c_q t)`` is then the stack mean
+    ``1 / (hi - lo) int R(theta) w(t cos theta) dtheta`` up to the interpolation of the stretched wavelet
+    in theta (smooth), whatever R does in the range. The range is cut at the critical angles inside it
+    (``sin theta = a1 / a2``, ``a1 / b2``) and each piece mapped by ``theta = l + (u - l) sin^2(pi s / 2)``,
+    which turns the square-root branch point at either end into an analytic integrand; ``m``
+    Gauss-Legendre nodes in ``s`` per piece."""
+    a1, b1, r1, a2, b2, r2 = (np.asarray(v, dtype=np.float64).ravel() for v in (a1, b1, r1, a2, b2, r2))
+    lo, hi = float(span[0]), float(span[1])
+    theta = np.atleast_1d(np.asarray(theta, dtype=np.float64))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cp = np.where(a2 > a1, np.arcsin(np.minimum(a1 / a2, 1.0)), hi)
+        cs = np.where(b2 > a1, np.arcsin(np.minimum(a1 / b2, 1.0)), hi)
+    c1 = np.clip(np.minimum(cp, cs), lo, hi)
+    c2 = np.clip(np.maximum(cp, cs), lo, hi)
+    edges = np.stack([np.full(a1.shape, lo), c1, c2, np.full(a1.shape, hi)], axis=1)  # (n, 4)
+    x, gw = np.polynomial.legendre.leggauss(int(m))
+    sn = 0.5 * (x + 1.0)
+    g = np.sin(0.5 * math.pi * sn) ** 2
+    dg = 0.5 * math.pi * np.sin(math.pi * sn) * (0.5 * gw)  # d theta / ds times the node weight on [0, 1]
+    L = edges[:, :-1, None]
+    U = edges[:, 1:, None]
+    th = (L + (U - L) * g[None, None, :]).reshape(a1.size, -1)  # (n, 3 m)
+    wt = ((U - L) * dg[None, None, :]).reshape(a1.size, -1)
+    med = [np.repeat(v[:, None], th.shape[1], axis=1).ravel() for v in (a1, b1, r1, a2, b2, r2)]
+    R = zoeppritz_complex(*med, np.sin(th).ravel()).reshape(th.shape)
+    nq = theta.size
+    out = np.empty((a1.size, nq), dtype=np.complex128)
+    for q in range(nq):
+        Lq = np.ones(th.shape)
+        for j in range(nq):
+            if j != q:
+                Lq = Lq * (th - theta[j]) / (theta[q] - theta[j])
+        out[:, q] = (R * wt * Lq).sum(axis=1) / (hi - lo)
+    return out
+
+
 def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoeppritz",
-                           average: bool = False, kernel=None):
+                           average: bool = False, kernel=None, span=None, info: dict | None = None):
     """Weighted reflection coefficients of every interface of every trace, for one stack.
 
     ``vp, vs, rho`` (n, nk + 2): media of the layer stack (``Layers``), interface k between
@@ -189,6 +245,13 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
     when every entry is real, ``n_post`` the number of (trace, interface) pairs with a complex
     coefficient. ``kernel``: the compiled ``zoe_stack`` or None (numpy); the results are the
     same bits (``tests/test_seismic_synth.py``).
+
+    ``span = (lo, hi)`` (radians): the stack's angle range, ``theta`` / ``weights`` its Gauss-Legendre
+    sub-angles. For exact Zoeppritz, pairs with a critical angle within one range width of it
+    (:func:`branch_near`) get the product-integration weights of :func:`stack_weights_near` instead
+    of ``weights[q] * R(theta_q)`` (Gauss-Legendre is up to 23 % off there: methods.md 7); the other
+    pairs are unchanged (``info["near"]`` counts the others when a dict is given). The linear forms raise when
+    any angle of the span is beyond a critical angle.
 
     This is the function the PSF method reuses: per batch element and stack it gives the
     vertical reflectivity at the interface times ``Layers.t``."""
@@ -225,11 +288,19 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
                     Rr[:, q, :] = w[q] * R
             if average:
                 Rr[:, 0, :] = acc
-        n_post = int(flag.sum())
+        near = None
+        if span is not None:  # critical angle near the stack range: product integration (stack_weights_near)
+            a1, b1 = vp[:, :-1], vs[:, :-1]
+            a2, b2 = vp[:, 1:], vs[:, 1:]
+            same = (a1 == a2) & (b1 == b2) & (rho[:, :-1] == rho[:, 1:])
+            near = branch_near(a1, b1, a2, b2, span) & ~same
+            if not near.any():
+                near = None
         Ri = None
-        if n_post:
+        fix = flag if near is None else flag & ~near
+        if fix.any():
             Ri = np.zeros_like(Rr)
-            tr, k = np.nonzero(flag)
+            tr, k = np.nonzero(fix)
             m = [v[tr, k] for v in (vp, vs, rho)] + [v[tr, k + 1] for v in (vp, vs, rho)]
             acc = np.zeros(tr.size, dtype=np.complex128)
             for q in range(nq):
@@ -246,6 +317,23 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
             if average:
                 Rr[tr, 0, k] = acc.real
                 Ri[tr, 0, k] = acc.imag
+        if near is not None:
+            tr, k = np.nonzero(near)
+            m = [v[tr, k] for v in (vp, vs, rho)] + [v[tr, k + 1] for v in (vp, vs, rho)]
+            W = stack_weights_near(*m, span, theta)
+            if average:
+                W = W.sum(axis=1, keepdims=True)
+            cplx = (W.imag != 0.0).any(axis=1)
+            if cplx.any() and Ri is None:
+                Ri = np.zeros_like(Rr)
+            Rr[tr, :, k] = W.real
+            if Ri is not None:
+                Ri[tr, :, k] = W.imag
+            flag = flag & ~near
+            flag[tr[cplx], k[cplx]] = True
+            if info is not None:
+                info["near"] = info.get("near", 0) + int(tr.size)
+        n_post = int(flag.sum())
         return Rr, Ri, n_post
     a1, b1, r1 = vp[:, :-1], vs[:, :-1], rho[:, :-1]
     a2, b2, r2 = vp[:, 1:], vs[:, 1:], rho[:, 1:]
@@ -266,6 +354,8 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
             acc = acc + w[q] * R
         else:
             Rr[:, q, :] = w[q] * R
+    if span is not None and method != "normal":  # the stack's upper angle: is any of the range post-critical?
+        bad |= ~same & (math.sin(float(span[1])) * a2 > a1)
     if bad.any():
         raise ValueError(f"reflectivity '{method}' is undefined beyond the critical angle ({int(bad.sum())} interfaces); "
                          "use reflectivity='zoeppritz'")

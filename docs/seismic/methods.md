@@ -304,9 +304,25 @@ midpoint rule, error relative to the trace peak:
 | without stretch | 9.7e-3 | 4.4e-5 | 1.9e-7 | 2.2e-9 | 2.5e-9 |
 
 With the stretch the floor (~1e-6) is the table error, which differs between sub-angles; without
-it both sides read the table at the same points. A sub-angle beyond critical simply contributes its
-complex R (counted in `report["counts"]["postcritical_pairs"]`). `angles=[...]` gives single-angle
-sections; the default is `angles=[0]`.
+it both sides read the table at the same points. `angles=[...]` gives single-angle sections; the
+default is `angles=[0]`.
+
+**Near a critical angle** (review, step 6). R(theta) has a square-root branch point at a critical angle
+(`sin theta = Vp1 / Vp2`, or `Vp1 / Vs2`), and Gauss-Legendre over a range containing it is far off:
+case H (critical 38.68 deg), stack 30-45, n_q = 3: 23 % of the stack mean (5 points 10 %, 21 points
+2 %); a range ending 0.7 deg below it (28-38): 0.4 %. Interfaces whose critical angle lies within one
+range width of the stack (`reflection.branch_near`) therefore get product-integration weights
+`W_q = 1/(b - a) int_a^b R(theta) L_q(theta) dtheta` (`L_q` the Lagrange basis of the sub-angles; the
+range cut at the critical angles and each piece mapped by `theta = l + (u - l) sin^2(pi s / 2)`, which
+makes the branch point analytic; 16 Gauss nodes per piece) in place of `omega_q / 2 R(theta_q)`;
+`sum_q W_q w(c_q t)` is then the stack mean up to the interpolation of the stretched wavelet between
+sub-angles. Measured (`test_stack_across_a_critical_angle`; coefficient against adaptive quadrature:
+1e-15 with the critical angle inside the range, at most 8e-7 with it just outside): without the stretch
+the stack is exact at any n_q; with it, across the critical angle, 4e-4 of the peak at n_q = 3 and 2e-6
+at n_q = 5 (the report notes this: use `n_q=5` for such stacks). Other interfaces are unchanged (the
+same bits as before). Their count is `report["counts"]["near_critical_pairs"]`; those with a complex
+coefficient (any part of the range beyond critical) are in `postcritical_pairs`. The linear forms
+raise when any angle of a stack's range is beyond a critical angle.
 
 ## 7a. Method "psf" (`psf.py`, `_numba.py`)
 
@@ -573,6 +589,7 @@ or with `LOGATLAS_NUMBA=0`, `require` returns None and the numpy path runs (abou
 | 4D shift by cross-correlation at 4 ms | `test_4d_time_shift_measured_by_cross_correlation` | 6e-12 s off `2 h (1/v2 - 1/v1)` |
 | Angle stretch `R w(cos theta (t - t_k))` | `test_angle_stretch_single_angle` | per-sample table bound |
 | Stack quadrature convergence; average-first exact | `test_stack_quadrature_convergence_and_average_first` | section 7 table; 1e-15 |
+| Stack across / just below a critical angle (product integration) | `test_stack_across_a_critical_angle` | Gauss-Legendre alone 0.23; now 2.6e-7 without stretch, 4e-4 / 2e-6 with it at n_q 3 / 5; coefficient 1e-8 of adaptive quadrature |
 | Post-critical time path = frequency path | `test_postcritical_time_path_equals_frequency_path` | 1.7e-6 / 3.3e-6 \|R\| |
 | Causal wavelet: nothing before `t_k`, not time-reversed | `test_causal_wavelet_nothing_before_the_reflector` | exactly 0 before; 1e-13 after |
 | `time_reference="base"`, time-shift volume | `test_time_reference_base_and_timeshift_volume` | bit-identical; 1e-15 s |

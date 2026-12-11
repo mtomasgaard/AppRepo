@@ -205,6 +205,45 @@ def test_stack_quadrature_convergence_and_average_first():
             assert np.abs(s3 - (0.5 * wq[:, None] * per).sum(axis=0)).max() < 1e-15
 
 
+def test_stack_across_a_critical_angle():
+    """Review (step 6): R(theta) has a square-root branch point at a critical angle, so Gauss-Legendre over
+    a stack range containing it (or ending just below it) is far off: case H (critical 38.682 deg), stack
+    30-45, n_q = 3: 23 % of the stack mean. Interfaces with a critical angle within one range width of the
+    stack are integrated exactly against the sub-angle interpolation (product integration). Reference: the
+    mean of 3000 single-angle traces (midpoint rule; its own error is O(h^1.5) at the kink: 8e-6 here), and an
+    adaptive quadrature of the coefficient."""
+    w = seis.Wavelet.ricker(F)
+    e = column([B], [500.0], above=A, v_ob=2000.0)
+    kw = dict(dt=0.002, window=(0.9, 1.1), dtype="float64")
+    for (a, b) in ((30.0, 45.0), (28.0, 38.0)):
+        angs = a + (np.arange(3000) + 0.5) * (b - a) / 3000
+        for stretch in (False, True):
+            dense = seis.synthesize(e, w, angles=list(angs), angle_stretch=stretch, **kw).data[:, 0, 0]
+            ref = dense.mean(axis=0)
+            peak = np.abs(ref).max()
+            for nq, lim in ((3, 1e-3 if stretch else 2e-5), (5, 2e-5)):
+                out = seis.synthesize(e, w, stacks=[(a, b)], n_q=nq, angle_stretch=stretch, **kw)
+                err = np.abs(trace(out) - ref).max() / peak
+                # Gauss-Legendre alone, n_q = 3: 0.23 (30-45), 3.8e-3 (28-38); with the stretch the rest is the
+                # interpolation of w(t cos theta) between the sub-angles (4e-4 at n_q = 3, 2e-6 at 5)
+                assert err < lim, (a, b, stretch, nq, err)
+                assert out.report["counts"]["postcritical_pairs"] == [1 if b > 38.7 else 0]
+                assert out.report["counts"]["near_critical_pairs"] == [1]
+    # the stack coefficient itself (no stretch): to 1e-8 of an adaptive quadrature over the kink
+    from scipy.integrate import quad
+
+    p = seis.angle_plan(stacks=[(30, 45)], n_q=3, angle_stretch=False)[0]
+    m = [np.array([[x, y]]) for x, y in zip(A, B)]
+    Rr, Ri, _ = seis.interface_reflectivity(*m, p.theta, p.weights, "zoeppritz", True, span=p.span)
+    tc = math.degrees(math.asin(A[0] / B[0]))
+    ref = [quad(lambda t, f=f: f(complex(seis.rpp(*A, *B, t))), 30, 45, points=[tc], limit=400)[0] / 15
+           for f in (np.real, np.imag)]
+    assert abs(Rr[0, 0, 0] + 1j * Ri[0, 0, 0] - (ref[0] + 1j * ref[1])) < 1e-8 * abs(ref[0] + 1j * ref[1])
+    # linear forms: a stack reaching beyond the critical angle raises (as a single angle beyond it does)
+    with pytest.raises(ValueError, match="critical"):
+        seis.synthesize(e, w, stacks=[(30, 40)], reflectivity="aki-richards", **kw)
+
+
 def test_postcritical_time_path_equals_frequency_path():
     """Item 11: case H at 45 deg (R = -0.23938 - 0.63453 i, A&R convention). Time path:
     Re R w(t - t_k) + Im R H[w](t - t_k). Frequency path: positive frequencies multiplied by conj(R),

@@ -41,6 +41,12 @@ class StackPlan:
     weights: np.ndarray
     average: bool
     cq: np.ndarray
+    span: tuple | None = None  # (lo, hi) radians for a stack: near a critical angle R is integrated over it exactly
+
+    @property
+    def theta_max(self) -> float:
+        """Largest angle (rad) the stack's coefficients depend on: the range's upper end for a stack."""
+        return float(self.span[1]) if self.span is not None else float(np.max(self.theta))
 
 
 def angle_plan(stacks=None, angles=None, n_q: int = 3, angle_stretch: bool = True) -> list[StackPlan]:
@@ -62,7 +68,7 @@ def angle_plan(stacks=None, angles=None, n_q: int = 3, angle_stretch: bool = Tru
                 raise ValueError(f"stack ({a}, {b}): need 0 <= a < b < 90 degrees")
             th = np.radians(0.5 * (a + b) + 0.5 * (b - a) * x)
             plans.append(StackPlan(f"{a:g}-{b:g}", th, 0.5 * w, not angle_stretch,
-                                   np.cos(th) if angle_stretch else np.ones(1)))
+                                   np.cos(th) if angle_stretch else np.ones(1), (math.radians(a), math.radians(b))))
     else:
         for a in angles:
             a = float(a)
@@ -267,7 +273,7 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
         # the reflectors, the reference velocity (first element) and whether any coefficient can be complex
         lo_v, hi_v = np.inf, -np.inf
         tmin, tmax, vz, vt, post = np.inf, -np.inf, 0.0, 0.0, False
-        smax = [float(np.sin(np.max(p.theta))) for p in plans]
+        smax = [math.sin(p.theta_max) for p in plans]
         for e, (idx, _, _) in enumerate(order):
             for tr in _chunks(np.arange(earth.ntr), chunk):
                 lay = earth.layers(idx, tr)
@@ -335,6 +341,14 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
     if any(counts["postcritical_pairs"]):
         A.append("post-critical coefficients are complex (Aki & Richards' convention); their pulse is "
                  "Re(R) w + Im(R) H[w]")
+    near = counts.get("near_critical_pairs", [0] * len(plans))
+    if any(near):
+        A.append(f"{sum(near)} interface-elements have a critical angle within one range width of their stack: their stack "
+                 "coefficients are integrated over the range exactly (product integration against the sub-angles; "
+                 "Gauss-Legendre is up to 23 % off there)")
+        if any(n and not p.average and len(p.theta) < 5 for n, p in zip(near, plans)):
+            A.append("near-critical stacks with the angle stretch: the stretched wavelet is interpolated between the n_q "
+                     "sub-angles, 4e-4 of the peak at n_q=3 across a critical angle, 2e-6 at n_q=5 (methods.md 7)")
     n_out = counts.get("outside_traces", 0)
     if n_out:
         A.append(f"{n_out} trace-elements lie outside the grid's footprint: no reflectivity (zero in method 1d); "
@@ -365,7 +379,8 @@ def _run_1d(earth, plans, wavs, *, reflectivity, zoe, kern, domain, start, step,
         tsb = np.zeros(earth.batch_shape + (nx, ny), dtype=np.float64)
     counts = rep["counts"]
     counts.update({"filled_cells": 0, "thin_cells_merged": 0, "empty_traces": 0, "outside_traces": 0,
-                   "traces_computed": 0, "traces_copied": 0, "postcritical_pairs": [0] * nst})
+                   "traces_computed": 0, "traces_copied": 0, "postcritical_pairs": [0] * nst,
+                   "near_critical_pairs": [0] * nst})
     tim = {"layers_s": 0.0, "reflectivity_s": 0.0, "synthesis_s": 0.0}
     base_idx = None
     base: dict = {}
@@ -422,9 +437,11 @@ def _run_1d(earth, plans, wavs, *, reflectivity, zoe, kern, domain, start, step,
             buf = None if sl else np.empty((lay.n, ns), dtype=dtype)
             for s, (p, w) in enumerate(zip(plans, wavs)):
                 a = time.perf_counter()
+                info = {}
                 Rr, Ri, npost = interface_reflectivity(lay.vp, lay.vs, lay.rho, p.theta, p.weights, reflectivity,
-                                                       p.average, kernel=zoe)
+                                                       p.average, kernel=zoe, span=p.span, info=info)
                 counts["postcritical_pairs"][s] += npost
+                counts["near_critical_pairs"][s] += info.get("near", 0)
                 b = time.perf_counter()
                 target = cube[s, tr] if sl else buf  # contiguous rows: the kernel writes in place
                 conv1d.synth(tk, Rr, Ri, p.cq, w, start, step, ns, float(polarity), target, tz=tz, kernels=kern)
