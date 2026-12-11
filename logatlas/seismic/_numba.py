@@ -21,8 +21,9 @@ from numba import njit, prange
 
 
 @njit(cache=True, nogil=True, parallel=True, error_model="numpy")
-def zoe_stack(vp, vs, rho, s, w, average, Rr, flag):
-    """``reflection.interface_reflectivity`` (zoeppritz, real path) for all traces."""
+def zoe_stack(vp, vs, rho, s, w, average, Rr, flag, use_near, s_lo, s_hi, near):
+    """``reflection.interface_reflectivity`` (zoeppritz, real path) for all traces; with ``use_near`` also
+    ``reflection.branch_near`` (the same comparisons) into ``near``."""
     n, ne = vp.shape
     ni = ne - 1
     nq = s.shape[0]
@@ -35,6 +36,8 @@ def zoe_stack(vp, vs, rho, s, w, average, Rr, flag):
             b2 = vs[tr, k + 1]
             r2 = rho[tr, k + 1]
             same = a1 == a2 and b1 == b2 and r1 == r2
+            if use_near and not same:
+                near[tr, k] = (a2 * s_lo <= a1 and a1 <= a2 * s_hi) or (b2 * s_lo <= a1 and a1 <= b2 * s_hi)
             # the angle-independent terms once per interface (the same values as inside the q loop)
             ia1 = 1.0 / (a1 * a1)
             ib1 = 1.0 / (b1 * b1)
@@ -592,8 +595,10 @@ def build():
     rho = np.array([[2.3, 2.6]])
     Rr = np.empty((1, 1, 1))
     flag = np.zeros((1, 1), dtype=np.bool_)
-    zoe(vp, vs, rho, np.array([0.0]), np.array([1.0]), True, Rr, flag)
+    near = np.zeros((1, 1), dtype=np.bool_)
+    zoe(vp, vs, rho, np.array([0.0]), np.array([1.0]), True, Rr, flag, True, 0.5, 0.7, near)
     assert abs(Rr[0, 0, 0] - (4000 * 2.6 - 2500 * 2.3) / (4000 * 2.6 + 2500 * 2.3)) < 1e-12
+    assert near[0, 0]  # critical angle 38.7 deg: sin = 0.625
     tab = np.array([[0.0, 1.0], [1.0, -1.0], [0.0, 0.0], [0.0, 0.0]])  # (value, difference)
     out = np.empty((1, 4), dtype=np.float32)
     tk = np.array([[0.002]])

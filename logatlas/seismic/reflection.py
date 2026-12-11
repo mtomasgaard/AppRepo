@@ -199,15 +199,40 @@ def near_width(n_q: int) -> float:
     return 0.25 * (rho + 1.0 / rho) - 0.5
 
 
+def near_sines(span, n_q: int = 3) -> tuple[float, float]:
+    """``sin`` of the window's ends: the stack ``span = (lo, hi)`` (radians) widened by :func:`near_width`
+    range widths on each side, clipped to [0, 90] deg."""
+    lo, hi = float(span[0]), float(span[1])
+    w = (hi - lo) * near_width(n_q)
+    return math.sin(max(lo - w, 0.0)), math.sin(min(hi + w, 0.5 * math.pi))
+
+
 def branch_near(a1, b1, a2, b2, span, n_q: int = 3) -> np.ndarray:
     """Pairs with a branch point of R(theta) (a critical angle: ``sin theta = a1 / a2`` or ``a1 / b2``)
     within :func:`near_width` range widths of the stack ``span = (lo, hi)`` (radians). There R(theta) has a
-    square-root singularity that Gauss-Legendre over the range integrates badly (methods.md 7)."""
-    lo, hi = float(span[0]), float(span[1])
-    w = (hi - lo) * near_width(n_q)
-    s_lo = math.sin(max(lo - w, 0.0))
-    s_hi = math.sin(min(hi + w, 0.5 * math.pi))
+    square-root singularity that Gauss-Legendre over the range integrates badly (methods.md 7). The Numba
+    kernel ``zoe_stack`` makes the same comparisons."""
+    s_lo, s_hi = near_sines(span, n_q)
     return ((a2 * s_lo <= a1) & (a1 <= a2 * s_hi)) | ((b2 * s_lo <= a1) & (a1 <= b2 * s_hi))
+
+
+def unique_rows(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Distinct rows of a 2-d float64 array by their bytes: ``(first, inv)`` with ``x[first][inv]`` equal to
+    ``x`` element for element (``first`` the first occurrence of each, in hash order). One sort of a 64-bit
+    hash of the row's bytes; rows are grouped only when every byte is equal, so a hash collision only
+    splits a group (a row computed twice), never merges two."""
+    b = np.ascontiguousarray(x, dtype=np.float64).view(np.uint64)
+    h = b[:, 0].copy()
+    for j in range(1, b.shape[1]):
+        h *= np.uint64(0x9E3779B97F4A7C15)  # wraps modulo 2^64 (numpy array arithmetic does not check)
+        h ^= b[:, j]
+    o = np.argsort(h, kind="stable")
+    bs = b[o]
+    new = np.ones(o.size, dtype=np.bool_)
+    new[1:] = (bs[1:] != bs[:-1]).any(axis=1)
+    inv = np.empty(o.size, dtype=np.intp)
+    inv[o] = np.cumsum(new) - 1
+    return o[new], inv
 
 
 def stack_weights_near(a1, b1, r1, a2, b2, r2, span, theta, m: int = NEAR_NODES) -> np.ndarray:
@@ -301,8 +326,12 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
                              "use a small Vs or a linear method)")
         Rr = np.empty((n, nqo, ni))
         flag = np.zeros((n, ni), dtype=np.bool_)
+        # critical angle near the stack range: product integration (stack_weights_near)
+        use_near = span is not None
+        s_lo, s_hi = near_sines(span, nq) if use_near else (0.0, 0.0)
+        near = np.zeros((n, ni) if use_near else (0, 0), dtype=np.bool_)
         if kernel is not None:
-            kernel(vp, vs, rho, s, w, bool(average), Rr, flag)
+            kernel(vp, vs, rho, s, w, bool(average), Rr, flag, use_near, s_lo, s_hi, near)
         else:
             a1, b1, r1 = vp[:, :-1], vs[:, :-1], rho[:, :-1]
             a2, b2, r2 = vp[:, 1:], vs[:, 1:], rho[:, 1:]
@@ -318,14 +347,10 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
                     Rr[:, q, :] = w[q] * R
             if average:
                 Rr[:, 0, :] = acc
-        near = None
-        if span is not None:  # critical angle near the stack range: product integration (stack_weights_near)
-            a1, b1 = vp[:, :-1], vs[:, :-1]
-            a2, b2 = vp[:, 1:], vs[:, 1:]
-            same = (a1 == a2) & (b1 == b2) & (rho[:, :-1] == rho[:, 1:])
-            near = branch_near(a1, b1, a2, b2, span, nq) & ~same
-            if not near.any():
-                near = None
+            if use_near:
+                near = branch_near(a1, b1, a2, b2, span, nq) & ~same
+        if not near.any():
+            near = None
         Ri = None
         fix = flag if near is None else flag & ~near
         if fix.any():
@@ -349,12 +374,15 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
                 Ri[tr, 0, k] = acc.imag
         if near is not None:
             tr, k = np.nonzero(near)
-            m = [v[tr, k] for v in (vp, vs, rho)] + [v[tr, k + 1] for v in (vp, vs, rho)]
-            W = np.empty((tr.size, nq), dtype=np.complex128)
-            for c0 in range(0, tr.size, NEAR_CHUNK):  # bounded work arrays (pairs are independent: same bits)
-                W[c0:c0 + NEAR_CHUNK] = stack_weights_near(*(v[c0:c0 + NEAR_CHUNK] for v in m), span, theta)
+            m = np.stack([v[tr, k] for v in (vp, vs, rho)] + [v[tr, k + 1] for v in (vp, vs, rho)], axis=1)
+            first, inv = unique_rows(m)  # a media pair met by many traces is integrated once (same bits)
+            mu = m[first]
+            Wu = np.empty((first.size, nq), dtype=np.complex128)
+            for c0 in range(0, first.size, NEAR_CHUNK):  # bounded work arrays (pairs are independent: same bits)
+                Wu[c0:c0 + NEAR_CHUNK] = stack_weights_near(*mu[c0:c0 + NEAR_CHUNK].T, span, theta)
             if average:
-                W = W.sum(axis=1, keepdims=True)
+                Wu = Wu.sum(axis=1, keepdims=True)
+            W = Wu[inv]
             cplx = (W.imag != 0.0).any(axis=1)
             if cplx.any() and Ri is None:
                 Ri = np.zeros_like(Rr)

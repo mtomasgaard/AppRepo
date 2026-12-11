@@ -224,8 +224,26 @@ Baseline at e20f548: 148 passed with Numba, 105 passed + 43 skipped with `LOGATL
 Scratch checks (independent of the engine) live outside the repo; their results are copied into
 methods.md "Review" as items are closed.
 
-Commits so far: 896b2ef (this section), 0f1ed5e (stack quadrature near a critical angle), the
-vertical-line side surfaces (this push).
+Commits so far: 896b2ef (this section), 0f1ed5e (stack quadrature near a critical angle), 49f1ed4
+(vertical-line side surfaces), 1b5239d (psf dip-correction justification, aliasing note, docs),
+cf2f6a5 / a906c6e / ac8aa43 (near-critical integration cheaper: 0.75-width window, 12 / 8 nodes, real
+arithmetic below critical, chunks of pairs), f92a1fd (lead: snapshot of the demo re-run after a usage-limit
+stop; record and figures checked: they are the final-code run, commit ac8aa43), this push (near-critical
+pairs integrated once per distinct media pair, the near test inside the compiled kernel).
+
+Cost of the exact near-critical integration (measured, `bench/bench_step6_2026-12-11_first.json`, at
+ac8aa43): Drogon 1d 10 x 4 108 -> 191 s (reflectivity 20 -> 109 s; 44 million near pairs), psf 598 -> 657 s;
+the 1e6 x 150 benchmark's reflectivity 5.9 -> 11.1 s. Drogon's near pairs repeat (one grid cell pair is
+seen by ~60 lattice traces: 1106162 pairs, 18805 distinct per element), so this push integrates each
+distinct pair once (same bits, `test_near_critical_pairs_integrated_once_and_flagged_in_the_kernel`, fails
+before: 1175 pairs integrated for 47 distinct) and moves `branch_near` into `zoe_stack`: Drogon reflectivity
+per element 3.1 -> 1.0 s (0.6 s before the review). Tests: 153 passed with Numba, 110 passed + 43 skipped
+without. Benchmark and demo re-run next.
+
+Peak memory of the demo 11.8 -> 13.3 GB: not live data (the geometry's arrays are 0.75 GB before and
+after) but freed geometry work memory that glibc keeps (RSS after the geometry 1.85 -> 3.27 GB;
+`malloc_trim(0)` brings both to 1.2 GB). The near-pass chunking (ac8aa43) did not change the demo's peak;
+it bounds that pass's work arrays on larger models.
 
 * Item 1 (reflectivity), done: exact Zoeppritz = an own 4x4 solve in numpy's convention
   (exp(+i w t), evanescent branch Im q < 0, P polarisation along the slowness) conjugated, 3.8e-15 over
@@ -259,4 +277,5 @@ vertical-line side surfaces (this push).
 * Item 4 (psf), checked: H, the dip mapping, the dip stretch and the dip correction (the lead's Born
   argument verified and written into methods 7a); steeper model dips than the aperture alias into it at the
   top of the band (note added to 7a.2).
-* Remaining: item 3 write-up, item 7 (docs vs code), the demo re-run and numbers, the "Review" section.
+* Item 3 (time-depth, 4D), checked: correct (methods "Review"). Remaining: benchmark and demo re-run after
+  this push, performance.md / README numbers, the "Review" section, step 6 marked done.

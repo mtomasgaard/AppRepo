@@ -236,3 +236,46 @@ def test_near_critical_chunks_do_not_change_the_result(monkeypatch):
     monkeypatch.setattr(reflection, "NEAR_CHUNK", 7)
     got = reflection.interface_reflectivity(vp, vs, rho, p.theta, p.weights, span=p.span)
     assert np.array_equal(ref[0], got[0]) and np.array_equal(ref[1], got[1]) and ref[2] == got[2]
+
+
+def test_near_critical_pairs_integrated_once_and_flagged_in_the_kernel(monkeypatch):
+    """Review (step 6): a media pair met by many traces (a grid cell pair seen by every lattice trace in the
+    column) is integrated once by the near-critical product integration and the result copied, with the same
+    bits as integrating every pair; the compiled kernel flags the near pairs itself (``branch_near``'s
+    comparisons) and gives the numpy path's bits."""
+    from logatlas import kernels
+    from logatlas.seismic import reflection
+
+    rng = np.random.default_rng(11)
+    nd, ne, rep = 40, 8, 25
+    vp = rng.uniform(1800.0, 5200.0, (nd, ne))
+    vs = vp / rng.uniform(1.7, 2.1, (nd, ne))
+    rho = rng.uniform(2.0, 2.7, (nd, ne))
+    big = [np.tile(v, (rep, 1)) for v in (vp, vs, rho)]
+    p = seis.angle_plan(stacks=[(5, 25)], n_q=3)[0]
+    seen = []
+    orig = reflection.stack_weights_near
+
+    def spy(*a, **k):
+        seen.append(np.asarray(a[0]).size)
+        return orig(*a, **k)
+
+    monkeypatch.setattr(reflection, "stack_weights_near", spy)
+    info = {}
+    small = reflection.interface_reflectivity(vp, vs, rho, p.theta, p.weights, span=p.span, info=info)
+    n_small = sum(seen)
+    assert info["near"] > 30 and n_small <= info["near"]
+    seen.clear()
+    info2 = {}
+    got = reflection.interface_reflectivity(*big, p.theta, p.weights, span=p.span, info=info2)
+    assert info2["near"] == rep * info["near"]  # every trace's near pairs are counted ...
+    assert sum(seen) == n_small  # ... but each distinct pair is integrated once
+    assert np.array_equal(got[0], np.tile(small[0], (rep, 1, 1)))
+    assert np.array_equal(got[1], np.tile(small[1], (rep, 1, 1))) and got[2] == rep * small[2]
+    k = kernels.require("seismic")
+    if k is not None:
+        for avg in (True, False):
+            a = reflection.interface_reflectivity(*big, p.theta, p.weights, "zoeppritz", avg, span=p.span)
+            b = reflection.interface_reflectivity(*big, p.theta, p.weights, "zoeppritz", avg, span=p.span,
+                                                  kernel=k["zoe_stack"])
+            assert np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1]) and a[2] == b[2]
