@@ -267,3 +267,24 @@ Open questions (methods.md 15): `n_q = 5` default for stacks reaching a critical
 peak with the stretch); the demo's Krief exponent 4.5; the side-surface convention vs exact hexahedral
 faces; `fill="copy"` from thin cells, per-trace half-spaces, interior -1 stretches taking the fill rule; a
 compiled near-critical path (not needed for the measured models).
+
+## Lead-session checks after step 6 (2026-12-11)
+
+* The reviewer stopped once at the usage limit with the demo re-run uncommitted; the lead session
+  committed it as f92a1fd and resumed the same subagent, which closed the step (0866feb).
+* Tests re-run by the lead session at 0866feb: 154 passed with Numba (60 s); 111 passed + 43 skipped with
+  `LOGATLAS_NUMBA=0` (36 s).
+* Stack across a critical angle, brute force through the public API (half-spaces 2000 / 3500 m/s, critical
+  34.8 deg, stack 30-45 deg, 30 Hz Ricker): the stack trace against the trapezoid mean of 4001 single-angle
+  traces is 3.1e-6 of the peak without the stretch; with the stretch 3.7e-4 (`n_q = 3`) and 3.3e-6
+  (`n_q = 5`), as the reviewer reported.
+* `scripts/seismic_check_pillars.py`: 0.0000 of the line length in a wrong cell (was 0.0404).
+* `img/demo4d_maps.png` after the fixes: the isolated dark specks in the RMS-difference maps (around 7 km
+  east, 5 km north, outside the flood) are gone; the RMS colour range dropped from 0.030 to 0.022.
+
+## Next (waiting for the user)
+
+The engine is complete for steps 1-6. Open questions for the user are the reviewer's list above
+(`n_q = 5` default near critical angles; the demo's soft-sand frame; side-surface convention; fill details).
+Natural next steps when the user returns: run it on their own 4D arrays and rock-physics model; run the
+new-machine benchmark recipe on their VDI (performance.md).
