@@ -217,3 +217,28 @@ references (`tests/test_seismic_speed.py`), so the theory can be checked on the 
   illustrative rock physics gives a very strong contrast somewhere: plausible or a unit / frame error?),
   and stripes along the grid rows in the "time shift below reservoir" map (layer-thickness pattern of the
   grid, or an artefact of the vertical-line segmentation or the time-shift volume?).
+
+## Step 6 state (independent theory review) - updated at every push
+
+Baseline at e20f548: 148 passed with Numba, 105 passed + 43 skipped with `LOGATLAS_NUMBA=0`.
+Scratch checks (independent of the engine) live outside the repo; their results are copied into
+methods.md "Review" as items are closed.
+
+* Item 1 (reflectivity), checked so far: exact Zoeppritz = an own 4x4 solve in numpy's convention
+  (exp(+i w t), evanescent branch Im q < 0, P polarisation along the slowness) conjugated, 3.8e-15 over
+  3000 random media (1118 complex); bruges agrees (it returns the numpy-convention value). End to end, the
+  engine's 1d trace for a post-critical interface (case H, 40 / 45 / 60 deg) equals an FFT synthesis of the
+  own-solve coefficient with the analytic Ricker spectrum to 6e-6 of the peak; the opposite Hilbert sign is
+  off by 0.26-1.1. A&R and Shuey = bruges to 1e-16. **Defect found:** a stack whose angle range contains
+  (or ends within ~2 deg below) a critical angle is integrated badly by Gauss-Legendre (R has a square-root
+  branch point): case H, stack 30-45, 3 points 23 % off the stack mean (5 points 10 %, 21 points 2 %);
+  28-38 (critical 0.7 deg above) 0.4 %. Drogon demo base: 38441 interfaces with the critical angle inside
+  5-25 deg (24924 of them beyond the last sub-angle, so not even flagged). Fix in progress: product
+  integration of R against the sub-angle interpolation for interfaces with a branch point near the range.
+* Item 6 (demo), answered: the post-critical pairs are upper-shoreface sand (facies 12, oil, porosity up to
+  0.38, Vp 1850-2010 m/s) on calcite stringers (5200 m/s): critical angle 20.9-22.7 deg. Units, Gassmann and
+  Wood are right; the Krief-type frame uses exponent 4.5 (Krief's own is 3), which makes the high-porosity
+  sands soft: plausible (soft sand on a cemented stringer) but at the soft end for 1.7 km. The stripes in
+  the time-shift map are the grid's net-sand pattern along its rows: a per-column sum of
+  `2 h (1/v_mon - 1/v_base)` over the cells (no vertical lines involved) shows them, and so does the net
+  sand thickness map; engine vs per-column sum: median 0.002 ms, p90 0.06 ms.
