@@ -496,7 +496,8 @@ Step 6 (independent theory review; methods.md "Review" lists every item checked)
     exact without the stretch, 4e-4 / 2e-6 of the peak with it at n_q 3 / 5, other interfaces
     bit-identical; cost only for the flagged interfaces (first a whole range width and 16 nodes in
     complex arithmetic: the demo's 1d reflectivity took 73 s for 5.3 million flagged pairs; now 12
-    nodes, real arithmetic below critical, 2.7 instead of 18.8 microseconds per pair). The linear forms
+    nodes, 8 well below critical, real arithmetic below critical, 1.8 instead of 18.8 microseconds per
+    pair). The linear forms
     now raise when a stack's range reaches beyond a critical angle (before, only when a sub-angle
     did). `StackPlan.span` carries the range; the psf pre-pass tests the range's upper angle for
     complex coefficients.

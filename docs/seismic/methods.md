@@ -350,11 +350,12 @@ Gauss-Legendre error `~rho^-2n` from the branch point equals the 3-point value a
 get product-integration weights `W_q = 1/(b - a) int_a^b R(theta) L_q(theta) dtheta` (`L_q` the Lagrange
 basis of the sub-angles; the range cut at the critical angles and each piece mapped by
 `theta = l + (u - l) sin^2(pi s / 2)`, which makes the branch point analytic; 12 Gauss nodes per piece,
-real arithmetic below both critical angles) in place of `omega_q / 2 R(theta_q)`; `sum_q W_q w(c_q t)` is
+8 for a piece 0.1 widths or more below both critical angles, real arithmetic below them) in place of `omega_q / 2 R(theta_q)`; `sum_q W_q w(c_q t)` is
 then the stack mean up to the interpolation of the stretched wavelet between sub-angles. Just beyond the
 window Gauss-Legendre is within 2.4e-5 of |R| (case H; Drogon's base 4e-6 absolute; at half a width
 8e-5). Measured (`test_stack_across_a_critical_angle`; coefficient against adaptive quadrature: 1e-11
-with the critical angle inside the range, at most 6e-7 with it just outside): without the stretch
+with the critical angle inside the range, at most 6e-7 with it just outside, 3e-8 at 0.74 widths; at most
+2.4e-6 against 32 nodes over Drogon's flagged pairs): without the stretch
 the stack is exact at any n_q; with it, across the critical angle, 4e-4 of the peak at n_q = 3 and 2e-6
 at n_q = 5 (the report notes this: use `n_q=5` for such stacks). Other interfaces are unchanged (the
 same bits as before). Their count is `report["counts"]["near_critical_pairs"]`; those with a complex

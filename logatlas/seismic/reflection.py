@@ -181,6 +181,7 @@ def rpp(vp1, vs1, rho1, vp2, vs2, rho2, theta, method: str = "zoeppritz"):
 
 
 NEAR_NODES = 12  # Gauss-Legendre nodes per piece of the stack range in the near-critical integration
+NEAR_NODES_FAR = 8  # for a piece below both critical angles, 0.1 widths or more from the nearest
 
 
 def near_width(n_q: int) -> float:
@@ -216,8 +217,9 @@ def stack_weights_near(a1, b1, r1, a2, b2, r2, span, theta, m: int = NEAR_NODES)
     in theta (smooth), whatever R does in the range. The range is cut at the critical angles inside it
     (``sin theta = a1 / a2``, ``a1 / b2``) and each piece mapped by ``theta = l + (u - l) sin^2(pi s / 2)``,
     which turns the square-root branch point at either end into an analytic integrand (and clusters the
-    nodes towards a branch point just outside); ``m`` Gauss-Legendre nodes in ``s`` per piece. Pieces
-    below both critical angles are evaluated in real arithmetic (R is real there)."""
+    nodes towards a branch point just outside); ``m`` Gauss-Legendre nodes in ``s`` per piece
+    (``NEAR_NODES_FAR`` for a piece at least 0.1 widths below both critical angles: 1e-6 of 32 nodes).
+    Pieces below both critical angles are evaluated in real arithmetic (R is real there)."""
     a1, b1, r1, a2, b2, r2 = (np.asarray(v, dtype=np.float64).ravel() for v in (a1, b1, r1, a2, b2, r2))
     lo, hi = float(span[0]), float(span[1])
     theta = np.atleast_1d(np.asarray(theta, dtype=np.float64))
@@ -231,30 +233,32 @@ def stack_weights_near(a1, b1, r1, a2, b2, r2, span, theta, m: int = NEAR_NODES)
     edges = np.stack([np.full(n, lo), c1, c2, np.full(n, hi)], axis=1)  # (n, 4)
     pi_, j = np.nonzero(edges[:, 1:] > edges[:, :-1])  # pieces of non-zero length, by pair
     L, U = edges[pi_, j], edges[pi_, j + 1]
-    x, gw = np.polynomial.legendre.leggauss(int(m))
-    sn = 0.5 * (x + 1.0)
-    g = np.sin(0.5 * math.pi * sn) ** 2
-    dg = 0.5 * math.pi * np.sin(math.pi * sn) * (0.5 * gw)  # d theta / ds times the node weight on [0, 1]
-    th = L[:, None] + (U - L)[:, None] * g[None, :]  # (pieces, m)
-    wt = (U - L)[:, None] * dg[None, :]
-    real = U <= cmin[pi_]  # every node below both critical angles
-    R = np.empty(th.shape, dtype=np.complex128)
-    for sel, cplx in ((real, False), (~real, True)):
-        if not sel.any():
-            continue
-        med = [np.repeat(v[pi_[sel]][:, None], m, axis=1).ravel() for v in (a1, b1, r1, a2, b2, r2)]
-        sv = np.sin(th[sel]).ravel()
-        R[sel] = (zoeppritz_complex(*med, sv) if cplx else zoeppritz_real(*med, sv)[0]).reshape(-1, m)
+    real = U <= cmin[pi_]  # every node below both critical angles: R real
+    far = real & (cmin[pi_] - U >= 0.1 * (hi - lo))  # and the branch point at least 0.1 widths away
     nq = theta.size
     out = np.zeros((n, nq), dtype=np.complex128)
-    for q in range(nq):
-        Lq = np.ones(th.shape)
-        for k in range(nq):
-            if k != q:
-                Lq = Lq * (th - theta[k]) / (theta[q] - theta[k])
-        part = (R * wt * Lq).sum(axis=1) / (hi - lo)
-        out[:, q] = (np.bincount(pi_, weights=part.real, minlength=n)
-                     + 1j * np.bincount(pi_, weights=part.imag, minlength=n))
+    for sel, cplx, mm in ((far, False, NEAR_NODES_FAR), (real & ~far, False, m), (~real, True, m)):
+        if not sel.any():
+            continue
+        x, gw = np.polynomial.legendre.leggauss(int(mm))
+        sn = 0.5 * (x + 1.0)
+        g = np.sin(0.5 * math.pi * sn) ** 2
+        dg = 0.5 * math.pi * np.sin(math.pi * sn) * (0.5 * gw)  # d theta / ds times the node weight on [0, 1]
+        Ls, Us, ps = L[sel], U[sel], pi_[sel]
+        th = Ls[:, None] + (Us - Ls)[:, None] * g[None, :]  # (pieces, mm)
+        wt = (Us - Ls)[:, None] * dg[None, :]
+        med = [np.repeat(v[ps][:, None], int(mm), axis=1).ravel() for v in (a1, b1, r1, a2, b2, r2)]
+        sv = np.sin(th).ravel()
+        R = (zoeppritz_complex(*med, sv) if cplx else zoeppritz_real(*med, sv)[0]).reshape(th.shape) * wt
+        for q in range(nq):
+            Lq = np.ones(th.shape)
+            for k in range(nq):
+                if k != q:
+                    Lq = Lq * (th - theta[k]) / (theta[q] - theta[k])
+            part = (R * Lq).sum(axis=1) / (hi - lo)
+            out[:, q] += np.bincount(ps, weights=part.real, minlength=n)
+            if cplx:
+                out[:, q] += 1j * np.bincount(ps, weights=part.imag, minlength=n)
     return out
 
 

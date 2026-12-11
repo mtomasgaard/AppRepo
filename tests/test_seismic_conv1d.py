@@ -240,7 +240,8 @@ def test_stack_across_a_critical_angle():
     ref = [quad(lambda t, f=f: f(complex(seis.rpp(*A, *B, t))), 30, 45, points=[tc], limit=400)[0] / 15
            for f in (np.real, np.imag)]
     assert abs(Rr[0, 0, 0] + 1j * Ri[0, 0, 0] - (ref[0] + 1j * ref[1])) < 1e-8 * abs(ref[0] + 1j * ref[1])
-    # the window: 0.75 range widths at n_q = 3; just inside it exact, just beyond it Gauss-Legendre within 3e-5
+    # the window: 0.75 range widths at n_q = 3; just inside it product integration (8 nodes 0.1 widths or more
+    # below critical: 3e-8 here), just beyond it Gauss-Legendre within 3e-5
     from logatlas.seismic import reflection
 
     assert abs(reflection.near_width(3) - 0.75) < 1e-12
@@ -253,7 +254,7 @@ def test_stack_across_a_critical_angle():
         ref = complex(*(quad(lambda t, f=f: f(complex(seis.rpp(*A, *B, t))), a, a + 10.0, epsabs=1e-14,
                                   epsrel=1e-13)[0] / 10.0 for f in (np.real, np.imag)))
         assert (info.get("near", 0) == 1) == near
-        assert abs(got - ref) < (1e-8 if near else 3e-5) * abs(ref), (d, abs(got - ref) / abs(ref))
+        assert abs(got - ref) < (1e-6 if near else 3e-5) * abs(ref), (d, abs(got - ref) / abs(ref))
     # linear forms: a stack reaching beyond the critical angle raises (as a single angle beyond it does)
     with pytest.raises(ValueError, match="critical"):
         seis.synthesize(e, w, stacks=[(30, 40)], reflectivity="aki-richards", **kw)
