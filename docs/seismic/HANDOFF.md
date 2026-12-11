@@ -39,7 +39,7 @@ push at every stable point; keep this file current.
 | 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | subagent | done (commits f35b119, ffc9729, 1a5dc13, 1e4853c) |
 | 4 | Method psf (vertical-time resolution function), depth output, tests, figures | subagent | done (see "Step 4 state") |
 | 5 | Adapters (xtgeo / zcorn, lattice resampling), SEG-Y / npz, quick-start, a 4D demo on a sample grid, speed-ups, large benchmarks | subagent | done (commits a7e1dfa, e890478, a2abe9d, b9f4f50, 7ea957a, 02cd3db, 94c6034 and the step-5 close; see "Step 5 state") |
-| 6 | Independent theory review, then fixes | reviewer subagent | next (not started) |
+| 6 | Independent theory review, then fixes | reviewer subagent | running (see "Step 6 state") |
 
 Assumptions not confirmed by the user: engine in this repo as `logatlas/seismic/`, usable from
 Python with numpy arrays, no UI; input arrays `(..., ni, nj, nk)` with batch dims in front.
@@ -199,7 +199,7 @@ references (`tests/test_seismic_speed.py`), so the theory can be checked on the 
 
 * The step-5 subagent stopped once at the usage limit (2026-12-10 12:46 UTC) with work uncommitted; the
   lead session committed it as 94c6034 and resumed the same subagent, which closed the step (47f65bc).
-* Tests: lead re-run in progress (subagent: 148 passed with Numba; 105 passed + 43 skipped without).
+* Tests re-run by the lead session: 148 passed with Numba (71 s); 105 passed + 43 skipped with `LOGATLAS_NUMBA=0` (24 s).
 * SEG-Y round trip (rotated lattice, azimuth 30 deg, left-handed, inline step 2, dx 12.5 / dy 25 m, two
   stacks), read back with segyio: samples identical, inline / crossline numbering right, CDP x / y within
   the centimetre rounding of the header (5 mm), delay and interval right; `Lattice.from_segy` recovers the
