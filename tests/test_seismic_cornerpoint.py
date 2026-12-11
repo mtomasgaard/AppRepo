@@ -49,6 +49,17 @@ def inclined_grid(ni=6, nj=4, nk=5, dx=50.0, dy=40.0, sx=0.4, sy=-0.2, throw=12.
             return None
         return i, j, max(int(np.searchsorted(d, z)) - 1, 0)
 
+    def truth_flat(x, y, z):
+        """``truth`` for one line (x, y) at many depths z, as the flat cell index ``(i nj + j) nk + k`` (-1: none)."""
+        i = np.searchsorted(X0, x - (z - z1) * sx, side="left") - 1
+        j = np.searchsorted(Y0, y - (z - z1) * sy, side="left") - 1
+        east = i >= i_f
+        d = np.stack([plane(k, x, y, False) + np.where(east, throw, 0.0) for k in range(nk + 1)])  # (nk + 1, nz)
+        k = np.maximum((d < z).sum(axis=0) - 1, 0)
+        ok = (i >= 0) & (i < ni) & (j >= 0) & (j < nj) & (z >= d[0]) & (z <= d[-1])
+        return np.where(ok, (i * nj + j) * nk + k, -1)
+
+    truth.flat = truth_flat
     return coords, zc, plane, truth
 
 
@@ -56,43 +67,76 @@ def decode(c, nj, nk):
     return None if c < 0 else (int(c // nk // nj), int((c // nk) % nj), int(c % nk))
 
 
-@pytest.mark.parametrize("throw, sx, sy, allowed, segments", [(12.0, 0.4, -0.2, 0, 5), (-12.0, 0.4, -0.2, 1, 7),
-                                                               (-25.0, -0.6, 0.3, 1, 5), (0.0, 0.8, 0.5, 0, 5)])
-def test_vertical_lines_exact_through_inclined_pillars_and_faults(throw, sx, sy, allowed, segments):
-    """Every crossing of a vertical line with an interface is found at its exact depth (on the plane of the
-    block the line is in at that depth: a normal fault's missing section and a reverse fault's repeated
-    section, 7 segments for 5 layers), and the cell given to each segment is the cell containing the line at
-    the segment's mid depth. 3000 random lines; the one miss allowed is a segment that crosses three columns
-    at a reverse fault, where the layer of the third column is ambiguous (documented)."""
-    ni, nj, nk = 6, 4, 5
-    coords, zc, plane, truth = inclined_grid(throw=throw, sx=sx, sy=sy)
+def engine_cell(zi, cell, z):
+    """The engine's cell index at depths z along one line (-1 outside the grid: above, below, a gap)."""
+    if np.isnan(zi[0]):
+        return np.full(z.shape, -1)
+    last = int(np.flatnonzero(np.isfinite(zi))[-1])
+    s = np.clip(np.searchsorted(zi[:last + 1], z, side="right") - 1, 0, cell.size - 1)
+    return np.where((z >= zi[0]) & (z <= zi[last]), cell[s], -1)
+
+
+GRIDS = {  # inclined_grid keyword sets: faults normal / reverse, steep pillars, the lead's check, a fault gap
+    "normal": dict(throw=12.0, sx=0.4, sy=-0.2), "reverse": dict(throw=-12.0, sx=0.4, sy=-0.2),
+    "reverse_steep": dict(throw=-25.0, sx=-0.6, sy=0.3), "no_fault": dict(throw=0.0, sx=0.8, sy=0.5),
+    "thick_layers": dict(ni=8, nj=6, nk=5, dx=100.0, dy=100.0, sx=0.3, sy=0.15, throw=0.0, h=40.0, bx=0.08,
+                         cy=-0.05, origin=(0.0, 0.0), z1=900.0, z2=1900.0),
+    "gap": dict(throw=40.0, sx=0.4, sy=-0.2)}
+
+
+@pytest.mark.parametrize("name", list(GRIDS))
+def test_vertical_lines_exact_through_inclined_pillars_and_faults(name):
+    """Every vertical line is cut exactly where it meets an interface (on the plane of the block it is in, to
+    1e-9 m: a normal fault's missing section, a reverse fault's repeated one) and where it leaves a column
+    through a side surface (the pillar lattice at that depth) - inside a layer, entering or leaving through
+    a fault plane or the grid's side, passing through a column without crossing any of its interfaces; each
+    piece has the true cell. Measured as the fraction of the lines' length (dense sampling, 0.05 m) in a wrong
+    cell: 0 on every grid. Before step 6 the column switch inside a layer was placed at the next interface:
+    4.0 % of the length inside the 'thick_layers' grid (the lead's check), 0.5-1.0 % here. A line through
+    a fault gap (throw 40 m > the 30 m grid) passes from 'above' to 'below' at the exact depth where it crosses
+    the fault plane: one zero-thickness missing segment there, on exactly the lines where that is true."""
+    kw = GRIDS[name]
+    nk, nj = kw.get("nk", 5), kw.get("nj", 4)
+    coords, zc, plane, truth = inclined_grid(**kw)
     rng = np.random.default_rng(1)
-    x, y = rng.uniform(480, 840, 3000), rng.uniform(780, 980, 3000)
+    o = kw.get("origin", (500.0, 800.0))
+    if name == "thick_layers":
+        x, y = rng.uniform(-50, 850, 3000), rng.uniform(-50, 650, 3000)
+        zs = np.linspace(850.0, 1900.0, 21001)
+    else:  # the grid and 40-60 m around it
+        x, y = rng.uniform(o[0] - 60, o[0] + 360, 3000), rng.uniform(o[1] - 40, o[1] + 200, 3000)
+        zs = np.linspace(940.0, 1130.0, 3801)
     zi, cell, rep = gridmap.vertical_lines(coords, zc, x, y)
-    worst = 0.0
-    miss = 0
+    wrong = 0.0
+    lines = 0
     for n in range(x.size):
-        z, c = zi[n], cell[n]
-        if np.isnan(z[0]):
+        t = truth.flat(x[n], y[n], zs)
+        if (t < 0).all() and np.isnan(zi[n, 0]):
             continue
-        exp = []
-        for east in (False, True):
-            for k in range(nk + 1):
-                d = plane(k, x[n], y[n], east)
-                t = truth(x[n], y[n], d + 1e-7) or truth(x[n], y[n], d - 1e-7)
-                if t is not None and (t[0] >= 3) == east:
-                    exp.append(d)
-        got = np.unique(z)
-        assert got.size == len(exp)
-        worst = max(worst, float(np.abs(np.sort(exp) - got).max()))
-        assert np.all(np.diff(z) >= 0)
-        for s in range(c.size):
-            if z[s + 1] > z[s]:
-                miss += truth(x[n], y[n], 0.5 * (z[s] + z[s + 1])) != decode(c[s], nj, nk)
-    assert worst < 1e-9
-    assert miss <= allowed
-    assert rep["segments_max"] == segments  # 7 for 5 layers: the reverse fault's repeated section
-    assert rep["outside"] > 0 and rep["column_switches"] > 0
+        lines += 1
+        wrong += (engine_cell(zi[n], cell[n], zs) != t).mean()
+        for z in zi[n][np.isfinite(zi[n])]:  # each boundary: on a horizon plane, or where the true column changes
+            d = min(abs(z - plane(k, x[n], y[n], e)) for k in range(nk + 1) for e in (False, True))
+            if d > 1e-9:
+                a, b = truth(x[n], y[n], z - 1e-6), truth(x[n], y[n], z + 1e-6)
+                assert a is None or b is None or a[:2] != b[:2], (n, z)
+    assert lines > 1000 and wrong == 0.0, wrong / lines
+    assert rep["column_switches"] > 0 and rep["exits_through_a_side"] > 0
+    assert rep["cells_without_an_interface_crossing"] > 0
+    g = np.nonzero(np.isfinite(zi[:, 0]) & (zi[:, 0] == zi[:, -1]))[0]
+    assert rep["fault_gap_lines"] == g.size
+    if name != "gap":
+        assert g.size == 0
+        return
+    # the depth where the line crosses the fault plane (pillar line i = 3 at depth z: x = X0[3] + (z - z1) sx);
+    # a gap line: there, above the east wall's top and below the west wall's base, inside the grid in y
+    zf = 900.0 + (x - (o[0] + 3 * 50.0)) / 0.4
+    yf = y + 0.2 * (zf - 900.0)
+    expect = ((zf < plane(0, x, y, True)) & (zf > plane(nk, x, y, False)) & (yf > o[1]) & (yf < o[1] + nj * 40.0)
+              & (zf > 900.0))
+    assert g.size > 10 and np.array_equal(g, np.nonzero(expect)[0])
+    assert np.abs(zi[g, 0] - zf[g]).max() < 1e-6
+    assert (cell[g] == -1).all()
 
 
 def test_vertical_pillars_exact_equals_vertical_mode_and_lattice_equals_refine():

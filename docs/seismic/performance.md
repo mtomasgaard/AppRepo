@@ -71,7 +71,7 @@ known here; these numbers turn "cores, GB, traces, layers" into a run time and a
 | 1e6 x 150, 3 stacks | 33 | 76 double, 70 single (3 passes, `memory_gb=4`); **42** single in 1 pass (`memory_gb=8`) | 4.4 / 8.8 / 6.5 / 10.9 GB |
 | 1e6 x 300, 3 stacks | 64 | - | 7.3 GB |
 | Drogon, 485070 traces x 92 segments, 1 stack, time shifts | 2.5-2.7; 1.9 with the skip when only Sw changes | 14.9 | 5.9 / 10.9 GB |
-| Drogon geometry (vertical lines, once per grid) | 17-19 s | | |
+| Drogon geometry (vertical lines, once per grid) | 18-19 s (15.5-16.6 s before the step-6 side surfaces, same machine) | | |
 
 1d scales with traces x (non-zero) interfaces x stacks x sub-angles: 4.1e7 placements per second at
 1e6 x 150 (1e6 x 151 x 9 / 33.5 s), 4.7e7 at 1e5 x 150; twice the layers 1.9x the time; 10x the traces
@@ -83,7 +83,7 @@ reflectivity 8.5 s, FFTs 6.5 s, filter 3.4 s, inverse 3.0 s.
 **Budget rule.** Run time = seconds per realisation-step (table; scale 1d by traces x layers, psf by
 traces x frequencies) x realisations x steps, plus the geometry once per grid (it does not depend on
 the properties: build one `TraceGeometry` and reuse it, or put the realisations in the batch dims of
-one `Earth`). Drogon 10 x 4 in 1d: 98-108 s plus 17 s geometry, about 11 s per realisation of 4
+one `Earth`). Drogon 10 x 4 in 1d: 98-108 s plus 19 s geometry, about 11 s per realisation of 4
 steps; psf: 598 s, 60 s per realisation.
 
 ## Method: 1d or psf

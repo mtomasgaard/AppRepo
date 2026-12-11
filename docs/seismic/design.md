@@ -454,10 +454,10 @@ Step 5:
     number of segments (Drogon 89 for 67 layers: column switches, repeated sections), `geom.cell`
     maps segments to cells and Earth gathers through it. Exactly-zero-thickness segments are dropped
     (same output bits) and the lists padded at the base with zero-thickness segments.
-31. A segment between crossings of two different columns goes to the column holding the line at the
+31. (Superseded by 39.) A segment between crossings of two different columns goes to the column holding the line at the
     segment's mid-depth; the switch depth is placed only to within that segment. At a reverse fault
     one segment in a few thousand can get the other side's cell (test allows 1 per case).
-32. Lattice nodes whose line misses the grid are empty traces (`geom.outside`, `above` throughout,
+32. (The fault-gap and side-entry parts superseded by 39.) Lattice nodes whose line misses the grid are empty traces (`geom.outside`, `above` throughout,
     output 0), counted as `outside_traces`, without the empty-trace warning; a line between grid
     parts gets cell -1 there, a missing cell for the fill rule. A line entering through the grid's
     side or a fault plane has the half-space until its first crossing; a line passing a fault plane
@@ -496,3 +496,15 @@ Step 6 (independent theory review; methods.md "Review" lists every item checked)
     only for the flagged interfaces. The linear forms now raise when a stack's range reaches beyond
     a critical angle (before, only when a sub-angle did). `StackPlan.span` carries the range; the psf
     pre-pass tests the range's upper angle for complex coefficients.
+39. Vertical lines through inclined pillars (31, 32): the line is also cut where it meets a column's
+    side surface (the pillar quad at each depth: one quadratic per side), so a column switch inside
+    a layer, an entry or exit through a fault plane or the grid's side and a column passed through
+    without crossing an interface are at their exact depths; a line through a fault gap gets one
+    zero-thickness missing segment (`above` over `below`) where it crosses the fault plane instead of
+    being empty. Clearly better: the fraction of line length in a wrong cell goes from 0.5-1.0 % (4.0 %
+    inside the lead's thick-layer grid) to 0 on six analytic grids; on Drogon the base 1d stack changes
+    by 3.0 % of the data RMS (per trace p90 2.5 %, p99 18 %), 568 empty traces get their fault-plane
+    reflection; geometry +17 % time. Convention: the side surface is ruled by horizontal segments (one
+    surface per column side); for non-parallel pillars the trilinear hexahedron's face differs from it
+    by `t (1 - t) dz ds` (Drogon p99 0.45 m laterally; methods.md 3.1a); measured against trilinear
+    hexahedra, 0.045 % of Drogon's line length is outside its cell (0.41 % before).

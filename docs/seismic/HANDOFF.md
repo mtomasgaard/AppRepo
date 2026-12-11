@@ -224,21 +224,39 @@ Baseline at e20f548: 148 passed with Numba, 105 passed + 43 skipped with `LOGATL
 Scratch checks (independent of the engine) live outside the repo; their results are copied into
 methods.md "Review" as items are closed.
 
-* Item 1 (reflectivity), checked so far: exact Zoeppritz = an own 4x4 solve in numpy's convention
+Commits so far: 896b2ef (this section), 0f1ed5e (stack quadrature near a critical angle), the
+vertical-line side surfaces (this push).
+
+* Item 1 (reflectivity), done: exact Zoeppritz = an own 4x4 solve in numpy's convention
   (exp(+i w t), evanescent branch Im q < 0, P polarisation along the slowness) conjugated, 3.8e-15 over
   3000 random media (1118 complex); bruges agrees (it returns the numpy-convention value). End to end, the
   engine's 1d trace for a post-critical interface (case H, 40 / 45 / 60 deg) equals an FFT synthesis of the
   own-solve coefficient with the analytic Ricker spectrum to 6e-6 of the peak; the opposite Hilbert sign is
-  off by 0.26-1.1. A&R and Shuey = bruges to 1e-16. **Defect found:** a stack whose angle range contains
-  (or ends within ~2 deg below) a critical angle is integrated badly by Gauss-Legendre (R has a square-root
-  branch point): case H, stack 30-45, 3 points 23 % off the stack mean (5 points 10 %, 21 points 2 %);
-  28-38 (critical 0.7 deg above) 0.4 %. Drogon demo base: 38441 interfaces with the critical angle inside
-  5-25 deg (24924 of them beyond the last sub-angle, so not even flagged). Fix in progress: product
-  integration of R against the sub-angle interpolation for interfaces with a branch point near the range.
+  off by 0.26-1.1. A&R and Shuey = bruges to 1e-16. **Defect fixed (0f1ed5e, design.md 38):** a stack
+  whose angle range contains (or ends within ~2 deg below) a critical angle was integrated badly by
+  Gauss-Legendre (R has a square-root branch point): case H, stack 30-45, 3 points 23 % off the stack mean.
+  Now product integration for those interfaces (`test_stack_across_a_critical_angle`).
+* Item 5 (real grids), done: **defect fixed (design.md 39):** the column switch inside a layer was placed
+  at the next interface crossing (0.5-1.0 % of the line length in a wrong cell on the analytic grids, 4.0 %
+  inside the lead's grid); fault-gap lines were empty. Now the lines are cut at the exact side-surface
+  crossings (pillar quad at each depth), columns passed through without an interface crossing get their
+  layer, fault-gap lines get one `above` / `below` reflection at the fault plane: 0 wrong on six analytic
+  grids (`test_vertical_lines_exact_through_inclined_pillars_and_faults`, `scripts/seismic_check_pillars.py`
+  0.0000, was 0.0404). Drogon: geometry 15.5-16.6 s -> 18.2-18.8 s; base 1d stack changes by 3.0 % of the
+  data RMS; 568 fault-gap traces get a reflection; against trilinear hexahedra 0.045 % of the line length is
+  outside its cell (0.41 % before) - the side-surface convention for non-parallel pillars (methods 3.1a).
+  README "followed exactly" now holds (with the convention stated).
 * Item 6 (demo), answered: the post-critical pairs are upper-shoreface sand (facies 12, oil, porosity up to
   0.38, Vp 1850-2010 m/s) on calcite stringers (5200 m/s): critical angle 20.9-22.7 deg. Units, Gassmann and
   Wood are right; the Krief-type frame uses exponent 4.5 (Krief's own is 3), which makes the high-porosity
   sands soft: plausible (soft sand on a cemented stringer) but at the soft end for 1.7 km. The stripes in
   the time-shift map are the grid's net-sand pattern along its rows: a per-column sum of
   `2 h (1/v_mon - 1/v_base)` over the cells (no vertical lines involved) shows them, and so does the net
-  sand thickness map; engine vs per-column sum: median 0.002 ms, p90 0.06 ms.
+  sand thickness map; engine vs per-column sum: median 0.002 ms, p90 0.06 ms. Demo re-run pending (both
+  fixes change its outputs).
+* Item 2 (wavelets, stretch), checked: table error = the documented bound (w: 1e-5 cut dominates at 10-100
+  Hz; H: 1e-5 of its peak); stretch `w(cos theta_q t)` with the peak kept, the sub-angle's own theta.
+* Item 4 (psf), checked: H, the dip mapping, the dip stretch and the dip correction (the lead's Born
+  argument verified and written into methods 7a); steeper model dips than the aperture alias into it at the
+  top of the band (note added to 7a.2).
+* Remaining: item 3 write-up, item 7 (docs vs code), the demo re-run and numbers, the "Review" section.

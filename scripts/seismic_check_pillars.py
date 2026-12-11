@@ -1,6 +1,9 @@
 """Lead-session check (2026-12-11): vertical lines through inclined pillars against an analytic grid.
 Run: .venv/bin/python scripts/seismic_check_pillars.py
 
+Step 6 (review): the column switch is now exact (0.0000 below; it was 0.0404), and boundaries off the
+horizon planes are side-surface crossings, checked against the true column change.
+
 Truth: cells are parallelepipeds; point (x,y,z) is in column floor((x - x0(z))/D), floor((y - y0(z))/D)
 where (x0(z), y0(z)) is the pillar shift at depth z; layer from the planes."""
 import numpy as np
@@ -47,9 +50,16 @@ e_top = np.abs(zi[good, 0] - plane(0, x[good], y[good])).max()
 zb = np.nanmax(zi[good], axis=1)
 e_bot = np.abs(zb - plane(nl, x[good], y[good])).max()
 print(f"top depth error {e_top:.2e} m, base depth error {e_bot:.2e} m")
-# each crossing depth must lie on one of the planes
+# each boundary lies on one of the planes, or where the true column changes (a side surface: step 6)
 dz = np.min(np.stack([np.abs(zi[good] - plane(k, x[good, None], y[good, None])) for k in range(nl + 1)]), axis=0)
-print(f"max distance of any crossing from a horizon plane {np.nanmax(dz):.2e} m")
+side = np.isfinite(dz) & (dz > 1e-9)
+r_, c_ = np.nonzero(side)
+zb_ = zi[good][r_, c_]
+xs_, ys_ = x[good][r_], y[good][r_]
+col_a = truth_cell(xs_, ys_, zb_ - 1e-6) // nl
+col_b = truth_cell(xs_, ys_, zb_ + 1e-6) // nl
+print(f"boundaries off every horizon plane: {side.sum()}, of them not at a true column change: "
+      f"{int((col_a == col_b).sum())}")
 # 2) cell assignment: sample each line densely, compare with truth
 wrong_len = 0.0; tot = 0.0
 nz = 400

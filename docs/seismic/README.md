@@ -31,8 +31,11 @@ lat = seis.Lattice.from_segy("survey.sgy")                                # your
 geom = seis.TraceGeometry.from_cell_tops(top, bottom, dx=50.0, dy=50.0)   # (ni, nj, nk) cell top / base depth arrays
 ```
 
-Inclined pillars and faults are followed exactly (each trace is a vertical line through the cells it meets);
-lattice nodes outside the grid give zero traces (`geom.outside`).
+Inclined pillars and faults are followed exactly: each trace is a vertical line, cut where it crosses a
+layer interface or a column's side (pillar) surface, so it gets the cells it passes through, including
+column switches inside a layer and fault planes (methods.md 3.1a; for non-parallel pillars the side
+surface is the pillar quad at each depth, see the convention there). Lattice nodes outside the grid give
+zero traces (`geom.outside`).
 
 ```python
 earth = seis.Earth(geom, vp, vs, rho,

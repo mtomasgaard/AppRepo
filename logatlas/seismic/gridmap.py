@@ -27,6 +27,7 @@ the cell SW, SE, NW, NE of the pillar. Column ``(i, j)``: SW corner = pillar ``(
 from __future__ import annotations
 
 import math
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -35,6 +36,7 @@ from ._threads import n_threads
 
 EPS_UV = 1e-9  # inside test in bilinear coordinates (a point on a shared edge is found in both columns)
 DUP_DZ = 1e-6  # m: two crossings of the same interface closer than this are one (a shared edge)
+NONE, ABOVE, BELOW = -1, -2, -3  # codes of a vertical line's pieces outside every cell (none: no column there)
 
 
 # ------------------------------------------------------------------------------------------ pillars
@@ -210,6 +212,285 @@ def column_depths(zcorn: np.ndarray, col: np.ndarray, u: np.ndarray, v: np.ndarr
     return z
 
 
+class _Pillars:
+    """The pillars of the grid's columns and each node's candidate columns (``P``, ``C`` sorted by node).
+
+    A column's map-view footprint at depth z is the quad of its four pillars at z (horizontal slices: the
+    side surface between two pillars is ruled by the horizontal lines joining them at equal depth; for
+    parallel pillars it is the plane through them). A vertical line changes column where it meets a side
+    surface: a root of the cross product of the pillar-to-pillar vector and the pillar-to-line vector, both
+    linear in z - one quadratic per side."""
+
+    SIDES = ((0, 1), (1, 3), (3, 2), (2, 0))  # SW-SE, SE-NE, NE-NW, NW-SW (indices into pil)
+
+    def __init__(self, P, C, pil, X1, Y1, Z1, SX, SY, x, y):
+        self.P, self.C, self.pil = P, C, pil
+        self.X1, self.Y1, self.Z1, self.SX, self.SY = X1, Y1, Z1, SX, SY
+        self.x, self.y = x, y
+
+    def cands(self, nodes):
+        """(query index, column) for every candidate column of every query node."""
+        s0 = np.searchsorted(self.P, nodes, "left")
+        cnt = np.searchsorted(self.P, nodes, "right") - s0
+        q = np.repeat(np.arange(nodes.size), cnt)
+        col = self.C[np.repeat(s0, cnt) + (np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt))]
+        return q, col
+
+    def corners(self, col, z):
+        """x, y (lists of 4: SW, SE, NW, NE) of the pillars of columns ``col`` at depths ``z``, and their slopes."""
+        qx, qy, sx, sy = [], [], [], []
+        for pi, pj, vi in self.pil:
+            ii, jj = pi[col], pj[col]
+            qx.append(self.X1[ii, jj] + (z - self.Z1[ii, jj]) * self.SX[ii, jj])
+            qy.append(self.Y1[ii, jj] + (z - self.Z1[ii, jj]) * self.SY[ii, jj])
+            sx.append(self.SX[ii, jj])
+            sy.append(self.SY[ii, jj])
+        return qx, qy, sx, sy
+
+    def column_at(self, nodes, z, uv=False):
+        """The column holding each node's vertical line at depth ``z`` (-1: none; the first candidate wins on a
+        shared side), and with ``uv`` its bilinear coordinates in that column's pillar quad."""
+        q, col = self.cands(nodes)
+        qx, qy, _, _ = self.corners(col, z[q])
+        u, v = inverse_bilinear(self.x[nodes[q]], self.y[nodes[q]], qx[0], qy[0], qx[1], qy[1], qx[2], qy[2],
+                                qx[3], qy[3])
+        hit = _inside(u, v, 0.0)
+        out = np.full(nodes.size, -1, np.int64)
+        hs = q[hit][::-1]  # first hit (lowest candidate) wins: assign in reverse
+        out[hs] = col[hit][::-1]
+        if not uv:
+            return out
+        U = np.full(nodes.size, np.nan)
+        V = np.full(nodes.size, np.nan)
+        U[hs], V[hs] = u[hit][::-1], v[hit][::-1]
+        return out, U, V
+
+    def roots(self, nodes, col, z0, z1):
+        """Depths strictly inside ``(z0, z1)`` where node ``nodes[i]``'s vertical line meets a side surface of
+        column ``col[i]`` (inside the side: between its two pillars). Returns ``(i, depth)``."""
+        px, py = self.x[nodes], self.y[nodes]
+        qx, qy, sx, sy = self.corners(col, z0)
+        L = z1 - z0
+        tol = 1e-9 * np.maximum(1.0, np.abs(z0))
+        oi, oz = [], []
+        for A, B in self.SIDES:
+            e0x, e0y = qx[B] - qx[A], qy[B] - qy[A]
+            e1x, e1y = sx[B] - sx[A], sy[B] - sy[A]
+            r0x, r0y = px - qx[A], py - qy[A]
+            r1x, r1y = -sx[A], -sy[A]
+            c0 = e0x * r0y - e0y * r0x
+            c1 = e0x * r1y + e1x * r0y - e0y * r1x - e1y * r0x
+            c2 = e1x * r1y - e1y * r1x
+            with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+                disc = c1 * c1 - 4.0 * c2 * c0
+                sq = np.sqrt(np.where(disc >= 0.0, disc, np.nan))
+                qq = -0.5 * (c1 + np.where(c1 >= 0.0, sq, -sq))
+                for r in (qq / c2, c0 / qq):  # both roots, cancellation-free (c0 / qq is the linear root when c2 = 0)
+                    ok = np.isfinite(r) & (r > tol) & (r < L - tol)
+                    if not ok.any():
+                        continue
+                    i = np.nonzero(ok)[0]
+                    zr = r[i]
+                    ex, ey = e0x[i] + zr * e1x[i], e0y[i] + zr * e1y[i]
+                    rx, ry = r0x[i] + zr * r1x[i], r0y[i] + zr * r1y[i]
+                    ee = ex * ex + ey * ey
+                    t = (rx * ex + ry * ey) / ee
+                    on = (ee > 0.0) & (t >= -1e-9) & (t <= 1.0 + 1e-9)
+                    oi.append(i[on])
+                    oz.append(z0[i[on]] + zr[on])
+        if not oi:
+            return np.zeros(0, np.int64), np.zeros(0)
+        return np.concatenate(oi), np.concatenate(oz)
+
+    def pieces(self, nodes, z0, z1):
+        """Split each interval ``(z0[s], z1[s])`` of node ``nodes[s]``'s line at its side-surface crossings with
+        every candidate column. Returns per piece (ordered by interval, then depth): the interval index, top,
+        base, the column holding the line at the piece's mid depth (-1: none) and its bilinear coordinates in
+        that column's pillar quad there."""
+        q, col = self.cands(nodes)
+        ri, rz = self.roots(nodes[q], col, z0[q], z1[q])
+        sg = q[ri]
+        o = np.lexsort((rz, sg))
+        sg, rz = sg[o], rz[o]
+        nr = np.bincount(sg, minlength=nodes.size)
+        npc = nr + 1
+        sub = np.repeat(np.arange(nodes.size), npc)
+        j = np.arange(int(npc.sum())) - np.repeat(np.cumsum(npc) - npc, npc)
+        rs = (np.cumsum(nr) - nr)[sub]
+        rzp = np.concatenate([rz, [0.0]])
+        top = np.where(j == 0, z0[sub], rzp[np.where(j == 0, 0, rs + j - 1)])
+        bot = np.where(j == nr[sub], z1[sub], rzp[np.minimum(rs + j, rz.size)])
+        c, u, v = self.column_at(nodes[sub], 0.5 * (top + bot), uv=True)
+        return sub, top, bot, c, u, v
+
+    def state(self, zc, nlay, col, u, v, z):
+        """The code of depth ``z`` in column ``col`` at pillar coordinates ``(u, v)``, from the depths of the
+        column's interfaces there (bilinear in the corner depths): the flat cell index of layer k (interface k at
+        or above z, k + 1 below), ``ABOVE`` / ``BELOW`` the column's top / base, ``NONE`` where all are undefined."""
+        def iface(k, sel):
+            cs = col[sel]
+            return _bilinear(u[sel], v[sel], *[zc[pi[cs], pj[cs], k, vi] for pi, pj, vi in self.pil])
+
+        out = np.full(col.size, NONE, np.int64)
+        every = np.arange(col.size)
+        f0, fn = iface(0, every), iface(nlay, every)
+        above = np.isfinite(f0) & (z < f0)
+        below = np.isfinite(fn) & (z >= fn)
+        out[above] = ABOVE
+        out[below & ~above] = BELOW
+        rest = np.nonzero(~(above | below))[0]
+        if rest.size:
+            best = np.full(rest.size, -1, np.int64)
+            anyf = np.zeros(rest.size, bool)
+            zr = z[rest]
+            for k in range(nlay + 1):
+                fk = iface(k, rest)
+                fin = np.isfinite(fk)
+                anyf |= fin
+                best = np.where(fin & (fk <= zr), k, best)
+            code = np.where(best == nlay, BELOW, np.where(best < 0, ABOVE, col[rest] * nlay + best))
+            out[rest] = np.where(anyf, code, NONE)
+        return out
+
+
+def _assemble(geo, zc, nlay, nodes, cn, cz, cc, ck):
+    """The boundaries of the lines ``nodes`` (sorted, each with candidate columns) and the cell below each, from
+    their interface crossings ``cn, cz, cc, ck`` (sorted by node, then depth). Returns ``(node, depth, cell)`` in
+    order (-1: missing between two cells; the cell of a line's last boundary is unused) and counts.
+
+    The crossings are the backbone: between two crossings in one column the line is in the upper one's cell.
+    Every other stretch - between crossings in two columns, above a line's first crossing, below its last, the
+    whole of a line with none, each over the candidate columns' depth range - is split at the exact side-surface
+    crossings of all candidate columns. A piece in the column of the crossing above it is in that crossing's
+    cell (the layer below it), one in the column of the crossing below it in the layer above that, and one in
+    any other column (entered and left through its sides) in the layer given by the interfaces' depths at its
+    position (``_Pillars.state``). Equal neighbours merge; a line is trimmed to its first and last cell, and the
+    pieces outside every cell between them become -1 (missing). A line with no cell that passes directly from
+    above one column's top to below another's base (a fault gap) becomes one zero-thickness -1 segment there."""
+    m, nc = nodes.size, cn.size
+    li = np.searchsorted(nodes, cn)
+    nx = np.bincount(li, minlength=m)
+    fx = np.cumsum(nx) - nx
+    has = nx > 0
+    lx = (fx + nx - 1)[has]
+    q, col = geo.cands(nodes)
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        zt = np.nanmin(np.stack([zc[pi[col], pj[col], 0, vi] for pi, pj, vi in geo.pil]), axis=0)
+        zb = np.nanmax(np.stack([zc[pi[col], pj[col], nlay, vi] for pi, pj, vi in geo.pil]), axis=0)
+    zlo = np.full(m, np.inf)
+    zhi = np.full(m, -np.inf)
+    np.fmin.at(zlo, q, zt)
+    np.fmax.at(zhi, q, zb)
+    zlo[has] = np.fmin(zlo[has], cz[fx[has]])
+    zhi[has] = np.fmax(zhi[has], cz[lx])
+    free = ~has & np.isfinite(zlo) & np.isfinite(zhi) & (zhi > zlo)
+    below = np.where(ck < nlay, cc * nlay + ck, BELOW)  # the cell below each crossing, in its column
+    above = np.where(ck > 0, cc * nlay + ck - 1, ABOVE)  # and above it
+    # stretches to split: head, between two columns, tail, free
+    hl = np.nonzero(has)[0]
+    d = np.nonzero((li[1:] == li[:-1]) & (cc[1:] != cc[:-1]))[0] if nc > 1 else np.zeros(0, np.int64)
+    fl = np.nonzero(free)[0]
+    none = np.full(fl.size, -9, np.int64)
+    nh, nd, nt = hl.size, d.size, hl.size
+    s_line = np.concatenate([hl, li[d], hl, fl])
+    s_z0 = np.concatenate([zlo[hl], cz[d], cz[lx], zlo[fl]])
+    s_z1 = np.concatenate([cz[fx[hl]], cz[d + 1], zhi[hl], zhi[fl]])
+    s_cu = np.concatenate([np.full(nh, -9, np.int64), cc[d], cc[lx], none])
+    s_bu = np.concatenate([np.zeros(nh, np.int64), below[d], below[lx], none])
+    s_cl = np.concatenate([cc[fx[hl]], cc[d + 1], np.full(nt, -9, np.int64), none])
+    s_al = np.concatenate([above[fx[hl]], above[d + 1], np.zeros(nt, np.int64), none])
+    s_anchor = np.concatenate([fx[hl], d, lx, np.full(fl.size, -1, np.int64)])
+    ns = s_line.size
+    sub, top, bot, pcol, U, V = geo.pieces(nodes[s_line], s_z0, np.maximum(s_z1, s_z0))
+    np_ = np.bincount(sub, minlength=ns)
+    j = np.arange(sub.size) - np.repeat(np.cumsum(np_) - np_, np_)
+    pc = np.full(sub.size, NONE, np.int64)
+    mu = pcol == s_cu[sub]
+    ml = (pcol == s_cl[sub]) & ~mu
+    pc[mu] = s_bu[sub[mu]]
+    pc[ml] = s_al[sub[ml]]
+    ev = np.nonzero((pcol >= 0) & ~mu & ~ml)[0]
+    if ev.size:
+        pc[ev] = geo.state(zc, nlay, pcol[ev], U[ev], V[ev], 0.5 * (top[ev] + bot[ev]))
+    n_eval = int((pc[ev] >= 0).sum())
+    # events per line, in order: head pieces, then each crossing followed by the further pieces of the stretch
+    # below it, an end at the range's base; a free line: its pieces and the end
+    kind = np.repeat(np.repeat(np.arange(4), [nh, nd, nt, fl.size]), np_)
+    xcode = below.copy()
+    p0 = (j == 0) & ((kind == 1) | (kind == 2))
+    xcode[s_anchor[sub[p0]]] = pc[p0]
+    ext = np.zeros(nc, np.int64)
+    ext[d] = np_[nh:nh + nd] - 1
+    ext[lx] = np_[nh + nd:nh + nd + nt]  # the further tail pieces and the end
+    nhead = np.zeros(m, np.int64)
+    nhead[hl] = np_[:nh]
+    total = np.zeros(m, np.int64)
+    total[has] = (nhead + nx + np.bincount(li, weights=ext, minlength=m).astype(np.int64))[has]
+    total[fl] = np_[nh + nd + nt:] + 1
+    lstart = np.cumsum(total) - total
+    E = np.cumsum(ext) - ext
+    pos = lstart[li] + nhead[li] + (np.arange(nc) - fx[li]) + (E - E[fx[li]])
+    T = int(total.sum())
+    ez = np.empty(T)
+    ec = np.empty(T, np.int64)
+    es = np.zeros(T, bool)
+    ez[pos], ec[pos] = cz, xcode
+    head = kind == 0
+    ph = lstart[s_line[sub[head]]] + j[head]
+    ez[ph], ec[ph], es[ph] = top[head], pc[head], j[head] > 0
+    mt = ((kind == 1) | (kind == 2)) & (j > 0)
+    pm = pos[s_anchor[sub[mt]]] + j[mt]
+    ez[pm], ec[pm], es[pm] = top[mt], pc[mt], True
+    pe = pos[lx] + np_[nh + nd:nh + nd + nt]
+    ez[pe], ec[pe] = zhi[hl], NONE
+    fr = kind == 3
+    pf = lstart[s_line[sub[fr]]] + j[fr]
+    ez[pf], ec[pf], es[pf] = top[fr], pc[fr], j[fr] > 0
+    pfe = lstart[fl] + np_[nh + nd + nt:]
+    ez[pfe], ec[pfe] = zhi[fl], NONE
+    el = np.repeat(np.arange(m), total)
+    # merge equal neighbours, trim each line to its cells
+    keep = np.ones(T, bool)
+    keep[1:] = (el[1:] != el[:-1]) | (ec[1:] != ec[:-1])
+    el, ez, ec, es = el[keep], ez[keep], ec[keep], es[keep]
+    ci = np.nonzero(ec >= 0)[0]
+    lo = np.full(m, np.iinfo(np.int64).max)
+    hi = np.full(m, -1, np.int64)
+    if ci.size:
+        lc = el[ci]
+        f1 = np.ones(ci.size, bool)
+        f1[1:] = lc[1:] != lc[:-1]
+        f2 = np.ones(ci.size, bool)
+        f2[:-1] = lc[1:] != lc[:-1]
+        lo[lc[f1]] = ci[f1]
+        hi[lc[f2]] = ci[f2] + 1
+    idx = np.arange(el.size)
+    k2 = (idx >= lo[el]) & (idx <= hi[el])
+    out_l, out_z, out_c, out_s = el[k2], ez[k2], np.where(ec[k2] >= 0, ec[k2], -1), es[k2]
+    is_last = np.ones(out_l.size, bool)
+    is_last[:-1] = out_l[1:] != out_l[:-1]
+    out_c[is_last] = -1
+    is_first = np.ones(out_l.size, bool)
+    is_first[1:] = out_l[1:] != out_l[:-1]
+    prev = np.concatenate([[-1], out_c[:-1]])
+    sw = ~is_first & ~is_last & out_s & (prev >= 0) & (out_c >= 0) & (prev // max(nlay, 1) != out_c // max(nlay, 1))
+    counts = {"column_switches": int(sw.sum()), "entries_through_a_side": int((is_first & out_s).sum()),
+              "exits_through_a_side": int((is_last & out_s).sum()), "cells_without_an_interface_crossing": n_eval}
+    # fault gaps: lines without a cell going from ABOVE straight to BELOW
+    g = np.nonzero((el[1:] == el[:-1]) & (ec[:-1] == ABOVE) & (ec[1:] == BELOW) & (hi[el[1:]] < 0))[0]
+    if g.size:
+        f1 = np.ones(g.size, bool)
+        f1[1:] = el[g[1:]] != el[g[:-1]]
+        g = g[f1]
+        gl, gz = np.repeat(el[g + 1], 2), np.repeat(ez[g + 1], 2)
+        out_l = np.concatenate([out_l, gl])
+        out_z = np.concatenate([out_z, gz])
+        out_c = np.concatenate([out_c, np.full(gl.size, -1, np.int64)])
+        o = np.argsort(out_l, kind="stable")
+        out_l, out_z, out_c = out_l[o], out_z[o], out_c[o]
+    counts["fault_gap_lines"] = int(g.size)
+    return nodes[out_l], out_z, out_c, counts
 # ------------------------------------------------------------------------------------------ vertical lines
 def line_order(nn, kk, zz, cc, n: int, *, depth_first: bool, kernel=True) -> np.ndarray:
     """The permutation sorting crossings by line, then (depth, interface, column) or (interface, depth,
@@ -233,11 +514,13 @@ def line_order(nn, kk, zz, cc, n: int, *, depth_first: bool, kernel=True) -> np.
 
 def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.ndarray, *, chunk: int = 32768,
                    workers: int | None = None):
-    """Exact crossings of the vertical lines at ``(x, y)`` with the grid's layer interfaces.
+    """Exact crossings of the vertical lines at ``(x, y)`` with the grid's layer interfaces and its columns'
+    side surfaces (``_assemble``; methods.md 3.1a).
 
-    Returns ``zi (n, m + 1)`` the depths of the crossings in order (NaN rows: the line misses the
+    Returns ``zi (n, m + 1)`` the depths of the boundaries in order (NaN rows: the line misses the
     grid), ``cell (n, m)`` the flat cell index ``(i * nrow + j) * nlay + k`` of the segment below each
-    crossing (-1: outside the grid between two of its parts), and a report. ``m`` is the largest
+    boundary (-1: outside the grid between two of its parts; a single zero-thickness -1 segment: a line
+    through a fault gap, at the fault plane), and a report. ``m`` is the largest
     number of segments over the lines; shorter lines are padded at the base with zero-thickness
     segments that repeat the last cell (merged as thin cells by ``Earth``). ``workers``: threads over the
     node chunks (default: ``NUMBA_NUM_THREADS`` if set, else all cores; the result does not depend on it)."""
@@ -329,50 +612,83 @@ def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.n
         nn, zz, cc, kk = nn[~dup], zz[~dup], cc[~dup], kk[~dup]
     order = line_order(nn, kk, zz, cc, n, depth_first=True)  # along each line by depth (equal: interface order)
     nn, zz, cc, kk = nn[order], zz[order], cc[order], kk[order]
+    n_cross = int(nn.size)
+    geo = _Pillars(P, C, pil, X1, Y1, Z1, SX, SY, x, y)
+    xb = np.searchsorted(nn, np.arange(0, n + chunk, chunk))
+
+    def assemble(s):
+        a, b = bounds[s], bounds[s + 1]
+        if a == b:
+            return None
+        p = P[a:b]
+        nodes = p[np.concatenate([[True], p[1:] != p[:-1]])]
+        u, w = xb[s], xb[s + 1]
+        return _assemble(geo, zc, nlay, nodes, nn[u:w], zz[u:w], cc[u:w], kk[u:w])
+
+    if nw > 1:
+        with ThreadPoolExecutor(nw) as ex:
+            parts = [r for r in ex.map(assemble, range(n_chunks)) if r is not None]
+    else:
+        parts = [r for r in (assemble(s) for s in range(n_chunks)) if r is not None]
+    # lines without a cell: again, with boxes that hold each column's pillars over its own and its side
+    # neighbours' depth range - a line through a fault gap (from above one wall's top to below the other's base,
+    # on the fault plane between them) is generally in neither column's box of corner points
+    got = np.concatenate([np.unique(r[0]) for r in parts]) if parts else np.zeros(0, np.int64)
+    rest = np.setdiff1d(np.arange(n), got, assume_unique=True)
+    if rest.size:
+        with np.errstate(invalid="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            ztop = np.nanmin(np.stack([zc[pi, pj, 0, vi] for pi, pj, vi in pil]), axis=0).reshape(ncol, nrow)
+            zbas = np.nanmax(np.stack([zc[pi, pj, nlay, vi] for pi, pj, vi in pil]), axis=0).reshape(ncol, nrow)
+        za, zb = ztop.copy(), zbas.copy()
+        for sl_a, sl_b in (((slice(1, None), slice(None)), (slice(None, -1), slice(None))),
+                           ((slice(None), slice(1, None)), (slice(None), slice(None, -1)))):
+            for u_, v_ in ((sl_a, sl_b), (sl_b, sl_a)):
+                za[u_] = np.fmin(za[u_], ztop[v_])
+                zb[u_] = np.fmax(zb[u_], zbas[v_])
+        bx = [np.full(ncol * nrow, v) for v in (np.inf, -np.inf, np.inf, -np.inf)]
+        for pi, pj, vi in pil:
+            for zz_ in (za.ravel(), zb.ravel()):
+                px_ = X1[pi, pj] + (zz_ - Z1[pi, pj]) * SX[pi, pj]
+                py_ = Y1[pi, pj] + (zz_ - Z1[pi, pj]) * SY[pi, pj]
+                bx = [np.fmin(bx[0], px_), np.fmax(bx[1], px_), np.fmin(bx[2], py_), np.fmax(bx[3], py_)]
+        bad = ~np.isfinite(bx[0])
+        bx[0][bad] = np.nan
+        P2, C2 = candidate_pairs(bx[0], bx[1], bx[2], bx[3], x[rest], y[rest])
+        if P2.size:
+            P2 = rest[P2]
+            o = np.argsort(P2, kind="stable")
+            P2, C2 = P2[o], C2[o]
+            geo2 = _Pillars(P2, C2, pil, X1, Y1, Z1, SX, SY, x, y)
+            e = np.zeros(0, np.int64)
+            r2 = _assemble(geo2, zc, nlay, np.unique(P2), e, np.zeros(0), e, e)
+            if r2[0].size:
+                parts.append(r2)
+    counts = {k: sum(r[3][k] for r in parts) for k in ("column_switches", "entries_through_a_side",
+                                                       "exits_through_a_side", "cells_without_an_interface_crossing",
+                                                       "fault_gap_lines")}
+    if parts:
+        nn = np.concatenate([r[0] for r in parts])
+        zz = np.concatenate([r[1] for r in parts])
+        seg_cell = np.concatenate([r[2] for r in parts])
+        if rest.size:
+            o = np.argsort(nn, kind="stable")
+            nn, zz, seg_cell = nn[o], zz[o], seg_cell[o]
+    else:
+        nn, zz, seg_cell = np.zeros(0, np.int64), np.zeros(0), np.zeros(0, np.int64)
     cnt = np.bincount(nn, minlength=n)
+    two = cnt >= 2  # a line meeting the grid at a single point (and no side) is outside
+    keep = two[nn]
+    nn, zz, seg_cell = nn[keep], zz[keep], seg_cell[keep]
+    cnt = np.where(two, cnt, 0)
     m = max(int(cnt.max()) - 1 if cnt.size else 0, 1)
     zi = np.full((n, m + 1), np.nan)
     cell = np.full((n, m), -1, np.int64)
     start = np.cumsum(cnt) - cnt
     rank = np.arange(nn.size) - np.repeat(start, cnt)
-    two = cnt >= 2  # lines meeting the grid at a single point are outside
-    keep = two[nn]
-    zi[nn[keep], rank[keep]] = zz[keep]
-    # segments between consecutive crossings of a node
-    a = np.nonzero(keep[:-1] & (nn[1:] == nn[:-1]))[0] if nn.size > 1 else np.zeros(0, np.int64)
-    b = a + 1
-    cell_a = np.where(kk[a] < nlay, cc[a] * nlay + kk[a], -1)
-    cell_b = np.where(kk[b] > 0, cc[b] * nlay + kk[b] - 1, -1)
-    seg = cell_a.copy()
-    diff = cc[a] != cc[b]
-    n_switch = int(diff.sum())
-    if n_switch:
-        # the line crosses pillar surfaces between these two crossings: give the segment to the column that
-        # contains the line at the segment's mid depth (pillar quads at that depth), among the line's
-        # candidate columns; a column other than the two crossings' takes layer ka when the layer is
-        # continuous (ka = kb - 1), else the upper crossing's cell
-        d = np.nonzero(diff)[0]
-        zm = 0.5 * (zz[a[d]] + zz[b[d]])
-        pts = nn[a[d]]
-        s0 = np.searchsorted(P, pts, "left")
-        s1 = np.searchsorted(P, pts, "right")
-        cnt_c = s1 - s0
-        sg = np.repeat(np.arange(d.size), cnt_c)
-        col = C[np.repeat(s0, cnt_c) + (np.arange(cnt_c.sum()) - np.repeat(np.cumsum(cnt_c) - cnt_c, cnt_c))]
-        qx, qy = [], []
-        for pi, pj, vi in pil:
-            ii, jj = pi[col], pj[col]
-            qx.append(X1[ii, jj] + (zm[sg] - Z1[ii, jj]) * SX[ii, jj])
-            qy.append(Y1[ii, jj] + (zm[sg] - Z1[ii, jj]) * SY[ii, jj])
-        u, v = inverse_bilinear(x[pts[sg]], y[pts[sg]], qx[0], qy[0], qx[1], qy[1], qx[2], qy[2], qx[3], qy[3])
-        hit = _inside(u, v, 0.0)
-        mid_col = np.full(d.size, -1, np.int64)
-        hs = sg[hit][::-1]  # first hit (lowest candidate) wins: assign in reverse
-        mid_col[hs] = col[hit][::-1]
-        ka, kb = kk[a[d]], kk[b[d]]
-        other = np.where((ka == kb - 1) & (ka < nlay) & (mid_col >= 0), mid_col * nlay + ka, cell_a[d])
-        seg[d] = np.where(mid_col == cc[a[d]], cell_a[d], np.where(mid_col == cc[b[d]], cell_b[d], other))
-    cell[nn[a], rank[a]] = seg
+    zi[nn, rank] = zz
+    a = np.nonzero(nn[1:] == nn[:-1])[0] if nn.size > 1 else np.zeros(0, np.int64)
+    cell[nn[a], rank[a]] = seg_cell[a]
     # drop segments of exactly zero thickness (pinched-out layers, the repeated depths of a missing section):
     # they add 0 to every time and their interfaces have R = 0 once Earth merges them, so the result is the
     # same bits; a line whose segments all have zero thickness keeps its first one
@@ -405,6 +721,6 @@ def vertical_lines(coords: np.ndarray, zcorn: np.ndarray, x: np.ndarray, y: np.n
         if pad.any():
             cell[pad, r] = cell[pad, last[pad] - 1]
     rep = {"lines": int(n), "outside": int((~two).sum()), "segments_max": int(m2),
-           "segments_before_dropping_zero_thickness": int(m), "column_switches": n_switch,
-           "candidate_pairs": int(P.size), "crossings": int(nn.size), "rows_with_crossings": int(rows.size)}
+           "segments_before_dropping_zero_thickness": int(m), **counts, "candidate_pairs": int(P.size),
+           "interface_crossings": n_cross, "boundaries": int(nn.size), "rows_with_crossings": int(rows.size)}
     return zi, cell, rep
