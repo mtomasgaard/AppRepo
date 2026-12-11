@@ -24,6 +24,13 @@ model for comparison, and a 1000 x 1000 lattice x 50 layers (1e6 traces) for the
 case runs in its own process: ``peak_rss_gb`` is that process's peak resident memory during
 ``synthesize`` (the high-water mark is reset after the model is built and the kernels are warm; it
 includes the model arrays and the output), ``model_gb`` the bytes of vp, vs, rho and the interfaces.
+
+Step 5 (``--suite step5``, writes ``bench_step5_<date>.json``): 1e6 traces, 1 / 2 / 4 threads, 4
+one-thread processes, chunk, psf passes, the Drogon grid with 10 realisations x 4 steps
+(docs/seismic/performance.md). A new machine: ``--only 1d_1e5x150_threads1,psf_1e5x150_threads1,
+1d_1e5x150_allcores,psf_1e5x150_allcores`` (~2 minutes; ``_only`` file). On Windows and macOS the
+high-water mark cannot be reset, so ``peak_rss_gb`` there is the whole process's peak
+(``peak_is_during_synthesize`` false).
 """
 
 from __future__ import annotations
@@ -112,7 +119,7 @@ def environment() -> dict:
             if line.startswith("MemTotal"):
                 mem = round(int(line.split()[1]) / 1024 ** 2, 1)
     except OSError:
-        pass
+        mem = _windows_memory_gb()
     cpu = platform.processor()
     try:
         for line in open("/proc/cpuinfo"):
@@ -157,6 +164,59 @@ def _rss_gb(key: str) -> float | None:
     return None
 
 
+def _windows_memory_gb() -> float | None:
+    """Installed memory on Windows (GlobalMemoryStatusEx), None elsewhere or on failure."""
+    try:
+        import ctypes
+
+        class MS(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)] + [
+                (n, ctypes.c_uint64) for n in ("total", "avail", "page_total", "page_avail", "virt_total",
+                                               "virt_avail", "ext_avail")]
+
+        m = MS()
+        m.dwLength = ctypes.sizeof(MS)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return round(m.total / 1024 ** 3, 1)
+    except (AttributeError, OSError):
+        pass
+    return None
+
+
+def _peak_rss_gb(reset: bool) -> float | None:
+    """Peak resident memory of this process (GB). Linux: VmHWM, reset before the timed call when ``reset``;
+    elsewhere the peak since the process started (model build and warm-up included): ``ru_maxrss`` on
+    macOS, the peak working set on Windows."""
+    if reset or sys.platform.startswith("linux"):
+        return _rss_gb("VmHWM")
+    try:
+        import resource
+
+        return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 3, 3)  # bytes on macOS
+    except ImportError:
+        pass
+    try:  # Windows: GetProcessMemoryInfo -> PeakWorkingSetSize
+        import ctypes
+        from ctypes import wintypes
+
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                               "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                               "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+        c = PMC()
+        c.cb = ctypes.sizeof(PMC)
+        if k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb):
+            return round(c.PeakWorkingSetSize / 1024 ** 3, 3)
+    except (AttributeError, OSError):
+        pass
+    return None
+
+
 def psf_case(spec: dict) -> dict:
     """One psf (or 1d) case, run in this process; returns the record."""
     os.environ["LOGATLAS_NUMBA"] = "1" if spec["numba"] else "0"
@@ -185,9 +245,7 @@ def psf_case(spec: dict) -> dict:
         t0 = time.perf_counter()
         out = seis.synthesize(e, w, **kw)
         total = time.perf_counter() - t0
-    import resource
-
-    peak = _rss_gb("VmHWM") if reset else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2
+    peak = _peak_rss_gb(reset)
     r = out.report
     rec = {"method": method, "precision": "double", **spec}
     try:
@@ -311,8 +369,9 @@ def drogon_case(spec: dict) -> dict:
         try:
             with open("/proc/self/clear_refs", "w") as fh:
                 fh.write("5")
+            reset = True
         except OSError:
-            pass
+            reset = False
         t0 = time.perf_counter()
         out = seis.synthesize(earth, w, batch_callback=lambda idx, cube, *rest: seen.append(idx), **kw)
         total = time.perf_counter() - t0
@@ -322,7 +381,8 @@ def drogon_case(spec: dict) -> dict:
             "samples": int(r["window"]["n"]), "seconds_inputs_and_rock_physics": round(t_inputs, 2),
             "seconds_geometry": round(t_geom, 2), "seconds_synthesize": round(total, 2),
             "seconds_per_element": round(total / n_el, 3), "seconds_per_realisation_4_steps": round(total / nr, 2),
-            "counts": r["counts"], "timings": r["timings"], "peak_rss_gb": _rss_gb("VmHWM"), "kernels": r["kernels"]}
+            "counts": r["counts"], "timings": r["timings"], "peak_rss_gb": _peak_rss_gb(reset), "kernels": r["kernels"],
+            "peak_is_during_synthesize": reset}
 
 
 def step5_cases(quick: bool) -> list[dict]:
@@ -354,6 +414,12 @@ def step5_cases(quick: bool) -> list[dict]:
     for passes, mem in ((1, 8.0), (3, 0.5)):  # all stacks in one pass vs one stack per pass (memory_gb)
         c.append({"id": f"psf_1e5x150_passes{passes}", "method": "psf", "traces": 100_000, "layers": 150,
                   "elements": 1, "angle_stretch": True, "numba": True, "memory_gb": mem})
+    # a new machine (performance.md, recipe; only with --only): every core, NUMBA_NUM_THREADS if set
+    th_all = int(os.environ.get("NUMBA_NUM_THREADS") or os.cpu_count() or 1)
+    c.append({"id": "1d_1e5x150_allcores", "method": "1d", "traces": 100_000, "layers": 150, "elements": 2,
+              "angle_stretch": True, "numba": True, "threads": th_all, "on_request": True})
+    c.append({"id": "psf_1e5x150_allcores", "method": "psf", "traces": 100_000, "layers": 150, "elements": 1,
+              "angle_stretch": True, "numba": True, "threads": th_all, "on_request": True})
     # throughput: 4 one-thread processes at once (each its own element) vs one 4-thread process (threads4)
     c.append({"id": "1d_1e5x150_4procs_x_1thread", "method": "1d", "traces": 100_000, "layers": 150, "elements": 2,
               "angle_stretch": True, "numba": True, "threads": 1, "concurrent": 4})
@@ -382,7 +448,7 @@ def step5_main(a) -> None:
     mem_gb = env.get("memory_gb") or 0.0
     only = set(a.only.split(",")) if a.only else None
     for c in step5_cases(a.quick):
-        if c["id"] in done or (only and c["id"] not in only):
+        if c["id"] in done or (only and c["id"] not in only) or (c.get("on_request") and not only):
             continue
         if not c.get("drogon"):
             est = estimate_gb(c)

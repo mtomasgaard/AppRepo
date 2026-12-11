@@ -25,7 +25,10 @@ push at every stable point; keep this file current.
 * `docs/seismic/design.md` - the design the implementation follows; section 12 records deviations.
 * `docs/seismic/methods.md` - what the engine computes, measured accuracies (each a named test),
   performance (what / how / why / result), limits.
-* `docs/seismic/bench/` - raw benchmark JSON (`scripts/bench_seismic.py`).
+* `docs/seismic/README.md` - quick start for users (inputs, methods, outputs, the Drogon demo).
+* `docs/seismic/performance.md` - performance and settings: seconds per realisation-step, memory,
+  threads / processes, chunk, precision, psf passes, and a recipe to rescale on another machine.
+* `docs/seismic/bench/` - raw benchmark JSON (`scripts/bench_seismic.py`, `scripts/seismic_demo_4d.py`).
 
 ## Plan and state
 
@@ -35,8 +38,8 @@ push at every stable point; keep this file current.
 | 2 | Design (`design.md`) reconciled with the research | lead session | done (draft 2) |
 | 3 | Core: wavelets, reflectivity, geometry -> times, method 1d, angle stacks, batch, 4D outputs, tests, methods note | subagent | done (commits f35b119, ffc9729, 1a5dc13, 1e4853c) |
 | 4 | Method psf (vertical-time resolution function), depth output, tests, figures | subagent | done (see "Step 4 state") |
-| 5 | Adapters (xtgeo / zcorn, lattice resampling), SEG-Y / npz, quick-start, a 4D demo on a sample grid, speed-ups, large benchmarks | subagent | running |
-| 6 | Independent theory review, then fixes | reviewer subagent | not started |
+| 5 | Adapters (xtgeo / zcorn, lattice resampling), SEG-Y / npz, quick-start, a 4D demo on a sample grid, speed-ups, large benchmarks | subagent | done (commits a7e1dfa, e890478, a2abe9d, b9f4f50, 7ea957a, 02cd3db, 94c6034 and the step-5 close; see "Step 5 state") |
+| 6 | Independent theory review, then fixes | reviewer subagent | next (not started) |
 
 Assumptions not confirmed by the user: engine in this repo as `logatlas/seismic/`, usable from
 Python with numpy arrays, no UI; input arrays `(..., ni, nj, nk)` with batch dims in front.
@@ -155,6 +158,26 @@ second `-q` hides the summary line: drop it, or look for F / E in the progress d
   lines on threads; `NUMBA_NUM_THREADS` also sets FFT workers. Demo: 233 -> 108 s (1d 52 -> 13 s, geometry
   47 -> 17 s, psf 124 -> 73 s), outputs identical. design.md items 36-37 (what was not done and why). Next: large benchmarks
   `scripts/bench_seismic.py --suite step5` (bench_step5_<date>.json, `--resume`), then performance.md.
+* Piece 6 (step 5 done): large benchmarks `bench_step5_2026-12-11.json` (24 cases, one run of 27 min, commit 94c6034)
+  and its repeat `bench_step5_2026-12-10.json` (17 cases, 1.0-1.6x slower on another VM instance);
+  `docs/seismic/performance.md` (settings rules with the numbers behind them, recipe to rescale on the
+  user's VDI), figure `img/perf_step5.png` (`scripts/seismic_perf_figure.py`). Headline, 4 cores: 1d
+  1e6 x 150 33 s per realisation-step (4.1e7 placements/s), psf 42-76 s (1 pass single / 3 passes
+  double); Drogon 10 x 4: 1d 98-108 s, psf 598 s; threads 3.6x (1d) / 2.7-3.1x (psf) on 4 cores,
+  4 one-thread processes 3.9x / 4.2x at 4x memory. `bench_seismic.py`: `allcores` cases for a new
+  machine (`--only`), peak memory also on Windows / macOS. Test `test_psf_passes_do_not_change_the_result`
+  (3 passes = 1 pass, bit for bit). Suite: 148 passed with Numba; 105 passed + 43 skipped with
+  `LOGATLAS_NUMBA=0`. Recipe run here: `bench_step5_2026-12-11_only.json` (53 s).
+
+### For step 6 (independent theory review)
+
+Start from methods.md (equations, measured accuracies, section 13 limits) and design.md 12 (37
+deviations). Look hardest at: the psf dip correction and the Hilbert-tail period when interfaces are
+post-critical (methods 7a; the Drogon model is post-critical at 25 deg); vertical lines through
+inclined pillars and the empty fault-gap traces (methods 3.1a, 0.15 % of the Drogon lattice); the
+thin-cell merge and the fill modes in the layer build (methods 3.2); the time-shift volume and the
+per-trace skip (1d exact, psf whole element only). The compiled kernels are bit-identical to the numpy
+references (`tests/test_seismic_speed.py`), so the theory can be checked on the numpy code.
 
 ## Lead-session checks after step 4 (2026-12-10)
 

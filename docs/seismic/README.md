@@ -128,7 +128,11 @@ given machine (threads, precision, chunk, memory): [performance.md](performance.
 * `angle_stretch=True` costs one synthesis per sub-angle: 3x the synthesis of `False` - keep it when it is right.
 * A fixed `window` saves the pre-pass; `skip_unchanged=True` copies what did not change.
 * psf: `Illumination(precision="single")` halves the spectra (difference 1e-7 of the peak); raise `memory_gb`
-  where RAM allows so all stacks go in one pass.
+  where RAM allows so all stacks go in one pass (1.4-1.8x faster).
+* Cores: one process uses every logical processor (`NUMBA_NUM_THREADS`, set before Python starts, to change it);
+  4 threads gave 3.6x (1d) and 2.7-3.1x (psf). To time your machine:
+  `scripts/bench_seismic.py --suite step5 --only 1d_1e5x150_threads1,psf_1e5x150_threads1,1d_1e5x150_allcores,psf_1e5x150_allcores`
+  (performance.md, last section).
 
 ## 10. The Drogon demo
 

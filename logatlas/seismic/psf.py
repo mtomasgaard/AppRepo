@@ -530,7 +530,8 @@ def run(earth, plans, wavs, ill: Illumination, pre: Prepass, *, reflectivity, zo
     if len(groups) > 1:
         A_note = (f"psf: spectra in {len(groups)} passes (one per stack; memory_gb={ill.memory_gb:g}); one pass needs "
                   f"memory_gb >= {sum(nsets) * per_set / 1024 ** 3:.1f} and shares the layer stacks and DTFT "
-                  "exponentials of all stacks (1.8x faster at 1e5 traces x 150 layers, docs/seismic/performance.md)")
+                  "exponentials of all stacks (1.4-1.8x faster at 1e5 traces x 150 layers, 1.7x at 1e6; "
+                  "docs/seismic/performance.md)")
         rep["assumed"].append(A_note)
     A_ = rep["assumed"]
     A_.append(f"psf: stationary resolution function, constant reference velocity {v:.1f} m/s for the dip <-> lateral "
