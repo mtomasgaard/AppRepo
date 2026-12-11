@@ -344,14 +344,17 @@ default is `angles=[0]`.
 **Near a critical angle** (review, step 6). R(theta) has a square-root branch point at a critical angle
 (`sin theta = Vp1 / Vp2`, or `Vp1 / Vs2`), and Gauss-Legendre over a range containing it is far off:
 case H (critical 38.68 deg), stack 30-45, n_q = 3: 23 % of the stack mean (5 points 10 %, 21 points
-2 %); a range ending 0.7 deg below it (28-38): 0.4 %. Interfaces whose critical angle lies within one
-range width of the stack (`reflection.branch_near`) therefore get product-integration weights
-`W_q = 1/(b - a) int_a^b R(theta) L_q(theta) dtheta` (`L_q` the Lagrange basis of the sub-angles; the
-range cut at the critical angles and each piece mapped by `theta = l + (u - l) sin^2(pi s / 2)`, which
-makes the branch point analytic; 16 Gauss nodes per piece) in place of `omega_q / 2 R(theta_q)`;
-`sum_q W_q w(c_q t)` is then the stack mean up to the interpolation of the stretched wavelet between
-sub-angles. Measured (`test_stack_across_a_critical_angle`; coefficient against adaptive quadrature:
-1e-15 with the critical angle inside the range, at most 8e-7 with it just outside): without the stretch
+2 %); a range ending 0.7 deg below it (28-38): 0.4 %. Interfaces whose critical angle lies within
+`reflection.near_width(n_q)` range widths of the stack (0.75 for n_q = 3, 0.24 for 5: where the
+Gauss-Legendre error `~rho^-2n` from the branch point equals the 3-point value at 0.75 widths) therefore
+get product-integration weights `W_q = 1/(b - a) int_a^b R(theta) L_q(theta) dtheta` (`L_q` the Lagrange
+basis of the sub-angles; the range cut at the critical angles and each piece mapped by
+`theta = l + (u - l) sin^2(pi s / 2)`, which makes the branch point analytic; 12 Gauss nodes per piece,
+real arithmetic below both critical angles) in place of `omega_q / 2 R(theta_q)`; `sum_q W_q w(c_q t)` is
+then the stack mean up to the interpolation of the stretched wavelet between sub-angles. Just beyond the
+window Gauss-Legendre is within 2.4e-5 of |R| (case H; Drogon's base 4e-6 absolute; at half a width
+8e-5). Measured (`test_stack_across_a_critical_angle`; coefficient against adaptive quadrature: 1e-11
+with the critical angle inside the range, at most 6e-7 with it just outside): without the stretch
 the stack is exact at any n_q; with it, across the critical angle, 4e-4 of the peak at n_q = 3 and 2e-6
 at n_q = 5 (the report notes this: use `n_q=5` for such stacks). Other interfaces are unchanged (the
 same bits as before). Their count is `report["counts"]["near_critical_pairs"]`; those with a complex

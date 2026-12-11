@@ -208,8 +208,9 @@ def test_stack_quadrature_convergence_and_average_first():
 def test_stack_across_a_critical_angle():
     """Review (step 6): R(theta) has a square-root branch point at a critical angle, so Gauss-Legendre over
     a stack range containing it (or ending just below it) is far off: case H (critical 38.682 deg), stack
-    30-45, n_q = 3: 23 % of the stack mean. Interfaces with a critical angle within one range width of the
-    stack are integrated exactly against the sub-angle interpolation (product integration). Reference: the
+    30-45, n_q = 3: 23 % of the stack mean. Interfaces with a critical angle within 0.75 range widths of the
+    stack (n_q = 3; ``reflection.near_width``) are integrated exactly against the sub-angle interpolation
+    (product integration); just beyond, Gauss-Legendre is within 2.4e-5 of |R|. Reference: the
     mean of 3000 single-angle traces (midpoint rule; its own error is O(h^1.5) at the kink: 8e-6 here), and an
     adaptive quadrature of the coefficient."""
     w = seis.Wavelet.ricker(F)
@@ -239,6 +240,20 @@ def test_stack_across_a_critical_angle():
     ref = [quad(lambda t, f=f: f(complex(seis.rpp(*A, *B, t))), 30, 45, points=[tc], limit=400)[0] / 15
            for f in (np.real, np.imag)]
     assert abs(Rr[0, 0, 0] + 1j * Ri[0, 0, 0] - (ref[0] + 1j * ref[1])) < 1e-8 * abs(ref[0] + 1j * ref[1])
+    # the window: 0.75 range widths at n_q = 3; just inside it exact, just beyond it Gauss-Legendre within 3e-5
+    from logatlas.seismic import reflection
+
+    assert abs(reflection.near_width(3) - 0.75) < 1e-12
+    for d, near in ((7.4, True), (7.6, False), (-7.4, True), (-7.6, False)):  # range width 10 deg
+        a = tc + d if d > 0 else tc + d - 10.0
+        p = seis.angle_plan(stacks=[(a, a + 10.0)], n_q=3, angle_stretch=False)[0]
+        info = {}
+        Rr, Ri, _ = seis.interface_reflectivity(*m, p.theta, p.weights, "zoeppritz", True, span=p.span, info=info)
+        got = Rr[0, 0, 0] + 1j * (Ri[0, 0, 0] if Ri is not None else 0.0)
+        ref = complex(*(quad(lambda t, f=f: f(complex(seis.rpp(*A, *B, t))), a, a + 10.0, epsabs=1e-14,
+                                  epsrel=1e-13)[0] / 10.0 for f in (np.real, np.imag)))
+        assert (info.get("near", 0) == 1) == near
+        assert abs(got - ref) < (1e-8 if near else 3e-5) * abs(ref), (d, abs(got - ref) / abs(ref))
     # linear forms: a stack reaching beyond the critical angle raises (as a single angle beyond it does)
     with pytest.raises(ValueError, match="critical"):
         seis.synthesize(e, w, stacks=[(30, 40)], reflectivity="aki-richards", **kw)

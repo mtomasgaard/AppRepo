@@ -488,14 +488,18 @@ Step 5:
 
 Step 6 (independent theory review; methods.md "Review" lists every item checked):
 
-38. Stack quadrature near a critical angle: interfaces with a critical angle within one range width
-    of the stack get product-integration weights (exact R integrated against the Lagrange basis of
-    the Gauss-Legendre sub-angles, the range cut at the branch points) instead of Gauss-Legendre,
-    which is up to 23 % off there (R has a square-root branch point). Clearly better: exact without
-    the stretch, 4e-4 / 2e-6 of the peak with it at n_q 3 / 5, other interfaces bit-identical; cost
-    only for the flagged interfaces. The linear forms now raise when a stack's range reaches beyond
-    a critical angle (before, only when a sub-angle did). `StackPlan.span` carries the range; the psf
-    pre-pass tests the range's upper angle for complex coefficients.
+38. Stack quadrature near a critical angle: interfaces with a critical angle within 0.75 range widths
+    of the stack (n_q = 3; `reflection.near_width`) get product-integration weights (exact R
+    integrated against the Lagrange basis of the Gauss-Legendre sub-angles, the range cut at the
+    branch points) instead of Gauss-Legendre, which is up to 23 % off there (R has a square-root
+    branch point); just beyond the window Gauss-Legendre is within 2.4e-5 of |R|. Clearly better:
+    exact without the stretch, 4e-4 / 2e-6 of the peak with it at n_q 3 / 5, other interfaces
+    bit-identical; cost only for the flagged interfaces (first a whole range width and 16 nodes in
+    complex arithmetic: the demo's 1d reflectivity took 73 s for 5.3 million flagged pairs; now 12
+    nodes, real arithmetic below critical, 2.7 instead of 18.8 microseconds per pair). The linear forms
+    now raise when a stack's range reaches beyond a critical angle (before, only when a sub-angle
+    did). `StackPlan.span` carries the range; the psf pre-pass tests the range's upper angle for
+    complex coefficients.
 39. Vertical lines through inclined pillars (31, 32): the line is also cut where it meets a column's
     side surface (the pillar quad at each depth: one quadratic per side), so a column switch inside
     a layer, an entry or exit through a fault plane or the grid's side and a column passed through

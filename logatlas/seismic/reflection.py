@@ -180,16 +180,29 @@ def rpp(vp1, vs1, rho1, vp2, vs2, rho2, theta, method: str = "zoeppritz"):
     return normal(*args[:6]) + 0.0 * args[6]
 
 
-NEAR_NODES = 16  # Gauss-Legendre nodes per piece of the stack range in the near-critical integration
+NEAR_NODES = 12  # Gauss-Legendre nodes per piece of the stack range in the near-critical integration
 
 
-def branch_near(a1, b1, a2, b2, span) -> np.ndarray:
+def near_width(n_q: int) -> float:
+    """How far (in range widths) from a stack's range a critical angle still gets product integration.
+
+    Gauss-Legendre with ``n`` points on a range has an error ~ ``rho^-2n`` from a branch point on the real
+    axis at ``x = 1 + 2 d / w`` beyond the range's end (``rho = x + sqrt(x^2 - 1)``; d the distance, w the
+    range width). The window is where that equals the 3-point value at three quarters of a width
+    (x = 2.5): 0.75 for n_q = 3, 0.24 for 5, 2.1 for 2. Just beyond it the 3-point error is 2.4e-5 of |R|
+    (case H, range wholly beyond critical; 1.5e-5 below critical; Drogon's base: 4e-6 absolute), the level
+    of the wavelet tables; at half a width it is up to 8e-5, closer it grows to 23 % across the angle."""
+    x = 2.5
+    rho = (x + math.sqrt(x * x - 1.0)) ** (3.0 / max(int(n_q), 1))
+    return 0.25 * (rho + 1.0 / rho) - 0.5
+
+
+def branch_near(a1, b1, a2, b2, span, n_q: int = 3) -> np.ndarray:
     """Pairs with a branch point of R(theta) (a critical angle: ``sin theta = a1 / a2`` or ``a1 / b2``)
-    within one range width of the stack ``span = (lo, hi)`` (radians): ``[lo - w, hi + w]``, ``w = hi - lo``.
-    There R(theta) has a square-root singularity that Gauss-Legendre over the range integrates badly
-    (methods.md 7)."""
+    within :func:`near_width` range widths of the stack ``span = (lo, hi)`` (radians). There R(theta) has a
+    square-root singularity that Gauss-Legendre over the range integrates badly (methods.md 7)."""
     lo, hi = float(span[0]), float(span[1])
-    w = hi - lo
+    w = (hi - lo) * near_width(n_q)
     s_lo = math.sin(max(lo - w, 0.0))
     s_hi = math.sin(min(hi + w, 0.5 * math.pi))
     return ((a2 * s_lo <= a1) & (a1 <= a2 * s_hi)) | ((b2 * s_lo <= a1) & (a1 <= b2 * s_hi))
@@ -202,35 +215,46 @@ def stack_weights_near(a1, b1, r1, a2, b2, r2, span, theta, m: int = NEAR_NODES)
     ``1 / (hi - lo) int R(theta) w(t cos theta) dtheta`` up to the interpolation of the stretched wavelet
     in theta (smooth), whatever R does in the range. The range is cut at the critical angles inside it
     (``sin theta = a1 / a2``, ``a1 / b2``) and each piece mapped by ``theta = l + (u - l) sin^2(pi s / 2)``,
-    which turns the square-root branch point at either end into an analytic integrand; ``m``
-    Gauss-Legendre nodes in ``s`` per piece."""
+    which turns the square-root branch point at either end into an analytic integrand (and clusters the
+    nodes towards a branch point just outside); ``m`` Gauss-Legendre nodes in ``s`` per piece. Pieces
+    below both critical angles are evaluated in real arithmetic (R is real there)."""
     a1, b1, r1, a2, b2, r2 = (np.asarray(v, dtype=np.float64).ravel() for v in (a1, b1, r1, a2, b2, r2))
     lo, hi = float(span[0]), float(span[1])
     theta = np.atleast_1d(np.asarray(theta, dtype=np.float64))
+    n = a1.size
     with np.errstate(invalid="ignore", divide="ignore"):
-        cp = np.where(a2 > a1, np.arcsin(np.minimum(a1 / a2, 1.0)), hi)
-        cs = np.where(b2 > a1, np.arcsin(np.minimum(a1 / b2, 1.0)), hi)
-    c1 = np.clip(np.minimum(cp, cs), lo, hi)
+        cp = np.where(a2 > a1, np.arcsin(np.minimum(a1 / a2, 1.0)), np.inf)
+        cs = np.where(b2 > a1, np.arcsin(np.minimum(a1 / b2, 1.0)), np.inf)
+    cmin = np.minimum(cp, cs)
+    c1 = np.clip(cmin, lo, hi)
     c2 = np.clip(np.maximum(cp, cs), lo, hi)
-    edges = np.stack([np.full(a1.shape, lo), c1, c2, np.full(a1.shape, hi)], axis=1)  # (n, 4)
+    edges = np.stack([np.full(n, lo), c1, c2, np.full(n, hi)], axis=1)  # (n, 4)
+    pi_, j = np.nonzero(edges[:, 1:] > edges[:, :-1])  # pieces of non-zero length, by pair
+    L, U = edges[pi_, j], edges[pi_, j + 1]
     x, gw = np.polynomial.legendre.leggauss(int(m))
     sn = 0.5 * (x + 1.0)
     g = np.sin(0.5 * math.pi * sn) ** 2
     dg = 0.5 * math.pi * np.sin(math.pi * sn) * (0.5 * gw)  # d theta / ds times the node weight on [0, 1]
-    L = edges[:, :-1, None]
-    U = edges[:, 1:, None]
-    th = (L + (U - L) * g[None, None, :]).reshape(a1.size, -1)  # (n, 3 m)
-    wt = ((U - L) * dg[None, None, :]).reshape(a1.size, -1)
-    med = [np.repeat(v[:, None], th.shape[1], axis=1).ravel() for v in (a1, b1, r1, a2, b2, r2)]
-    R = zoeppritz_complex(*med, np.sin(th).ravel()).reshape(th.shape)
+    th = L[:, None] + (U - L)[:, None] * g[None, :]  # (pieces, m)
+    wt = (U - L)[:, None] * dg[None, :]
+    real = U <= cmin[pi_]  # every node below both critical angles
+    R = np.empty(th.shape, dtype=np.complex128)
+    for sel, cplx in ((real, False), (~real, True)):
+        if not sel.any():
+            continue
+        med = [np.repeat(v[pi_[sel]][:, None], m, axis=1).ravel() for v in (a1, b1, r1, a2, b2, r2)]
+        sv = np.sin(th[sel]).ravel()
+        R[sel] = (zoeppritz_complex(*med, sv) if cplx else zoeppritz_real(*med, sv)[0]).reshape(-1, m)
     nq = theta.size
-    out = np.empty((a1.size, nq), dtype=np.complex128)
+    out = np.zeros((n, nq), dtype=np.complex128)
     for q in range(nq):
         Lq = np.ones(th.shape)
-        for j in range(nq):
-            if j != q:
-                Lq = Lq * (th - theta[j]) / (theta[q] - theta[j])
-        out[:, q] = (R * wt * Lq).sum(axis=1) / (hi - lo)
+        for k in range(nq):
+            if k != q:
+                Lq = Lq * (th - theta[k]) / (theta[q] - theta[k])
+        part = (R * wt * Lq).sum(axis=1) / (hi - lo)
+        out[:, q] = (np.bincount(pi_, weights=part.real, minlength=n)
+                     + 1j * np.bincount(pi_, weights=part.imag, minlength=n))
     return out
 
 
@@ -247,10 +271,11 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
     same bits (``tests/test_seismic_synth.py``).
 
     ``span = (lo, hi)`` (radians): the stack's angle range, ``theta`` / ``weights`` its Gauss-Legendre
-    sub-angles. For exact Zoeppritz, pairs with a critical angle within one range width of it
-    (:func:`branch_near`) get the product-integration weights of :func:`stack_weights_near` instead
-    of ``weights[q] * R(theta_q)`` (Gauss-Legendre is up to 23 % off there: methods.md 7); the other
-    pairs are unchanged (``info["near"]`` counts the others when a dict is given). The linear forms raise when
+    sub-angles. For exact Zoeppritz, pairs with a critical angle near it (:func:`branch_near`,
+    :func:`near_width`: 0.75 range widths for 3 sub-angles) get the product-integration weights of
+    :func:`stack_weights_near` instead of ``weights[q] * R(theta_q)`` (Gauss-Legendre is up to 23 % off
+    there: methods.md 7); the other pairs are unchanged (``info["near"]`` counts the near ones when a dict
+    is given). The linear forms raise when
     any angle of the span is beyond a critical angle.
 
     This is the function the PSF method reuses: per batch element and stack it gives the
@@ -293,7 +318,7 @@ def interface_reflectivity(vp, vs, rho, theta, weights=None, method: str = "zoep
             a1, b1 = vp[:, :-1], vs[:, :-1]
             a2, b2 = vp[:, 1:], vs[:, 1:]
             same = (a1 == a2) & (b1 == b2) & (rho[:, :-1] == rho[:, 1:])
-            near = branch_near(a1, b1, a2, b2, span) & ~same
+            near = branch_near(a1, b1, a2, b2, span, nq) & ~same
             if not near.any():
                 near = None
         Ri = None

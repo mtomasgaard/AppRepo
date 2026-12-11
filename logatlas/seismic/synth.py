@@ -343,9 +343,10 @@ def synthesize(earth: Earth, wavelet, *, method: str = "1d", stacks=None, angles
                  "Re(R) w + Im(R) H[w]")
     near = counts.get("near_critical_pairs", [0] * len(plans))
     if any(near):
-        A.append(f"{sum(near)} interface-elements have a critical angle within one range width of their stack: their stack "
-                 "coefficients are integrated over the range exactly (product integration against the sub-angles; "
-                 "Gauss-Legendre is up to 23 % off there)")
+        A.append(f"{sum(near)} interface-elements have a critical angle in or near their stack's range "
+                 "(reflection.near_width: within 0.75 range widths for n_q=3): their stack coefficients are integrated "
+                 "over the range exactly (product integration against the sub-angles; Gauss-Legendre is up to 23 % "
+                 "off there)")
         if any(n and not p.average and len(p.theta) < 5 for n, p in zip(near, plans)):
             A.append("near-critical stacks with the angle stretch: the stretched wavelet is interpolated between the n_q "
                      "sub-angles, 4e-4 of the peak at n_q=3 across a critical angle, 2e-6 at n_q=5 (methods.md 7)")
