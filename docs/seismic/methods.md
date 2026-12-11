@@ -156,11 +156,13 @@ the line length outside its cell's hexahedron, against 0.41 % before step 6; 506
 points that miss lie in the side neighbour's cell of the same layer (the side-surface convention
 above), the other 66 (0.005 % of the length) were not classified. The step-6 change moves Drogon's base 1d stack by 3.0 % of the data RMS
 (per trace: p50 0, p90 2.5 %, p99 18 %), the base time shift of monitor 3 by at most 0.7 ms (p99
-0.006 ms), and gives 568 fault-gap traces their reflection. On Drogon (pillars move up to 322 m, median 32 m, over
+0.006 ms), and gives 568 fault-gap traces their reflection.
+
+On Drogon (pillars move up to 322 m, median 32 m, over
 a median 43 m depth range; 64 % move more than a quarter of the 75 m cells) the base 1d stack with
-`"vertical"` differs from `"exact"` by 0.69 of the data's RMS over all traces (per trace: median
-0.24, p90 1.27; 62 % of the traces above 0.1), the grid top moves by 0.4 m median, 6.8 m p90, 79 m
-at most (12.5 m lattice, 480608 traces; `scripts/seismic_demo_4d.py --check-pillars`,
+`"vertical"` differs from `"exact"` by 0.68 of the data's RMS over all traces (per trace: median
+0.24, p90 1.27; 62 % of the traces above 0.1), the grid top moves by 0.4 m median, 6.9 m p90, 79 m
+at most (12.5 m lattice, 481343 traces, step-6 geometry; `scripts/seismic_demo_4d.py --check-pillars`,
 `docs/seismic/bench/demo4d_*.json`): the approximation is not usable on such grids.
 
 ### 3.2 Media per trace (`earth.py`)

@@ -1,0 +1,228 @@
+{
+ "what": "Drogon 4D demo (scripts/seismic_demo_4d.py): base + 3 monitors, one stack 5-25 deg, illustrative rock physics and waterflood",
+ "command": ".venv/bin/python scripts/seismic_demo_4d.py --check-pillars",
+ "environment": {
+  "date": "2026-12-11T18:05:10",
+  "commit": "ac8aa43",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cores": 4,
+  "memory_gb": 15.7,
+  "python": "3.13.18",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "numba": "0.68.1",
+  "numba_threads": 4
+ },
+ "timings_s": {
+  "inputs_and_rock_physics_s": 1.25,
+  "geometry_s": 18.66,
+  "synthesize_1d_s": 19.24,
+  "synthesize_psf_s": 68.63,
+  "attributes_and_figures_s": 2.5,
+  "total_s": 110.31
+ },
+ "lattice": {
+  "x0": 456057.8038472738,
+  "y0": 5936001.135966085,
+  "azimuth": 60.096976262403665,
+  "dx": 12.5,
+  "dy": 12.5,
+  "nx": 555,
+  "ny": 874,
+  "right_handed": false,
+  "inline0": 1,
+  "inline_step": 1,
+  "xline0": 1,
+  "xline_step": 1
+ },
+ "traces": 485070,
+ "segments_per_trace": 94,
+ "traces_outside": 3723,
+ "grid": [
+  92,
+  146,
+  67
+ ],
+ "geometry_report": {
+  "pillars": "exact",
+  "pillar_deviation_max_m": 322.02083199357014,
+  "pillar_deviation_median_m": 32.07247895927789,
+  "pillar_deviation_p90_m": 85.77484218607441,
+  "reference_depth_m": 1732.5762493103985,
+  "negative_thickness_cells": 0,
+  "most_negative_thickness_m": 0.0,
+  "nan_depths": 353685,
+  "outside_traces": 3723,
+  "source": "geogrid"
+ },
+ "vertical_lines": {
+  "lines": 485070,
+  "outside": 3723,
+  "segments_max": 94,
+  "segments_before_dropping_zero_thickness": 128,
+  "column_switches": 303099,
+  "entries_through_a_side": 8283,
+  "exits_through_a_side": 8071,
+  "cells_without_an_interface_crossing": 3693,
+  "fault_gap_lines": 568,
+  "candidate_pairs": 1380378,
+  "interface_crossings": 32126025,
+  "boundaries": 32446907,
+  "rows_with_crossings": 481347
+ },
+ "samples": 121,
+ "reports": {
+  "1d": {
+   "counts": {
+    "filled_cells": 1100,
+    "thin_cells_merged": 88550250,
+    "empty_traces": 3723,
+    "outside_traces": 3723,
+    "traces_computed": 1926114,
+    "traces_copied": 14166,
+    "postcritical_pairs": [
+     149512
+    ],
+    "near_critical_pairs": [
+     4447668
+    ]
+   },
+   "timings": {
+    "window_pass_s": 0.945,
+    "layers_s": 2.02,
+    "reflectivity_s": 10.775,
+    "synthesis_s": 4.103
+   },
+   "window": {
+    "domain": "time",
+    "start": 1.368,
+    "step": 0.004,
+    "n": 121,
+    "automatic": true
+   }
+  },
+  "psf": {
+   "counts": {
+    "filled_cells": 1100,
+    "thin_cells_merged": 88815012,
+    "empty_traces": 14892,
+    "outside_traces": 14892,
+    "traces_computed": 1940280,
+    "traces_copied": 0,
+    "elements_copied": 0,
+    "postcritical_pairs": [
+     149512
+    ],
+    "near_critical_pairs": [
+     4448163
+    ]
+   },
+   "timings": {
+    "window_pass_s": 0.938,
+    "layers_s": 2.188,
+    "reflectivity_s": 12.086,
+    "psf_dtft_s": 27.587,
+    "psf_fft_s": 16.239,
+    "psf_filter_s": 2.923,
+    "psf_inverse_s": 5.49,
+    "psf_total_s": 67.679
+   },
+   "window": {
+    "domain": "time",
+    "start": 1.368,
+    "step": 0.004,
+    "n": 121,
+    "automatic": true
+   }
+  }
+ },
+ "psf": {
+  "velocity_m_s": 2983.7984556325246,
+  "velocity_source": "thickness-weighted 2 dz / dt over the grid of the first batch element",
+  "max_dip_deg": 30.0,
+  "taper_deg": 5.0,
+  "user_function": false,
+  "dip_limit_deg": 35.0,
+  "dip_correction": true,
+  "angle_stretch": true,
+  "lateral_pad_m": 297.97518565841244,
+  "time_pad_s": 0.09323438978867107,
+  "lattice": [
+   555,
+   874
+  ],
+  "padded_lattice": [
+   605,
+   924
+  ],
+  "dx_m": 12.5,
+  "dy_m": 12.5,
+  "lattice_axes_east_north": [
+   [
+    0.8668704404483153,
+    0.49853348882190834
+   ],
+   [
+    0.4985334888219127,
+    -0.8668704404483127
+   ]
+  ],
+  "period_s": 1.848,
+  "time_step_s": 0.004,
+  "n_time": 462,
+  "n_freq": 216,
+  "f_band_hz": 116.83608421644743,
+  "wavelet_f_max_hz": [
+   117.77877807617186
+  ],
+  "spectrum_cut_rel": 1e-05,
+  "reflector_time_range_s": [
+   0.7005346103724911,
+   2.515465389627509
+  ],
+  "hilbert_support_in_period": true,
+  "precision": "double",
+  "passes": 1,
+  "freq_block": 7,
+  "spectra_bytes_per_pass": 5029205760,
+  "lateral_sampling": {
+   "wavelet": "ricker(30 Hz)",
+   "k_h_max_at_band_top": 0.2822335728583438,
+   "k_nyquist": 0.25132741228718347,
+   "f_alias_hz": 104.88134071522322,
+   "spectrum_at_f_alias_rel": 0.0001621479271885161,
+   "dx_needed_m": 11.1311798301423,
+   "dx_needed_for_warning_level_m": 13.665016988295962
+  },
+  "memory_gb_for_one_pass": 4.68
+ },
+ "warnings": {
+  "1d": [],
+  "psf": []
+ },
+ "attributes": {
+  "rms_1d_p99": 0.020679601245373075,
+  "rms_psf_p99": 0.02036997165751266,
+  "timeshift_ms_min": -0.8421400499623033,
+  "timeshift_ms_max": 0.641523521427434,
+  "base_peak_p99_5": 0.1785750687122345
+ },
+ "pillar_check": {
+  "what": "base, method 1d: pillars='vertical' (column at the mean depth) vs 'exact' (vertical lines)",
+  "traces_compared": 481343,
+  "rms_difference_over_rms_of_data_all_traces": 0.681831419467926,
+  "per_trace_rel_rms_p50_p90_p99": [
+   0.23956610262393951,
+   1.2715261697769165,
+   2.510441646575928
+  ],
+  "traces_with_rel_rms_above_0.1": 0.6183262247503339,
+  "grid_top_depth_difference_m_p50_p90_max": [
+   0.4160149368326529,
+   6.894857729964541,
+   78.63042027215783
+  ],
+  "seconds": 5.8
+ },
+ "peak_rss_gb": 13.32
+}
