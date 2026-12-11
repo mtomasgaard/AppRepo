@@ -14,7 +14,11 @@ Everything between the grid and vp / vs / rho is MADE UP for the demo and is not
   factor for mu), softened by 1 % per MPa of pore-pressure rise, mineral K 37, mu 44 GPa, 2.65 g/cc, brine
   K 2.8 GPa 1.03 g/cc, oil K 1.0 GPa 0.78 g/cc (Wood's mix); floodplain / offshore shale 2900 / 1350 m/s,
   2.40 g/cc; coal 2400 / 1100, 1.45; calcite 5200 / 2800, 2.65. The user's own rock-physics model replaces
-  :func:`rock_physics`; nothing else changes.
+  :func:`rock_physics`; nothing else changes. The exponent 4.5 (Krief's own is 3) makes the high-porosity
+  sands soft: oil-bearing upper-shoreface sand (porosity up to 0.38) reaches Vp 1850-2010 m/s, so on the
+  calcite stringers its critical angle is 20.9-22.7 deg, inside the 5-25 deg stack - the post-critical and
+  near-critical interfaces in the run report (step-6 review: units, Gassmann and Wood checked; plausible for
+  a soft sand on a cemented stringer, but at the soft end for 1.7 km).
 
 Seismic: a lattice of 12.5 m covering the grid (rotated with it), exact vertical traces through the
 corner-point cells, one stack 5-25 deg (3 sub-angles, stretched), 30 Hz Ricker, 4 ms, exact Zoeppritz, time

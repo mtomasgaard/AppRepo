@@ -424,6 +424,19 @@ peaks equal to the reflectivity up to 60 deg, which holds if their reflectivity 
 length (not stated). `dip_correction=False` gives `r cos(phi)` for comparison with tools that filter the
 vertical reflectivity grid without it. Both are tested (`test_planar_dipping_reflector`).
 
+*Why the factor holds beyond planar reflectors (review, step 6).* In the linearised (Born) picture the
+image at scattering wavenumber K is the derivative of the contrast function (at normal incidence
+`ln(Z) / 2`) along K: `i |K| L(K)`, L the Fourier transform of `ln(Z) / 2`. The engine's reflectivity is
+the vertical difference of the same function between vertically adjacent cells, whose transform is
+`i K_z L(K) = cos(phi_K) i |K| L(K)`, phi_K the angle of K from the vertical - the dip that H assigns to
+that wavenumber. Dividing by `cos(phi_K)` therefore turns the vertical-difference reflectivity into what
+the migration images for any linearised medium (faults, wedges, curved or crossing layers), not only for
+a planar interface; for one of jump r it is the statement above, `r delta(z - z0(x, y)) = r cos(phi)
+delta(n.x - d)`. Each term of a linearised angle-dependent coefficient is the vertical difference of a
+medium property and takes the same factor; theta is read about the reflector normal (design.md 12,
+item 21). Checked in the review: the derivation, and the planar-reflector test (on: r, off: `r cos phi`,
+both within 5e-5 r; section 7a.3).
+
 **Illumination A(phi, psi).** `max_dip` (default 45 deg; a number or a function of the dip azimuth),
 cosine taper over `taper` degrees (default 5): `A = 1` up to `max_dip`,
 `0.5 (1 + cos(pi (phi - max_dip) / taper))` in the taper, 0 beyond; or a user function `A(dip_deg,
@@ -470,7 +483,12 @@ events: times are each element's own exact `t_k` (or the base's, with `time_refe
   report gives the level, `f_alias` and the spacing needed: dx <= `v / (4 f_max sin phi_lim)` for the
   whole band (7.9 m at 30 Hz, 3000 m/s, 45 + 5 deg; 12.5 m warns, 4 m does not -
   `test_lattice_sampling_warning_and_report`). On a 25 m reservoir grid either refine or accept that
-  the steepest dips at the top of the band fold back (the report says how much).
+  the steepest dips at the top of the band fold back (the report says how much). Model dips steeper than `phi_lim`
+  are outside the aperture but not outside the lattice's alias range: with the whole-band spacing their
+  content folds back into the cone at the top of the band (a 60 deg model dip with `phi_lim` 50 deg lands
+  inside the cone from the wavelet frequency 0.815 `f_max` on, where the Ricker spectrum is ~1e-3 of its
+  peak; review step 6). The warning covers the illuminated dips only; grids with much steeper model dips
+  than `max_dip` need a finer lattice for the same leak level.
 * **Memory.** The spectra of one pass, `n_sets x J x n_traces` complex (16 B in double precision,
   8 B in single; `n_sets` = stacks x n_q with the stretch, stacks without), are the large item. All
   stacks go in one pass when they fit in `memory_gb` (default 4), else one stack per pass (the layer

@@ -85,7 +85,7 @@ aligned = seis.synthesize(earth, wav, stacks=[(5, 25)], dt=0.004, time_reference
 | each trace sees | its own column | the lattice around it (lateral resolution, migration aperture) |
 | faults, pinch-outs, steep dips | sharp vertical cuts | smeared and diffracted as a migrated image |
 | traces | any layout | a regular `Lattice`, spacing `dx <= v / (4 f_max sin(max_dip + taper))` |
-| cost (1e5 traces x 150 layers, 3 stacks) | 1 x | ~1.4 x, plus memory for the spectra |
+| cost (1e5 traces x 150 layers, 3 stacks) | 1 x | 1.8-2.1 x (one pass; performance.md), plus memory for the spectra |
 
 `f_max`: highest frequency with energy that matters (Ricker: ~3.2 f_peak at 1e-3 of the peak). 30 Hz Ricker,
 3000 m/s, 30 + 5 deg: 13.6 m; 45 + 5 deg: 10.2 m. The engine warns when the lattice is too coarse and reports the
@@ -95,7 +95,7 @@ spacing it needs (`out.report["psf"]["lateral_sampling"]`). Keep a few hundred m
 
 | Option | Default | Use |
 |---|---|---|
-| `stacks=[(a, b), ...]` / `angles=[...]` | `angles=[0]` | angle stacks (mean over `n_q=3` Gauss-Legendre angles) |
+| `stacks=[(a, b), ...]` / `angles=[...]` | `angles=[0]` | angle stacks (mean over `n_q=3` Gauss-Legendre angles; an interface with a critical angle near the range: R integrated exactly over it, methods.md 7) |
 | `reflectivity` | `"zoeppritz"` | exact; `"aki-richards"`, `"shuey"`, `"shuey2"`, `"normal"` for comparisons |
 | `angle_stretch` | `True` | `False` when the wavelets come from your real angle stacks (then one wavelet per stack) |
 | `domain`, `dz` | `"time"` | `"depth"` with `dz=`; `td_reference="own"` / `"base"` |
