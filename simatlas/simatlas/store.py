@@ -4,7 +4,7 @@ Layout (format ``simatlas/1``)::
 
     <name>.simatlas/
       manifest.json                 {"format", "name", "crs", "units", "grid": {nx, ny, nz, nactive}, "runs": [ids]}
-      grid/coord.npy                (ny+1, nx+1, 6) f4  pillar top x, y, z, bottom x, y, z (world coordinates)
+      grid/coord.npy                (ny+1, nx+1, 6) f8  pillar top x, y, z, bottom x, y, z (world coordinates)
       grid/zcorn.npy                (nz, ny, nx, 8) f4  corner depths (positive down); corner c = 4*bottom + 2*dj + di
       grid/actnum.npy               (nz, ny, nx) u1
       static/<PROP>.npy             (nactive,) f4 or i4
@@ -114,7 +114,7 @@ class Grid:
 
     # --- geometry ------------------------------------------------------------------------------
     def corners(self, active: np.ndarray | slice | None = None) -> np.ndarray:
-        """(n, 8, 3) f4 corner coordinates of the given active cells (corner c = 4*bottom + 2*dj + di)."""
+        """(n, 8, 3) f8 corner coordinates of the given active cells (corner c = 4*bottom + 2*dj + di)."""
         from .grid import cell_corners
 
         if active is None:
@@ -125,7 +125,7 @@ class Grid:
 
     @property
     def centres(self) -> np.ndarray:
-        """(nactive, 3) f4 cell centres (mean of the 8 corners); cached beside the store."""
+        """(nactive, 3) f8 cell centres (mean of the 8 corners); cached beside the store."""
         with self._lock:
             c = self._cache.get("centres")
             if c is not None:
@@ -149,7 +149,7 @@ class Grid:
         return v
 
     def pillar_xy(self, k: int | None = None) -> np.ndarray:
-        """(ny+1, nx+1, 2) f4 pillar positions at the mean depth of layer k's top (or the grid's middle)."""
+        """(ny+1, nx+1, 2) f8 pillar positions at the mean depth of layer k's top (or the grid's middle)."""
         from .grid import pillar_xy_at_layer
 
         key = f"pillar_xy_{k}"
@@ -439,7 +439,7 @@ def write_grid(path: str | os.PathLike, coord: np.ndarray, zcorn: np.ndarray, ac
     p = Path(path)
     actnum = np.asarray(actnum)
     nz, ny, nx = actnum.shape
-    coord = np.ascontiguousarray(coord, dtype=np.float32)
+    coord = np.ascontiguousarray(coord, dtype=np.float64)  # world coordinates need float64
     zcorn = np.ascontiguousarray(zcorn, dtype=np.float32)
     if coord.shape != (ny + 1, nx + 1, 6) or zcorn.shape != (nz, ny, nx, 8):
         raise StoreError(f"grid arrays do not match: coord {coord.shape}, zcorn {zcorn.shape}, actnum {actnum.shape}")

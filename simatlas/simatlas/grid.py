@@ -20,18 +20,19 @@ def _on_pillars(coord: np.ndarray, pj: np.ndarray, pi: np.ndarray, z: np.ndarray
     dz = zb - zt
     with np.errstate(divide="ignore", invalid="ignore"):
         t = np.where(np.abs(dz) > 1e-6, (z - zt) / dz, 0.0)
-    return (xt + t * (xb - xt)).astype(np.float32), (yt + t * (yb - yt)).astype(np.float32)
+    # float64: map coordinates (UTM northings ~7e6) lose 0.5 m in float32
+    return (xt + t * (xb - xt)).astype(np.float64), (yt + t * (yb - yt)).astype(np.float64)
 
 
 def cell_corners(coord: np.ndarray, zcorn: np.ndarray, g: np.ndarray, nx: int, ny: int) -> np.ndarray:
-    """(n, 8, 3) f4 corners of the cells with global indices ``g``."""
+    """(n, 8, 3) f8 corners of the cells with global indices ``g``."""
     g = np.asarray(g, dtype=np.int64)
     nxy = nx * ny
     k = g // nxy
     r = g - k * nxy
     j = r // nx
     i = r - j * nx
-    z = np.asarray(zcorn).reshape(-1, 8)[g].astype(np.float32)  # (n, 8)
+    z = np.asarray(zcorn).reshape(-1, 8)[g].astype(np.float64)  # (n, 8)
     pj = j[:, None] + _DJ[None, :]
     pi = i[:, None] + _DI[None, :]
     x, y = _on_pillars(coord, pj, pi, z)
@@ -39,9 +40,9 @@ def cell_corners(coord: np.ndarray, zcorn: np.ndarray, g: np.ndarray, nx: int, n
 
 
 def cell_centres(coord: np.ndarray, zcorn: np.ndarray, g: np.ndarray, nx: int, ny: int) -> np.ndarray:
-    """(n, 3) f4 cell centres (mean of the 8 corners), computed in chunks."""
+    """(n, 3) f8 cell centres (mean of the 8 corners), computed in chunks."""
     g = np.asarray(g, dtype=np.int64)
-    out = np.empty((g.size, 3), dtype=np.float32)
+    out = np.empty((g.size, 3), dtype=np.float64)
     for s in range(0, g.size, CHUNK):
         c = cell_corners(coord, zcorn, g[s:s + CHUNK], nx, ny)
         out[s:s + CHUNK] = c.mean(axis=1)
@@ -50,14 +51,14 @@ def cell_centres(coord: np.ndarray, zcorn: np.ndarray, g: np.ndarray, nx: int, n
 
 def pillar_xy_at_layer(coord: np.ndarray, zcorn: np.ndarray, actnum: np.ndarray, k: int | None,
                        vertical: bool = False) -> np.ndarray:
-    """(ny+1, nx+1, 2) f4 pillar positions at the mean top depth of layer k (grid middle if None).
+    """(ny+1, nx+1, 2) f8 pillar positions at the mean top depth of layer k (grid middle if None).
 
     Maps draw each column as the quad of its four pillars, so neighbouring cells share edges and a
     layer map has no gaps; for straight inclined pillars the position is taken at the layer's depth.
     """
     coord = np.asarray(coord)
     if vertical:
-        return np.ascontiguousarray(coord[..., :2], dtype=np.float32)
+        return np.ascontiguousarray(coord[..., :2], dtype=np.float64)
     ny1, nx1 = coord.shape[:2]
     if k is None:
         z = np.full((ny1, nx1), 0.5 * (np.nanmean(coord[..., 2]) + np.nanmean(coord[..., 5])), dtype=np.float64)

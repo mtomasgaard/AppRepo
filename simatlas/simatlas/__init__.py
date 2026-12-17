@@ -14,4 +14,11 @@ Writing the store from your own arrays: :mod:`simatlas.store` (``write_grid``, `
 
 from .store import Project, Run, open_project  # noqa: F401
 
+
+def show(project, block=None):
+    """Open the SimAtlas window on a store (path or Project)."""
+    from .app import show as _show
+
+    return _show(project, block)
+
 __version__ = "0.1.0"

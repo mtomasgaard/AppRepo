@@ -18,7 +18,7 @@ SAMPLES = {
     "synthetic-m": {"label": "Synthetic field (M, 1.2 M cells)", "kind": "synthetic", "tier": "M"},
     "reek": {"label": "Reek (Eclipse output)", "kind": "reek"},
 }
-_VERSION = "3"  # bump to rebuild cached samples after a generator / converter change
+_VERSION = "4"  # bump to rebuild cached samples after a generator / converter change
 REEK_URL = "https://raw.githubusercontent.com/equinor/res2df/master/tests/data/reek/eclipse/model/2_R001_REEK-0"
 REEK_EXT = ("DATA", "EGRID", "INIT", "UNRST", "SMSPEC", "UNSMRY")
 

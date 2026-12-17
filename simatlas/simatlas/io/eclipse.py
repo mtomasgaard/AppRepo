@@ -98,7 +98,7 @@ def read_egrid(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     unit = _strs(kw["GRIDUNIT"]) if "GRIDUNIT" in kw else []
     if "MAPAXES" in kw and not (len(unit) > 1 and unit[1].upper().startswith("MAP")):
         coord = apply_mapaxes(coord, np.asarray(kw["MAPAXES"], dtype=np.float64))
-    return coord.astype(np.float32), zcorn, actnum
+    return coord.astype(np.float64), zcorn, actnum
 
 
 def apply_mapaxes(coord: np.ndarray, mapaxes: np.ndarray) -> np.ndarray:

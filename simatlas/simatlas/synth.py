@@ -106,7 +106,7 @@ def make(path: str | Path, tier: str = "S", *, runs: int | None = None, nsteps: 
         if z == 0:  # upper zone thins to the crest and pinches out on one flank
             t = t * np.clip(0.4 + 0.9 * (un + 0.8), 0.0, 1.4)
         znode[k + 1] = znode[k] + np.maximum(t, 0.0)
-    coord = np.zeros((ny + 1, nx + 1, 6), dtype=np.float32)
+    coord = np.zeros((ny + 1, nx + 1, 6), dtype=np.float64)
     coord[..., 0], coord[..., 1], coord[..., 2] = px, py, znode[0] - 50
     coord[..., 3], coord[..., 4], coord[..., 5] = px, py, znode[-1] + 400
     # cell corners from node depths; faults: cells on the far side moved down (corners not shared)
