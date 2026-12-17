@@ -208,6 +208,5 @@
     cursor: pointer;
   }
   .chip.on { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-wash); }
-  .klab { color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 52px; }
   .content { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 </style>

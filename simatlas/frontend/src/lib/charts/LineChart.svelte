@@ -93,6 +93,8 @@
     ctx.fillStyle = th.ink2;
     ctx.lineWidth = 1;
     const yt = ys.ticks(compact ? 3 : 5);
+    const span = Math.abs(domains.y[1] - domains.y[0]);
+    const yf = (v: number) => (span < 20 || Math.abs(v) < 1000 ? ys.tickFormat(compact ? 3 : 5)(v) : fmt.compact(v));
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     for (const v of yt) {
@@ -101,7 +103,7 @@
       ctx.moveTo(M.l, y);
       ctx.lineTo(width - M.r, y);
       ctx.stroke();
-      ctx.fillText(fmt.compact(v), M.l - 5, y);
+      ctx.fillText(yf(v), M.l - 5, y);
     }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
