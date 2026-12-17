@@ -80,7 +80,7 @@ Optional manifest entries: `"zones": [{"name", "k0", "k1"}]` (0-based layers) an
 
 ## Performance
 
-`python scripts/bench.py [--tiers S,M,L --steps 24]` times every endpoint on synthetic fields.
+`python scripts/bench.py [--tiers S,M,L --steps 24 --md docs/PERFORMANCE.md]` times every endpoint on synthetic fields.
 Warm times in ms on the reference container (one CPU core in use); all tiers in `docs/PERFORMANCE.md`:
 
 | Call | S: 68 k cells | M: 0.88 M cells, 119 wells | L: 2.2 M cells, 399 wells |

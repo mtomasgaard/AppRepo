@@ -96,7 +96,7 @@ node tests/e2e/smoke.mjs [--sample synthetic-m] [--shots /tmp/shots]   # all vie
 node tests/e2e/shot.mjs --sample synthetic --view map --out /tmp/map.png \
      [--set '{"prop":"PRESSURE","compare":"run","runB":"lowaq","step":30}'] [--click 780,480] \
      [--eval "Object.assign(window.__simatlasSection,{mode:'wells',wells:['P001','P002']})"]   # section / 3D state: __simatlasSection, __simatlas3d
-../.venv/bin/python scripts/bench.py --tiers S,M,L --steps 24   # endpoint timings (L builds ~1 GB once)
+../.venv/bin/python scripts/bench.py --tiers S,M,L --steps 24 --json docs/bench.json --md docs/PERFORMANCE.md   # endpoint timings (L builds ~1 GB once)
 ```
 
 Use `../.venv/bin/python` (the system python has no pyarrow). The e2e harness uses it by default.
