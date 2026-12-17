@@ -62,7 +62,7 @@ def is_dynamic(project: Project, run: Run | None, name: str) -> bool:
 def values(project: Project, run: Run | None, name: str, step: int, sl: slice | None = None) -> np.ndarray:
     """Cell values (active order) of a static, dynamic or derived property at ``step``; ``sl`` limits
     the read to a range of the active index (a set of layers)."""
-    sl = sl or slice(None)
+    sl = slice(None) if sl is None else sl
 
     def get(n: str) -> np.ndarray:
         if run is not None and n in run.dynamic_names():

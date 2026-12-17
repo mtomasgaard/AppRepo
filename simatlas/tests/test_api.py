@@ -48,3 +48,26 @@ def test_cell_info(api):
     if c["active"]:
         assert set(c["dynamic"]) >= {"PRESSURE", "SWAT"}
         assert c["history"]["PRESSURE"]["$nd"]["shape"] == [12]
+
+
+def test_section(api):
+    from simatlas.analysis import section
+
+    g = call(api, "project_summary")["grid"]
+    q = dict(mode="index", axis="i", index=g["ny"] // 2, run="base")
+    geo = call(api, "section_geometry", **q)
+    assert 0 < geo["S"] <= g["nx"] and geo["nz"] == g["nz"]
+    assert geo["zt0"]["$nd"]["shape"] == [g["nz"], geo["S"]]
+    v = call(api, "section_values", prop="PRESSURE", step=-1, **q)
+    assert v["stats"]["count"] > 0
+    w = call(api, "section_geometry", mode="wells", wells=["P001", "P002"], run="base")
+    assert {x["name"] for x in w["wells"]} >= {"P001", "P002"}
+    # a polyline across the field locates columns, and its trapezoids are ordered and not inverted
+    grid = api.require_project().grid
+    b = grid.bbox
+    ym = (b["ymin"] + b["ymax"]) / 2
+    sec = section.polyline(grid, np.array([[b["xmin"], ym], [b["xmax"], ym]]))
+    assert sec["S"] > 3
+    assert np.all(sec["d1"] >= sec["d0"]) and np.all(np.diff(sec["d0"]) > 0)
+    act = sec["cells"] >= 0
+    assert act.any() and np.all(sec["zb0"][act] >= sec["zt0"][act] - 1e-6)

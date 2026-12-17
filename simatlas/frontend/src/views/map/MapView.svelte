@@ -7,12 +7,13 @@
   import { app } from '$lib/state/app.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import type { MapGeometry, MapRange, MapValues, WellsResponse, WellInfo } from '$lib/api/types';
-  import { chartTheme, colormap, defaultColormap, gradientCss, COLORMAPS } from '$lib/charts/colors';
+  import { chartTheme, colormap, defaultColormap } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import { valueImage, quadPaths, setAffine, setLocal, toScreen, toLocal, locate, niceLength, type View } from './mapDraw';
   import Inspector from './Inspector.svelte';
+  import ColorBar from '$lib/charts/ColorBar.svelte';
 
   let wrap = $state<HTMLDivElement>();
   let canvas = $state<HTMLCanvasElement>();
@@ -24,7 +25,7 @@
   let showLabels = $state(true);
   let bubbles = $state<'none' | 'WOPT' | 'WOPR' | 'WWCT' | 'WWIR' | 'WGOR'>('none');
   let showGrid = $state(false);
-  let menu = $state<'none' | 'cmap' | 'opts'>('none');
+  let menu = $state<'none' | 'opts'>('none');
 
   const s = $derived(app.summary!);
   const kmid = $derived(Math.round((app.k0 + app.k1) / 2));
@@ -374,38 +375,9 @@
       onpointerleave={() => (tip = null)} ondblclick={fit}></canvas>
     {#if tip}<Tooltip open x={tip.x} y={tip.y} title={tip.title} rows={tip.rows} />{/if}
 
-    <!-- colour bar -->
-    <div class="cbar">
-      <div class="cbtitle">
-        <span>{app.propInfo?.label ?? app.prop}{diff ? (app.compare === 'run' ? ' · A − B' : ' · Δt') : ''}</span>
-        {#if vals.data?.agg && app.k0 !== app.k1}<span class="agg">{vals.data.agg}</span>{/if}
-        {#if vals.stale}<span class="dot" title="updating"></span>{/if}
-      </div>
-      {#if !integer}
-        <button class="grad" style:background={gradientCss(cmapName)} title="Colour map" aria-label="Colour map"
-          onclick={() => (menu = menu === 'cmap' ? 'none' : 'cmap')}></button>
-        <div class="cblab">
-          <span>{fmt.num(dom[0])}</span>
-          <button class="lock" class:on={!!app.lockedRange} title={app.lockedRange ? 'Range locked (click to release)' : 'Lock this range'}
-            onclick={() => (app.lockedRange = app.lockedRange ? null : [dom[0], dom[1]])}>
-            <Icon name={app.lockedRange ? 'lock' : 'unlock'} size={12} />
-          </button>
-          <span>{fmt.num(dom[1])} {vals.data?.unit ?? ''}</span>
-        </div>
-      {:else}
-        <div class="cblab"><span>regions coloured by value</span></div>
-      {/if}
-      {#if menu === 'cmap'}
-        <div class="pop cmaps">
-          {#each COLORMAPS as m (m)}
-            <button class:on={m === cmapName} onclick={() => ((app.colormap = m), (menu = 'none'))}>
-              <span class="sw" style:background={gradientCss(m, 8)}></span>{m}
-            </button>
-          {/each}
-          <button onclick={() => ((app.colormap = null), (menu = 'none'))}>default</button>
-        </div>
-      {/if}
-    </div>
+    <ColorBar title={(app.propInfo?.label ?? app.prop) + (diff ? (app.compare === 'run' ? ' · A − B' : ' · Δt') : '')}
+      note={vals.data?.agg && app.k0 !== app.k1 ? vals.data.agg : ''} stale={vals.stale} {integer} cmap={cmapName} {dom}
+      unit={vals.data?.unit ?? ''} />
 
     {#if dateLabel}<div class="stamp">{dateLabel}</div>{/if}
 
@@ -453,24 +425,6 @@
   .stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--page); }
   canvas { display: block; touch-action: none; cursor: grab; }
   canvas:active { cursor: grabbing; }
-  .cbar {
-    position: absolute;
-    left: 12px;
-    bottom: 12px;
-    width: 230px;
-    padding: 7px 9px;
-    background: color-mix(in srgb, var(--surface) 88%, transparent);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    font-size: 11px;
-  }
-  .cbtitle { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; font-weight: 600; }
-  .agg { font-weight: 400; color: var(--ink-2); }
-  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  .grad { display: block; width: 100%; height: 10px; border-radius: 3px; border: 0; padding: 0; cursor: pointer; }
-  .cblab { display: flex; justify-content: space-between; align-items: center; color: var(--ink-2); margin-top: 3px; font-variant-numeric: tabular-nums; }
-  .lock { border: 0; background: transparent; color: var(--ink-3); cursor: pointer; padding: 0 2px; display: grid; }
-  .lock.on { color: var(--accent-ink); }
   .stamp {
     position: absolute;
     top: 10px;
@@ -513,20 +467,4 @@
   .opts .h { color: var(--ink-2); font-size: 11px; margin-top: 2px; }
   .opts select { font: inherit; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; }
   .sep { height: 1px; background: var(--border); margin: 4px 0; }
-  .cmaps { bottom: 64px; left: 0; display: flex; flex-direction: column; gap: 2px; width: 170px; }
-  .cmaps button {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    border: 0;
-    background: transparent;
-    color: var(--ink);
-    font: inherit;
-    padding: 3px 4px;
-    border-radius: 4px;
-    cursor: pointer;
-    text-align: left;
-  }
-  .cmaps button:hover, .cmaps button.on { background: var(--surface-hover); }
-  .sw { width: 60px; height: 8px; border-radius: 2px; }
 </style>

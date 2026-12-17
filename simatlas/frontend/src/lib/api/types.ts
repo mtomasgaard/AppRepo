@@ -121,3 +121,43 @@ export interface Misfit {
   bias: Float32Array;
   historyEndMs: number | null;
 }
+
+export interface SectionWell {
+  name: string;
+  type: string;
+  kind: string;
+  d: Float32Array;
+  z: Float32Array;
+  near: Uint8Array;
+  minOff: number;
+}
+
+export interface SectionGeometry {
+  S: number;
+  nz: number;
+  length: number;
+  zmin: number;
+  zmax: number;
+  path: Float32Array; // local x, y pairs (map)
+  vertices: Float32Array; // distances of the polyline's bends
+  d0: Float32Array;
+  d1: Float32Array;
+  I: Int32Array;
+  J: Int32Array;
+  zt0: Float32Array; // nz x S
+  zt1: Float32Array;
+  zb0: Float32Array;
+  zb1: Float32Array;
+  active: Uint8Array;
+  zones: { name: string; k0: number; k1: number }[];
+  wells: SectionWell[];
+}
+
+export interface SectionValues {
+  values: Float32Array; // nz x S
+  step: number;
+  date: string | null;
+  unit: string;
+  integer: boolean;
+  stats: { count: number; min: number | null; max: number | null; mean: number | null };
+}

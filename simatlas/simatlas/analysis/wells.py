@@ -41,6 +41,9 @@ def well_table(project: Project, run: Run) -> list[dict]:
                 path = np.asarray(cen[act], dtype=np.float64)
                 cells = act.tolist()
                 layers = sorted(set(cs["k"].tolist()))
+                col = _per_column(path, cs[cs["active"] >= 0][["i", "j"]].to_numpy())
+                if col.shape[0] >= 2 and path_kind(col) == "horizontal":
+                    path = col
         hi, hj = int(d["head_i"].iloc[-1]), int(d["head_j"].iloc[-1])
         if path.shape[0]:
             head = [float(path[0, 0]), float(path[0, 1]), float(zmin)]
@@ -55,6 +58,17 @@ def well_table(project: Project, run: Run) -> list[dict]:
             "open": open_, "exists": exists, "path": path, "head": head, "layers": layers, "cells": cells,
         })
     return out
+
+
+def _per_column(path: np.ndarray, ij: np.ndarray) -> np.ndarray:
+    """One point per grid column (mean of its connection cells), in the order the columns are first met:
+    a horizontal well completed in several layers per column becomes a smooth trajectory."""
+    key = ij[:, 0].astype(np.int64) * 1_000_003 + ij[:, 1]
+    _, first, inv = np.unique(key, return_index=True, return_inverse=True)
+    sums = np.zeros((first.size, 3))
+    np.add.at(sums, inv, path)
+    pts = sums / np.bincount(inv)[:, None]
+    return pts[np.argsort(first)]
 
 
 def path_kind(path: np.ndarray) -> str:

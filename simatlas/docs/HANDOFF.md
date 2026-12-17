@@ -77,7 +77,7 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 | 4 | Map view: layer / k-range aggregate at a step, play through time, wells (type, rate bubbles), difference to step 0 or run B, click cell -> its history | done (first cut) |
 | 5 | Time series view: summary vectors, several runs, history vs simulated, time cursor linked to the time bar | done |
 | 6 | Wells view: small multiples sim vs history, misfit heatmap (well x vector), well detail (rates, WCT, GOR, BHP, completion layers vs time) | done (`views/wells/`, endpoint `well_completions`) |
-| 7 | Cross sections: polyline on the map / between wells / along I or J, depth vs distance at a step, time slider | todo |
+| 7 | Cross sections: polyline on the map / between wells / along I or J, depth vs distance at a step, time slider | done (`analysis/section.py`, `api/endpoints_section.py`, `views/section/`) |
 | 8 | 3D view: grid shell coloured by property at a step, I/J/K slicing, threshold, wells, time slider; Canvas fallback or software WebGL | todo |
 | 9 | Compare runs + regions (FIPNUM in-place over time, recovery) | todo |
 | 10 | Scenarios: decline curves, CRM | todo |
