@@ -16,3 +16,5 @@ tests/e2e/out/
 data/*/logatlas.edits.json
 data/*/logatlas.saturation.json
 data/*/logatlas.workflow.json
+simatlas/frontend/node_modules/
+*.simatlas/

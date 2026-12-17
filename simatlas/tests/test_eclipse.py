@@ -1,0 +1,60 @@
+import numpy as np
+import pytest
+
+resfo = pytest.importorskip("resfo")
+
+from simatlas import store  # noqa: E402
+from simatlas.io import eclipse  # noqa: E402
+
+
+def test_vector_names():
+    assert eclipse.vector_name("FOPR", ":+:+:+:+", 0, 10, 10) == "FOPR"
+    assert eclipse.vector_name("WOPR", "OP_1", 0, 10, 10) == "WOPR:OP_1"
+    assert eclipse.vector_name("WOPR", ":+:+:+:+", 0, 10, 10) is None
+    assert eclipse.vector_name("BPR", "", 1 + 2 + 3 * 10 + 4 * 100, 10, 10) == "BPR:3,4,5"
+    assert eclipse.vector_name("ROIP", "", 2, 10, 10) == "ROIP:2"
+    assert eclipse.vector_name("TIME", "", 0, 10, 10) is None
+
+
+def test_egrid_zcorn_order(tmp_path):
+    nx, ny, nz = 2, 3, 2
+    coord = np.zeros((ny + 1, nx + 1, 6), np.float32)
+    jj, ii = np.meshgrid(np.arange(ny + 1), np.arange(nx + 1), indexing="ij")
+    coord[..., 0] = coord[..., 3] = ii * 10
+    coord[..., 1] = coord[..., 4] = jj * 10
+    coord[..., 5] = 100
+    # Eclipse ZCORN layout: k, top/bottom, j, j-side, i, i-side
+    z = np.zeros((nz, 2, ny, 2, nx, 2), np.float32)
+    for k in range(nz):
+        for tb in range(2):
+            z[k, tb] = 1000 + 10 * k + 5 * tb + np.arange(nx)[None, None, :, None] * 0.1 + np.arange(ny)[:, None, None, None] * 0.01
+    act = np.ones(nx * ny * nz, np.int32)
+    act[3] = 0
+    f = tmp_path / "C.EGRID"
+    resfo.write(str(f), [(k.ljust(8), v) for k, v in [
+        ("FILEHEAD", np.zeros(100, np.int32)), ("GRIDHEAD", np.array([1, nx, ny, nz] + [0] * 96, np.int32)),
+        ("COORD", coord.reshape(-1)), ("ZCORN", z.reshape(-1)), ("ACTNUM", act), ("ENDGRID", np.array([], np.int32)),
+    ]])
+    c, zc, a = eclipse.read_egrid(f)
+    assert zc.shape == (nz, ny, nx, 8) and a.sum() == nx * ny * nz - 1
+    # cell (i=1, j=2, k=1): top corners 1010 + 0.1 + 0.02, bottom +5
+    np.testing.assert_allclose(zc[1, 2, 1, :4], 1010.12, atol=1e-3)
+    np.testing.assert_allclose(zc[1, 2, 1, 4:], 1015.12, atol=1e-3)
+
+
+def test_reek(reek_store):
+    prj = store.open_project(reek_store)
+    g = prj.grid
+    assert (g.nx, g.ny, g.nz, g.nactive) == (40, 64, 14, 35817)
+    r = prj.run()
+    assert r.nsteps == 4 and r.dates[0] == "2000-01-01"
+    assert sorted(r.well_names()) == ["OP_1", "OP_2", "OP_3", "OP_4", "OP_5", "WI_1", "WI_2", "WI_3"]
+    assert set(r.wells.query("well == 'WI_1'")["type"]) == {"winj"}
+    # first OP_1 connection is (29, 28, 1) 1-based in the deck
+    c = r.connections.query("well == 'OP_1' and step == 1").sort_values("order").iloc[0]
+    assert (c.i, c.j, c.k) == (28, 27, 0)
+    assert r.vector("FOPT")[-1] == pytest.approx(sum(r.vector(f"WOPT:OP_{n}")[-1] for n in range(1, 6)), rel=1e-4)
+    so = r.dynamic("SOIL", -1)
+    np.testing.assert_allclose(so + r.dynamic("SWAT", -1) + r.dynamic("SGAS", -1), 1.0, atol=1e-5)
+    bb = g.bbox
+    assert 456000 < bb["xmin"] < 457000 and 5.926e6 < bb["ymin"] < 5.927e6  # MAPAXES applied

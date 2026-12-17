@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simatlas"
+version = "0.1.0"
+description = "Analysis of reservoir simulation results: maps, 3D, time series, wells, cross sections, scenarios. Svelte UI + Python engine, no network port."
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "pyarrow>=14",
+]
+
+[project.optional-dependencies]
+desktop = ["pywebview>=5.0"]
+# Eclipse / OPM binary output (EGRID, INIT, UNRST, SMSPEC/UNSMRY): pure Python reader.
+eclipse = ["resfo>=4.0"]
+fast = ["numba>=0.60"]
+dev = ["pytest>=8"]
+all = ["simatlas[desktop,eclipse,fast,dev]"]
+
+[project.scripts]
+simatlas = "simatlas.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["simatlas*"]
+
+[tool.setuptools.package-data]
+simatlas = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
