@@ -40,7 +40,7 @@ def _cell_values(p, prop, run, step, diff, runB, refStep, sl=None):
 
 def _mesh(api, box, thr):
     """(global index, face kind, quads) of the visible faces; memoised per generation, box and threshold."""
-    key = (id(api), api.generation, box, thr)
+    key = (str(api.require_project().path), api.generation, box, thr)
     hit = _MESH.get(key)
     if hit is not None:
         _MESH.move_to_end(key)
@@ -82,7 +82,14 @@ def grid3d_geometry(api, i0: int | None = None, i1: int | None = None, j0: int |
     gi, f, quads = _mesh(api, box, _thr(prop, run, step, lo, hi, diff, runB, refStep))
     bb = g.bbox
     ox, oy = origin_of(p)
-    return {"n": int(gi.size), "quads": nd(quads.reshape(-1), "f4"), "cell": nd(gi.astype(np.int32), "i4"),
+    # 16-bit quantised corners (half the bytes of f4; < 0.5 m in map units, mm in depth for a field):
+    # value = (q + 32767) * qs + qo per axis
+    flat = quads.reshape(-1, 3)
+    qo = flat.min(0) if flat.size else np.zeros(3)
+    qs = np.maximum((flat.max(0) - qo) / 65534.0, 1e-9) if flat.size else np.ones(3)
+    q = (np.rint((flat - qo) / qs) - 32767).astype(np.int16)
+    return {"n": int(gi.size), "quads": nd(q.reshape(-1), "i2"), "qo": [float(x) for x in qo], "qs": [float(x) for x in qs],
+            "cell": nd(gi.astype(np.int32), "i4"),
             "kind": nd(f.astype(np.uint8), "u1"), "box": list(box), "nx": g.nx, "ny": g.ny, "nz": g.nz,
             "bbox": {"xmin": bb["xmin"] - ox, "xmax": bb["xmax"] - ox, "ymin": bb["ymin"] - oy,
                      "ymax": bb["ymax"] - oy, "zmin": bb["zmin"], "zmax": bb["zmax"]}}

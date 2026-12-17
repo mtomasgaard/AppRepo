@@ -8,6 +8,18 @@ from ..store import Project, Run
 
 
 def well_table(project: Project, run: Run) -> list[dict]:
+    """Cached per run (see ``_well_table``)."""
+    hit = getattr(run, "_well_table_cache", None)
+    if hit is None:
+        hit = _well_table(project, run)
+        try:
+            run._well_table_cache = hit
+        except AttributeError:  # a run type without instance attributes
+            pass
+    return hit
+
+
+def _well_table(project: Project, run: Run) -> list[dict]:
     """One entry per well: type, first / last report step, open per step, a path through its
     connection cells (cell centres in connection order, from the step with the most connections),
     head position (top of the grid above the first connection) and a path kind."""

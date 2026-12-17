@@ -81,7 +81,8 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 | 8 | 3D view: grid shell coloured by property at a step, I/J/K slicing, threshold, wells, time slider; Canvas fallback or software WebGL | done: CPU z-buffer renderer (`views/view3d/raster.ts`, no GPU needed), shell faces in `analysis/shell.py`, endpoints in `api/endpoints_3d.py`. Optional later: WebGL2 fast path with context-loss fallback to the CPU renderer |
 | 9 | Compare runs + regions (FIPNUM in-place over time, recovery) | done (`views/compare/`, `api/endpoints_compare.py`, `analysis/regions.py`) |
 | 10 | Scenarios: decline curves, CRM | done (`views/scenarios/`, `analysis/dca.py`, `analysis/crm.py`, `api/endpoints_scenarios.py`) |
-| 11 | Performance tiers (synthetic), benchmark harness, docs; e2e + screenshots | todo |
+| 11 | Performance tiers (synthetic), benchmark harness, docs; e2e + screenshots | done: `scripts/bench.py` -> `docs/PERFORMANCE.md` / `docs/bench.json`; `tests/e2e/smoke.mjs` (every view, no errors, no listening port); `README.md` |
+| 12 | Next (not started): WebGL2 fast path for 3D (keep the CPU renderer as fallback + on context loss); ensembles (P10/P50/P90 fans in series, map of std-dev); RFT / PLT plots; well log / completion import; saved views and report export | todo |
 
 ## How to verify
 
@@ -91,15 +92,33 @@ cd simatlas
 ../.venv/bin/python -m pytest                     # engine + API tests (Reek test skips unless the sample is cached)
 ../.venv/bin/python scripts/fetch_reek.py         # downloads + converts Reek into ~/.cache/simatlas
 cd frontend && npm ci && npm run check && npm run build && cd ..   # bundle -> simatlas/web/index.html (committed)
+node tests/e2e/smoke.mjs [--sample synthetic-m] [--shots /tmp/shots]   # all views; fails on errors or a listening port
 node tests/e2e/shot.mjs --sample synthetic --view map --out /tmp/map.png \
-     [--set '{"prop":"PRESSURE","compare":"run","runB":"lowaq","step":30}'] [--click 780,480]
+     [--set '{"prop":"PRESSURE","compare":"run","runB":"lowaq","step":30}'] [--click 780,480] \
+     [--eval "Object.assign(window.__simatlasSection,{mode:'wells',wells:['P001','P002']})"]   # section / 3D state: __simatlasSection, __simatlas3d
+../.venv/bin/python scripts/bench.py --tiers S,M,L --steps 24   # endpoint timings (L builds ~1 GB once)
 ```
 
-Code map: `simatlas/store.py` (format + writers), `grid.py` (geometry), `io/eclipse.py` (converter),
-`synth.py` (synthetic field), `samples.py`, `analysis/` (props, maps, summary, wells), `api/endpoints_*.py`,
-`frontend/src/lib/state/app.svelte.ts` (global state: run A/B, compare, step, prop, layers, selection),
-`frontend/src/lib/ui/Shell.svelte` + `TimeBar.svelte`, `frontend/src/views/<view>/`, `lib/charts/LineChart.svelte`
-(canvas time series), `views/map/mapDraw.ts` (lattice image fast path / binned quads).
+Use `../.venv/bin/python` (the system python has no pyarrow). The e2e harness uses it by default.
 
-Known gaps / ideas noted while building: synthetic pressure differences are nearly uniform (tank term
-dominates - make local depletion stronger); synthetic injectors cluster on one flank.
+Code map: `simatlas/store.py` (format + writers; Run caches summary column index + vectors), `grid.py`
+(geometry), `io/eclipse.py` (converter), `synth.py` (synthetic field), `samples.py`,
+`analysis/` (props, maps, summary, wells (well_table cached per run), section, shell (3D faces), regions,
+dca, crm), `api/endpoints_*.py` (project, map, summary, wells, section, 3d, compare, scenarios; module
+caches for section geometry / 3D mesh / CRM keyed by store path + generation),
+`frontend/src/lib/state/app.svelte.ts` (global state: run A/B, compare, step, prop, layers, selection),
+`frontend/src/lib/ui/Shell.svelte` + `TimeBar.svelte`, `frontend/src/views/<view>/`,
+`lib/charts/LineChart.svelte` (canvas time series), `lib/charts/ColorBar.svelte` (shared by map, section, 3D),
+`views/map/mapDraw.ts` (lattice image fast path / binned quads), `views/section/` (SectionView, MiniMap,
+sectionState), `views/view3d/raster.ts` (CPU z-buffer renderer: back-face culling, flat shading, cell
+edges, id buffer for picking; half resolution while dragging), `views/scenarios/` (Decline, Injection).
+
+Known gaps / ideas noted while building:
+* synthetic data: pressure differences between runs are nearly uniform (the tank term dominates - make
+  local depletion stronger); injectors cluster on the north flank; recovery factors are low (~2 %).
+* 3D: very large boxes send 8 MB+ (16-bit quads); a WebGL2 path would also allow smooth shading.
+* `column_history` (map inspector) loops steps x cells in Python: fine to ~1 M cells, slow beyond.
+* Cross section through wells projects a well onto the nearest polyline segment: a well across a
+  bend folds back (correct, but can look odd).
+* CRM ignores bottom-hole pressure changes; on pressure-controlled producers (Reek) it fits poorly -
+  the view says so (median R^2).

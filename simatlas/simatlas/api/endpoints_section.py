@@ -19,7 +19,7 @@ _GEOM: OrderedDict = OrderedDict()
 
 def _geometry(api, mode: str, points, axis, index, wells, run):
     """Section geometry (world coordinates), memoised per project generation and path."""
-    key = (id(api), api.generation, mode, json.dumps(points), axis, index, json.dumps(wells), run)
+    key = (str(api.require_project().path), api.generation, mode, json.dumps(points), axis, index, json.dumps(wells), run)
     hit = _GEOM.get(key)
     if hit is not None:
         _GEOM.move_to_end(key)

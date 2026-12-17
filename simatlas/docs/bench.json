@@ -1,0 +1,323 @@
+{
+ "S": {
+  "summary": "S: 60x80x20, 67,940 active cells, 24 wells, 40 steps, 3 runs",
+  "rows": [
+   {
+    "case": "map_geometry",
+    "cold": 0.7,
+    "warm": 0.6,
+    "mb": 0.05
+   },
+   {
+    "case": "map_values SOIL all layers",
+    "cold": 2.6,
+    "warm": 1.8,
+    "mb": 0.03
+   },
+   {
+    "case": "map_values PRESSURE layer",
+    "cold": 0.8,
+    "warm": 0.4,
+    "mb": 0.03
+   },
+   {
+    "case": "map_range",
+    "cold": 8.4,
+    "warm": 8.0,
+    "mb": 0.0
+   },
+   {
+    "case": "wells",
+    "cold": 0.7,
+    "warm": 0.7,
+    "mb": 0.02
+   },
+   {
+    "case": "section_geometry row",
+    "cold": 3.2,
+    "warm": 2.4,
+    "mb": 0.03
+   },
+   {
+    "case": "section_values row",
+    "cold": 0.7,
+    "warm": 0.3,
+    "mb": 0.01
+   },
+   {
+    "case": "section_geometry wells",
+    "cold": 16.1,
+    "warm": 1.4,
+    "mb": 0.04
+   },
+   {
+    "case": "grid3d_geometry shell",
+    "cold": 28.7,
+    "warm": 7.6,
+    "mb": 0.72
+   },
+   {
+    "case": "grid3d_values step",
+    "cold": 1.7,
+    "warm": 1.3,
+    "mb": 0.1
+   },
+   {
+    "case": "grid3d_geometry threshold",
+    "cold": 22.7,
+    "warm": 7.0,
+    "mb": 0.67
+   },
+   {
+    "case": "series 6 field vectors",
+    "cold": 2.1,
+    "warm": 0.7,
+    "mb": 0.03
+   },
+   {
+    "case": "hm_misfit",
+    "cold": 3.7,
+    "warm": 2.7,
+    "mb": 0.0
+   },
+   {
+    "case": "run_kpis",
+    "cold": 10.3,
+    "warm": 8.5,
+    "mb": 0.0
+   },
+   {
+    "case": "region_inplace ZONE (cells)",
+    "cold": 26.5,
+    "warm": 26.5,
+    "mb": 0.0
+   },
+   {
+    "case": "dca field",
+    "cold": 2.8,
+    "warm": 2.5,
+    "mb": 0.0
+   },
+   {
+    "case": "crm_fit",
+    "cold": 143.6,
+    "warm": 0.2,
+    "mb": 0.0
+   }
+  ]
+ },
+ "M": {
+  "summary": "M: 150x200x40, 877,224 active cells, 119 wells, 120 steps, 2 runs",
+  "rows": [
+   {
+    "case": "map_geometry",
+    "cold": 3.2,
+    "warm": 2.6,
+    "mb": 0.32
+   },
+   {
+    "case": "map_values SOIL all layers",
+    "cold": 21.2,
+    "warm": 16.3,
+    "mb": 0.16
+   },
+   {
+    "case": "map_values PRESSURE layer",
+    "cold": 1.8,
+    "warm": 1.3,
+    "mb": 0.16
+   },
+   {
+    "case": "map_range",
+    "cold": 83.0,
+    "warm": 78.8,
+    "mb": 0.0
+   },
+   {
+    "case": "wells",
+    "cold": 4.3,
+    "warm": 3.9,
+    "mb": 0.14
+   },
+   {
+    "case": "section_geometry row",
+    "cold": 29.3,
+    "warm": 24.2,
+    "mb": 0.14
+   },
+   {
+    "case": "section_values row",
+    "cold": 1.0,
+    "warm": 0.5,
+    "mb": 0.03
+   },
+   {
+    "case": "section_geometry wells",
+    "cold": 30.8,
+    "warm": 5.9,
+    "mb": 0.16
+   },
+   {
+    "case": "grid3d_geometry shell",
+    "cold": 194.2,
+    "warm": 47.8,
+    "mb": 4.2
+   },
+   {
+    "case": "grid3d_values step",
+    "cold": 6.5,
+    "warm": 6.8,
+    "mb": 0.58
+   },
+   {
+    "case": "grid3d_geometry threshold",
+    "cold": 166.2,
+    "warm": 49.9,
+    "mb": 4.18
+   },
+   {
+    "case": "series 6 field vectors",
+    "cold": 4.1,
+    "warm": 1.1,
+    "mb": 0.02
+   },
+   {
+    "case": "hm_misfit",
+    "cold": 17.1,
+    "warm": 14.3,
+    "mb": 0.01
+   },
+   {
+    "case": "run_kpis",
+    "cold": 32.9,
+    "warm": 29.5,
+    "mb": 0.0
+   },
+   {
+    "case": "region_inplace ZONE (cells)",
+    "cold": 409.0,
+    "warm": 368.5,
+    "mb": 0.0
+   },
+   {
+    "case": "dca field",
+    "cold": 3.6,
+    "warm": 3.1,
+    "mb": 0.0
+   },
+   {
+    "case": "crm_fit",
+    "cold": 505.2,
+    "warm": 0.4,
+    "mb": 0.02
+   }
+  ]
+ },
+ "L": {
+  "summary": "L: 220x280x50, 2,236,230 active cells, 399 wells, 24 steps, 1 runs",
+  "rows": [
+   {
+    "case": "map_geometry",
+    "cold": 5.4,
+    "warm": 5.0,
+    "mb": 0.66
+   },
+   {
+    "case": "map_values SOIL all layers",
+    "cold": 52.0,
+    "warm": 41.0,
+    "mb": 0.33
+   },
+   {
+    "case": "map_values PRESSURE layer",
+    "cold": 2.9,
+    "warm": 2.5,
+    "mb": 0.33
+   },
+   {
+    "case": "map_range",
+    "cold": 208.7,
+    "warm": 201.5,
+    "mb": 0.0
+   },
+   {
+    "case": "wells",
+    "cold": 15.0,
+    "warm": 13.8,
+    "mb": 0.41
+   },
+   {
+    "case": "section_geometry row",
+    "cold": 142.6,
+    "warm": 127.4,
+    "mb": 0.25
+   },
+   {
+    "case": "section_values row",
+    "cold": 1.3,
+    "warm": 0.7,
+    "mb": 0.06
+   },
+   {
+    "case": "section_geometry wells",
+    "cold": 53.8,
+    "warm": 15.7,
+    "mb": 0.37
+   },
+   {
+    "case": "grid3d_geometry shell",
+    "cold": 425.0,
+    "warm": 92.7,
+    "mb": 8.21
+   },
+   {
+    "case": "grid3d_values step",
+    "cold": 13.4,
+    "warm": 12.1,
+    "mb": 1.13
+   },
+   {
+    "case": "grid3d_geometry threshold",
+    "cold": 364.0,
+    "warm": 91.8,
+    "mb": 8.53
+   },
+   {
+    "case": "series 6 field vectors",
+    "cold": 6.7,
+    "warm": 1.4,
+    "mb": 0.0
+   },
+   {
+    "case": "hm_misfit",
+    "cold": 47.0,
+    "warm": 35.6,
+    "mb": 0.02
+   },
+   {
+    "case": "run_kpis",
+    "cold": 37.1,
+    "warm": 37.3,
+    "mb": 0.0
+   },
+   {
+    "case": "region_inplace ZONE (cells)",
+    "cold": 667.5,
+    "warm": 624.0,
+    "mb": 0.0
+   },
+   {
+    "case": "dca field",
+    "cold": 4.3,
+    "warm": 3.8,
+    "mb": 0.0
+   },
+   {
+    "case": "crm_fit",
+    "cold": 1425.7,
+    "warm": 1.7,
+    "mb": 0.18
+   }
+  ]
+ }
+}

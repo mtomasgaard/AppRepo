@@ -79,7 +79,7 @@ def _crm(api, run, end):
         r = p.run(run)
     except StoreError as exc:
         raise ApiError(str(exc)) from None
-    key = ("crm", id(api), api.generation, run, end)
+    key = ("crm", str(api.require_project().path), api.generation, run, end)
     hit = _CRM.get(key)
     if hit is None:
         d = crm.data(p, r)

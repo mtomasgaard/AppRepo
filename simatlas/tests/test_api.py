@@ -78,7 +78,7 @@ def test_shell_faces_point_outward(api):
 
     geo = call(api, "grid3d_geometry", run="base")
     n = geo["n"]
-    assert n > 0
+    assert n > 0 and geo["quads"]["$nd"]["dtype"] == "i2" and geo["quads"]["$nd"]["shape"] == [n * 12]
     grid = api.require_project().grid
     vis = shell.visibility(grid, (0, grid.nx - 1, 0, grid.ny - 1, 0, grid.nz - 1))
     g, f = shell.visible_faces(grid, vis)

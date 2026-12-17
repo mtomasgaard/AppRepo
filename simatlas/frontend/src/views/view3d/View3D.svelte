@@ -21,7 +21,9 @@
 
   interface Geo {
     n: number;
-    quads: Float32Array;
+    quads: Int16Array; // quantised: value = (q + 32767) * qs + qo per axis
+    qo: [number, number, number];
+    qs: [number, number, number];
     cell: Int32Array;
     kind: Uint8Array;
     box: number[];
@@ -89,7 +91,15 @@
   const world = $derived.by(() => {
     const g = geoQ.data;
     if (!g || !g.n) return null;
-    return worldQuads(g.quads, zc, v3.vex);
+    const f = new Float32Array(g.quads.length);
+    const [ox, oy, oz] = g.qo;
+    const [sx, sy, sz] = g.qs;
+    for (let i = 0; i < f.length; i += 3) {
+      f[i] = (g.quads[i] + 32767) * sx + ox;
+      f[i + 1] = (g.quads[i + 1] + 32767) * sy + oy;
+      f[i + 2] = (g.quads[i + 2] + 32767) * sz + oz;
+    }
+    return worldQuads(f, zc, v3.vex);
   });
   const colors = $derived.by(() => {
     const g = geoQ.data;
@@ -289,6 +299,7 @@
 
   // ---- interaction -------------------------------------------------------------------------------
   let drag: { x: number; y: number; cam: Camera; pan: boolean; moved: boolean } | null = null;
+  let dragging = $state(false); // template-facing mirror of drag?.moved
   let tip = $state<{ x: number; y: number; title: string; rows: TipRow[] } | null>(null);
 
   function pos(e: MouseEvent) {
@@ -306,7 +317,7 @@
     if (drag) {
       const dx = x - drag.x;
       const dy = y - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = dragging = true;
       if (!drag.moved) return;
       tip = null;
       poke();
@@ -325,6 +336,7 @@
   function up(e: PointerEvent) {
     const d = drag;
     drag = null;
+    dragging = false;
     if (!d || d.moved) return;
     const [x, y] = pos(e);
     const hit = pickCell(x, y);
@@ -384,7 +396,7 @@
   <div class="stage" bind:clientWidth={W} bind:clientHeight={H}>
     <canvas bind:this={canvas} onpointerdown={down} onpointermove={move} onpointerup={up} onwheel={wheel}
       onpointerleave={() => (tip = null)} ondblclick={fit} oncontextmenu={(e) => e.preventDefault()}></canvas>
-    {#if tip && !drag}<Tooltip open x={tip.x} y={tip.y} title={tip.title} rows={tip.rows} />{/if}
+    {#if tip && !dragging}<Tooltip open x={tip.x} y={tip.y} title={tip.title} rows={tip.rows} />{/if}
     {#if app.isDynamic && app.date}<div class="stamp">{app.date}</div>{/if}
 
     <div class="panel">

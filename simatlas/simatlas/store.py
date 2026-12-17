@@ -229,6 +229,8 @@ class Run:
         self._summary = None
         self._wells = None
         self._conns = None
+        self._cols: dict[str, int] | None = None
+        self._vec: dict[str, np.ndarray] = {}
         self._lock = threading.Lock()
 
     # --- dynamic arrays ------------------------------------------------------------------------
@@ -271,15 +273,27 @@ class Run:
         t = self.summary
         return [] if t is None else [n for n in t.column_names if n not in ("DATE", "DAYS")]
 
+    def _col_index(self) -> dict[str, int]:
+        if self._cols is None:
+            t = self.summary
+            self._cols = {} if t is None else {n: i for i, n in enumerate(t.column_names)}
+        return self._cols
+
     def vector(self, name: str) -> np.ndarray:
-        t = self.summary
-        if t is None or name not in t.column_names:
+        """A summary vector (cached; read-only numpy array)."""
+        v = self._vec.get(name)
+        if v is not None:
+            return v
+        i = self._col_index().get(name)
+        if i is None:
             raise StoreError(f"run {self.id!r} has no summary vector {name!r}")
-        return t.column(name).to_numpy(zero_copy_only=False)
+        v = self.summary.column(i).to_numpy(zero_copy_only=False)
+        if len(self._vec) < 20000:
+            self._vec[name] = v
+        return v
 
     def has_vector(self, name: str) -> bool:
-        t = self.summary
-        return t is not None and name in t.column_names
+        return name in self._col_index()
 
     @property
     def summary_days(self) -> np.ndarray:
