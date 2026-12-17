@@ -71,3 +71,27 @@ def test_section(api):
     assert np.all(sec["d1"] >= sec["d0"]) and np.all(np.diff(sec["d0"]) > 0)
     act = sec["cells"] >= 0
     assert act.any() and np.all(sec["zb0"][act] >= sec["zt0"][act] - 1e-6)
+
+
+def test_shell_faces_point_outward(api):
+    from simatlas.analysis import shell
+
+    geo = call(api, "grid3d_geometry", run="base")
+    n = geo["n"]
+    assert n > 0
+    grid = api.require_project().grid
+    vis = shell.visibility(grid, (0, grid.nx - 1, 0, grid.ny - 1, 0, grid.nz - 1))
+    g, f = shell.visible_faces(grid, vis)
+    assert g.size == n
+    q = shell.face_quads(grid, g, f, (0.0, 0.0)).astype(np.float64)
+    q[..., 2] *= -1  # depth -> up
+    nrm = np.cross(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1])
+    assert np.all(nrm[f == 0, 2] > 0) and np.all(nrm[f == 1, 2] < 0)
+    # side faces point away from their cell's centre
+    cen = grid.centres[grid.active_index[g]]
+    side = f >= 2
+    mid = q[side].mean(1)
+    out = mid[:, :2] - cen[side, :2]
+    assert (np.einsum("ij,ij->i", nrm[side, :2], out) > 0).mean() > 0.99
+    v = call(api, "grid3d_values", prop="PRESSURE", run="base", step=-1)
+    assert v["values"]["$nd"]["shape"] == [n]
