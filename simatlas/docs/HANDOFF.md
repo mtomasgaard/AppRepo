@@ -71,10 +71,10 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 
 | # | Step | State |
 |---|------|-------|
-| 1 | Package skeleton, store read/write, grid geometry (corners, centres, layer/column index), Eclipse converter, Reek fetch, synthetic generator, tests | in progress |
-| 2 | API registry + JSON/binary encoding + stdio and pywebview bridges (copied from logatlas, trimmed), `python -m simatlas` | todo |
-| 3 | Frontend shell: Svelte 5 + Vite single file, UI kit copied from LogAtlas, global time bar (slider, play, date), run picker (A, optional B = difference), property picker | todo |
-| 4 | Map view: layer / k-range aggregate at a step, play through time, wells (type, rate bubbles), difference to step 0 or run B, click cell -> its history | todo |
+| 1 | Package skeleton, store read/write, grid geometry (corners, centres, layer/column index), Eclipse converter, Reek fetch, synthetic generator, tests | done |
+| 2 | API registry + JSON/binary encoding + stdio and pywebview bridges (copied from logatlas, trimmed), `python -m simatlas` | done |
+| 3 | Frontend shell: Svelte 5 + Vite single file, UI kit copied from LogAtlas, global time bar (slider, play, date), run picker (A, optional B = difference), property picker | done (first cut) |
+| 4 | Map view: layer / k-range aggregate at a step, play through time, wells (type, rate bubbles), difference to step 0 or run B, click cell -> its history | done (first cut) |
 | 5 | Time series view: summary vectors, several runs, history vs simulated, time cursor linked to the time bar | todo |
 | 6 | Wells view: small multiples sim vs history, misfit heatmap (well x vector), well detail (rates, WCT, GOR, BHP, completion layers vs time) | todo |
 | 7 | Cross sections: polyline on the map / between wells / along I or J, depth vs distance at a step, time slider | todo |
@@ -85,4 +85,21 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 
 ## How to verify
 
-(fill in as steps land) `cd simatlas && ../.venv/bin/python -m pytest`
+```sh
+cd simatlas
+../.venv/bin/pip install -e ".[eclipse,dev]"     # once (the repo .venv already has numpy/pyarrow/resfo/pywebview)
+../.venv/bin/python -m pytest                     # engine + API tests (Reek test skips unless the sample is cached)
+../.venv/bin/python scripts/fetch_reek.py         # downloads + converts Reek into ~/.cache/simatlas
+cd frontend && npm ci && npm run check && npm run build && cd ..   # bundle -> simatlas/web/index.html (committed)
+node tests/e2e/shot.mjs --sample synthetic --view map --out /tmp/map.png \
+     [--set '{"prop":"PRESSURE","compare":"run","runB":"lowaq","step":30}'] [--click 780,480]
+```
+
+Code map: `simatlas/store.py` (format + writers), `grid.py` (geometry), `io/eclipse.py` (converter),
+`synth.py` (synthetic field), `samples.py`, `analysis/` (props, maps, summary, wells), `api/endpoints_*.py`,
+`frontend/src/lib/state/app.svelte.ts` (global state: run A/B, compare, step, prop, layers, selection),
+`frontend/src/lib/ui/Shell.svelte` + `TimeBar.svelte`, `frontend/src/views/<view>/`, `lib/charts/LineChart.svelte`
+(canvas time series), `views/map/mapDraw.ts` (lattice image fast path / binned quads).
+
+Known gaps / ideas noted while building: synthetic pressure differences are nearly uniform (tank term
+dominates - make local depletion stronger); synthetic injectors cluster on one flank.
