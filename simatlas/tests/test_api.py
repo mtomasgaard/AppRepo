@@ -95,3 +95,15 @@ def test_shell_faces_point_outward(api):
     assert (np.einsum("ij,ij->i", nrm[side, :2], out) > 0).mean() > 0.99
     v = call(api, "grid3d_values", prop="PRESSURE", run="base", step=-1)
     assert v["values"]["$nd"]["shape"] == [n]
+
+
+def test_compare(api):
+    k = call(api, "run_kpis")
+    assert [r["id"] for r in k["runs"]] == ["base", "hm2", "lowaq"]
+    assert all(r["kpis"]["FOPT"] > 0 and 0 < r["kpis"]["RF"] < 1 for r in k["runs"])
+    a = call(api, "region_inplace", region="FIPNUM", runs=["base", "lowaq"])
+    assert a["runs"]["base"]["source"] == "summary" and len(a["ids"]) == len(a["labels"])
+    z = call(api, "region_inplace", region="ZONE", runs=["base"])
+    assert z["runs"]["base"]["source"] == "cells" and z["labels"][0] == "Upper"
+    v = z["runs"]["base"]["v"]["$nd"]["shape"]
+    assert v[0] == len(z["ids"]) and v[1] >= 2

@@ -79,7 +79,7 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 | 6 | Wells view: small multiples sim vs history, misfit heatmap (well x vector), well detail (rates, WCT, GOR, BHP, completion layers vs time) | done (`views/wells/`, endpoint `well_completions`) |
 | 7 | Cross sections: polyline on the map / between wells / along I or J, depth vs distance at a step, time slider | done (`analysis/section.py`, `api/endpoints_section.py`, `views/section/`) |
 | 8 | 3D view: grid shell coloured by property at a step, I/J/K slicing, threshold, wells, time slider; Canvas fallback or software WebGL | done: CPU z-buffer renderer (`views/view3d/raster.ts`, no GPU needed), shell faces in `analysis/shell.py`, endpoints in `api/endpoints_3d.py`. Optional later: WebGL2 fast path with context-loss fallback to the CPU renderer |
-| 9 | Compare runs + regions (FIPNUM in-place over time, recovery) | todo |
+| 9 | Compare runs + regions (FIPNUM in-place over time, recovery) | done (`views/compare/`, `api/endpoints_compare.py`, `analysis/regions.py`) |
 | 10 | Scenarios: decline curves, CRM | todo |
 | 11 | Performance tiers (synthetic), benchmark harness, docs; e2e + screenshots | todo |
 
