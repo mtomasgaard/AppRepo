@@ -92,7 +92,14 @@
     ctx.strokeStyle = th.grid;
     ctx.fillStyle = th.ink2;
     ctx.lineWidth = 1;
-    const yt = ys.ticks(compact ? 3 : 5);
+    let yt = ys.ticks(compact ? 3 : 5);
+    if (log) {
+      // log axes: powers of ten (and 2, 5 within them when the span is short)
+      const [d0, d1] = ys.domain() as [number, number];
+      const decades = Math.log10(d1 / d0);
+      const keep = decades > 2.5 ? [1] : decades > 1.2 ? [1, 2, 5] : [1, 2, 3, 5];
+      yt = yt.filter((v) => keep.includes(Math.round(v / Math.pow(10, Math.floor(Math.log10(v) + 1e-9)))));
+    }
     const span = Math.abs(domains.y[1] - domains.y[0]);
     const yf = (v: number) => (span < 20 || Math.abs(v) < 1000 ? ys.tickFormat(compact ? 3 : 5)(v) : fmt.compact(v));
     ctx.textAlign = 'right';
