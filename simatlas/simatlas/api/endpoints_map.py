@@ -145,3 +145,55 @@ def cell_info(api, i: int, j: int, k: int | None = None, run: str | None = None,
     return {"i": i, "j": j, "k": k, "active": True, "index": a, "xyz": [float(c[0]), float(c[1]), float(c[2])],
             "date": r.dates[s] if r is not None else None,
             "static": static, "dynamic": dyn, "history": hist, "step": s}
+
+
+@endpoint(cache=True)
+def column_history(api, i: int, j: int, prop: str, k0: int, k1: int, run: str | None = None, agg: str | None = None,
+                   runB: str | None = None):
+    """The map value of one column (i, j) at every report step (and run B's, when given)."""
+    p = api.require_project()
+    g = p.grid
+    if not (0 <= i < g.nx and 0 <= j < g.ny):
+        raise ApiError("outside the grid")
+    ai = g.active_index
+    cells = [int(ai[(k * g.ny + j) * g.nx + i]) for k in range(max(0, k0), min(g.nz - 1, k1) + 1)]
+    cells = [c for c in cells if c >= 0]
+    used = agg or props.default_agg(prop)
+    if props.is_integer(p, prop) and used == "mean":
+        used = "top"
+    w = np.asarray(p.static("PORV")[cells], dtype=np.float64) if cells and "PORV" in p.static_names() else None
+
+    def series(r):
+        if not cells:
+            return np.zeros(0, np.float32)
+        n = r.nsteps if props.is_dynamic(p, r, prop) else 1
+        out = np.full(n, np.nan, dtype=np.float32)
+        for s in range(n):
+            v = np.array([props.values(p, r, prop, s, slice(c, c + 1))[0] for c in cells], dtype=np.float64)
+            ok = np.isfinite(v)
+            if not ok.any():
+                continue
+            if used == "mean":
+                ww = w[ok] if w is not None else np.ones(ok.sum())
+                out[s] = float((v[ok] * ww).sum() / max(ww.sum(), 1e-12))
+            elif used == "sum":
+                out[s] = float(v[ok].sum())
+            elif used == "max":
+                out[s] = float(v[ok].max())
+            elif used == "min":
+                out[s] = float(v[ok].min())
+            elif used == "bottom":
+                out[s] = float(v[ok][-1])
+            else:
+                out[s] = float(v[ok][0])
+        return out
+
+    from ..analysis.summary import report_ms
+
+    ra = _run(p, run) or p.run()
+    res = {"i": i, "j": j, "cells": len(cells), "agg": used, "unit": props.unit_of(p, prop),
+           "a": {"t": nd(report_ms(ra), "f8"), "v": nd(series(ra), "f4")}}
+    if runB:
+        rb = _run(p, runB)
+        res["b"] = {"t": nd(report_ms(rb), "f8"), "v": nd(series(rb), "f4")}
+    return res

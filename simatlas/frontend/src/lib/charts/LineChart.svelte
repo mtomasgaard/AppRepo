@@ -1,0 +1,241 @@
+<!--
+  Fast canvas time-series chart. Series: {t (epoch ms), v, color, width?, dash?, dots?, label}.
+  A vertical cursor marks the current report date; clicking picks a time (onpick). Hover reads out
+  every series at the nearest time. Shared x domain across stacked charts via `xDomain`.
+-->
+<script lang="ts" module>
+  export interface Series {
+    t: ArrayLike<number>;
+    v: ArrayLike<number>;
+    color: string;
+    label: string;
+    width?: number;
+    dash?: number[];
+    dots?: boolean;
+    alpha?: number;
+  }
+</script>
+
+<script lang="ts">
+  import { scaleLinear, scaleUtc, scaleLog } from 'd3-scale';
+  import { setupCanvas } from './canvas';
+  import { chartTheme } from './colors';
+  import { fmt } from './fmt';
+  import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
+
+  interface Props {
+    series: Series[];
+    height?: number;
+    title?: string;
+    unit?: string;
+    cursorMs?: number | null;
+    xDomain?: [number, number] | null;
+    yMin?: number | null;
+    log?: boolean;
+    compact?: boolean;
+    onpick?: (ms: number) => void;
+    onzoom?: (d: [number, number] | null) => void;
+  }
+  let { series, height = 180, title, unit, cursorMs = null, xDomain = null, yMin = null, log = false, compact = false, onpick, onzoom }: Props =
+    $props();
+
+  let canvas = $state<HTMLCanvasElement>();
+  let width = $state(300);
+  let hoverX = $state<number | null>(null);
+  let tip = $state<{ x: number; y: number; title: string; rows: TipRow[] } | null>(null);
+  let brush = $state<[number, number] | null>(null);
+  const M = $derived(compact ? { l: 34, r: 6, t: title ? 18 : 6, b: 16 } : { l: 52, r: 10, t: title ? 22 : 8, b: 22 });
+
+  const domains = $derived.by(() => {
+    let t0 = Infinity;
+    let t1 = -Infinity;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const s of series) {
+      for (let i = 0; i < s.t.length; i++) {
+        const t = s.t[i];
+        if (t < t0) t0 = t;
+        if (t > t1) t1 = t;
+      }
+    }
+    const [x0, x1] = xDomain ?? [t0, t1];
+    for (const s of series) {
+      for (let i = 0; i < s.v.length; i++) {
+        const v = s.v[i];
+        const t = s.t[i];
+        if (!Number.isFinite(v) || t < x0 || t > x1) continue;
+        if (log && v <= 0) continue;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    }
+    if (!Number.isFinite(lo)) (lo = 0), (hi = 1);
+    if (yMin !== null && !log) lo = Math.min(lo, yMin);
+    if (hi === lo) hi = lo + (Math.abs(lo) || 1);
+    return { x: [x0, x1] as [number, number], y: [lo, hi] as [number, number] };
+  });
+
+  const xs = $derived(scaleUtc().domain(domains.x).range([M.l, width - M.r]));
+  const ys = $derived.by(() => {
+    const [lo, hi] = domains.y;
+    const r = [height - M.b, M.t];
+    return log ? scaleLog().domain([Math.max(lo, 1e-9), hi]).range(r).nice() : scaleLinear().domain([lo, hi]).range(r).nice();
+  });
+
+  $effect(() => {
+    const c = canvas;
+    if (!c) return;
+    const th = chartTheme();
+    const ctx = setupCanvas(c, width, height);
+    ctx.font = `11px ${th.fontFamily}`;
+    // grid + axes
+    ctx.strokeStyle = th.grid;
+    ctx.fillStyle = th.ink2;
+    ctx.lineWidth = 1;
+    const yt = ys.ticks(compact ? 3 : 5);
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (const v of yt) {
+      const y = Math.round(ys(v)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(M.l, y);
+      ctx.lineTo(width - M.r, y);
+      ctx.stroke();
+      ctx.fillText(fmt.compact(v), M.l - 5, y);
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const xt = xs.ticks(Math.max(2, Math.floor(width / 90)));
+    const tf = xs.tickFormat(xt.length);
+    for (const t of xt) ctx.fillText(tf(t), xs(t), height - M.b + 4);
+    if (title) {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = th.ink;
+      ctx.font = `600 11px ${th.fontFamily}`;
+      ctx.fillText(title + (unit ? `  ${unit}` : ''), M.l, 3);
+      ctx.font = `11px ${th.fontFamily}`;
+    }
+    // series
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(M.l, M.t - 2, width - M.l - M.r, height - M.t - M.b + 4);
+    ctx.clip();
+    const [x0, x1] = domains.x;
+    for (const s of series) {
+      ctx.globalAlpha = s.alpha ?? 1;
+      if (s.dots) {
+        ctx.fillStyle = s.color;
+        for (let i = 0; i < s.t.length; i++) {
+          const v = s.v[i];
+          if (!Number.isFinite(v) || s.t[i] < x0 || s.t[i] > x1 || (log && v <= 0)) continue;
+          ctx.fillRect(xs(s.t[i]) - 1.5, ys(v) - 1.5, 3, 3);
+        }
+        continue;
+      }
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width ?? 1.6;
+      ctx.setLineDash(s.dash ?? []);
+      ctx.beginPath();
+      let pen = false;
+      // decimate: at most ~2 points per pixel column
+      let lastPx = -1;
+      for (let i = 0; i < s.t.length; i++) {
+        const v = s.v[i];
+        if (!Number.isFinite(v) || (log && v <= 0)) {
+          pen = false;
+          continue;
+        }
+        const px = xs(s.t[i]);
+        if (pen && px - lastPx < 0.5 && i < s.t.length - 1) continue;
+        const py = ys(v);
+        if (pen) ctx.lineTo(px, py);
+        else ctx.moveTo(px, py);
+        pen = true;
+        lastPx = px;
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    if (cursorMs !== null && cursorMs >= x0 && cursorMs <= x1) {
+      ctx.fillStyle = th.accent;
+      ctx.fillRect(Math.round(xs(cursorMs)) - 1, M.t, 2, height - M.t - M.b);
+    }
+    if (hoverX !== null) {
+      ctx.fillStyle = th.ink3;
+      ctx.fillRect(Math.round(hoverX), M.t, 1, height - M.t - M.b);
+    }
+    if (brush) {
+      ctx.fillStyle = th.accent;
+      ctx.globalAlpha = 0.12;
+      ctx.fillRect(Math.min(brush[0], brush[1]), M.t, Math.abs(brush[1] - brush[0]), height - M.t - M.b);
+      ctx.globalAlpha = 1;
+    }
+  });
+
+  function nearest(t: ArrayLike<number>, ms: number): number {
+    let lo = 0;
+    let hi = t.length - 1;
+    if (hi < 0) return -1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (t[mid] < ms) lo = mid;
+      else hi = mid;
+    }
+    return Math.abs(t[lo] - ms) <= Math.abs(t[hi] - ms) ? lo : hi;
+  }
+
+  let downX: number | null = null;
+  function move(e: PointerEvent) {
+    const r = canvas!.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    if (x < M.l || x > width - M.r) {
+      hoverX = null;
+      tip = null;
+      return;
+    }
+    hoverX = x;
+    if (downX !== null && Math.abs(x - downX) > 4) brush = [downX, x];
+    const ms = xs.invert(x).getTime();
+    const rows: TipRow[] = [];
+    for (const s of series) {
+      const i = nearest(s.t, ms);
+      if (i < 0) continue;
+      rows.push({ label: s.label, value: fmt.num(s.v[i]) + (unit ? ` ${unit}` : ''), color: s.color, key: s.dots ? 'dot' : 'line' });
+    }
+    tip = { x, y: e.clientY - r.top, title: new Date(ms).toISOString().slice(0, 10), rows: rows.slice(0, 10) };
+  }
+  function down(e: PointerEvent) {
+    const r = canvas!.getBoundingClientRect();
+    downX = e.clientX - r.left;
+    canvas!.setPointerCapture(e.pointerId);
+  }
+  function up(e: PointerEvent) {
+    const r = canvas!.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    if (brush && Math.abs(brush[1] - brush[0]) > 6 && onzoom) {
+      const a = xs.invert(Math.min(brush[0], brush[1])).getTime();
+      const b = xs.invert(Math.max(brush[0], brush[1])).getTime();
+      onzoom([a, b]);
+    } else if (downX !== null && Math.abs(x - downX) <= 4 && onpick && x >= M.l) {
+      onpick(xs.invert(x).getTime());
+    }
+    brush = null;
+    downX = null;
+  }
+</script>
+
+<div class="lc" bind:clientWidth={width} style:height="{height}px">
+  <canvas bind:this={canvas} onpointermove={move} onpointerdown={down} onpointerup={up}
+    onpointerleave={() => ((hoverX = null), (tip = null))} ondblclick={() => onzoom?.(null)}></canvas>
+  {#if tip}
+    <Tooltip open x={tip.x} y={tip.y} title={tip.title} rows={tip.rows} />
+  {/if}
+</div>
+
+<style>
+  .lc { position: relative; width: 100%; }
+  canvas { display: block; cursor: crosshair; touch-action: none; }
+</style>
