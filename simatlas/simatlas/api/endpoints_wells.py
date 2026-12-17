@@ -35,3 +35,29 @@ def well_values(api, vector: str, step: int, run: str | None = None):
     f = vals[np.isfinite(vals)]
     return {"wells": names, "values": nd(vals, "f4"), "max": float(f.max()) if f.size else None,
             "unit": r.units.get(f"{vector}:{names[0]}", "") if names else ""}
+
+
+@endpoint(cache=True)
+def well_completions(api, well: str, run: str | None = None):
+    """Connections of a well per report step and layer: 0 none, 1 open, 2 shut (matrix nsteps x nz),
+    plus the cell count per layer (laterals have several connections in one layer)."""
+    p = api.require_project()
+    r = p.run(run) if run else p.run()
+    c = r.connections
+    nz = p.grid.nz
+    m = np.zeros((r.nsteps, nz), dtype=np.uint8)
+    n = np.zeros(nz, dtype=np.int32)
+    if not c.empty:
+        d = c[c["well"] == well]
+        if len(d):
+            st = d["step"].to_numpy()
+            k = d["k"].to_numpy()
+            op = d["open"].to_numpy()
+            m[st[~op], k[~op]] = np.maximum(m[st[~op], k[~op]], 2)
+            m[st[op], k[op]] = 1
+            last = d[d["step"] == d["step"].max()]
+            n = np.bincount(last["k"].to_numpy(), minlength=nz).astype(np.int32)
+    from ..analysis.summary import report_ms
+
+    return {"status": nd(m, "u1"), "cellsPerLayer": n.tolist(), "t": nd(report_ms(r), "f8"), "nz": nz,
+            "zones": p.manifest.get("zones") or []}

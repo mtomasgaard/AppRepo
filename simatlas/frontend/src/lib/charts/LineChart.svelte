@@ -109,7 +109,11 @@
     ctx.textBaseline = 'top';
     const xt = xs.ticks(Math.max(2, Math.floor(width / 90)));
     const tf = xs.tickFormat(xt.length);
-    for (const t of xt) ctx.fillText(tf(t), xs(t), height - M.b + 4);
+    for (const t of xt) {
+      const lab = tf(t);
+      const w = ctx.measureText(lab).width / 2;
+      ctx.fillText(lab, Math.min(width - w - 1, Math.max(M.l + w, xs(t))), height - M.b + 4);
+    }
     if (title) {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
