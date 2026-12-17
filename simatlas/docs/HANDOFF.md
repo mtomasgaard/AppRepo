@@ -1,0 +1,88 @@
+# SimAtlas - where the work stands (restart here)
+
+Working note for whoever (person or agent) continues this. Branch: `claude/wizardly-cori-3mkmwk`
+of mtomasgaard/apprepo. SimAtlas lives in `simatlas/` (its own Python package and frontend),
+beside LogAtlas (repo root). Read this file, then `git log --oneline -- simatlas`.
+
+## What the user asked for (2026-12-17, their words)
+
+1. "Im thinking about a similar app to the geospatial anslysis tool, but for analysing simulation
+   model results, and potentially running some quick scenarios etc. i will be reading simulation
+   data files and storing it locally in an efficient format, then they can to into this app. Im
+   thinking map, 3d, timeseries, well comparizons, cross sections, tim sliders, etc etc. everything
+   used for this type of think. Svelte and python no-port"
+2. "As with geospatial one, performance and ui/ux is key"
+3. "You will likely run out of tokens, so follow the session limits and make restart easy"
+
+Rules carried over from LogAtlas (see the root `docs/HANDOFF.md`): no port / no localhost (pywebview
+JS bridge + stdio bridge); large old field performance; little text on analysis views - the
+visualisations are the key elements; no view may depend on a working GPU (Canvas 2D first, WebGL
+with context-loss recovery); one subagent at a time if agents are used; commit + push at every
+stable point and keep THIS file current.
+
+## Assumptions (questions asked, not answered - change when the user says otherwise)
+
+* Input: the user converts their own files into the SimAtlas store (documented below, writable
+  from numpy / pandas with `simatlas.store.write_*`). Reference converter from Eclipse / OPM
+  binary output (EGRID, INIT, UNRST, SMSPEC/UNSMRY) with `resfo` (pure Python, all platforms).
+* Size: a large old field - 1-5 M active cells, several hundred wells, 100-300 report steps.
+* Several runs per project (base + sensitivities / history-match iterations), compared side by side
+  and as differences. Ensembles later.
+* "Quick scenarios" = fast proxies first (decline curves per well, capacitance-resistance model for
+  injection re-allocation), what-ifs across existing runs; re-running a simulator is later / optional.
+
+## Sample data
+
+* **Reek** (Equinor synthetic, real Eclipse output: 40x64x14, 35,817 active, 5 wells, 4 restart
+  steps, summary with ~7,600 vectors). Raw files from
+  `https://raw.githubusercontent.com/equinor/res2df/master/tests/data/reek/eclipse/model/2_R001_REEK-0.{EGRID,INIT,UNRST,SMSPEC,UNSMRY,RFT,DATA}`
+  (res2df, GPL-3.0). `simatlas/scripts/fetch_reek.py` downloads + converts (do not commit raw files).
+* **Synthetic large field** generator (`simatlas/scripts/make_synthetic.py`, tiers below) for
+  performance work and for many time steps (Reek has only 4 restart steps).
+
+Eclipse facts checked on Reek (resfo): UNRST per step = SEQNUM, INTEHEAD (date at [64..66] = day,
+month, year; NWELLS [16], NCWMAX [17], NIWELZ [24], NZWELZ [27], NICONZ [32]), DOUBHEAD[0] = days,
+PRESSURE / SWAT / SGAS / RS (active-cell arrays), IWEL (per well: [0..1] head I,J (1-based),
+[4] n connections, [6] type 1=prod 2=oil inj 3=water inj 4=gas inj, [10] status), ZWEL (name in
+item 0 of NZWELZ), ICON (per conn: [1..3] I,J,K 1-based, [5] status >0 open, [13] direction).
+Wells appear in UNRST only from the first step they exist. EGRID: COORD, ZCORN, ACTNUM, MAPAXES.
+INIT: PORV (all cells), other props active-only.
+
+## Store format `<name>.simatlas/` (version simatlas/1)
+
+```
+manifest.json          {"format": "simatlas/1", "name", "crs", "units", "grid": {nx, ny, nz, nactive}, "runs": [ids]}
+grid/coord.npy         (ny+1, nx+1, 6) f4  pillars top xyz, bottom xyz
+grid/zcorn.npy         (nz, ny, nx, 8) f4  corner depths, corner order: top NW NE SW SE, bottom NW NE SW SE
+grid/actnum.npy        (nz, ny, nx) u1
+static/<PROP>.npy      (nactive,) f4 / i4   PORO PERMX NTG PORV FIPNUM SATNUM ...
+runs/<id>/run.json     {"name", "start", "dates": [ISO per report step], "days": [...], "source"}
+runs/<id>/dynamic/<PROP>.npy  (nsteps, nactive) f4   PRESSURE SWAT SGAS SOIL RS ...
+runs/<id>/summary.arrow       Arrow IPC (uncompressed): DATE (timestamp), DAYS, then vectors "FOPR", "WOPR:OP_1", ...
+runs/<id>/wells.arrow         well, type, head_i, head_j (from restart or user)
+runs/<id>/connections.arrow   step, well, i, j, k, active_index, open
+```
+
+Active cells are in natural order (i fastest, then j, then k), so a layer k is ONE contiguous
+range of active indices and a layer at one step is one contiguous slice of a memory-mapped array.
+Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on open.
+
+## Plan and state
+
+| # | Step | State |
+|---|------|-------|
+| 1 | Package skeleton, store read/write, grid geometry (corners, centres, layer/column index), Eclipse converter, Reek fetch, synthetic generator, tests | in progress |
+| 2 | API registry + JSON/binary encoding + stdio and pywebview bridges (copied from logatlas, trimmed), `python -m simatlas` | todo |
+| 3 | Frontend shell: Svelte 5 + Vite single file, UI kit copied from LogAtlas, global time bar (slider, play, date), run picker (A, optional B = difference), property picker | todo |
+| 4 | Map view: layer / k-range aggregate at a step, play through time, wells (type, rate bubbles), difference to step 0 or run B, click cell -> its history | todo |
+| 5 | Time series view: summary vectors, several runs, history vs simulated, time cursor linked to the time bar | todo |
+| 6 | Wells view: small multiples sim vs history, misfit heatmap (well x vector), well detail (rates, WCT, GOR, BHP, completion layers vs time) | todo |
+| 7 | Cross sections: polyline on the map / between wells / along I or J, depth vs distance at a step, time slider | todo |
+| 8 | 3D view: grid shell coloured by property at a step, I/J/K slicing, threshold, wells, time slider; Canvas fallback or software WebGL | todo |
+| 9 | Compare runs + regions (FIPNUM in-place over time, recovery) | todo |
+| 10 | Scenarios: decline curves, CRM | todo |
+| 11 | Performance tiers (synthetic), benchmark harness, docs; e2e + screenshots | todo |
+
+## How to verify
+
+(fill in as steps land) `cd simatlas && ../.venv/bin/python -m pytest`
