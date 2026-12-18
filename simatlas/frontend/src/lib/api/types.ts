@@ -116,10 +116,48 @@ export interface Catalogue {
 
 export interface Misfit {
   wells: string[];
-  keywords: string[];
+  keywords: string[]; // may end with 'RFT' (pressure surveys; nrms / bias divided by rftScale)
   nrms: Float32Array; // (nwells, nkw)
   bias: Float32Array;
   historyEndMs: number | null;
+  rftScale?: number;
+  rftTotalRms?: number | null;
+}
+
+export interface ProfileRun {
+  id: string;
+  step: number;
+  depth: Float32Array; // per connection (cell centre)
+  k: Int32Array;
+  zone: Int16Array; // -1 none
+  pressure?: Float32Array; // grid pressure at the step
+  initial?: Float32Array; // grid pressure at step 0
+  swat?: Float32Array;
+  sgas?: Float32Array;
+  plt?: { orat: Float32Array; wrat: Float32Array; grat: Float32Array }; // production > 0, injection < 0
+  open?: Uint8Array;
+  rft?: { t: Float64Array; depth: Float32Array; pressure: Float32Array }; // the run's own RFT output
+  atObs?: Float32Array; // simulated pressure at each observed point
+}
+
+export interface WellProfile {
+  well: string;
+  runs: ProfileRun[];
+  zones: { name: string; index: number; top: number; base: number }[];
+  zoneNames: string[];
+  surveys: number[]; // ms, measured or simulated survey dates
+  unit: string;
+  stepMs: number;
+  observed?: { t: Float64Array; depth: Float32Array; pressure: Float32Array; error: Float32Array };
+}
+
+export interface ZoneFlow {
+  names: string[];
+  t: Float64Array;
+  available: boolean;
+  orat?: Float32Array; // nsteps x groups
+  wrat?: Float32Array;
+  grat?: Float32Array;
 }
 
 export interface SectionWell {

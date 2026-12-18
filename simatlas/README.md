@@ -12,7 +12,7 @@ works without a GPU (the 3D view has its own CPU renderer).
 | 3D | The grid's visible faces (fault walls included) for an I/J/K box, optionally only cells within a value range; wells; click a cell |
 | Cross section | Depth against distance along a grid row / column, a line drawn on the map, or a chain of wells; real cell geometry; wells projected |
 | Time series | Summary vectors by kind (field, well, group, region, …), runs overlaid, history as dots, linked zoom |
-| Wells | History-match misfit heatmap (well × rate), small multiples of every well, well detail with completions against time |
+| Wells | History-match misfit heatmap (well × rate, plus RFT), small multiples of every well, well detail: rates, completions against time, RFT (pressure vs depth: measured with error bars, each run, initial profile, zones) and PLT (flow per connection, share by zone over time) |
 | Compare runs | KPI table (recovery, cumulatives, peak rate, misfit), A − B over time, in place and recovery per region |
 | Scenarios | Decline curves (Arps) per run with forecasts and ultimate recovery; injection what-if with a capacitance-resistance model |
 
@@ -28,7 +28,8 @@ From Python: `import simatlas; simatlas.show("field.simatlas")`.
 
 ## Getting results in
 
-**From Eclipse / OPM Flow binary output** (EGRID, INIT, UNRST, SMSPEC/UNSMRY):
+**From Eclipse / OPM Flow binary output** (EGRID, INIT, UNRST, SMSPEC/UNSMRY, RFT; connection rates
+from XCON in the restart):
 
 ```sh
 python -m simatlas convert CASE.DATA field.simatlas --name "My field"
@@ -56,8 +57,18 @@ with store.DynamicWriter(p, "base", "PRESSURE", len(report_dates)) as w:
 
 `wells_df` columns: `step, well, type ('prod' | 'winj' | 'ginj' | 'oinj'), open, head_i, head_j` (one row
 per well and report step it exists); `connections_df`: `step, well, i, j, k, active, open, order`
-(0-based indices; `active` = active-cell index or -1). `zcorn` holds depths (positive down), corner
+(0-based indices; `active` = active-cell index or -1), optionally `orat, wrat, grat` (surface rates per
+connection, production > 0, injection < 0: the PLT). `zcorn` holds depths (positive down), corner
 `c = 4*bottom + 2*dj + di`.
+
+Pressure surveys (RFT):
+
+```python
+store.write_observed_rft(p, obs_df)    # measured: well, date, depth (TVD), pressure [, error, i, j, k]
+store.write_rft(p, "base", sim_df)     # a run's simulated RFT: well, date, i, j, k, depth, pressure [, swat, sgas]
+```
+
+Without a run's RFT table the app takes the grid pressure at the report step on or before the survey.
 
 ### Store format (`simatlas/1`)
 
@@ -71,6 +82,8 @@ runs/<id>/run.json            name, start, dates (one per report step), days
 runs/<id>/dynamic/<PROP>.npy  (nsteps, nactive) f4
 runs/<id>/summary.arrow       Arrow IPC: DATE, DAYS, then one column per vector; units in the schema metadata
 runs/<id>/wells.arrow, connections.arrow
+runs/<id>/rft.arrow           simulated RFT (optional)
+observed/rft.arrow            measured RFT (optional)
 ```
 
 Active cells are in natural order (i fastest, then j, then k), so a layer is one contiguous range

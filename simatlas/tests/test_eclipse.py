@@ -58,3 +58,22 @@ def test_reek(reek_store):
     np.testing.assert_allclose(so + r.dynamic("SWAT", -1) + r.dynamic("SGAS", -1), 1.0, atol=1e-3)  # SWAT + SGAS from the simulator reach 1 + 1.3e-4
     bb = g.bbox
     assert 456000 < bb["xmin"] < 457000 and 5.926e6 < bb["ymin"] < 5.927e6  # MAPAXES applied
+
+
+def test_reek_rft_and_connection_rates(reek_store):
+    prj = store.open_project(reek_store)
+    r = prj.run()
+    rft = r.rft
+    assert len(rft) > 50 and set(rft["well"]) >= {"OP_1", "WI_1"}
+    one = rft[(rft["well"] == "OP_1")].sort_values("depth")
+    assert (one.i.iloc[0], one.j.iloc[0], one.k.iloc[0]) == (28, 27, 0)  # 1-based (29, 28, 1) in the file
+    assert one["pressure"].is_monotonic_increasing  # hydrostatic gradient along the well
+    # XCON connection rates add up to the well rates at a report step
+    c = r.connections
+    assert {"orat", "wrat", "grat"} <= set(c.columns)
+    from simatlas.analysis.summary import value_at, report_ms
+
+    ms = float(report_ms(r)[1])
+    s = c[(c.well == "OP_1") & (c.step == 1)]
+    assert s["orat"].sum() == pytest.approx(value_at(r, "WOPR:OP_1", ms), rel=1e-3)
+    assert c[(c.well == "WI_1") & (c.step == 1)]["wrat"].sum() < 0  # injection is negative

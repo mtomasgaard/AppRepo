@@ -53,10 +53,26 @@ def series(api, vectors: list[str], runs: list[str] | None = None, history: bool
 
 
 @endpoint(cache=True)
-def hm_misfit(api, run: str | None = None, keywords: list[str] | None = None):
+def hm_misfit(api, run: str | None = None, keywords: list[str] | None = None, rft: bool = True):
     p = api.require_project()
     r = p.run(run) if run else p.run()
-    kws = keywords or ["WOPR", "WWPR", "WGPR", "WBHP", "WWIR"]
+    kws = list(keywords or ["WOPR", "WWPR", "WGPR", "WBHP", "WWIR"])
     m = sm.misfit(r, kws)
-    return {"wells": m["wells"], "keywords": kws, "nrms": nd(m["nrms"], "f4"), "bias": nd(m["bias"], "f4"),
-            "historyEndMs": m["historyEndMs"]}
+    nrms, bias = m["nrms"], m["bias"]
+    extra = {}
+    if rft:
+        from ..analysis import rft as rf
+
+        rm = rf.misfit(p, r)
+        if rm is not None:
+            # an RFT column: RMS / bias of simulated - measured pressure, normalised by a "poor match" scale
+            sc = rf.pressure_scale(p)
+            pos = {w: n for n, w in enumerate(rm["wells"])}
+            col_n = np.array([rm["rms"][pos[w]] / sc if w in pos else np.nan for w in m["wells"]], np.float32)
+            col_b = np.array([rm["bias"][pos[w]] / sc if w in pos else np.nan for w in m["wells"]], np.float32)
+            nrms = np.concatenate([nrms, col_n[:, None]], axis=1)
+            bias = np.concatenate([bias, col_b[:, None]], axis=1)
+            kws.append("RFT")
+            extra = {"rftScale": sc, "rftTotalRms": rm["total_rms"]}
+    return {"wells": m["wells"], "keywords": kws, "nrms": nd(nrms, "f4"), "bias": nd(bias, "f4"),
+            "historyEndMs": m["historyEndMs"], **extra}

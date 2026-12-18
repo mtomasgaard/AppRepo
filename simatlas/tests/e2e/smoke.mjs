@@ -75,6 +75,13 @@ try {
     await app.view('wells');
     await app.set({ well: 'P001' });
   });
+  for (const tab of ['RFT', 'PLT']) {
+    await step(`wells ${tab} tab`, async () => {
+      await app.page.getByRole('radio', { name: tab, exact: true }).click();
+      await app.idle();
+      await app.page.waitForSelector('aside.detail canvas', { timeout: 5000 });
+    });
+  }
   await step('light theme', async () => {
     await app.page.evaluate(() => window.__simatlas.setTheme('light'));
     await app.view('map');

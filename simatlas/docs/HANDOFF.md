@@ -60,7 +60,9 @@ runs/<id>/run.json     {"name", "start", "dates": [ISO per report step], "days":
 runs/<id>/dynamic/<PROP>.npy  (nsteps, nactive) f4   PRESSURE SWAT SGAS SOIL RS ...
 runs/<id>/summary.arrow       Arrow IPC (uncompressed): DATE (timestamp), DAYS, then vectors "FOPR", "WOPR:OP_1", ...
 runs/<id>/wells.arrow         well, type, head_i, head_j (from restart or user)
-runs/<id>/connections.arrow   step, well, i, j, k, active_index, open
+runs/<id>/connections.arrow   step, well, i, j, k, active_index, open, order [, orat, wrat, grat]
+runs/<id>/rft.arrow           well, date, i, j, k, depth, pressure [, swat, sgas]   (optional)
+observed/rft.arrow            well, date, depth, pressure [, error, i, j, k]        (optional, measured)
 ```
 
 Active cells are in natural order (i fastest, then j, then k), so a layer k is ONE contiguous
@@ -82,7 +84,11 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 | 9 | Compare runs + regions (FIPNUM in-place over time, recovery) | done (`views/compare/`, `api/endpoints_compare.py`, `analysis/regions.py`) |
 | 10 | Scenarios: decline curves, CRM | done (`views/scenarios/`, `analysis/dca.py`, `analysis/crm.py`, `api/endpoints_scenarios.py`) |
 | 11 | Performance tiers (synthetic), benchmark harness, docs; e2e + screenshots | done: `scripts/bench.py` -> `docs/PERFORMANCE.md` / `docs/bench.json`; `tests/e2e/smoke.mjs` (every view, no errors, no listening port); `README.md` |
-| 12 | Next (not started): WebGL2 fast path for 3D (keep the CPU renderer as fallback + on context loss); ensembles (P10/P50/P90 fans in series, map of std-dev); RFT / PLT plots; well log / completion import; saved views and report export | todo |
+| 12a | Quick wins: map cell history gathers all steps at once (175-377 ms -> <6 ms at M); more realistic synthetic field (block tanks, flank aquifer support, drawdown cones, injectors around the field + infill, ~23 % recovery, grid-tied BHP, same history noise in every run, zone-dependent depletion) | done |
+| 12b | RFT / PLT: store (`runs/<id>/rft.arrow`, `observed/rft.arrow`, connection `orat/wrat/grat`), Eclipse RFT file + XCON, synthetic surveys; `analysis/rft.py`, `api/endpoints_rft.py` (`well_profile`, `well_zone_flow`, `rft_misfit`), RFT column in `hm_misfit`; Wells detail tabs Rates / RFT / PLT (`views/wells/RftChart.svelte`, `PltChart.svelte`) | done |
+| 12c | Ensembles: runs tagged as realisations of an ensemble; P10/P50/P90 fans in Series / Compare, map of P90-P10 or std-dev at a step, KPI distribution | todo |
+| 12d | WebGL2 fast path for 3D (CPU renderer stays: fallback + context loss) | todo |
+| 12e | Saved views (bookmarks of app state) and report export (PNG per view) | todo |
 
 ## How to verify
 
@@ -114,10 +120,9 @@ sectionState), `views/view3d/raster.ts` (CPU z-buffer renderer: back-face cullin
 edges, id buffer for picking; half resolution while dragging), `views/scenarios/` (Decline, Injection).
 
 Known gaps / ideas noted while building:
-* synthetic data: pressure differences between runs are nearly uniform (the tank term dominates - make
-  local depletion stronger); injectors cluster on the north flank; recovery factors are low (~2 %).
+* synthetic data (v6): fine for demos; saturations do not follow the producers' water cut exactly.
+  Sample caches are versioned per kind in `samples.py` (`_VERSIONS`): bump after a generator / converter change.
 * 3D: very large boxes send 8 MB+ (16-bit quads); a WebGL2 path would also allow smooth shading.
-* `column_history` (map inspector) loops steps x cells in Python: fine to ~1 M cells, slow beyond.
 * Cross section through wells projects a well onto the nearest polyline segment: a well across a
   bend folds back (correct, but can look odd).
 * CRM ignores bottom-hole pressure changes; on pressure-controlled producers (Reek) it fits poorly -

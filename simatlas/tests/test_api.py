@@ -79,6 +79,45 @@ def test_column_history_matches_cell_by_cell(api):
     assert np.isnan(out[0]) and out[1] == 1.0
 
 
+def test_rft_and_plt(api):
+    import base64
+
+    def arr(x):
+        d = x["$nd"]
+        return np.frombuffer(base64.b64decode(d["b64"]), dtype={"f4": np.float32, "f8": np.float64, "i4": np.int32,
+                                                                 "i2": np.int16, "u1": np.uint8}[d["dtype"]])
+
+    p = api.require_project()
+    obs = p.observed_rft
+    assert len(obs) and {"well", "date", "depth", "pressure"} <= set(obs.columns)
+    m = call(api, "rft_misfit", run="base")
+    assert m["available"] and m["points"] == len(obs) and m["totalRms"] > 0
+    hm = call(api, "hm_misfit", run="base")
+    assert hm["keywords"][-1] == "RFT" and hm["rftScale"] > 0
+    # the run's own RFT output is used at the survey dates: simulated equals it exactly there
+    well = obs["well"].iloc[0]
+    prof = call(api, "well_profile", well=well, runs=["base", "lowaq"], step=5)
+    assert prof["surveys"] and prof["observed"] and len(prof["runs"]) == 2
+    a = prof["runs"][0]
+    at = arr(a["atObs"])
+    o = obs[obs["well"] == well].reset_index(drop=True)
+    sim = p.run("base").rft
+    s0 = sim.merge(o, on=["well", "date", "i", "j", "k"], suffixes=("", "_o"))
+    np.testing.assert_allclose(np.sort(at[np.isfinite(at)]), np.sort(s0["pressure"].to_numpy()), rtol=1e-6)
+    assert "plt" in a and arr(a["depth"]).size == arr(a["plt"]["orat"]).size
+    # flow per zone adds up to the well's rates (report-step month)
+    zf = call(api, "well_zone_flow", well=well, run="base")
+    assert zf["available"]
+    oil = arr(zf["orat"]).reshape(-1, len(zf["names"])).sum(1)
+    from simatlas.analysis.summary import report_ms, value_at
+
+    r = p.run("base")
+    t = report_ms(r)
+    for st in range(r.nsteps):
+        want = value_at(r, f"WOPR:{well}", float(t[st])) or 0.0
+        assert oil[st] == pytest.approx(want, rel=1e-3, abs=1e-3)
+
+
 def test_section(api):
     from simatlas.analysis import section
 

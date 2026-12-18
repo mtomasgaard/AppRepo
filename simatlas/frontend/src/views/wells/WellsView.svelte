@@ -4,13 +4,19 @@
   and the detail of the picked well (rates, water cut, GOR, BHP, completions per layer over time).
 -->
 <script lang="ts" module>
-  const st = $state({ kw: 'WOPR', sort: 'misfit' as 'misfit' | 'name' | 'cum', filter: 'all' as 'all' | 'prod' | 'inj' });
+  const st = $state({
+    kw: 'WOPR',
+    sort: 'misfit' as 'misfit' | 'name' | 'cum',
+    filter: 'all' as 'all' | 'prod' | 'inj',
+    tab: 'rates' as 'rates' | 'rft' | 'plt',
+    phase: 'liquid' as 'liquid' | 'gas',
+  });
 </script>
 
 <script lang="ts">
   import { app } from '$lib/state/app.svelte';
   import { createQuery } from '$lib/api/query.svelte';
-  import type { Misfit, SeriesResponse, WellsResponse } from '$lib/api/types';
+  import type { Misfit, SeriesResponse, WellProfile, WellsResponse, ZoneFlow } from '$lib/api/types';
   import { chartTheme, colormap, runColor } from '$lib/charts/colors';
   import { setupCanvas } from '$lib/charts/canvas';
   import { fmt } from '$lib/charts/fmt';
@@ -18,7 +24,11 @@
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
   import { pickStep } from '$lib/state/time';
+  import Segmented from '$lib/ui/Segmented.svelte';
+  import EmptyState from '$lib/ui/EmptyState.svelte';
   import Completions from './Completions.svelte';
+  import RftChart from './RftChart.svelte';
+  import PltChart from './PltChart.svelte';
 
   const s = $derived(app.summary!);
   const KWS = ['WOPR', 'WWPR', 'WGPR', 'WBHP', 'WWIR'];
@@ -74,7 +84,7 @@
     // header
     ctx.fillStyle = th.ink2;
     ctx.textAlign = 'center';
-    d.keywords.forEach((k, j) => ctx.fillText(k.slice(1), NAMEW + cw * (j + 0.5), 9));
+    d.keywords.forEach((k, j) => ctx.fillText(k === 'RFT' ? 'RFT' : k.slice(1), NAMEW + cw * (j + 0.5), 9));
     const first = Math.floor(hmScroll / RH);
     const last = Math.min(rows.length, first + Math.ceil(hmH / RH) + 1);
     for (let r = first; r < last; r++) {
@@ -117,12 +127,18 @@
     const k = Math.floor((x - NAMEW) / ((hmW - NAMEW - 6) / nk));
     if (click) {
       app.well = d.wells[wi];
-      if (k >= 0 && k < nk) st.kw = d.keywords[k];
+      if (k >= 0 && k < nk && d.keywords[k] === 'RFT') st.tab = 'rft';
+      else if (k >= 0 && k < nk) (st.kw = d.keywords[k]), (st.tab = 'rates');
       return;
     }
     if (k < 0 || k >= nk) return void (tip = { x, y, title: d.wells[wi], rows: [{ label: 'mean misfit', value: fmt.num(score(wi)) }] });
     const v = d.nrms[wi * nk + k];
     const b = d.bias[wi * nk + k];
+    if (d.keywords[k] === 'RFT') {
+      const sc = d.rftScale ?? 1;
+      tip = { x, y, title: `${d.wells[wi]} · RFT`, rows: Number.isFinite(v) ? [{ label: 'RMS', value: fmt.num(v * sc) }, { label: 'bias', value: fmt.num(b * sc) }] : [{ label: 'no survey', value: '' }] };
+      return;
+    }
     tip = { x, y, title: `${d.wells[wi]} · ${d.keywords[k]}`, rows: [{ label: 'nRMS', value: fmt.num(v) }, { label: 'bias', value: fmt.pct(b) }] };
   }
 
@@ -258,6 +274,35 @@
     if (h) out.push({ t: h.t, v: h.v, color: chartTheme().ink2, label: 'history', dots: true });
     return out;
   }
+  const profQ = createQuery<WellProfile>(() =>
+    app.well && st.tab !== 'rates' ? { method: 'well_profile', params: { well: app.well, runs: runIds, step: app.step } } : null,
+  );
+  const flowQ = createQuery<ZoneFlow>(() => (app.well && st.tab === 'plt' ? { method: 'well_zone_flow', params: { well: app.well, run: app.runA } } : null));
+  const prof = $derived(profQ.data?.well === app.well ? profQ.data : undefined);
+  /** the survey shown: the latest on or before the time bar's report interval */
+  const survey = $derived.by(() => {
+    const sv = prof?.surveys ?? [];
+    const dates = app.run?.dates ?? [];
+    const next = app.step + 1 < dates.length ? Date.parse(dates[app.step + 1] + 'T00:00:00Z') : Infinity;
+    let best: number | null = null;
+    for (const t of sv) if (t < next) best = t;
+    return best;
+  });
+  /** RMS of simulated - measured at the shown survey, per run */
+  const surveyRms = $derived.by(() => {
+    const o = prof?.observed;
+    if (!prof || !o || survey == null) return [];
+    return prof.runs.map((r) => {
+      let acc = 0;
+      let n = 0;
+      for (let i = 0; i < o.t.length; i++)
+        if (o.t[i] === survey && r.atObs && Number.isFinite(r.atObs[i])) (acc += (r.atObs[i] - o.pressure[i]) ** 2), n++;
+      return { id: r.id, rms: n ? Math.sqrt(acc / n) : NaN };
+    });
+  });
+  const runIdx = (id: string) => Math.max(0, s.runs.findIndex((x) => x.id === id));
+  const ym = (ms: number) => new Date(ms).toISOString().slice(0, 7);
+
   const detailPanels = $derived.by(() => {
     if (!dq.data || !app.well) return [];
     const inj = typeOf.get(app.well) !== 'prod';
@@ -305,10 +350,47 @@
         <span>{typeOf.get(app.well) === 'prod' ? 'producer' : 'injector'}</span>
         <IconButton icon="x" label="Close" size="sm" onclick={() => (app.well = null)} />
       </header>
-      {#each detailPanels as p (p.kw)}
-        <LineChart series={p.series} height={128} compact title={p.label} unit={p.unit} cursorMs={app.dateMs} onpick={(ms) => pickStep(ms)} />
-      {/each}
-      <Completions well={app.well} />
+      <Segmented label="Detail" size="sm" bind:value={st.tab}
+        options={[{ value: 'rates', label: 'Rates' }, { value: 'rft', label: 'RFT' }, { value: 'plt', label: 'PLT' }]} />
+      {#if st.tab === 'rates'}
+        {#each detailPanels as p (p.kw)}
+          <LineChart series={p.series} height={128} compact title={p.label} unit={p.unit} cursorMs={app.dateMs} onpick={(ms) => pickStep(ms)} />
+        {/each}
+        <Completions well={app.well} />
+      {:else if st.tab === 'rft'}
+        {#if prof}
+          {#if prof.surveys.length}
+            <div class="chips">
+              {#each prof.surveys as t (t)}
+                <button class="chip" class:on={t === survey} onclick={() => pickStep(t)}>{ym(t)}</button>
+              {/each}
+            </div>
+          {/if}
+          <div class="head">
+            <strong>Pressure</strong>
+            <span>{survey != null ? ym(survey) : `grid ${app.date ?? ''}`}</span>
+            {#each surveyRms as r (r.id)}
+              {#if Number.isFinite(r.rms)}
+                <span class="rms" title="RMS simulated − measured"><i style:background={runColor(runIdx(r.id))}></i>{fmt.num(r.rms)} {prof.unit}</span>
+              {/if}
+            {/each}
+          </div>
+          <RftChart profile={prof} {survey} height={380} />
+        {:else if profQ.error}
+          <EmptyState compact title="No profile" message={profQ.error.message} />
+        {/if}
+      {:else if prof}
+        {#if prof.runs[0]?.plt}
+          <div class="head">
+            <strong>Flow per connection</strong>
+            <span>{app.date ?? ''}</span>
+            <Segmented label="Phase" size="sm" bind:value={st.phase} options={[{ value: 'liquid', label: 'Oil + water' }, { value: 'gas', label: 'Gas' }]} />
+          </div>
+          <PltChart profile={prof} flow={flowQ.data} phase={st.phase} />
+        {:else}
+          <EmptyState compact title="No connection rates" message="This run has no flow per connection." />
+        {/if}
+      {/if}
     </aside>
   {/if}
 </div>
@@ -338,4 +420,9 @@
   .detail { width: 360px; flex: none; border-left: 1px solid var(--border); background: var(--surface); overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
   header { display: flex; gap: 8px; align-items: center; font-size: 12px; }
   header span { flex: 1; color: var(--ink-2); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .head { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--ink-2); flex-wrap: wrap; }
+  .head strong { color: var(--ink); font-weight: 600; }
+  .rms { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+  .rms i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
 </style>

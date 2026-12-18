@@ -19,7 +19,7 @@ SAMPLES = {
     "reek": {"label": "Reek (Eclipse output)", "kind": "reek"},
 }
 # bump to rebuild cached samples after a generator (synthetic) or converter (reek) change
-_VERSIONS = {"synthetic": "5", "reek": "5"}
+_VERSIONS = {"synthetic": "6", "reek": "5"}
 
 
 def version(sample_id: str) -> str:
