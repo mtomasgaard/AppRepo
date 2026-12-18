@@ -166,27 +166,7 @@ def column_history(api, i: int, j: int, prop: str, k0: int, k1: int, run: str | 
     def series(r):
         if not cells:
             return np.zeros(0, np.float32)
-        n = r.nsteps if props.is_dynamic(p, r, prop) else 1
-        out = np.full(n, np.nan, dtype=np.float32)
-        for s in range(n):
-            v = np.array([props.values(p, r, prop, s, slice(c, c + 1))[0] for c in cells], dtype=np.float64)
-            ok = np.isfinite(v)
-            if not ok.any():
-                continue
-            if used == "mean":
-                ww = w[ok] if w is not None else np.ones(ok.sum())
-                out[s] = float((v[ok] * ww).sum() / max(ww.sum(), 1e-12))
-            elif used == "sum":
-                out[s] = float(v[ok].sum())
-            elif used == "max":
-                out[s] = float(v[ok].max())
-            elif used == "min":
-                out[s] = float(v[ok].min())
-            elif used == "bottom":
-                out[s] = float(v[ok][-1])
-            else:
-                out[s] = float(v[ok][0])
-        return out
+        return props.aggregate_rows(props.history(p, r, prop, cells), used, w)
 
     from ..analysis.summary import report_ms
 

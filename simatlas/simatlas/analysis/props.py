@@ -82,6 +82,56 @@ def values(project: Project, run: Run | None, name: str, step: int, sl: slice | 
     return get(name)
 
 
+def history(project: Project, run: Run | None, name: str, cells) -> np.ndarray:
+    """Values of ``cells`` (active indices) at every report step, shape (nsteps, ncells); a static
+    property gives one row. One gather per array instead of one read per cell and step."""
+    cells = np.asarray(cells, dtype=np.int64)
+    dyn = run.dynamic_names() if run is not None else []
+
+    def get(n: str) -> np.ndarray:
+        if n in dyn:
+            return np.asarray(run.dynamic_array(n)[:, cells], dtype=np.float32)
+        if n == "SOIL" and "SWAT" in dyn:
+            sg = get("SGAS") if "SGAS" in dyn else 0.0
+            return np.clip(1.0 - get("SWAT") - sg, 0.0, 1.0)
+        return np.asarray(project.static(n)[cells])[None, :]
+
+    if name in DERIVED:
+        if name == "@OILH":
+            out = get("PORV") * get("SOIL") / np.maximum(get("DX") * get("DY"), 1e-6)
+        else:
+            out = DERIVED[name][2](get)
+        out = np.asarray(out, dtype=np.float32)
+        return np.broadcast_to(out, (max(out.shape[0], run.nsteps if run is not None else 1), len(cells)))
+    return get(name)
+
+
+def aggregate_rows(v: np.ndarray, how: str, w: np.ndarray | None = None) -> np.ndarray:
+    """Aggregate each row of ``v`` (steps x cells, NaN = no value) the way the map does a column."""
+    v = np.asarray(v, dtype=np.float64)
+    ok = np.isfinite(v)
+    any_ok = ok.any(axis=1)
+    out = np.full(v.shape[0], np.nan)
+    if v.shape[1] == 0:
+        return out.astype(np.float32)
+    z = np.where(ok, v, 0.0)
+    if how == "mean":
+        ww = np.where(ok, 1.0 if w is None else w[None, :], 0.0)
+        out = (z * ww).sum(axis=1) / np.maximum(ww.sum(axis=1), 1e-12)
+    elif how == "sum":
+        out = z.sum(axis=1)
+    elif how == "max":
+        out = np.where(ok, v, -np.inf).max(axis=1)
+    elif how == "min":
+        out = np.where(ok, v, np.inf).min(axis=1)
+    elif how == "bottom":
+        idx = v.shape[1] - 1 - np.argmax(ok[:, ::-1], axis=1)
+        out = v[np.arange(v.shape[0]), idx]
+    else:  # top
+        out = v[np.arange(v.shape[0]), np.argmax(ok, axis=1)]
+    return np.where(any_ok, out, np.nan).astype(np.float32)
+
+
 def available(project: Project, run: Run | None) -> list[dict]:
     """Every property the views can show, with label, unit and kind."""
     out = []

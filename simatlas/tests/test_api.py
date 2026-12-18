@@ -50,6 +50,35 @@ def test_cell_info(api):
         assert c["history"]["PRESSURE"]["$nd"]["shape"] == [12]
 
 
+def test_column_history_matches_cell_by_cell(api):
+    import base64
+
+    from simatlas.analysis import props
+
+    p = api.require_project()
+    g, r = p.grid, p.run("base")
+    ai = g.active_index
+    i, j = 12, 15
+    cells = [int(ai[(k * g.ny + j) * g.nx + i]) for k in range(g.nz)]
+    cells = [c for c in cells if c >= 0]
+    assert cells
+    w = np.asarray(p.static("PORV")[cells], dtype=np.float64)
+    for prop, agg in [("SOIL", "mean"), ("PRESSURE", "max"), ("SWAT", "top"), ("SWAT", "bottom"),
+                      ("@HCPV", "sum"), ("SGAS", "min"), ("PORO", "mean")]:
+        res = call(api, "column_history", i=i, j=j, prop=prop, k0=0, k1=g.nz - 1, run="base", agg=agg)
+        got = np.frombuffer(base64.b64decode(res["a"]["v"]["$nd"]["b64"]), dtype=np.float32)
+        n = r.nsteps if props.is_dynamic(p, r, prop) else 1
+        assert got.shape == (n,)
+        for s_ in range(n):
+            v = np.array([props.values(p, r, prop, s_, slice(c, c + 1))[0] for c in cells], dtype=np.float64)
+            want = {"mean": lambda: (v * w).sum() / w.sum(), "sum": v.sum, "max": v.max, "min": v.min,
+                    "top": lambda: v[0], "bottom": lambda: v[-1]}[agg]()
+            assert np.isclose(got[s_], want, rtol=1e-5), (prop, agg, s_)
+    # all-NaN rows stay NaN
+    out = props.aggregate_rows(np.array([[np.nan, np.nan], [1.0, np.nan]]), "top")
+    assert np.isnan(out[0]) and out[1] == 1.0
+
+
 def test_section(api):
     from simatlas.analysis import section
 
