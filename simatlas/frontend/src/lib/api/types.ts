@@ -20,6 +20,8 @@ export interface RunInfo {
   nvectors: number;
   wells: number;
   source: string | null;
+  ensemble: string | null; // realisation of this ensemble
+  realization: number | null;
 }
 
 export interface ProjectSummary {
@@ -42,6 +44,37 @@ export interface ProjectSummary {
   regions: Record<string, Record<string, string>>;
   static: PropInfo[];
   runs: RunInfo[];
+  ensembles: { name: string; members: string[] }[];
+}
+
+export interface EnsembleFan {
+  p10: Float32Array; // high case (90th percentile)
+  p50: Float32Array;
+  p90: Float32Array; // low case (10th percentile)
+  mean: Float32Array;
+  min: Float32Array;
+  max: Float32Array;
+  members?: Float32Array; // nmembers x nt
+}
+
+export interface EnsembleSeries {
+  ensemble: string;
+  members: string[];
+  t: Float64Array;
+  vectors: Record<string, EnsembleFan>;
+  history: Record<string, { t: Float64Array; v: Float32Array }>;
+  units: Record<string, string>;
+  labels: Record<string, string>;
+}
+
+export type EnsStat = 'mean' | 'p10' | 'p50' | 'p90' | 'spread' | 'std';
+
+export interface EnsembleKpis {
+  ensemble: string;
+  members: string[];
+  names: string[];
+  kpis: Record<string, { values: Float32Array; p10: number; p50: number; p90: number; mean: number; min: number; max: number }>;
+  units: Record<string, string>;
 }
 
 export interface MapGeometry {

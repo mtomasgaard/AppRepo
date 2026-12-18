@@ -8,19 +8,19 @@ works without a GPU (the 3D view has its own CPU renderer).
 | View | What it shows |
 |------|---------------|
 | Overview | Field profiles across runs, key figures; open a store or a sample |
-| Map | A layer, or a layer range aggregated, of any property at the time bar's step; wells with rate bubbles; A − B and Δt differences; click a cell or well for its history |
+| Map | A layer, or a layer range aggregated, of any property at the time bar's step; wells with rate bubbles; A − B and Δt differences; for an ensemble, mean / P10 / P50 / P90 / P10 − P90 / std dev over the realisations; click a cell or well for its history |
 | 3D | The grid's visible faces (fault walls included) for an I/J/K box, optionally only cells within a value range; wells; click a cell |
 | Cross section | Depth against distance along a grid row / column, a line drawn on the map, or a chain of wells; real cell geometry; wells projected |
-| Time series | Summary vectors by kind (field, well, group, region, …), runs overlaid, history as dots, linked zoom |
+| Time series | Summary vectors by kind (field, well, group, region, …), runs overlaid, ensemble fans (P90 – P10 band, P50, mean, optionally every realisation), history as dots, linked zoom |
 | Wells | History-match misfit heatmap (well × rate, plus RFT), small multiples of every well, well detail: rates, completions against time, RFT (pressure vs depth: measured with error bars, each run, initial profile, zones) and PLT (flow per connection, share by zone over time) |
-| Compare runs | KPI table (recovery, cumulatives, peak rate, misfit), A − B over time, in place and recovery per region |
+| Compare runs | KPI table (recovery, cumulatives, peak rate, misfit) with a distribution row per ensemble (a dot per realisation; click one for run A), A − B over time, in place and recovery per region |
 | Scenarios | Decline curves (Arps) per run with forecasts and ultimate recovery; injection what-if with a capacitance-resistance model |
 
 ## Run
 
 ```sh
 pip install -e ".[desktop,eclipse]"          # numpy, pandas, pyarrow; pywebview; resfo
-python -m simatlas path/to/field.simatlas     # or: python -m simatlas --sample synthetic | synthetic-m | reek
+python -m simatlas path/to/field.simatlas     # or: python -m simatlas --sample synthetic | synthetic-m | synthetic-ens | reek
 python -m simatlas --no-gpu ...               # keep the webview off the GPU (unstable VDI GPUs)
 ```
 
@@ -34,6 +34,9 @@ from XCON in the restart):
 ```sh
 python -m simatlas convert CASE.DATA field.simatlas --name "My field"
 python -m simatlas convert SENS1.DATA field.simatlas --append --run-id sens1 --run-name "Sensitivity 1"
+# an ensemble: every matching case, numbered from its realization-N folder (FMU / ERT layout)
+python -m simatlas convert-ensemble 'fmu/realization-*/iter-0/eclipse/model/CASE.DATA' field.simatlas --append --ensemble prior
+python -m simatlas convert R7.DATA field.simatlas --append --ensemble prior --realization 7     # or one at a time
 ```
 
 **From your own reader**, write the store directly from numpy / pandas:
@@ -70,6 +73,10 @@ store.write_rft(p, "base", sim_df)     # a run's simulated RFT: well, date, i, j
 
 Without a run's RFT table the app takes the grid pressure at the report step on or before the survey.
 
+Ensembles: tag each realisation's run with `extra={"ensemble": "prior", "realization": 7}` in
+`write_run`. Realisations share the grid and static properties; the statistics put every member on
+the first member's dates (summary) or the report step at the same date (maps).
+
 ### Store format (`simatlas/1`)
 
 ```
@@ -78,7 +85,7 @@ grid/coord.npy                (ny+1, nx+1, 6) f8   pillar top xyz, bottom xyz (m
 grid/zcorn.npy                (nz, ny, nx, 8) f4   corner depths
 grid/actnum.npy               (nz, ny, nx) u1
 static/<PROP>.npy             (nactive,) f4 / i4
-runs/<id>/run.json            name, start, dates (one per report step), days
+runs/<id>/run.json            name, start, dates (one per report step), days [, ensemble, realization]
 runs/<id>/dynamic/<PROP>.npy  (nsteps, nactive) f4
 runs/<id>/summary.arrow       Arrow IPC: DATE, DAYS, then one column per vector; units in the schema metadata
 runs/<id>/wells.arrow, connections.arrow

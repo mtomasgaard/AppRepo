@@ -1,5 +1,7 @@
 <!--
-  Fast canvas time-series chart. Series: {t (epoch ms), v, color, width?, dash?, dots?, label}.
+  Fast canvas time-series chart. Series: {t (epoch ms), v, color, width?, dash?, dots?, label};
+  a series with ``band`` is a filled band between ``band`` (low) and ``v`` (high), drawn under lines;
+  ``noTip`` keeps a series out of the hover read-out (ensemble members).
   A vertical cursor marks the current report date; clicking picks a time (onpick). Hover reads out
   every series at the nearest time. Shared x domain across stacked charts via `xDomain`.
 -->
@@ -13,6 +15,8 @@
     dash?: number[];
     dots?: boolean;
     alpha?: number;
+    band?: ArrayLike<number>;
+    noTip?: boolean;
   }
 </script>
 
@@ -60,13 +64,15 @@
     }
     const [x0, x1] = xDomain ?? [t0, t1];
     for (const s of series) {
-      for (let i = 0; i < s.v.length; i++) {
-        const v = s.v[i];
-        const t = s.t[i];
-        if (!Number.isFinite(v) || t < x0 || t > x1) continue;
-        if (log && v <= 0) continue;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
+      for (const arr of s.band ? [s.v, s.band] : [s.v]) {
+        for (let i = 0; i < arr.length; i++) {
+          const v = arr[i];
+          const t = s.t[i];
+          if (!Number.isFinite(v) || t < x0 || t > x1) continue;
+          if (log && v <= 0) continue;
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
       }
     }
     if (!Number.isFinite(lo)) (lo = 0), (hi = 1);
@@ -136,6 +142,29 @@
     ctx.clip();
     const [x0, x1] = domains.x;
     for (const s of series) {
+      if (!s.band) continue;
+      // filled band over each finite stretch
+      const lo = s.band;
+      ctx.fillStyle = s.color;
+      ctx.globalAlpha = s.alpha ?? 0.18;
+      let a = -1;
+      const flush = (b: number) => {
+        if (a < 0 || b <= a) return;
+        ctx.beginPath();
+        for (let i = a; i <= b; i++) (i === a ? ctx.moveTo : ctx.lineTo).call(ctx, xs(s.t[i]), ys(s.v[i]));
+        for (let i = b; i >= a; i--) ctx.lineTo(xs(s.t[i]), ys(lo[i]));
+        ctx.closePath();
+        ctx.fill();
+      };
+      for (let i = 0; i < s.t.length; i++) {
+        const ok = Number.isFinite(s.v[i]) && Number.isFinite(lo[i]) && (!log || (s.v[i] > 0 && lo[i] > 0));
+        if (ok && a < 0) a = i;
+        if (!ok && a >= 0) (flush(i - 1), (a = -1));
+      }
+      flush(s.t.length - 1);
+    }
+    for (const s of series) {
+      if (s.band) continue;
       ctx.globalAlpha = s.alpha ?? 1;
       if (s.dots) {
         ctx.fillStyle = s.color;
@@ -214,9 +243,11 @@
     const ms = xs.invert(x).getTime();
     const rows: TipRow[] = [];
     for (const s of series) {
+      if (s.noTip) continue;
       const i = nearest(s.t, ms);
       if (i < 0) continue;
-      rows.push({ label: s.label, value: fmt.num(s.v[i]) + (unit ? ` ${unit}` : ''), color: s.color, key: s.dots ? 'dot' : 'line' });
+      const value = s.band ? `${fmt.num(s.band[i])} – ${fmt.num(s.v[i])}` : fmt.num(s.v[i]);
+      rows.push({ label: s.label, value: value + (unit ? ` ${unit}` : ''), color: s.color, key: s.band ? 'rect' : s.dots ? 'dot' : 'line' });
     }
     tip = { x, y: e.clientY - r.top, title: new Date(ms).toISOString().slice(0, 10), rows: rows.slice(0, 10) };
   }

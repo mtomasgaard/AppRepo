@@ -1,11 +1,13 @@
 <!--
   Compare runs: a KPI table (click a row for run A, Shift-click for B), field vectors for every run
   with A − B below, and fluids in place per region at the time bar's date (bars) and over time.
+  With an ensemble on, the table gains a distribution row (P90–P10, P50, one dot per realisation;
+  click a dot for run A) and the chart a P90–P10 fan; realisations are listed only when picked.
 -->
 <script lang="ts">
   import { app } from '$lib/state/app.svelte';
   import { createQuery } from '$lib/api/query.svelte';
-  import type { SeriesResponse } from '$lib/api/types';
+  import type { EnsembleKpis, EnsembleSeries, SeriesResponse } from '$lib/api/types';
   import LineChart, { type Series } from '$lib/charts/LineChart.svelte';
   import { runColor, chartTheme } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
@@ -25,9 +27,20 @@
   }
 
   const s = $derived(app.summary!);
-  const runIds = $derived(s.runs.map((r) => r.id));
-  const colorOf = (id: string) => runColor(Math.max(0, runIds.indexOf(id)));
+  const allIds = $derived(s.runs.map((r) => r.id));
+  const ensembles = $derived(s.ensembles ?? []);
+  const ens = $derived(app.ens && ensembles.some((e) => e.name === app.ens) ? app.ens : null);
+  /** Runs listed: every run without ensembles, else the plain runs plus a picked realisation. */
+  const runIds = $derived.by(() => {
+    if (!ensembles.length) return allIds;
+    const picked = [app.runA, app.runB].filter((id): id is string => !!id);
+    return s.runs.filter((r) => !r.ensemble || picked.includes(r.id)).map((r) => r.id);
+  });
+  const colorOf = (id: string) => runColor(Math.max(0, allIds.indexOf(id)));
   const kq = createQuery<Kpis>(() => ({ method: 'run_kpis', params: { runs: runIds } }));
+  const ekq = createQuery<EnsembleKpis>(() => (ens ? { method: 'ensemble_kpis', params: { ensemble: ens } } : null));
+  const ek = $derived(ens && ekq.data?.ensemble === ens ? ekq.data : null);
+  const ensColor = $derived(chartTheme().cat[6]);
 
   // ---- KPI table -------------------------------------------------------------------------
   const COLS: { key: string; label: string; unit?: string; fmt: (v: number) => string; best: 'max' | 'min' | null }[] = [
@@ -41,7 +54,27 @@
     { key: 'FPR', label: 'Final pressure', unit: 'FPR', fmt: (v) => fmt.num(v), best: 'max' },
     { key: 'misfit', label: 'Misfit', fmt: (v) => fmt.fixed(v, 3), best: 'min' },
   ];
-  const cols = $derived(COLS.filter((c) => kq.data?.runs.some((r) => r.kpis[c.key] !== null && r.kpis[c.key] !== undefined)));
+  const cols = $derived(
+    COLS.filter((c) => kq.data?.runs.some((r) => r.kpis[c.key] !== null && r.kpis[c.key] !== undefined) || (ek && ek.kpis[c.key])),
+  );
+  /** Per column: the span of the realisations and listed runs, for the distribution strip. */
+  const dist = $derived.by(() => {
+    if (!ek) return null;
+    const out: Record<string, { lo: number; hi: number; x: (v: number) => number }> = {};
+    for (const c of cols) {
+      const k = ek.kpis[c.key];
+      if (!k) continue;
+      let lo = k.min;
+      let hi = k.max;
+      for (const r of kq.data?.runs ?? []) {
+        const v = r.kpis[c.key];
+        if (v !== null && v !== undefined && Number.isFinite(v)) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
+      }
+      const w = hi - lo || 1;
+      out[c.key] = { lo, hi, x: (v: number) => ((v - lo) / w) * 100 };
+    }
+    return out;
+  });
   const colMax = $derived(
     Object.fromEntries(cols.map((c) => [c.key, Math.max(...(kq.data?.runs ?? []).map((r) => Math.abs(r.kpis[c.key] ?? 0)), 1e-12)])),
   );
@@ -66,11 +99,19 @@
   const VECS = ['FOPT', 'FOPR', 'FPR', 'FWCT', 'FGOR', 'FWIT', 'FWPT'];
   let vec = $state('FOPR');
   const sq = createQuery<SeriesResponse>(() => ({ method: 'series', params: { vectors: [vec], runs: runIds, history: true } }));
+  const esq = createQuery<EnsembleSeries>(() => (ens ? { method: 'ensemble_series', params: { ensemble: ens, vectors: [vec], members: false } } : null));
   let zoom = $state<[number, number] | null>(null);
   const runSeries = $derived.by((): Series[] => {
     const d = sq.data;
     if (!d) return [];
-    const out: Series[] = runIds
+    const out: Series[] = [];
+    const e = ens && esq.data?.ensemble === ens ? esq.data : null;
+    const f = e?.vectors[vec];
+    if (e && f) {
+      out.push({ t: e.t, v: f.p10, band: f.p90, color: ensColor, label: `${ens} P90 – P10`, alpha: 0.2 });
+      out.push({ t: e.t, v: f.p50, color: ensColor, label: `${ens} P50`, width: 1.8, alpha: 0.9 });
+    }
+    runIds
       .filter((id) => d.runs[id]?.vectors[vec])
       .map((id) => ({
         t: d.runs[id].t,
@@ -80,8 +121,9 @@
         width: id === app.runA ? 2.2 : id === app.runB ? 1.6 : 1.1,
         alpha: id === app.runA || id === app.runB ? 1 : 0.55,
         dash: id === app.runB ? [5, 3] : undefined,
-      }));
-    const h = d.history[vec];
+      }))
+      .forEach((x) => out.push(x));
+    const h = d.history[vec] ?? e?.history[vec];
     if (h) out.push({ t: h.t, v: h.v, color: chartTheme().ink3, label: 'History', dots: true });
     return out;
   });
@@ -205,6 +247,37 @@
             {/each}
           </tr>
         {/each}
+        {#if ek && dist}
+          <tr class="ens">
+            <td class="rn"><span class="sw" style:background={ensColor}></span>{ek.ensemble}<span class="n">{ek.members.length}</span></td>
+            {#each cols as c (c.key)}
+              {@const k = ek.kpis[c.key]}
+              {@const d = dist[c.key]}
+              <td title={k ? `P90 ${c.fmt(k.p90)} · P50 ${c.fmt(k.p50)} · P10 ${c.fmt(k.p10)}` : ''}>
+                {#if k && d}
+                  <span class="val">{c.fmt(k.p50)}</span>
+                  <span class="dist">
+                    <span class="band" style:left="{d.x(k.p90)}%" style:width="{Math.max(0.5, d.x(k.p10) - d.x(k.p90))}%" style:background={ensColor}></span>
+                    {#each ek.members as m, i (m)}
+                      {@const v = k.values[i]}
+                      {#if Number.isFinite(v)}
+                        <button class="dot" class:on={m === app.runA} style:left="{d.x(v)}%" title="{ek.names[i]}: {c.fmt(v)}"
+                          aria-label="{ek.names[i]}" onclick={() => app.setRunA(m)}></button>
+                      {/if}
+                    {/each}
+                    <span class="p50" style:left="{d.x(k.p50)}%"></span>
+                    {#each kq.data?.runs ?? [] as r (r.id)}
+                      {@const v = r.kpis[c.key]}
+                      {#if v !== null && v !== undefined && r.id === app.runA && !ek.members.includes(r.id)}
+                        <span class="mark" style:left="{d.x(v)}%" title="{r.name}: {c.fmt(v)}"></span>
+                      {/if}
+                    {/each}
+                  </span>
+                {:else}<span class="val muted">–</span>{/if}
+              </td>
+            {/each}
+          </tr>
+        {/if}
       </tbody>
     </table>
   </section>
@@ -281,6 +354,17 @@
   .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; vertical-align: -1px; }
   .tag { margin-left: 6px; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 3px; background: var(--accent); color: var(--page); }
   .tag.tb { background: var(--ink-2); }
+  tr.ens { cursor: default; }
+  tr.ens:hover { background: transparent; }
+  tr.ens td { padding-bottom: 20px; }
+  tr.ens .n { margin-left: 6px; font-size: 10px; color: var(--ink-3); }
+  .dist { position: absolute; left: 8px; right: 8px; bottom: 5px; height: 11px; }
+  .dist .band { position: absolute; top: 3px; height: 5px; border-radius: 3px; opacity: 0.35; }
+  .dist .dot { position: absolute; top: 3px; width: 5px; height: 5px; margin-left: -2.5px; padding: 0; border: 0; border-radius: 50%;
+    background: var(--ink-2); opacity: 0.55; cursor: pointer; }
+  .dist .dot:hover, .dist .dot.on { opacity: 1; background: var(--accent); transform: scale(1.5); }
+  .dist .p50 { position: absolute; top: 0; height: 11px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+  .dist .mark { position: absolute; top: -1px; width: 0; height: 0; margin-left: -4px; border: 4px solid transparent; border-top: 6px solid var(--accent); }
   .chips { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
   .chip { font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--ink-2); cursor: pointer; }
   .chip.on { border-color: var(--accent); color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 12%, transparent); }

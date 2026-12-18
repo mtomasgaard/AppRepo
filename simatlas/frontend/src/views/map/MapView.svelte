@@ -38,10 +38,18 @@
     agg: app.agg,
     ...app.diffParams,
   });
-  const vals = createQuery<MapValues>(() => ({ method: 'map_values', params: { ...valParams, step: app.isDynamic ? app.step : 0 } }), {
-    debounceMs: 0,
-  });
-  const range = createQuery<MapRange>(() => ({ method: 'map_range', params: valParams }));
+  // ensemble mode: a statistic over the realisations instead of run A's value (dynamic properties
+  // only: static ones belong to the project and are the same in every realisation)
+  const ens = $derived(app.isDynamic && app.ens && s.ensembles?.some((e) => e.name === app.ens) ? app.ens : null);
+  const ensParams = $derived({ ensemble: ens, prop: app.prop, k0: app.k0, k1: app.k1, agg: app.agg, stat: app.ensStat });
+  const vals = createQuery<MapValues>(
+    () =>
+      ens
+        ? { method: 'ensemble_map', params: { ...ensParams, step: app.isDynamic ? app.step : 0 } }
+        : { method: 'map_values', params: { ...valParams, step: app.isDynamic ? app.step : 0 } },
+    { debounceMs: 0 },
+  );
+  const range = createQuery<MapRange>(() => (ens ? { method: 'ensemble_map_range', params: ensParams } : { method: 'map_range', params: valParams }));
   const wellsQ = createQuery<WellsResponse>(() => (app.runA ? { method: 'wells', params: { run: app.runA } } : null));
   const bubQ = createQuery<{ wells: string[]; values: Float32Array; max: number | null; unit: string }>(() =>
     bubbles !== 'none' && app.runA ? { method: 'well_values', params: { vector: bubbles, step: app.step, run: app.runA } } : null,
@@ -51,11 +59,15 @@
   $effect(() => {
     if (!app.playing || !app.isDynamic) return;
     const next = Math.min(app.nsteps - 1, app.step + 1);
-    void import('$lib/api/client').then(({ call }) => call('map_values', { ...valParams, step: next }).catch(() => {}));
+    void import('$lib/api/client').then(({ call }) =>
+      (ens ? call('ensemble_map', { ...ensParams, step: next }) : call('map_values', { ...valParams, step: next })).catch(() => {}),
+    );
   });
 
-  const diff = $derived(!!app.diffParams.diff);
-  const cmapName = $derived(app.colormap ?? defaultColormap(app.prop, diff));
+  const diff = $derived(!ens && !!app.diffParams.diff);
+  const ensSpread = $derived(!!ens && (app.ensStat === 'spread' || app.ensStat === 'std'));
+  const cmapName = $derived(app.colormap ?? (ensSpread ? 'magma' : defaultColormap(app.prop, diff)));
+  const ensLabel: Record<string, string> = { mean: 'mean', p10: 'P10', p50: 'P50', p90: 'P90', spread: 'P10 − P90', std: 'std dev' };
   const integer = $derived(vals.data?.integer ?? false);
   const dom = $derived.by((): [number, number] => {
     if (app.lockedRange) return app.lockedRange;
@@ -375,7 +387,7 @@
       onpointerleave={() => (tip = null)} ondblclick={fit}></canvas>
     {#if tip}<Tooltip open x={tip.x} y={tip.y} title={tip.title} rows={tip.rows} />{/if}
 
-    <ColorBar title={(app.propInfo?.label ?? app.prop) + (diff ? (app.compare === 'run' ? ' · A − B' : ' · Δt') : '')}
+    <ColorBar title={(app.propInfo?.label ?? app.prop) + (ens ? ` · ${ens} ${ensLabel[app.ensStat]}` : diff ? (app.compare === 'run' ? ' · A − B' : ' · Δt') : '')}
       note={vals.data?.agg && app.k0 !== app.k1 ? vals.data.agg : ''} stale={vals.stale} {integer} cmap={cmapName} {dom}
       unit={vals.data?.unit ?? ''} />
 

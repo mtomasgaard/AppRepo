@@ -2,6 +2,8 @@
 
 * ``synthetic`` - the seeded synthetic field, tier S (60 x 80 x 20, 24 wells, 40 report steps, 3 runs).
 * ``synthetic-m`` - tier M (0.9 M active cells, 120 wells, 120 report steps, 2 runs; ~3.3 GB, a minute or two).
+* ``synthetic-ens`` - a small field (48 x 60 x 12, 20 wells, 40 steps) with a base run and an ensemble of
+  40 realisations (prior on aquifer, permeability, decline, breakthrough and zone contrast).
 * ``reek`` - Equinor's synthetic Reek model with real Eclipse output (downloaded once from GitHub,
   ~40 MB, res2df test data, GPL-3.0), converted to the store.
 """
@@ -16,6 +18,8 @@ from pathlib import Path
 SAMPLES = {
     "synthetic": {"label": "Synthetic field (S)", "kind": "synthetic", "tier": "S"},
     "synthetic-m": {"label": "Synthetic field (M, 0.9 M cells)", "kind": "synthetic", "tier": "M"},
+    "synthetic-ens": {"label": "Synthetic ensemble (40 realisations)", "kind": "synthetic", "tier": "ENS", "runs": 1,
+                      "ensemble": 40},
     "reek": {"label": "Reek (Eclipse output)", "kind": "reek"},
 }
 # bump to rebuild cached samples after a generator (synthetic) or converter (reek) change
@@ -52,7 +56,8 @@ def sample_path(sample_id: str, progress=None) -> Path:
     if spec["kind"] == "synthetic":
         from . import synth
 
-        synth.make(out, spec["tier"], overwrite=True, progress=progress)
+        synth.make(out, spec["tier"], overwrite=True, progress=progress, runs=spec.get("runs"),
+                   ensemble=spec.get("ensemble"))
     else:
         raw = cache_dir() / "raw" / "reek"
         raw.mkdir(parents=True, exist_ok=True)

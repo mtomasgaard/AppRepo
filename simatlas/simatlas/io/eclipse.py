@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import os
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -439,10 +440,11 @@ def read_summary(smspec: Path, unsmry: Path):
 
 def convert(case: str | os.PathLike, out: str | os.PathLike, *, name: str | None = None,
             run_id: str | None = None, run_name: str | None = None, append: bool = False,
-            overwrite: bool = False, crs: str | None = None,
-            progress: Callable[[str, float], None] | None = None) -> Path:
+            overwrite: bool = False, crs: str | None = None, ensemble: str | None = None,
+            realization: int | None = None, progress: Callable[[str, float], None] | None = None) -> Path:
     """Convert one Eclipse / OPM case. With ``append`` the case becomes another run of an existing
-    store (its grid must have the same dimensions and active cells)."""
+    store (its grid must have the same dimensions and active cells). ``ensemble`` / ``realization``
+    tag the run as a realisation of an ensemble (see :func:`convert_ensemble`)."""
     files = case_files(case)
     base = files["egrid"].with_suffix("").name
     rid = run_id or _run_id(base)
@@ -487,12 +489,52 @@ def convert(case: str | os.PathLike, out: str | os.PathLike, *, name: str | None
         dates = [summary["DATE"].iloc[0]]
     store.write_run(out, rid, dates=dates, name=run_name or base, summary=summary, wells=wells,
                     connections=conns, start=start or (dates[0] if dates else None), units=units,
-                    extra={"source": str(files["egrid"].with_suffix("")), "restart_days": days})
+                    extra={"source": str(files["egrid"].with_suffix("")), "restart_days": days,
+                           **({"ensemble": ensemble, "realization": None if realization is None else int(realization)}
+                              if ensemble else {})})
     if "rft" in files:
         rft = read_rft(files["rft"])
         if not rft.empty:
             store.write_rft(out, rid, rft)
     return out
+
+
+_REAL = re.compile(r"realization-(\d+)", re.IGNORECASE)
+
+
+def ensemble_cases(pattern: str) -> list[tuple[int, Path]]:
+    """Cases matching a glob (``.../realization-*/iter-0/eclipse/model/CASE.DATA``), each with its
+    realisation number: from a ``realization-N`` folder in the path (the FMU / ERT layout), else the
+    position in name order."""
+    import glob
+
+    paths = sorted(Path(x) for x in glob.glob(str(Path(pattern).expanduser()), recursive=True))
+    out = []
+    for n, path in enumerate(paths):
+        m = _REAL.search(str(path))
+        out.append((int(m.group(1)) if m else n, path))
+    return sorted(out)
+
+
+def convert_ensemble(pattern: str, out: str | os.PathLike, *, ensemble: str, name: str | None = None,
+                     append: bool = False, overwrite: bool = False, crs: str | None = None,
+                     progress: Callable[[str, float], None] | None = None) -> Path:
+    """Convert every case matching ``pattern`` as realisations of ``ensemble`` (run ids
+    ``<ensemble>-r000``...). The first case writes the grid unless ``append``; every case must share it."""
+    cases = ensemble_cases(pattern)
+    if not cases:
+        raise store.StoreError(f"no case matches {pattern}")
+    for n, (real, path) in enumerate(cases):
+        rid = f"{_run_id(ensemble)}-r{real:03d}"
+
+        def prog(stage: str, f: float, n=n, real=real):
+            if progress:
+                progress(f"realisation {real} ({n + 1}/{len(cases)}) {stage}", (n + f) / len(cases))
+
+        convert(path, out, name=name, run_id=rid, run_name=f"{ensemble} r{real}", append=append or n > 0,
+                overwrite=overwrite and n == 0 and not append, crs=crs, ensemble=ensemble, realization=real,
+                progress=prog)
+    return Path(out)
 
 
 def _run_id(base: str) -> str:

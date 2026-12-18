@@ -39,6 +39,8 @@ stable point and keep THIS file current.
   (res2df, GPL-3.0). `simatlas/scripts/fetch_reek.py` downloads + converts (do not commit raw files).
 * **Synthetic large field** generator (`simatlas/scripts/make_synthetic.py`, tiers below) for
   performance work and for many time steps (Reek has only 4 restart steps).
+* **synthetic-ens**: tier ENS (48x60x12) with a base run and 40 realisations sampled from a prior
+  (`synth.make(..., ensemble=40)`, `python -m simatlas synth out --tier ENS --runs 1 --ensemble 40`).
 
 Eclipse facts checked on Reek (resfo): UNRST per step = SEQNUM, INTEHEAD (date at [64..66] = day,
 month, year; NWELLS [16], NCWMAX [17], NIWELZ [24], NZWELZ [27], NICONZ [32]), DOUBHEAD[0] = days,
@@ -56,7 +58,8 @@ grid/coord.npy         (ny+1, nx+1, 6) f4  pillars top xyz, bottom xyz
 grid/zcorn.npy         (nz, ny, nx, 8) f4  corner depths, corner order: top NW NE SW SE, bottom NW NE SW SE
 grid/actnum.npy        (nz, ny, nx) u1
 static/<PROP>.npy      (nactive,) f4 / i4   PORO PERMX NTG PORV FIPNUM SATNUM ...
-runs/<id>/run.json     {"name", "start", "dates": [ISO per report step], "days": [...], "source"}
+runs/<id>/run.json     {"name", "start", "dates": [ISO per report step], "days": [...], "source"
+                        [, "ensemble": name, "realization": n]}
 runs/<id>/dynamic/<PROP>.npy  (nsteps, nactive) f4   PRESSURE SWAT SGAS SOIL RS ...
 runs/<id>/summary.arrow       Arrow IPC (uncompressed): DATE (timestamp), DAYS, then vectors "FOPR", "WOPR:OP_1", ...
 runs/<id>/wells.arrow         well, type, head_i, head_j (from restart or user)
@@ -86,7 +89,7 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 | 11 | Performance tiers (synthetic), benchmark harness, docs; e2e + screenshots | done: `scripts/bench.py` -> `docs/PERFORMANCE.md` / `docs/bench.json`; `tests/e2e/smoke.mjs` (every view, no errors, no listening port); `README.md` |
 | 12a | Quick wins: map cell history gathers all steps at once (175-377 ms -> <6 ms at M); more realistic synthetic field (block tanks, flank aquifer support, drawdown cones, injectors around the field + infill, ~23 % recovery, grid-tied BHP, same history noise in every run, zone-dependent depletion) | done |
 | 12b | RFT / PLT: store (`runs/<id>/rft.arrow`, `observed/rft.arrow`, connection `orat/wrat/grat`), Eclipse RFT file + XCON, synthetic surveys; `analysis/rft.py`, `api/endpoints_rft.py` (`well_profile`, `well_zone_flow`, `rft_misfit`), RFT column in `hm_misfit`; Wells detail tabs Rates / RFT / PLT (`views/wells/RftChart.svelte`, `PltChart.svelte`) | done |
-| 12c | Ensembles: runs tagged as realisations of an ensemble; P10/P50/P90 fans in Series / Compare, map of P90-P10 or std-dev at a step, KPI distribution | todo |
+| 12c | Ensembles: runs tagged `ensemble` / `realization` in run.json (`Project.ensembles()`); `api/endpoints_ensemble.py` (`ensemble_series` fans, `ensemble_map` / `ensemble_map_range` mean / P10 / P50 / P90 / spread / std per column, `ensemble_kpis`); Shell ensemble + statistic pickers (`app.ens`, `app.ensStat`); Series fans (band, P50, mean, optional realisations), Compare distribution row (dot per realisation, click = run A) + fan, Map statistic (dynamic properties only); `convert --ensemble/--realization`, `convert-ensemble` (glob, FMU `realization-N`); sample `synthetic-ens` (base + 40 prior realisations, 7 s, 0.7 GB) | done |
 | 12d | WebGL2 fast path for 3D (CPU renderer stays: fallback + context loss) | todo |
 | 12e | Saved views (bookmarks of app state) and report export (PNG per view) | todo |
 
@@ -120,6 +123,13 @@ sectionState), `views/view3d/raster.ts` (CPU z-buffer renderer: back-face cullin
 edges, id buffer for picking; half resolution while dragging), `views/scenarios/` (Decline, Injection).
 
 Known gaps / ideas noted while building:
+* Ensembles: percentiles use a sort-based `_percentiles` (`np.nanpercentile` was ~1 s on 40 x 34 k
+  with all-NaN columns). A warm `ensemble_map` costs ~1 ms per realisation at 34 k columns (threads
+  were slower); the first touch of each realisation's files dominates (~0.5 s for 40). At M size
+  with 100 realisations expect ~0.5-1 s a step: a stacked member-map cache would help playback.
+  Static properties belong to the project (same in every realisation), so the map's ensemble
+  mode applies to dynamic properties only. Not yet: per-realisation static properties, ensemble
+  statistics in the 3D / section views, well-level ensemble fans in the Wells view.
 * synthetic data (v6): fine for demos; saturations do not follow the producers' water cut exactly.
   Sample caches are versioned per kind in `samples.py` (`_VERSIONS`): bump after a generator / converter change.
 * 3D: very large boxes send 8 MB+ (16-bit quads); a WebGL2 path would also allow smooth shading.

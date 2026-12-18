@@ -77,3 +77,27 @@ def test_reek_rft_and_connection_rates(reek_store):
     s = c[(c.well == "OP_1") & (c.step == 1)]
     assert s["orat"].sum() == pytest.approx(value_at(r, "WOPR:OP_1", ms), rel=1e-3)
     assert c[(c.well == "WI_1") & (c.step == 1)]["wrat"].sum() < 0  # injection is negative
+
+
+def test_convert_ensemble_fmu_layout(tmp_path):
+    """Realisations found by glob in an FMU-style tree, numbered from their realization-N folder."""
+    from simatlas import samples
+    from simatlas.io import eclipse
+    from simatlas.store import Project
+
+    raw = samples.cache_dir() / "raw" / "reek"
+    if not (raw / "2_R001_REEK-0.EGRID").exists():
+        pytest.skip("raw Reek files not in cache (python scripts/fetch_reek.py)")
+    for real in (0, 3):
+        d = tmp_path / f"realization-{real}" / "iter-0" / "eclipse" / "model"
+        d.mkdir(parents=True)
+        for f in raw.glob("2_R001_REEK-0.*"):
+            (d / f"REEK.{f.suffix[1:]}").symlink_to(f)
+    pattern = str(tmp_path / "realization-*" / "iter-0" / "eclipse" / "model" / "REEK.DATA")
+    assert [n for n, _ in eclipse.ensemble_cases(pattern)] == [0, 3]
+    out = eclipse.convert_ensemble(pattern, tmp_path / "ens.simatlas", ensemble="pred", name="Reek ens")
+    p = Project(out)
+    assert p.ensembles() == {"pred": ["pred-r000", "pred-r003"]}
+    r = p.run("pred-r003")
+    assert r.ensemble == "pred" and r.realization == 3 and r.name == "pred r3"
+    assert r.rft is not None and len(r.rft)

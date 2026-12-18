@@ -2,6 +2,7 @@
  * End-to-end smoke test: the real UI bundle (file://) driven through the stdio bridge.
  *
  *   node tests/e2e/smoke.mjs [--sample synthetic] [--shots dir] [--theme dark|light]
+ *   (a sample with an ensemble, e.g. synthetic-ens, also checks the ensemble map, fans and table)
  *
  * Visits every view, plays a few time steps, switches compare modes and properties; fails on any
  * console error, page error or failed API call, and if the Python backend listens on a TCP port
@@ -80,6 +81,19 @@ try {
       await app.page.getByRole('radio', { name: tab, exact: true }).click();
       await app.idle();
       await app.page.waitForSelector('aside.detail canvas', { timeout: 5000 });
+    });
+  }
+  const ens = summary.ensembles?.[0]?.name;
+  if (ens) {
+    await step('ensemble map P50', async () => {
+      await app.view('map');
+      await app.set({ ens, ensStat: 'p50', prop: 'PRESSURE', step: 3, compare: 'none' });
+    });
+    await step('ensemble map spread', () => app.set({ ensStat: 'spread', step: 4 }));
+    await step('ensemble series fan', () => app.view('series'));
+    await step('ensemble compare', async () => {
+      await app.view('compare');
+      await app.page.waitForSelector('tr.ens .dist .dot', { timeout: 5000 });
     });
   }
   await step('light theme', async () => {

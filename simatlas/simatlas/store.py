@@ -8,7 +8,8 @@ Layout (format ``simatlas/1``)::
       grid/zcorn.npy                (nz, ny, nx, 8) f4  corner depths (positive down); corner c = 4*bottom + 2*dj + di
       grid/actnum.npy               (nz, ny, nx) u1
       static/<PROP>.npy             (nactive,) f4 or i4
-      runs/<id>/run.json            {"name", "start", "dates": [ISO date per report step], "days": [...]}
+      runs/<id>/run.json            {"name", "start", "dates": [ISO date per report step], "days": [...]
+                                     [, "ensemble": name, "realization": n]}  (realisations of an ensemble)
       runs/<id>/dynamic/<PROP>.npy  (nsteps, nactive) f4
       runs/<id>/summary.arrow       Arrow IPC file: DATE (timestamp[ms]), DAYS (f8), then one f4 column per vector
       runs/<id>/wells.arrow         per well and report step: step, well, type, open, head_i, head_j
@@ -227,6 +228,8 @@ class Run:
         self.dates = [str(d) for d in self.meta.get("dates", [])]
         self.days = np.asarray(self.meta.get("days", []), dtype=np.float64)
         self.nsteps = len(self.dates)
+        self.ensemble: str | None = self.meta.get("ensemble") or None  # realisation of an ensemble
+        self.realization: int | None = self.meta.get("realization")
         self._nactive = nactive
         self._dyn: dict[str, np.ndarray] = {}
         self._summary = None
@@ -414,6 +417,15 @@ class Project:
         if r is None:
             raise StoreError(f"no run {run_id!r} (runs: {', '.join(self.runs) or 'none'})")
         return r
+
+    def ensembles(self) -> dict[str, list[str]]:
+        """Ensemble name -> member run ids (by realisation number)."""
+        out: dict[str, list[Run]] = {}
+        for r in self.runs.values():
+            if r.ensemble:
+                out.setdefault(r.ensemble, []).append(r)
+        return {k: [r.id for r in sorted(v, key=lambda r: (r.realization is None, r.realization or 0, r.id))]
+                for k, v in out.items()}
 
     @property
     def observed_rft(self):

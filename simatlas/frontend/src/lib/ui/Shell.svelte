@@ -38,6 +38,18 @@
     app.theme;
     resetTheme();
   });
+  const plainRuns = $derived((s?.runs ?? []).filter((r) => !r.ensemble));
+  const ensembles = $derived(s?.ensembles ?? []);
+  const runName = (id: string) => s?.runs.find((r) => r.id === id)?.name ?? id;
+  const ensMode = $derived(!!(c.ens && app.ens && ensembles.some((e) => e.name === app.ens)));
+  const STATS = [
+    { value: 'mean', label: 'Mean' },
+    { value: 'p10', label: 'P10 (high)' },
+    { value: 'p50', label: 'P50' },
+    { value: 'p90', label: 'P90 (low)' },
+    { value: 'spread', label: 'P10 − P90' },
+    { value: 'std', label: 'Std dev' },
+  ] as const;
   const compares: { value: Compare; label: string; title: string }[] = [
     { value: 'none', label: 'Value', title: 'Show values' },
     { value: 'run', label: 'A − B', title: 'Difference to another run at the same date' },
@@ -67,10 +79,31 @@
         <label class="ctl">
           <span class="lab">Run</span>
           <select value={app.runA} onchange={(e) => app.setRunA((e.target as HTMLSelectElement).value)}>
-            {#each s.runs as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
+            {#if ensembles.length}
+              {#if plainRuns.length}<optgroup label="Runs">{#each plainRuns as r (r.id)}<option value={r.id}>{r.name}</option>{/each}</optgroup>{/if}
+              {#each ensembles as e (e.name)}
+                <optgroup label="{e.name} ({e.members.length})">{#each e.members as id (id)}<option value={id}>{runName(id)}</option>{/each}</optgroup>
+              {/each}
+            {:else}
+              {#each s.runs as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
+            {/if}
           </select>
         </label>
-        {#if c.compare && s.runs.length}
+        {#if c.ens && ensembles.length}
+          <label class="ctl">
+            <span class="lab">Ensemble</span>
+            <select value={app.ens ?? ''} onchange={(e) => (app.ens = (e.target as HTMLSelectElement).value || null)}>
+              <option value="">Off</option>
+              {#each ensembles as e (e.name)}<option value={e.name}>{e.name} · {e.members.length}</option>{/each}
+            </select>
+          </label>
+          {#if ensMode && c.ensStat && app.isDynamic}
+            <select class="stat" bind:value={app.ensStat} aria-label="Ensemble statistic">
+              {#each STATS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+            </select>
+          {/if}
+        {/if}
+        {#if c.compare && s.runs.length && !(ensMode && c.ensStat && app.isDynamic)}
           <div class="seg" role="radiogroup" aria-label="Compare">
             {#each compares as o (o.value)}
               <button role="radio" aria-checked={app.compare === o.value} class:on={app.compare === o.value} title={o.title}

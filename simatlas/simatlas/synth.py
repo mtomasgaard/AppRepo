@@ -31,6 +31,7 @@ TIERS = {
     "M": (150, 200, 40, 120, 120, 1, 2),
     "L": (220, 280, 50, 400, 200, 1, 1),
     "XL": (300, 400, 50, 1000, 300, 1, 1),
+    "ENS": (48, 60, 12, 20, 40, 3, 1),   # small grid for ensembles (many realisations)
 }
 
 
@@ -44,6 +45,8 @@ class RunParams:
     bt_mult: float = 1.0         # breakthrough-time multiplier
     zone_contrast: float = 1.0   # how much more the high-permeability zones deplete (RFT signature)
     seed: int = 0
+    ensemble: str | None = None  # realisation of this ensemble
+    realization: int | None = None
     well_bias: dict = field(default_factory=dict)
 
 
@@ -72,7 +75,11 @@ def _conv2(a: np.ndarray, kernel_hat: np.ndarray, shape) -> np.ndarray:
 
 
 def make(path: str | Path, tier: str = "S", *, runs: int | None = None, nsteps: int | None = None,
-         seed: int = 0, overwrite: bool = True, progress=None) -> Path:
+         seed: int = 0, overwrite: bool = True, progress=None, ensemble: int | None = None,
+         ensemble_name: str = "prior") -> Path:
+    """Build a synthetic project. ``ensemble``: also add that many realisations (uncertain aquifer,
+    permeability, decline, breakthrough and zone contrast sampled from a prior) as ensemble
+    ``ensemble_name``."""
     nx, ny, nz, nwells, nrep, months, nruns = TIERS[tier]
     if nsteps is not None:
         nrep = int(nsteps)
@@ -281,6 +288,13 @@ def make(path: str | Path, tier: str = "S", *, runs: int | None = None, nsteps: 
                   aquifer=float(rng.uniform(0.6, 1.3)), decline=float(rng.uniform(0.85, 1.15)),
                   bt_mult=float(rng.uniform(0.8, 1.3)), zone_contrast=float(rng.uniform(0.4, 1.3)),
                   seed=10 + n) for n in range(nruns - len(RUNS))]
+    if ensemble:
+        prior = np.random.default_rng(seed + 3000)
+        params = list(params) + [
+            RunParams(f"{ensemble_name}-r{n:03d}", f"{ensemble_name} r{n}", perm_mult=float(np.exp(prior.normal(0, 0.15))),
+                      aquifer=float(prior.uniform(0.5, 1.4)), decline=float(prior.uniform(0.85, 1.15)),
+                      bt_mult=float(prior.uniform(0.8, 1.3)), zone_contrast=float(prior.uniform(0.3, 1.2)),
+                      seed=100 + n, ensemble=ensemble_name, realization=n) for n in range(int(ensemble))]
     pm = _Pressure(g, col, cz, crest, goc, owc, porv, fipnum, nx, ny, month_dates, zone, permx)
     pm.calibrate(wells, tr, TRUTH, target_dp=35.0)
     truth = tr
@@ -687,6 +701,7 @@ def _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_da
                                             "orat", "wrat", "grat"])
     store.write_run(out, prm.id, dates=rep_dates, name=prm.name, summary=summary, wells=wells_df,
                     connections=conns_df, start=month_dates[0], units=units,
-                    extra={"source": "synthetic", "params": {k: v for k, v in prm.__dict__.items() if k != "well_bias"}})
+                    extra={"source": "synthetic", "params": {k: v for k, v in prm.__dict__.items() if k != "well_bias"},
+                           **({"ensemble": prm.ensemble, "realization": prm.realization} if prm.ensemble else {})})
     if rft_rows:
         store.write_rft(out, prm.id, pd.DataFrame(rft_rows))

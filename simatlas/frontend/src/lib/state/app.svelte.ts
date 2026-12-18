@@ -6,9 +6,10 @@
  *   app.step               the report step the time bar shows (index into runA's dates)
  *   app.prop, app.k0/k1    property and layer range for map / 3D / sections
  *   app.well / app.cell    selection shared by views (linked)
+ *   app.ens / app.ensStat  ensemble shown as fans / statistic maps (null: off)
  */
 import { call, toApiError, type ApiCallError } from '$lib/api/client';
-import type { ProjectSummary, RunInfo } from '$lib/api/types';
+import type { EnsStat, ProjectSummary, RunInfo } from '$lib/api/types';
 
 export type ViewId = 'overview' | 'map' | 'view3d' | 'series' | 'wells' | 'section' | 'compare' | 'scenarios';
 export type Compare = 'none' | 'run' | 'step';
@@ -37,6 +38,8 @@ class AppState {
   cell = $state<{ i: number; j: number; k: number | null } | null>(null);
   colormap = $state<string | null>(null);
   lockedRange = $state<[number, number] | null>(null);
+  ens = $state<string | null>(null);
+  ensStat = $state<EnsStat>('mean');
 
   get run(): RunInfo | null {
     const s = this.summary;
@@ -105,9 +108,14 @@ class AppState {
   apply(s: ProjectSummary): void {
     this.summary = s;
     this.generation++;
-    const r = s.runs[0];
+    // prefer runs that are not realisations for A / B; an ensemble of 10+ starts switched on
+    const plain = s.runs.filter((x) => !x.ensemble);
+    const r = plain[0] ?? s.runs[0];
     this.runA = r?.id ?? null;
-    this.runB = s.runs[1]?.id ?? null;
+    this.runB = (plain[1] ?? s.runs.find((x) => x.id !== r?.id))?.id ?? null;
+    const big = (s.ensembles ?? []).find((e) => e.members.length >= 10);
+    this.ens = big?.name ?? null;
+    this.ensStat = 'mean';
     this.compare = 'none';
     this.step = r ? r.nsteps - 1 : 0;
     this.refStep = 0;

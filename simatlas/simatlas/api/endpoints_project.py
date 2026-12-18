@@ -67,6 +67,7 @@ def project_summary(api):
             "id": r.id, "name": r.name, "nsteps": r.nsteps, "dates": r.dates, "days": r.days,
             "props": props.available(p, r), "nvectors": len(r.vector_names()),
             "wells": len(r.well_names()), "source": r.meta.get("source"),
+            "ensemble": r.ensemble, "realization": r.realization,
         })
     affine = affine_fit(g.pillar_xy(None)) if g.pillars_vertical else None
     return {
@@ -78,4 +79,5 @@ def project_summary(api):
         "regions": p.manifest.get("regions") or {},
         "static": props.available(p, None),
         "runs": runs,
+        "ensembles": [{"name": k, "members": v} for k, v in p.ensembles().items()],
     }
