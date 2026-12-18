@@ -97,7 +97,12 @@ When the selection is worth keeping: **Keep only** / **Exclude** make it a rule 
 **Exclude as intervals** saves the marked stretches as manual exclusions with a reason. Each can
 be undone. Design and rules: `docs/linked-views.md`.
 
-## AI assistant (optional)
+## AI assistant (switched off)
+
+**Switched off since 2026-12-18**: no button, no Ctrl+I, nothing imported. To turn it back on,
+start with `LOGATLAS_ASSISTANT=auto` (or `simulated` for the scripted demo), put `{"mode": "auto"}`
+in `assistant.json`, or set `DEFAULT_MODE = "auto"` in `logatlas/assistant/config.py` for everyone.
+Everything below describes it when it is on.
 
 An assistant plugged in through the GitHub Copilot SDK answers questions about the project's
 data and the app's workflows, runs app workflows on request (every change waits for your

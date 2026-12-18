@@ -6,6 +6,13 @@ draws charts, drafts reports and reads the app's methods notes. It is plugged in
 GitHub Copilot SDK; the Python side and the panel (UI, section 9.1) are built and tested against
 a scripted stand-in for the model (section 1).
 
+> **Off by default since 2026-12-18** (the user: "turn the ai thing off (but make it easy to
+> re-apply)"). `DEFAULT_MODE = "off"` in `logatlas/assistant/config.py`: the app shows no button and
+> no panel and imports none of this. Back on, any one of: `DEFAULT_MODE = "auto"` there (everyone),
+> `LOGATLAS_ASSISTANT=auto` (one start; `simulated` for the scripted demo), or `{"mode": "auto"}` in
+> `assistant.json` (one machine). The code, the tests (`tests/test_assistant_*.py`,
+> `tests/e2e/assistant.mjs`, which set their mode themselves) and this document are unchanged.
+
 Written 2026-11-27 for the coding agent who continues on the user's machine with a real Copilot
 licence. Read sections 0, 1, 5, 6 and 12 first. **Section 0 lists the decisions that are yours**
 (which model service, how to sign in, which model, what may leave the machine), each with the

@@ -280,7 +280,7 @@ def test_send_while_busy_and_off_mode(sim, drogon_dir, tmp_path, monkeypatch):
     assert st["state"] == "off" and st["backend"] is None
     env = json.loads(api2.call("assistant_send", json.dumps({"text": "hi"})))
     assert not env["ok"] and "not available" in env["error"]["message"]
-    s3 = settings(tmp_path)  # auto, no authentication configured: unavailable, says what is missing
+    s3 = settings(tmp_path, mode="auto")  # no authentication configured: unavailable, says what is missing
     api3, svc3 = make_api(None, s3)
     st = call(api3, "assistant_status")
     if st["sdkVersion"]:

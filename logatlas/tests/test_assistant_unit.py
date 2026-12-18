@@ -268,7 +268,7 @@ def test_settings_env_over_file_over_defaults_and_no_secrets_in_files(tmp_path):
     assert any("bogus" in w for w in s.warnings)
     assert "sk-123" not in json.dumps(s.public())
     s2 = cfg.load(environ={"LOGATLAS_ASSISTANT": "nonsense", "LOGATLAS_ASSISTANT_RESULT_BYTES": "5"}, file=tmp_path / "x")
-    assert s2.mode == "auto" and s2.result_bytes == 1000 and s2.warnings
+    assert s2.mode == cfg.DEFAULT_MODE and s2.result_bytes == 1000 and s2.warnings
     changed = cfg.apply_patch(s2, {"mode": "off", "web": True})
     assert changed == ["mode", "web"] and s2.mode == "off"
     with pytest.raises(ValueError):
@@ -352,3 +352,14 @@ def test_router_and_parse_are_deterministic():
     step = sim.next_step([{"role": "user", "content": "What is the average porosity?"}])
     assert step == {"tool_calls": [{"name": "app_state", "arguments": {}}]}
     assert sim.next_step([{"role": "user", "content": "weather?"}])["content"].endswith("(scripted)")
+
+
+def test_assistant_is_off_by_default_and_one_setting_turns_it_on(tmp_path):
+    """Switched off at the user's request (2026-12-18); config.DEFAULT_MODE, LOGATLAS_ASSISTANT or
+    the file's "mode" brings it back (docs/assistant.md, "Off by default")."""
+    assert cfg.DEFAULT_MODE == "off"
+    assert cfg.load(environ={}, file=tmp_path / "none.json").mode == "off"
+    assert cfg.load(environ={"LOGATLAS_ASSISTANT": "auto"}, file=tmp_path / "none.json").mode == "auto"
+    f = tmp_path / "assistant.json"
+    f.write_text(json.dumps({"mode": "simulated"}))
+    assert cfg.load(environ={}, file=f).mode == "simulated"

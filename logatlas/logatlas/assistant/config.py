@@ -10,7 +10,7 @@ warning in :attr:`Settings.warnings`.
 =============================  =====================================  ===========================
 environment variable           file key (``assistant.json``)          default
 =============================  =====================================  ===========================
-LOGATLAS_ASSISTANT             mode: off | auto | copilot | simulated auto
+LOGATLAS_ASSISTANT             mode: off | auto | copilot | simulated off (DEFAULT_MODE)
 LOGATLAS_ASSISTANT_MODEL       model                                  (the service's default)
 LOGATLAS_ASSISTANT_PROVIDER    provider: github | byok                github
 LOGATLAS_ASSISTANT_BYOK_TYPE   byokType: openai|azure|anthropic|...   openai
@@ -42,6 +42,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 MODES = ("off", "auto", "copilot", "simulated")
+# The assistant is switched OFF by default since 2026-12-18 (the user's request: "turn the ai thing
+# off (but make it easy to re-apply)"): no button, no Ctrl+I, no panel, nothing imported. Its code
+# and tests stay. To turn it back on, any one of:
+#   * this line: DEFAULT_MODE = "auto"                       (for everyone)
+#   * LOGATLAS_ASSISTANT=auto python -m logatlas ...         (one start)
+#   * {"mode": "auto"} in assistant.json (config_path())     (this machine)
+# "auto" uses the Copilot SDK when it is installed and signed in; "simulated" is the scripted demo.
+DEFAULT_MODE = "off"
 PROVIDERS = ("github", "byok")
 TRANSPORTS = ("stdio", "inprocess")
 BYOK_TYPES = ("openai", "azure", "anthropic", "google")
@@ -81,7 +89,7 @@ _SECRET_WORDS = ("key", "token", "secret", "password")
 
 @dataclass
 class Settings:
-    mode: str = "auto"
+    mode: str = DEFAULT_MODE
     model: str | None = None
     provider: str = "github"
     byok_type: str = "openai"
@@ -188,9 +196,9 @@ def validate(s: Settings) -> None:
         s.warnings.append(f"{name}={value!r} is not one of {', '.join(allowed)}; using {default!r}")
         return default
 
-    s.mode = (s.mode or "auto").lower()
+    s.mode = (s.mode or DEFAULT_MODE).lower()
     if s.mode not in MODES:
-        s.mode = bad("mode", s.mode, MODES, "auto")
+        s.mode = bad("mode", s.mode, MODES, DEFAULT_MODE)
     if s.provider not in PROVIDERS:
         s.provider = bad("provider", s.provider, PROVIDERS, "github")
     if s.transport not in TRANSPORTS:

@@ -166,6 +166,11 @@ After each: merge, `cd frontend && npm run build && npx svelte-check`, `python -
 
 ## An AI assistant in the app (request 20, 2026-11-27): built, tested against a scripted model only
 
+**Switched off by default on 2026-12-18** at the user's request ("turn the ai thing off (but make it
+easy to re-apply)"): `DEFAULT_MODE = "off"` in `logatlas/assistant/config.py`. One line, one
+variable (`LOGATLAS_ASSISTANT=auto`) or one file key (`"mode": "auto"`) turns it back on; see the
+top of `docs/assistant.md`. Code and tests are kept.
+
 The user's words: "What about having an ai "plugged in" using the github copilot sdk? So the ai
 should have some appropriate skills, have full understanding of the app, be able to answer
 questions about the data and the app workflows/functionalities/processes, and be able to execute
