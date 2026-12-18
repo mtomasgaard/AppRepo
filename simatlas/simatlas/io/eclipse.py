@@ -28,7 +28,9 @@ _UNITS = {1: "METRIC", 2: "FIELD", 3: "LAB", 4: "PVT-M"}
 
 # INTEHEAD positions (0-based) used for well arrays and dates
 IH_UNITS, IH_NWELLS, IH_NCWMAX, IH_PHASE = 2, 16, 17, 14
-IH_NIWELZ, IH_NZWELZ, IH_NICONZ = 24, 27, 32
+IH_NIWELZ, IH_NZWELZ, IH_NICONZ, IH_NXCONZ = 24, 27, 32, 34
+# XCON items per connection (checked on Reek: they sum to WOPR / WWPR / WGPR; injection < 0)
+XC_ORAT, XC_WRAT, XC_GRAT = 0, 1, 2
 IH_DAY, IH_MONTH, IH_YEAR = 64, 65, 66
 
 
@@ -55,7 +57,7 @@ def case_files(case: str | os.PathLike) -> dict[str, Path]:
     out: dict[str, Path] = {}
     for key, exts in {
         "egrid": (".EGRID", ".FEGRID"), "init": (".INIT", ".FINIT"), "unrst": (".UNRST", ".FUNRST"),
-        "smspec": (".SMSPEC", ".FSMSPEC"), "unsmry": (".UNSMRY", ".FUNSMRY"),
+        "smspec": (".SMSPEC", ".FSMSPEC"), "unsmry": (".UNSMRY", ".FUNSMRY"), "rft": (".RFT", ".FRFT"),
     }.items():
         for e in exts:
             for cand in (base.with_name(base.name + e), base.with_name(base.name + e.lower())):
@@ -223,16 +225,16 @@ def convert_restart(path: Path, out: Path, run_id: str, nactive: int, active_ind
             if k not in cur:
                 w[t] = np.full(nactive, np.nan, dtype=np.float32)
 
-    ih = iwel = zwel = icon = None
+    ih = iwel = zwel = icon = xcon = None
     for entry in resfo.lazy_read(str(path)):
         k = _kw(entry.read_keyword())
         if k == "SEQNUM":
             if t >= 0:
-                _wells_of_step(t, ih, iwel, zwel, icon, active_index, nx, ny, wells_rows, conn_rows)
+                _wells_of_step(t, ih, iwel, zwel, icon, xcon, active_index, nx, ny, wells_rows, conn_rows)
             flush_step(t, cur)
             t += 1
             cur = {}
-            ih = iwel = zwel = icon = None
+            ih = iwel = zwel = icon = xcon = None
             if progress:
                 progress("restart", t / nsteps)
             continue
@@ -246,24 +248,29 @@ def convert_restart(path: Path, out: Path, run_id: str, nactive: int, active_ind
             zwel = entry.read_array()
         elif k == "ICON":
             icon = np.asarray(entry.read_array())
+        elif k == "XCON":
+            xcon = np.asarray(entry.read_array())
         elif _want_dynamic(k):
             a = entry.read_array()
             if isinstance(a, np.ndarray) and a.dtype.kind == "f" and a.size == nactive:
                 a = a.astype(np.float32)
                 a[a <= UNDEF] = np.nan
                 cur[k] = a
-    _wells_of_step(t, ih, iwel, zwel, icon, active_index, nx, ny, wells_rows, conn_rows)
+    _wells_of_step(t, ih, iwel, zwel, icon, xcon, active_index, nx, ny, wells_rows, conn_rows)
     flush_step(t, cur)
     for w in writers.values():
         w.close()
     dates = [s.get("date") for s in steps]
     days = [s.get("days", 0.0) for s in steps]
     wells = pd.DataFrame(wells_rows, columns=["step", "well", "type", "open", "head_i", "head_j"])
-    conns = pd.DataFrame(conn_rows, columns=["step", "well", "i", "j", "k", "active", "open", "order"])
+    conns = pd.DataFrame(conn_rows, columns=["step", "well", "i", "j", "k", "active", "open", "order",
+                                             "orat", "wrat", "grat"])
+    if conns.empty or conns[["orat", "wrat", "grat"]].isna().all().all():
+        conns = conns.drop(columns=["orat", "wrat", "grat"])
     return dates, days, wells, conns
 
 
-def _wells_of_step(t, ih, iwel, zwel, icon, active_index, nx, ny, wells_rows, conn_rows):
+def _wells_of_step(t, ih, iwel, zwel, icon, xcon, active_index, nx, ny, wells_rows, conn_rows):
     if ih is None or iwel is None or zwel is None:
         return
     nw = int(ih[IH_NWELLS])
@@ -274,6 +281,9 @@ def _wells_of_step(t, ih, iwel, zwel, icon, active_index, nx, ny, wells_rows, co
     names = _strs(zwel)
     has_icon = icon is not None and icon.size >= nw * ncw * nic
     ic = icon[: nw * ncw * nic].reshape(nw, ncw, nic) if has_icon else None
+    nxc = int(ih[IH_NXCONZ]) if ih.size > IH_NXCONZ else 0
+    xc = xcon[: nw * ncw * nxc].reshape(nw, ncw, nxc) if (xcon is not None and nxc > XC_GRAT
+                                                              and xcon.size >= nw * ncw * nxc) else None
     for w in range(nw):
         name = names[w * nzw] if w * nzw < len(names) else f"W{w + 1}"
         wtype = _WELL_TYPE.get(int(iw[w, 6]), "unknown")
@@ -290,7 +300,52 @@ def _wells_of_step(t, ih, iwel, zwel, icon, active_index, nx, ny, wells_rows, co
                 continue
             g = (k * ny + j) * nx + i
             a = int(active_index[g]) if g < active_index.size else -1
-            conn_rows.append((t, name, i, j, k, a, int(row[5]) > 0, c))
+            rates = (float(xc[w, c, XC_ORAT]), float(xc[w, c, XC_WRAT]), float(xc[w, c, XC_GRAT])) \
+                if xc is not None else (np.nan, np.nan, np.nan)
+            conn_rows.append((t, name, i, j, k, a, int(row[5]) > 0, c) + rates)
+
+
+# --------------------------------------------------------------------------------------------
+# RFT
+# --------------------------------------------------------------------------------------------
+
+
+def read_rft(path: Path):
+    """RFT / PLT file -> DataFrame (well, date, i, j, k 0-based, depth, pressure, swat, sgas).
+    Each record block starts with TIME; WELLETC item 1 is the well name."""
+    import pandas as pd
+
+    resfo = _read()
+    rows: list[dict] = []
+    cur: dict = {}
+
+    def flush():
+        if not cur or "PRESSURE" not in cur or "DEPTH" not in cur or "DATE" not in cur:
+            return
+        d = cur["DATE"]
+        date = pd.Timestamp(year=int(d[2]), month=int(d[1]), day=int(d[0]))
+        well = _strs(cur.get("WELLETC", ["", "?"]))[1]
+        n = len(cur["PRESSURE"])
+        cols = {c: np.asarray(cur[c]).reshape(-1)[:n] for c in ("CONIPOS", "CONJPOS", "CONKPOS", "DEPTH",
+                                                                "PRESSURE", "SWAT", "SGAS") if c in cur}
+        for r in range(n):
+            rows.append({"well": well, "date": date,
+                         "i": int(cols["CONIPOS"][r]) - 1 if "CONIPOS" in cols else -1,
+                         "j": int(cols["CONJPOS"][r]) - 1 if "CONJPOS" in cols else -1,
+                         "k": int(cols["CONKPOS"][r]) - 1 if "CONKPOS" in cols else -1,
+                         "depth": float(cols["DEPTH"][r]), "pressure": float(cols["PRESSURE"][r]),
+                         "swat": float(cols["SWAT"][r]) if "SWAT" in cols else np.nan,
+                         "sgas": float(cols["SGAS"][r]) if "SGAS" in cols else np.nan})
+
+    for entry in resfo.lazy_read(str(path)):
+        k = _kw(entry.read_keyword())
+        if k == "TIME":
+            flush()
+            cur = {}
+        if k in ("DATE", "WELLETC", "CONIPOS", "CONJPOS", "CONKPOS", "DEPTH", "PRESSURE", "SWAT", "SGAS"):
+            cur[k] = entry.read_array()
+    flush()
+    return pd.DataFrame(rows, columns=["well", "date", "i", "j", "k", "depth", "pressure", "swat", "sgas"])
 
 
 # --------------------------------------------------------------------------------------------
@@ -433,6 +488,10 @@ def convert(case: str | os.PathLike, out: str | os.PathLike, *, name: str | None
     store.write_run(out, rid, dates=dates, name=run_name or base, summary=summary, wells=wells,
                     connections=conns, start=start or (dates[0] if dates else None), units=units,
                     extra={"source": str(files["egrid"].with_suffix("")), "restart_days": days})
+    if "rft" in files:
+        rft = read_rft(files["rft"])
+        if not rft.empty:
+            store.write_rft(out, rid, rft)
     return out
 
 

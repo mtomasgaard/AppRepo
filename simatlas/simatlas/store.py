@@ -13,6 +13,9 @@ Layout (format ``simatlas/1``)::
       runs/<id>/summary.arrow       Arrow IPC file: DATE (timestamp[ms]), DAYS (f8), then one f4 column per vector
       runs/<id>/wells.arrow         per well and report step: step, well, type, open, head_i, head_j
       runs/<id>/connections.arrow   per connection and report step: step, well, i, j, k, active, open, order
+                                    [+ orat, wrat, grat: surface rates, production > 0, injection < 0 (PLT)]
+      runs/<id>/rft.arrow           simulated RFT (optional): well, date, i, j, k, depth, pressure [, swat, sgas]
+      observed/rft.arrow            measured RFT (optional): well, date, depth, pressure [, error, i, j, k]
 
 Active cells are numbered in natural order (i fastest, then j, then k), so layer k is one contiguous
 range ``layer_offsets[k]:layer_offsets[k+1]`` of the active index and a layer at one report step is
@@ -229,6 +232,7 @@ class Run:
         self._summary = None
         self._wells = None
         self._conns = None
+        self._rft = None
         self._cols: dict[str, int] | None = None
         self._vec: dict[str, np.ndarray] = {}
         self._lock = threading.Lock()
@@ -317,10 +321,17 @@ class Run:
 
     @property
     def connections(self):
-        """pandas DataFrame: step, well, i, j, k, active, open, order."""
+        """pandas DataFrame: step, well, i, j, k, active, open, order [, orat, wrat, grat]."""
         if self._conns is None:
             self._conns = _read_arrow_frame(self.root / "connections.arrow", _CONN_COLUMNS)
         return self._conns
+
+    @property
+    def rft(self):
+        """pandas DataFrame of simulated RFT points (empty when the run has none)."""
+        if self._rft is None:
+            self._rft = _read_arrow_frame(self.root / "rft.arrow", _RFT_COLUMNS)
+        return self._rft
 
     def well_names(self) -> list[str]:
         w = self.wells
@@ -329,13 +340,19 @@ class Run:
 
 _WELL_COLUMNS = {"step": "i4", "well": "str", "type": "str", "open": "bool", "head_i": "i4", "head_j": "i4"}
 _CONN_COLUMNS = {"step": "i4", "well": "str", "i": "i4", "j": "i4", "k": "i4", "active": "i4", "open": "bool", "order": "i4"}
+_CONN_OPTIONAL = {"orat": "f4", "wrat": "f4", "grat": "f4"}
+_RFT_COLUMNS = {"well": "str", "date": "ts", "i": "i4", "j": "i4", "k": "i4", "depth": "f4", "pressure": "f4"}
+_RFT_OPTIONAL = {"swat": "f4", "sgas": "f4"}
+_OBS_RFT_COLUMNS = {"well": "str", "date": "ts", "depth": "f4", "pressure": "f4"}
+_OBS_RFT_OPTIONAL = {"error": "f4", "i": "i4", "j": "i4", "k": "i4"}
 
 
 def _read_arrow_frame(path: Path, columns: Mapping[str, str]):
     import pandas as pd
 
     if not path.exists():
-        return pd.DataFrame({c: pd.Series(dtype=("object" if t == "str" else t)) for c, t in columns.items()})
+        dt = {"str": "object", "ts": "datetime64[ms]", "f4": "float32"}
+        return pd.DataFrame({c: pd.Series(dtype=dt.get(t, t)) for c, t in columns.items()})
     import pyarrow as pa
 
     return pa.ipc.open_file(pa.memory_map(str(path), "r")).read_all().to_pandas()
@@ -367,6 +384,7 @@ class Project:
             root=self.path,
         )
         self._static: dict[str, np.ndarray] = {}
+        self._obs_rft = None
         self.runs: dict[str, Run] = {}
         for rid in self.manifest.get("runs", []):
             self.runs[rid] = Run(self.path / "runs" / rid, rid, self.grid.nactive)
@@ -396,6 +414,13 @@ class Project:
         if r is None:
             raise StoreError(f"no run {run_id!r} (runs: {', '.join(self.runs) or 'none'})")
         return r
+
+    @property
+    def observed_rft(self):
+        """pandas DataFrame of measured RFT points: well, date, depth, pressure [, error, i, j, k]."""
+        if self._obs_rft is None:
+            self._obs_rft = _read_arrow_frame(self.path / "observed" / "rft.arrow", _OBS_RFT_COLUMNS)
+        return self._obs_rft
 
     @property
     def crs(self) -> str | None:
@@ -587,7 +612,7 @@ def write_run(path: str | os.PathLike, run_id: str, *, dates: Iterable[Any], nam
     if wells is not None:
         _write_frame(rdir / "wells.arrow", wells, _WELL_COLUMNS)
     if connections is not None:
-        _write_frame(rdir / "connections.arrow", connections, _CONN_COLUMNS)
+        _write_frame(rdir / "connections.arrow", connections, _CONN_COLUMNS, _CONN_OPTIONAL)
     m = _read_manifest(p)
     if run_id not in m["runs"]:
         m["runs"].append(run_id)
@@ -629,7 +654,22 @@ def write_summary(path: str | os.PathLike, run_id: str, summary: Any, *, start: 
     os.replace(tmp, out)
 
 
-def _write_frame(path: Path, frame: Any, columns: Mapping[str, str]) -> None:
+def write_rft(path: str | os.PathLike, run_id: str, frame: Any) -> None:
+    """Simulated RFT of a run: well, date, i, j, k (0-based), depth, pressure [, swat, sgas]."""
+    rdir = Path(path) / "runs" / _safe(run_id)
+    if not rdir.exists():
+        raise StoreError(f"no run {run_id!r}: write the run first")
+    _write_frame(rdir / "rft.arrow", frame, _RFT_COLUMNS, _RFT_OPTIONAL)
+
+
+def write_observed_rft(path: str | os.PathLike, frame: Any) -> None:
+    """Measured RFT points for the project: well, date, depth (TVD), pressure [, error, i, j, k]."""
+    d = Path(path) / "observed"
+    d.mkdir(parents=True, exist_ok=True)
+    _write_frame(d / "rft.arrow", frame, _OBS_RFT_COLUMNS, _OBS_RFT_OPTIONAL)
+
+
+def _write_frame(path: Path, frame: Any, columns: Mapping[str, str], optional: Mapping[str, str] | None = None) -> None:
     import pandas as pd
     import pyarrow as pa
 
@@ -638,11 +678,16 @@ def _write_frame(path: Path, frame: Any, columns: Mapping[str, str]) -> None:
     if missing:
         raise StoreError(f"{path.name}: missing columns {missing}")
     arrays = {}
-    for c, t in columns.items():
+    cols = {**columns, **{c: t for c, t in (optional or {}).items() if c in df.columns}}
+    for c, t in cols.items():
         if t == "str":
             arrays[c] = pa.array(df[c].astype(str).tolist(), type=pa.string())
         elif t == "bool":
             arrays[c] = pa.array(df[c].astype(bool).to_numpy())
+        elif t == "ts":
+            arrays[c] = pa.array(pd.DatetimeIndex(pd.to_datetime(df[c])).as_unit("ms"), type=pa.timestamp("ms"))
+        elif t == "f4":
+            arrays[c] = pa.array(df[c].to_numpy(dtype=np.float32))
         else:
             arrays[c] = pa.array(df[c].to_numpy(dtype=np.int32))
     table = pa.table(arrays)

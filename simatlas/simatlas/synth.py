@@ -42,16 +42,18 @@ class RunParams:
     aquifer: float = 1.0         # contact rise / pressure support
     decline: float = 1.0         # decline-rate multiplier
     bt_mult: float = 1.0         # breakthrough-time multiplier
+    zone_contrast: float = 1.0   # how much more the high-permeability zones deplete (RFT signature)
     seed: int = 0
     well_bias: dict = field(default_factory=dict)
 
 
 RUNS = [
     RunParams("base", "Base case", seed=1),
-    RunParams("hm2", "History match 2", perm_mult=0.92, aquifer=1.15, decline=0.95, bt_mult=1.12, seed=2),
+    RunParams("hm2", "History match 2", perm_mult=0.92, aquifer=1.15, decline=0.95, bt_mult=1.12, zone_contrast=0.75,
+              seed=2),
     RunParams("lowaq", "Weak aquifer", perm_mult=1.0, aquifer=0.55, decline=1.1, bt_mult=1.25, seed=3),
 ]
-TRUTH = RunParams("truth", "truth", perm_mult=0.9, aquifer=1.2, decline=0.93, bt_mult=1.15, seed=99)
+TRUTH = RunParams("truth", "truth", perm_mult=0.9, aquifer=1.2, decline=0.93, bt_mult=1.15, zone_contrast=0.6, seed=99)
 
 
 def _smooth(rng: np.random.Generator, shape: tuple[int, int], corr: float) -> np.ndarray:
@@ -277,15 +279,38 @@ def make(path: str | Path, tier: str = "S", *, runs: int | None = None, nsteps: 
     params = RUNS[:nruns] if nruns <= len(RUNS) else RUNS + [
         RunParams(f"sens{n}", f"Sensitivity {n}", perm_mult=float(rng.uniform(0.8, 1.2)),
                   aquifer=float(rng.uniform(0.6, 1.3)), decline=float(rng.uniform(0.85, 1.15)),
-                  bt_mult=float(rng.uniform(0.8, 1.3)), seed=10 + n) for n in range(nruns - len(RUNS))]
-    pm = _Pressure(g, col, cz, crest, goc, owc, porv, fipnum, nx, ny, month_dates)
+                  bt_mult=float(rng.uniform(0.8, 1.3)), zone_contrast=float(rng.uniform(0.4, 1.3)),
+                  seed=10 + n) for n in range(nruns - len(RUNS))]
+    pm = _Pressure(g, col, cz, crest, goc, owc, porv, fipnum, nx, ny, month_dates, zone, permx)
     pm.calibrate(wells, tr, TRUTH, target_dp=35.0)
     truth = tr
     truth_p = pm.well_pressures(wells, truth, TRUTH)
+    # measured RFTs: every producer before it starts, some wells again later (truth + gauge noise)
+    rft_rng = np.random.default_rng(seed + 2000)
+    surveys = []
+    for w in wells:
+        if w["type"] == "prod":
+            surveys.append((w, max(w["start"] - 1, 0)))
+        if rft_rng.random() < 0.3:
+            m = int(w["start"] + rft_rng.integers(18, 48))
+            if m < months_total:
+                surveys.append((w, m))
+    tv, tc = pm.inputs(wells, truth, TRUTH)
+    obs = []
+    I, J, K = g.ijk()
+    for w, m in surveys:
+        a = w["cells"]
+        pt = p0[a] - pm.dp(tv[m], tc[m], TRUTH, a)
+        for x, pv_ in zip(a, pt):
+            obs.append({"well": w["name"], "date": month_dates[m], "depth": float(cz[x]),
+                        "pressure": float(pv_ + 0.6 * rft_rng.standard_normal()), "error": 1.0,
+                        "i": int(I[x]), "j": int(J[x]), "k": int(K[x])})
+    if obs:
+        store.write_observed_rft(out, pd.DataFrame(obs))
     for r, prm in enumerate(params):
         rates = _rates(wells, months_total, prm)
         hist_rng = np.random.default_rng(seed + 1000)  # same noise in every run: history is observed data
-        _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_dates, rep_idx, rep_dates,
+        _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_dates, rep_idx, rep_dates, surveys,
                    p0, pb, sw0, sg0, swc, sorw, sgcr, cz, col, zone, permx, porv, fipnum, goc, owc, nx, ny)
         if progress:
             progress("run", (r + 1) / len(params))
@@ -297,10 +322,15 @@ class _Pressure:
     aquifer support that is strongest on the flanks, regional depletion around groups of wells and
     rate-driven drawdown cones (deeper with lower permeability)."""
 
-    def __init__(self, g, col, cz, crest, goc, owc, porv, fipnum, nx, ny, month_dates):
+    def __init__(self, g, col, cz, crest, goc, owc, porv, fipnum, nx, ny, month_dates, zone, permx):
         self.col, self.nx, self.ny = col, nx, ny
         self.porv = porv.astype(np.float64)
         self.pv = float(self.porv.sum())
+        # zones with higher permeability are drained faster: log zone factor, PV-weighted mean 0
+        nzn = int(zone.max()) + 1
+        zp = np.array([np.mean(permx[zone == z]) if (zone == z).any() else 1.0 for z in range(nzn)])
+        lz = 0.25 * np.log(zp / np.exp(np.mean(np.log(zp))))
+        self.log_zf = lz[zone] - float((lz[zone] * self.porv).sum() / self.pv)
         self.block = fipnum.astype(np.int64)
         nb = int(self.block.max()) + 1
         self.pv_block = np.maximum(np.bincount(self.block, weights=self.porv, minlength=nb), 1.0)
@@ -365,7 +395,8 @@ class _Pressure:
         c = self.col[sel]
         tank = 0.8 * v_tot / (self.pv * self.ct) + 0.2 * (v_blk / (self.pv_block * self.ct))[self.block[sel]]
         s = self.support(prm.aquifer)[sel]
-        return (tank + reg[c] / prm.perm_mult) * (1 - s) + cn[c]
+        zf = np.exp(prm.zone_contrast * self.log_zf[sel])
+        return (tank + reg[c] / prm.perm_mult) * (1 - s) * zf + cn[c]
 
     def well_pressures(self, wells, rates, prm):
         """Mean pressure drop of each well's connected cells, every month."""
@@ -456,7 +487,7 @@ def _bhp(w, r, dp_w, p0w, prm):
     return (p0w - dp_w + 0.65 * r["winj"] / (w["J"] * prm.perm_mult)) * r["on"]
 
 
-def _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_dates, rep_idx, rep_dates,
+def _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_dates, rep_idx, rep_dates, surveys,
                p0, pb, sw0, sg0, swc, sorw, sgcr, cz, col, zone, permx, porv, fipnum, goc, owc, nx, ny):
     import pandas as pd
 
@@ -556,6 +587,11 @@ def _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_da
     writers = {n: store.DynamicWriter(out, prm.id, n, nrep) for n in names}
     rep_rows = []
     nreg = int(fipnum.max()) + 1
+    allc = np.concatenate([w["cells"] for w in wells])
+    conn_sat = []  # per report step: (so, sw, sg) at every well's connected cells
+    rft_rows = []
+    I, J, K = g.ijk()
+    nxt = list(rep_idx[1:]) + [nmon]
     for t, m in enumerate(rep_idx):
         p = p0 - pm.dp(void[m], cone[m], prm)
         v_net = max(float(void[m].sum()), 0.0)
@@ -577,6 +613,15 @@ def _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_da
         sg = np.maximum(sg, lib * (1 - sw))
         sg = np.minimum(sg, 1 - sw)
         so = np.clip(1 - sw - sg, 0, 1)
+        conn_sat.append((so[allc], sw[allc], sg[allc]))
+        for w, ms in surveys:  # simulated RFT at the survey dates (saturations of this report step)
+            if m <= ms < nxt[t]:
+                a = w["cells"]
+                pr = p0[a] - pm.dp(void[ms], cone[ms], prm, a)
+                for x, pv_ in zip(a, pr):
+                    rft_rows.append({"well": w["name"], "date": month_dates[ms], "i": int(I[x]), "j": int(J[x]),
+                                     "k": int(K[x]), "depth": float(cz[x]), "pressure": float(pv_),
+                                     "swat": float(sw[x]), "sgas": float(sg[x])})
         writers["PRESSURE"][t] = p.astype(np.float32)
         writers["SWAT"][t] = sw.astype(np.float32)
         writers["SGAS"][t] = sg.astype(np.float32)
@@ -605,20 +650,43 @@ def _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_da
         units[f"RPR:{reg + 1}"], units[f"ROIP:{reg + 1}"], units[f"RWIP:{reg + 1}"] = "BARSA", "SM3", "SM3"
     summary = pd.DataFrame({"DATE": month_dates, **{k: np.asarray(v, dtype=np.float32) for k, v in S.items()}})
 
-    # ----- wells and connections per report step ------------------------------------------------
+    # ----- wells and connections per report step (with PLT: rates split by kh and mobility) -------
     wrows, crows = [], []
-    I, J, K = g.ijk()
+    kh = (permx.astype(np.float64) * porv)
+    offs = np.cumsum([0] + [w["cells"].size for w in wells])
     for t, m in enumerate(rep_idx):
-        for w in wells:
+        so_t, sw_t, sg_t = conn_sat[t]
+        for wi, w in enumerate(wells):
             if m < w["start"]:
                 continue
-            on = bool(rates[w["name"]]["on"][m])
+            r = rates[w["name"]]
+            on = bool(r["on"][m])
             wrows.append({"step": t, "well": w["name"], "type": w["type"], "open": on,
                           "head_i": w["head"][0], "head_j": w["head"][1]})
-            for o, a in enumerate(w["cells"]):
-                crows.append((t, w["name"], int(I[a]), int(J[a]), int(K[a]), int(a), on, o))
+            a = w["cells"]
+            sl = slice(offs[wi], offs[wi + 1])
+            k_ = kh[a]
+
+            def split(weight, total):
+                tw = float(weight.sum())
+                wgt = weight / tw if tw > 0 else k_ / max(float(k_.sum()), 1e-12)
+                return wgt * float(total)
+
+            if w["type"] == "prod":
+                orat = split(k_ * so_t[sl] ** 2, r["oil"][m])
+                wrat = split(k_ * np.maximum(sw_t[sl] - swc, 0) ** 2 * 2.0, r["water"][m])
+                grat = split(k_ * sg_t[sl] ** 2 * 5.0 + 1e-9 * k_, r["gas"][m])
+            else:
+                orat, grat = np.zeros(a.size), np.zeros(a.size)
+                wrat = -split(k_, r["winj"][m])
+            for o, x in enumerate(a):
+                crows.append((t, w["name"], int(I[x]), int(J[x]), int(K[x]), int(x), on, o,
+                              float(orat[o]), float(wrat[o]), float(grat[o])))
     wells_df = pd.DataFrame(wrows, columns=["step", "well", "type", "open", "head_i", "head_j"])
-    conns_df = pd.DataFrame(crows, columns=["step", "well", "i", "j", "k", "active", "open", "order"])
+    conns_df = pd.DataFrame(crows, columns=["step", "well", "i", "j", "k", "active", "open", "order",
+                                            "orat", "wrat", "grat"])
     store.write_run(out, prm.id, dates=rep_dates, name=prm.name, summary=summary, wells=wells_df,
                     connections=conns_df, start=month_dates[0], units=units,
                     extra={"source": "synthetic", "params": {k: v for k, v in prm.__dict__.items() if k != "well_bias"}})
+    if rft_rows:
+        store.write_rft(out, prm.id, pd.DataFrame(rft_rows))

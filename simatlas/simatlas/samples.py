@@ -19,13 +19,13 @@ SAMPLES = {
     "reek": {"label": "Reek (Eclipse output)", "kind": "reek"},
 }
 # bump to rebuild cached samples after a generator (synthetic) or converter (reek) change
-_VERSIONS = {"synthetic": "5", "reek": "4"}
+_VERSIONS = {"synthetic": "5", "reek": "5"}
 
 
 def version(sample_id: str) -> str:
     return _VERSIONS[SAMPLES[sample_id]["kind"]]
 REEK_URL = "https://raw.githubusercontent.com/equinor/res2df/master/tests/data/reek/eclipse/model/2_R001_REEK-0"
-REEK_EXT = ("DATA", "EGRID", "INIT", "UNRST", "SMSPEC", "UNSMRY")
+REEK_EXT = ("DATA", "EGRID", "INIT", "UNRST", "SMSPEC", "UNSMRY", "RFT")
 
 
 def cache_dir() -> Path:
