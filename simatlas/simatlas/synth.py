@@ -2,11 +2,14 @@
 
 Not a simulator: plausible, internally consistent-looking results made fast with numpy.
 A faulted, rotated anticline with three zones, a gas cap and an aquifer; vertical, deviated and
-horizontal producers, flank water injectors; pressure depletion from the wells' net withdrawal
-(smoothed in map view), water sweep around injectors per zone (permeability-weighted) and a rising
-contact, gas-cap expansion and liberated gas below the bubble point. Well rates follow decline
-curves with water breakthrough; history vectors are the "truth" run plus noise, so each run has a
-history-match misfit.
+horizontal producers; injectors around the flanks (one per sector) plus infill injectors between
+producers. Producer rates are scaled so the reference run recovers a plausible share of the oil in
+place. Pressure: fault-block tanks (partly communicating), aquifer support strongest on the flanks,
+regional depletion around groups of wells and rate-driven drawdown cones (deeper with lower
+permeability); bottom-hole pressures follow the connected cells' pressure. Contacts move by volume
+(aquifer influx, gas-cap expansion), water sweeps out from injectors per zone (permeability-weighted)
+and gas is liberated below the bubble point. History vectors are the "truth" run plus noise (the same
+noise in every run), so each run has a history-match misfit.
 
     python scripts/make_synthetic.py --tier M --out /data/M.simatlas
 """
@@ -185,27 +188,49 @@ def make(path: str | Path, tier: str = "S", *, runs: int | None = None, nsteps: 
     np.minimum.at(top_col, col, cz)
     ok_col = np.isfinite(top_col)
     oil_cols = np.flatnonzero(ok_col & (top_col > goc - 20) & (top_col < owc - 15))
-    flank_cols = np.flatnonzero(ok_col & (top_col > owc - 40) & (top_col < owc + 40))
     n_inj = max(2, nwells // 4)
     n_prod = nwells - n_inj
+    n_peri = max(2, int(round(n_inj * 0.7)))  # peripheral (flank) injectors, the rest infill
 
-    def spread(cands: np.ndarray, n: int) -> np.ndarray:
-        # farthest-point sampling on the column lattice (spread wells out)
-        cands = cands.copy()
-        if cands.size == 0:
-            return cands
+    def spread(cands: np.ndarray, n: int, avoid: np.ndarray | None = None) -> np.ndarray:
+        # farthest-point sampling on the column lattice (spread wells out, away from ``avoid``)
+        if cands.size == 0 or n <= 0:
+            return cands[:0]
         n = min(n, cands.size)
         cy, cx = cands // nx, cands % nx
-        chosen = [int(rng.integers(cands.size))]
-        d = (cx - cx[chosen[0]]) ** 2 + (cy - cy[chosen[0]]) ** 2
-        for _ in range(n - 1):
+        if avoid is not None and avoid.size:
+            ay, ax = avoid // nx, avoid % nx
+            d = np.min((cx[:, None] - ax[None, :]) ** 2 + (cy[:, None] - ay[None, :]) ** 2, axis=1).astype(np.float64)
+            chosen = []
+        else:
+            chosen = [int(rng.integers(cands.size))]
+            d = ((cx - cx[chosen[0]]) ** 2 + (cy - cy[chosen[0]]) ** 2).astype(np.float64)
+        while len(chosen) < n:
             c = int(np.argmax(d * (0.7 + 0.6 * rng.random(cands.size))))
             chosen.append(c)
             d = np.minimum(d, (cx - cx[c]) ** 2 + (cy - cy[c]) ** 2)
         return cands[np.array(chosen)]
 
+    def ring(n: int) -> np.ndarray:
+        # one injector per angular sector around the field, in the oil leg just above the contact
+        cand = np.flatnonzero(ok_col & (top_col > owc - 70) & (top_col < owc - 5))
+        if cand.size < n:
+            cand = oil_cols
+        fy, fx = (oil_cols // nx).mean(), (oil_cols % nx).mean()
+        ang_c = np.arctan2(cand // nx - fy, cand % nx - fx) + rng.uniform(0, 2 * math.pi)
+        sector = (np.mod(ang_c, 2 * math.pi) / (2 * math.pi) * n).astype(np.int64) % n
+        pick = []
+        for sct in range(n):
+            mem = cand[sector == sct]
+            if mem.size:
+                score = np.abs(top_col[mem] - (owc - 25)) * (0.8 + 0.4 * rng.random(mem.size))
+                pick.append(int(mem[np.argmin(score)]))
+        return np.array(pick, dtype=np.int64)
+
     prod_cols = spread(oil_cols, n_prod)
-    inj_cols = spread(flank_cols if flank_cols.size else oil_cols, n_inj)
+    peri_cols = ring(n_peri)
+    inner_cols = spread(oil_cols, n_inj - peri_cols.size, avoid=np.concatenate([prod_cols, peri_cols]))
+    inj_cols = np.concatenate([peri_cols, inner_cols])
     wells: list[dict] = []
     ai = g.active_index
     for w, c0 in enumerate(prod_cols):
@@ -221,6 +246,23 @@ def make(path: str | Path, tier: str = "S", *, runs: int | None = None, nsteps: 
         w["d"] = float(rng.uniform(0.01, 0.04))
         w["bt"] = float(rng.uniform(10, 70))  # months after start to water breakthrough
         w["shut"] = int(rng.integers(months_total // 2, months_total * 2))
+        w["cols"] = np.unique(col[w["cells"]])
+    # scale producer rates so the "truth" run recovers a plausible share of the oil in place
+    bo = 1.25
+    stoiip = float((porv * np.clip(1 - sw0 - sg0, 0, 1)).sum() / bo)
+    target = stoiip * 0.38 * (1 - math.exp(-months_total / 12 / 9.0))
+    tr = _rates(wells, months_total, TRUTH)
+    cum_oil = sum(float(tr[w["name"]]["oil"].sum()) for w in wells if w["type"] == "prod") * 30.44
+    for w in wells:
+        if w["type"] == "prod" and cum_oil > 0:
+            w["qi"] *= target / cum_oil
+    tr = _rates(wells, months_total, TRUTH)
+    for w in wells:  # productivity / injectivity: 20-45 bar drawdown at the initial rate
+        if w["type"] == "prod":
+            w["J"] = w["qi"] / float(rng.uniform(20, 45))
+        else:
+            q = tr[w["name"]]["winj"]
+            w["J"] = max(float(q[q > 0].mean()) if (q > 0).any() else 100.0, 1.0) / float(rng.uniform(15, 35))
     if progress:
         progress("wells", 1.0)
 
@@ -236,15 +278,108 @@ def make(path: str | Path, tier: str = "S", *, runs: int | None = None, nsteps: 
         RunParams(f"sens{n}", f"Sensitivity {n}", perm_mult=float(rng.uniform(0.8, 1.2)),
                   aquifer=float(rng.uniform(0.6, 1.3)), decline=float(rng.uniform(0.85, 1.15)),
                   bt_mult=float(rng.uniform(0.8, 1.3)), seed=10 + n) for n in range(nruns - len(RUNS))]
-    truth = _rates(wells, months_total, TRUTH)
-    hist_rng = np.random.default_rng(seed + 1000)
+    pm = _Pressure(g, col, cz, crest, goc, owc, porv, fipnum, nx, ny, month_dates)
+    pm.calibrate(wells, tr, TRUTH, target_dp=35.0)
+    truth = tr
+    truth_p = pm.well_pressures(wells, truth, TRUTH)
     for r, prm in enumerate(params):
         rates = _rates(wells, months_total, prm)
-        _write_run(out, prm, g, wells, rates, truth, hist_rng, month_dates, rep_idx, rep_dates,
+        hist_rng = np.random.default_rng(seed + 1000)  # same noise in every run: history is observed data
+        _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_dates, rep_idx, rep_dates,
                    p0, pb, sw0, sg0, swc, sorw, sgcr, cz, col, zone, permx, porv, fipnum, goc, owc, nx, ny)
         if progress:
             progress("run", (r + 1) / len(params))
     return out
+
+
+class _Pressure:
+    """Pressure change per cell from the wells' withdrawal: block tanks (faults communicate partly),
+    aquifer support that is strongest on the flanks, regional depletion around groups of wells and
+    rate-driven drawdown cones (deeper with lower permeability)."""
+
+    def __init__(self, g, col, cz, crest, goc, owc, porv, fipnum, nx, ny, month_dates):
+        self.col, self.nx, self.ny = col, nx, ny
+        self.porv = porv.astype(np.float64)
+        self.pv = float(self.porv.sum())
+        self.block = fipnum.astype(np.int64)
+        nb = int(self.block.max()) + 1
+        self.pv_block = np.maximum(np.bincount(self.block, weights=self.porv, minlength=nb), 1.0)
+        cb = np.zeros(nx * ny, dtype=np.int64)
+        cb[col] = self.block
+        self.col_block, self.nb = cb, nb
+        h = max(0.4 * (owc - crest), 1.0)
+        self.shape = np.exp(-np.maximum(owc - cz, 0.0) / h)  # 1 at / below the contact, small at the crest
+        self.ct = 1.2e-4
+        ncol = max(len(np.unique(col)), 1)
+        self.pv_col = self.pv / ncol
+        d = month_dates.values.astype("datetime64[D]").astype(np.float64)
+        self.dt = np.concatenate([[0.0], np.diff(d)])
+        ky = np.fft.fftfreq(ny)[:, None] * ny
+        kx = np.fft.fftfreq(nx)[None, :] * nx
+        dist = np.hypot(np.minimum(np.abs(ky), ny - np.abs(ky)), np.minimum(np.abs(kx), nx - np.abs(kx)))
+        cone = np.exp(-dist / 2.5)
+        reg = np.exp(-dist / 10.0)
+        self.k_cone = np.fft.rfft2(cone)                 # peak 1: a lone well's cell sees its full cone
+        self.k_reg = np.fft.rfft2(reg / reg.sum())       # sum 1: spreads withdrawn volume
+
+    def support(self, aq: float) -> np.ndarray:
+        return np.clip(0.6 * aq * self.shape, 0.0, 0.95)
+
+    def _cum(self, rate):
+        return np.cumsum(np.concatenate([[0.0], rate[:-1]]) * self.dt)
+
+    def inputs(self, wells, rates, prm):
+        """Per month: cumulative net reservoir withdrawal per column and drawdown-cone source per column."""
+        nmon = self.dt.size
+        void = np.zeros((nmon, self.nx * self.ny))
+        cone = np.zeros((nmon, self.nx * self.ny))
+        for w in wells:
+            r = rates[w["name"]]
+            cols = w["cols"]
+            if w["type"] == "prod":
+                q_res = r["oil"] * 1.25 + r["water"] * 1.02 + np.maximum(r["gas"] - r["oil"] * 110.0, 0) * 0.005
+                void[:, cols] += (self._cum(q_res) / cols.size)[:, None]
+                cone[:, cols] += (0.35 * (r["oil"] + r["water"]) / (w["J"] * prm.perm_mult) / cols.size)[:, None]
+            else:
+                void[:, cols] -= (self._cum(r["winj"] * 1.02) / cols.size)[:, None]
+                cone[:, cols] -= (0.35 * r["winj"] / (w["J"] * prm.perm_mult) / cols.size)[:, None]
+        return void, cone
+
+    def calibrate(self, wells, rates, prm, target_dp: float):
+        """Effective compressibility so the reference run depletes about ``target_dp`` on average."""
+        void, _ = self.inputs(wells, rates, prm)
+        v_end = float(void[-1].sum())
+        s_mean = float((self.support(prm.aquifer) * self.porv).sum() / self.pv)
+        if v_end > 0:
+            self.ct = max(v_end * (1 - s_mean) / (self.pv * target_dp), 1e-6)
+
+    def dp(self, void_m, cone_m, prm, cells=None):
+        """Pressure drop of ``cells`` (all active cells when None) for one month's inputs."""
+        shape = (self.ny, self.nx)
+        v_tot = float(void_m.sum())
+        v_blk = np.bincount(self.col_block, weights=void_m, minlength=self.nb)
+        reg = np.fft.irfft2(np.fft.rfft2(void_m.reshape(shape)) * self.k_reg, s=shape).reshape(-1)
+        reg = (reg - v_tot / max(self.nx * self.ny, 1)) / (self.pv_col * self.ct) * 0.12
+        cn = np.fft.irfft2(np.fft.rfft2(cone_m.reshape(shape)) * self.k_cone, s=shape).reshape(-1)
+        sel = slice(None) if cells is None else cells
+        c = self.col[sel]
+        tank = 0.8 * v_tot / (self.pv * self.ct) + 0.2 * (v_blk / (self.pv_block * self.ct))[self.block[sel]]
+        s = self.support(prm.aquifer)[sel]
+        return (tank + reg[c] / prm.perm_mult) * (1 - s) + cn[c]
+
+    def well_pressures(self, wells, rates, prm):
+        """Mean pressure drop of each well's connected cells, every month."""
+        void, cone = self.inputs(wells, rates, prm)
+        cells = np.concatenate([w["cells"] for w in wells])
+        out = np.zeros((self.dt.size, cells.size))
+        for m in range(self.dt.size):
+            out[m] = self.dp(void[m], cone[m], prm, cells)
+        res, o = {}, 0
+        for w in wells:
+            n = w["cells"].size
+            res[w["name"]] = (out[:, o:o + n] * self.porv[w["cells"]]).sum(1) / max(self.porv[w["cells"]].sum(), 1e-9)
+            o += n
+        return res
 
 
 def _place_well(name, wtype, c0, kind, rng, nx, ny, nz, layer_zone, ai, cz, owc):
@@ -313,14 +448,23 @@ def _rates(wells, months_total, prm: RunParams):
     return out
 
 
-def _write_run(out, prm, g, wells, rates, truth, hist_rng, month_dates, rep_idx, rep_dates,
+def _bhp(w, r, dp_w, p0w, prm):
+    """Bottom-hole pressure from the connected cells' pressure and the well's rate (monthly)."""
+    if w["type"] == "prod":
+        q = r["oil"] + r["water"]
+        return np.maximum(p0w - dp_w - 0.65 * q / (w["J"] * prm.perm_mult), 15.0) * r["on"]
+    return (p0w - dp_w + 0.65 * r["winj"] / (w["J"] * prm.perm_mult)) * r["on"]
+
+
+def _write_run(out, prm, g, wells, rates, truth, truth_p, pm, hist_rng, month_dates, rep_idx, rep_dates,
                p0, pb, sw0, sg0, swc, sorw, sgcr, cz, col, zone, permx, porv, fipnum, goc, owc, nx, ny):
     import pandas as pd
 
-    nact = g.nactive
     nrep = rep_idx.size
     nmon = len(month_dates)
-    bo, bw, rs = 1.25, 1.02, 110.0
+    bo, bw = 1.25, 1.02
+    run_p = pm.well_pressures(wells, rates, prm)
+    p0w = {w["name"]: float((p0[w["cells"]] * porv[w["cells"]]).sum() / max(porv[w["cells"]].sum(), 1e-9)) for w in wells}
     # ----- summary ----------------------------------------------------------------------------
     S: dict[str, np.ndarray] = {}
     units: dict[str, str] = {}
@@ -329,33 +473,30 @@ def _write_run(out, prm, g, wells, rates, truth, hist_rng, month_dates, rep_idx,
         n = w["name"]
         r, h = rates[n], truth[n]
         noise = lambda a: np.maximum(a * (1 + 0.05 * hist_rng.standard_normal(a.size)), 0)  # noqa: E731
+        bhp, bhp_h = _bhp(w, r, run_p[n], p0w[n], prm), _bhp(w, h, truth_p[n], p0w[n], TRUTH)
         if w["type"] == "prod":
             S[f"WOPR:{n}"], S[f"WWPR:{n}"], S[f"WGPR:{n}"] = r["oil"], r["water"], r["gas"]
             S[f"WLPR:{n}"] = r["oil"] + r["water"]
             with np.errstate(divide="ignore", invalid="ignore"):
                 S[f"WWCT:{n}"] = np.where(S[f"WLPR:{n}"] > 0, r["water"] / S[f"WLPR:{n}"], 0.0)
                 S[f"WGOR:{n}"] = np.where(r["oil"] > 0, r["gas"] / r["oil"], 0.0)
-            S[f"WBHP:{n}"] = r["bhp"]
+            S[f"WBHP:{n}"] = bhp
             S[f"WOPRH:{n}"], S[f"WWPRH:{n}"], S[f"WGPRH:{n}"] = noise(h["oil"]), noise(h["water"]), noise(h["gas"])
             with np.errstate(divide="ignore", invalid="ignore"):
                 lh = S[f"WOPRH:{n}"] + S[f"WWPRH:{n}"]
                 S[f"WWCTH:{n}"] = np.where(lh > 0, S[f"WWPRH:{n}"] / lh, 0.0)
                 S[f"WGORH:{n}"] = np.where(S[f"WOPRH:{n}"] > 0, S[f"WGPRH:{n}"] / S[f"WOPRH:{n}"], 0.0)
-            S[f"WBHPH:{n}"] = noise(h["bhp"])
+            S[f"WBHPH:{n}"] = np.maximum(bhp_h + 1.5 * hist_rng.standard_normal(nmon), 0) * h["on"]
             for q, key in (("OPR", "oil"), ("WPR", "water"), ("GPR", "gas")):
                 tot[q] += r[key]
         else:
             S[f"WWIR:{n}"] = r["winj"]
             S[f"WWIRH:{n}"] = noise(h["winj"])
-            S[f"WBHP:{n}"] = r["bhp"]
-            S[f"WBHPH:{n}"] = noise(h["bhp"])
+            S[f"WBHP:{n}"] = bhp
+            S[f"WBHPH:{n}"] = np.maximum(bhp_h + 1.5 * hist_rng.standard_normal(nmon), 0) * h["on"]
             tot["WIR"] += r["winj"]
-    dt = np.diff(month_dates.values).astype("timedelta64[D]").astype(np.float64)
-    dt = np.concatenate([[0.0], dt])
-
-    def cum(rate):
-        # cumulative = sum of rate over each preceding interval (rate held over the interval)
-        return np.cumsum(np.concatenate([[0.0], rate[:-1]]) * dt)
+    dt = pm.dt
+    cum = pm._cum
 
     for key in list(S):
         kw, n = key.split(":", 1)
@@ -375,59 +516,58 @@ def _write_run(out, prm, g, wells, rates, truth, hist_rng, month_dates, rep_idx,
         units[k] = {"PR": "SM3/DAY", "IR": "SM3/DAY", "PT": "SM3", "IT": "SM3", "CT": "", "OR": "SM3/SM3", "HP": "BARSA"}.get(kw[2:4], "")
 
     # ----- dynamic arrays at report steps -------------------------------------------------------
-    rng = np.random.default_rng(prm.seed + 7)
-    void = np.zeros((nmon, ny * nx))  # net reservoir withdrawal per column (cumulative, rm3)
-    inj_wells = [w for w in wells if w["type"] != "prod"]
-    for w in wells:
-        r = rates[w["name"]]
-        c0 = w["head"][1] * nx + w["head"][0]
-        if w["type"] == "prod":
-            v = cum(r["oil"] * bo + r["water"] * bw + np.maximum(r["gas"] - r["oil"] * rs, 0) * 0.005)
-            void[:, c0] += v
-        else:
-            void[:, c0] -= cum(r["winj"] * bw)
-    total_pv = float(porv.sum())
-    shape = (ny, nx)
-    ky = np.fft.fftfreq(ny)[:, None]
-    kx = np.fft.rfftfreq(nx)[None, :]
-    kern = 1.0 / (1.0 + (2 * math.pi) ** 2 * (kx ** 2 + ky ** 2) * 18.0 ** 2)
-    ct = 1.2e-4  # total compressibility 1/bar
+    void, cone = pm.inputs(wells, rates, prm)
+    support = pm.support(prm.aquifer)
+    s_mean = float((support * porv).sum() / max(float(porv.sum()), 1e-9))
+    # contact movement from volumes: movable oil-leg pore volume by depth, from the OWC up / GOC down
+    leg = np.flatnonzero((cz > goc) & (cz < owc))
+    up = leg[np.argsort(-cz[leg])]
+    cum_up = np.cumsum(porv[up] * (1 - sorw - swc))
+    dn = leg[np.argsort(cz[leg])]
+    cum_dn = np.cumsum(porv[dn] * (1 - swc - 0.25))
+
+    def depth_at(order, cumv, vol, default):
+        if vol <= 0 or order.size == 0:
+            return default
+        return float(cz[order[min(int(np.searchsorted(cumv, vol)), order.size - 1)]])
+
     nzone = int(zone.max()) + 1
     zone_perm = np.array([np.mean(permx[zone == z]) for z in range(nzone)])
     zone_perm = zone_perm / zone_perm.mean()
     cx = g.centres[:, 0].astype(np.float64)
     cy = g.centres[:, 1].astype(np.float64)
     cell_len = 100.0
+    inj_wells = [w for w in wells if w["type"] != "prod"]
+    inj_cum = {w["name"]: cum(rates[w["name"]]["winj"] * bw) for w in inj_wells}
+
+    def r_swept(w, vinj):
+        a = w["cells"]
+        hp = float(porv[a].sum()) if a.size else 1.0
+        return math.sqrt(max(vinj, 0) / (math.pi * max(hp, 1.0) / (cell_len ** 2) * (1 - sorw - swc))) * prm.perm_mult
+
+    near = {}  # cells each injector can reach by the last report step (computed once)
+    for w in inj_wells:
+        a = w["cells"]
+        wx, wy = float(cx[a].mean()), float(cy[a].mean())
+        rmax = r_swept(w, inj_cum[w["name"]][rep_idx[-1]]) * float(zone_perm.max()) ** 0.5 * 1.3 + 2 * cell_len
+        sel = np.flatnonzero((np.abs(cx - wx) < rmax) & (np.abs(cy - wy) < rmax))
+        near[w["name"]] = (sel, np.hypot(cx[sel] - wx, cy[sel] - wy))
     names = ("PRESSURE", "SWAT", "SGAS", "SOIL")
     writers = {n: store.DynamicWriter(out, prm.id, n, nrep) for n in names}
-    inj_cum = {w["name"]: cum(rates[w["name"]]["winj"] * bw) for w in inj_wells}
-    prod_total = cum(tot["OPR"] * bo + tot["WPR"] * bw)
     rep_rows = []
+    nreg = int(fipnum.max()) + 1
     for t, m in enumerate(rep_idx):
-        dmap = _conv2(void[m].reshape(shape), kern, shape)
-        avg = void[m].sum() / (total_pv * ct)
-        local = dmap.reshape(-1) / (total_pv * ct / (nx * ny)) * 0.02
-        dp = (avg * (1.0 / prm.aquifer) * 0.6 + local)[col]
-        p = p0 - dp
-        # contacts: aquifer rise and gas-cap expansion with produced volume
-        frac = prod_total[m] / total_pv
-        owc_t = owc - 900.0 * frac * prm.aquifer
-        goc_t = goc + 300.0 * frac / prm.aquifer
+        p = p0 - pm.dp(void[m], cone[m], prm)
+        v_net = max(float(void[m].sum()), 0.0)
+        owc_t = depth_at(up, cum_up, v_net * s_mean, owc)
+        goc_t = depth_at(dn, cum_dn, v_net * 0.12 / max(prm.aquifer, 0.3), goc)
         sw = np.where(cz > owc_t, np.maximum(sw0, 1 - sorw), sw0)
-        # injector sweep, per zone with permeability weighting
-        for w in inj_wells:
+        for w in inj_wells:  # injector sweep, per zone with permeability weighting
             vinj = inj_cum[w["name"]][m]
-            if vinj <= 0:
+            sel, d = near[w["name"]]
+            if vinj <= 0 or sel.size == 0:
                 continue
-            a = w["cells"]
-            wx, wy = float(cx[a].mean()), float(cy[a].mean())
-            hp = float(porv[a].sum()) if a.size else 1.0
-            r0 = math.sqrt(max(vinj, 0) / (math.pi * max(hp, 1.0) / (cell_len ** 2) * (1 - sorw - swc))) * prm.perm_mult
-            rmax = r0 * float(zone_perm.max()) ** 0.5 * 1.3 + 2 * cell_len
-            sel = np.flatnonzero((np.abs(cx - wx) < rmax) & (np.abs(cy - wy) < rmax))
-            if sel.size == 0:
-                continue
-            d = np.hypot(cx[sel] - wx, cy[sel] - wy)
+            r0 = r_swept(w, vinj)
             rz = r0 * np.sqrt(zone_perm[zone[sel]]) * (1 + 0.15 * np.sin(permx[sel]))
             f = 1.0 / (1.0 + np.exp((d - rz) / (0.12 * rz + 20.0)))
             swept = swc + (1 - sorw - swc) * (0.55 + 0.45 * np.clip(1 - d / np.maximum(rz, 1), 0, 1)) * f
@@ -442,10 +582,11 @@ def _write_run(out, prm, g, wells, rates, truth, hist_rng, month_dates, rep_idx,
         writers["SGAS"][t] = sg.astype(np.float32)
         writers["SOIL"][t] = so.astype(np.float32)
         hc = porv * so / bo
+        pvr = np.maximum(np.bincount(fipnum, weights=porv, minlength=nreg)[1:], 1)
         rep_rows.append({
-            "pr": np.bincount(fipnum, weights=porv * p, minlength=5)[1:] / np.maximum(np.bincount(fipnum, weights=porv, minlength=5)[1:], 1),
-            "oip": np.bincount(fipnum, weights=hc, minlength=5)[1:],
-            "wip": np.bincount(fipnum, weights=porv * sw / bw, minlength=5)[1:],
+            "pr": np.bincount(fipnum, weights=porv * p, minlength=nreg)[1:] / pvr,
+            "oip": np.bincount(fipnum, weights=hc, minlength=nreg)[1:],
+            "wip": np.bincount(fipnum, weights=porv * sw / bw, minlength=nreg)[1:],
             "fpr": float((porv * p).sum() / porv.sum()),
             "foip": float(hc.sum()),
         })
@@ -457,7 +598,7 @@ def _write_run(out, prm, g, wells, rates, truth, hist_rng, month_dates, rep_idx,
     S["FPR"] = np.interp(tm, mi, [r["fpr"] for r in rep_rows])
     S["FOIP"] = np.interp(tm, mi, [r["foip"] for r in rep_rows])
     units["FPR"], units["FOIP"] = "BARSA", "SM3"
-    for reg in range(4):
+    for reg in range(nreg - 1):
         S[f"RPR:{reg + 1}"] = np.interp(tm, mi, [r["pr"][reg] for r in rep_rows])
         S[f"ROIP:{reg + 1}"] = np.interp(tm, mi, [r["oip"][reg] for r in rep_rows])
         S[f"RWIP:{reg + 1}"] = np.interp(tm, mi, [r["wip"][reg] for r in rep_rows])

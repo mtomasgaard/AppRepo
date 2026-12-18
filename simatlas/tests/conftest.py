@@ -16,7 +16,7 @@ def reek_store() -> Path:
     """The converted Reek sample if it is in the cache (no download in tests unless SIMATLAS_FETCH=1)."""
     from simatlas import samples
 
-    p = samples.cache_dir() / f"reek-v{samples._VERSION}.simatlas"
+    p = samples.cache_dir() / f"reek-v{samples.version('reek')}.simatlas"
     if (p / ".complete").exists():
         return p
     if os.environ.get("SIMATLAS_FETCH") == "1":

@@ -1,7 +1,7 @@
 """Sample projects, built on first use into the user cache folder.
 
 * ``synthetic`` - the seeded synthetic field, tier S (60 x 80 x 20, 24 wells, 40 report steps, 3 runs).
-* ``synthetic-m`` - tier M (1.2 M cells, 120 wells, 120 report steps, 2 runs; ~5 GB, a minute or two).
+* ``synthetic-m`` - tier M (0.9 M active cells, 120 wells, 120 report steps, 2 runs; ~3.3 GB, a minute or two).
 * ``reek`` - Equinor's synthetic Reek model with real Eclipse output (downloaded once from GitHub,
   ~40 MB, res2df test data, GPL-3.0), converted to the store.
 """
@@ -15,10 +15,15 @@ from pathlib import Path
 
 SAMPLES = {
     "synthetic": {"label": "Synthetic field (S)", "kind": "synthetic", "tier": "S"},
-    "synthetic-m": {"label": "Synthetic field (M, 1.2 M cells)", "kind": "synthetic", "tier": "M"},
+    "synthetic-m": {"label": "Synthetic field (M, 0.9 M cells)", "kind": "synthetic", "tier": "M"},
     "reek": {"label": "Reek (Eclipse output)", "kind": "reek"},
 }
-_VERSION = "4"  # bump to rebuild cached samples after a generator / converter change
+# bump to rebuild cached samples after a generator (synthetic) or converter (reek) change
+_VERSIONS = {"synthetic": "5", "reek": "4"}
+
+
+def version(sample_id: str) -> str:
+    return _VERSIONS[SAMPLES[sample_id]["kind"]]
 REEK_URL = "https://raw.githubusercontent.com/equinor/res2df/master/tests/data/reek/eclipse/model/2_R001_REEK-0"
 REEK_EXT = ("DATA", "EGRID", "INIT", "UNRST", "SMSPEC", "UNSMRY")
 
@@ -40,7 +45,7 @@ def sample_path(sample_id: str, progress=None) -> Path:
     if sample_id not in SAMPLES:
         raise KeyError(f"unknown sample {sample_id!r} (have {', '.join(SAMPLES)})")
     spec = SAMPLES[sample_id]
-    out = cache_dir() / f"{sample_id}-v{_VERSION}.simatlas"
+    out = cache_dir() / f"{sample_id}-v{version(sample_id)}.simatlas"
     if (out / "manifest.json").exists() and (out / ".complete").exists():
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
