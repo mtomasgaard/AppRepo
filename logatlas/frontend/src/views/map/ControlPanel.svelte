@@ -1,6 +1,7 @@
 <!--
-  Slim control panel of the Map view: zone variable, background surface (interpolated /
-  trend / grid) and its parameters, display toggles. Edits the module-level `settings`.
+  The Map view's settings column (opened from the map's settings button): net definition,
+  background surface (interpolated / trend / grid) and its parameters, display toggles. Zone,
+  variable and curve are on the map (MapPicks). Edits the module-level `settings`.
 -->
 <script lang="ts">
   import type { Cutoff } from '$lib/api/types';
@@ -20,7 +21,7 @@
   import IconButton from '$lib/ui/IconButton.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import { settings, type Background } from './mapState.svelte';
-  import { VARIABLES, variableDef } from './variables';
+  import { variableDef } from './variables';
 
   interface Props {
     /** cutoffs of the global filter (used as the net definition when present) */
@@ -37,17 +38,11 @@
     /** wells with a value in the mapped zone (after the filter) - "8 of 9 wells" (UX-32) */
     contributing: number | null;
   }
-  let { globalCuts, grid, gridLoadable, surface, zonesOnly, zonesNarrow, wellheads, contributing }: Props = $props();
+  let { globalCuts, grid, gridLoadable, surface, zonesOnly, zonesNarrow, wellheads }: Props = $props();
 
   const s = $derived(project.summary!);
   const def = $derived(variableDef(settings.variable));
   const curves = $derived(s.curves.filter((c) => c.kind === 'continuous').map((c) => ({ value: c.name, label: c.unit ? `${c.name} (${c.unit})` : c.name })));
-  const zoneOpts = $derived(
-    s.zones.map((z) => ({
-      value: z.name,
-      label: z.name === settings.zone && contributing != null && contributing !== z.nWells ? `${z.name} · ${contributing} of ${z.nWells} wells` : `${z.name} · ${z.nWells} wells`,
-    })),
-  );
 
   // ---- UX-04: the Spatial analysis view's horizontal model for the same curve and zone
   const spatial = $derived.by(() => {
@@ -141,20 +136,6 @@
 
 <aside class="panel" aria-label="Map controls">
   <section>
-    <div class="fld">
-      <span class="fl">Map zone <Info text="The zone whose values are mapped." /></span>
-      <Select label="Map zone" hideLabel bind:value={settings.zone} options={zoneOpts} width="100%" />
-    </div>
-    <div class="fld">
-      <span class="fl">Variable</span>
-      <Select label="Variable" hideLabel bind:value={settings.variable} options={VARIABLES.map((v) => ({ value: v.value, label: v.label }))} width="100%" />
-    </div>
-    {#if def.curve}
-      <div class="fld">
-        <span class="fl">Curve</span>
-        <Select label="Curve" hideLabel bind:value={settings.curve} options={curves} width="100%" />
-      </div>
-    {/if}
     {#if def.net}
       <div class="net">
         <span class="fl">Net definition</span>

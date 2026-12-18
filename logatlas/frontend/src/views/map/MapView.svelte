@@ -36,6 +36,7 @@
   import IconButton from '$lib/ui/IconButton.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import MapCanvas, { type Contour, type GridCells, type Hit, type Lateral, type MarkArea, type Marker, type TipContent, type TrajectoryPath } from './MapCanvas.svelte';
+  import MapPicks from './MapPicks.svelte';
   import ControlPanel from './ControlPanel.svelte';
   import InterpolationCards from './InterpolationCards.svelte';
   import TrendCard from './TrendCard.svelte';
@@ -846,11 +847,12 @@
   /** little height (plot dock open): the legend keeps to what the map needs to be read. The limit
    *  sits below the height of the view in a 1100x700 window with the dock closed (about 590 px). */
   const short = $derived(rootH > 0 && rootH < 570);
-  const resultsOpen = $derived(settings.resultsOpen ?? !narrow);
+  const resultsOpen = $derived(settings.resultsOpen ?? false);
   const highlight = (w: string | null) => (ui.highlightedWell = w);
 </script>
 
-<div class="mapview" class:narrow use:resize={(sz) => ((rootW = sz.width), (rootH = sz.height))}>
+<div class="mapview" class:narrow class:controls={settings.controlsOpen} use:resize={(sz) => ((rootW = sz.width), (rootH = sz.height))}>
+  {#if settings.controlsOpen}
   <ControlPanel
     {globalCuts}
     {grid}
@@ -861,6 +863,7 @@
     {wellheads}
     contributing={zt.data ? valuedCount : null}
   />
+  {/if}
 
   <div class="canvaswrap">
     <MapCanvas
@@ -896,10 +899,7 @@
       onclearmark={clearMapMarks}
     >
       <div class="topbar" bind:clientHeight={topbarH}>
-        <div class="headline">
-          <span class="ttl">{title}</span>
-          <span class="sub">{settings.zone} · {fmt.int(valued.length)} of {fmt.plural(wellValues.length, 'well')} with a value{busy ? ' · updating…' : ''}</span>
-        </div>
+        <MapPicks valued={valued.length} total={wellValues.length} {busy} />
         {#if unlocated.length}
           <span class="notice info" title="These wells have no surface location: add them to a wellheads.csv in the project folder (columns well, x, y, kb)." data-map-unlocated>
             <Icon name="info" size={14} /><span>{fmt.plural(unlocated.length, 'well')} without location · add wellheads.csv</span>
@@ -995,8 +995,11 @@
     height: 100%;
     min-height: 0;
     display: grid;
-    grid-template-columns: 252px minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     position: relative;
+  }
+  .mapview.controls {
+    grid-template-columns: 252px minmax(0, 1fr) auto;
   }
   .canvaswrap {
     position: relative;
@@ -1046,21 +1049,6 @@
     align-items: flex-start;
     gap: 6px;
     pointer-events: none;
-  }
-  .headline {
-    display: flex;
-    flex-direction: column;
-    padding: 5px 10px;
-    background: color-mix(in srgb, var(--surface) 88%, transparent);
-    border-radius: var(--radius-sm);
-  }
-  .ttl {
-    font-weight: 600;
-    font-size: var(--fs-md);
-  }
-  .sub {
-    color: var(--ink-2);
-    font-size: var(--fs-sm);
   }
   .notice {
     display: flex;

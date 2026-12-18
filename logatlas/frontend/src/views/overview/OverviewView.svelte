@@ -88,6 +88,7 @@
         <p class="meta">
           {#if s.description}<span>{s.description}</span>{/if}
         </p>
+        {#if s.attribution}<p class="meta small attr">{s.attribution}</p>{/if}
         <p class="meta small">
           {#if s.crs}<span>CRS {s.crs}</span><span class="sep">·</span>{/if}
           {#if s.path}<span class="mono path" title={s.path}>{s.path}</span>{/if}

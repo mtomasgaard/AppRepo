@@ -69,7 +69,11 @@ class MapSettings {
   showLabels = $state(true);
   showPolylines = $state(true);
   showGridOutline = $state(true);
+  /** the results column (surface, cross-validation, wells): on demand; null = closed */
   resultsOpen = $state<boolean | null>(null);
+  /** the settings column (background, method, variogram, display): on demand, closed at start so
+   *  the map has the window (zone / variable / curve are on the map itself, MapPicks) */
+  controlsOpen = $state(false);
   spacingOpen = $state(false);
 
   /** project generation the defaults were chosen for */

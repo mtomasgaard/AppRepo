@@ -89,7 +89,7 @@
   --fs-lg: 16px;
   --fs-xl: 20px;
   --fs-hero: 26px;
-  --sidebar-w: 208px;
+  --sidebar-w: 52px;
 }
 
 @media (prefers-color-scheme: dark) {
