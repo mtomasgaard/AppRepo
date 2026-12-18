@@ -1,8 +1,9 @@
 # SimAtlas - where the work stands (restart here)
 
-Working note for whoever (person or agent) continues this. Branch: `claude/wizardly-cori-3mkmwk`
+Working note for whoever (person or agent) continues this. Branch: `main` (built on `claude/wizardly-cori-3mkmwk`)
 of mtomasgaard/apprepo. SimAtlas lives in `simatlas/` (its own Python package and frontend),
-beside LogAtlas (repo root). Read this file, then `git log --oneline -- simatlas`.
+beside LogAtlas (`logatlas/`; it was the repository root until the 2026-12-18 merge on `main`).
+Read this file, then `git log --oneline -- simatlas`.
 
 ## What the user asked for (2026-12-17, their words)
 
@@ -14,7 +15,7 @@ beside LogAtlas (repo root). Read this file, then `git log --oneline -- simatlas
 2. "As with geospatial one, performance and ui/ux is key"
 3. "You will likely run out of tokens, so follow the session limits and make restart easy"
 
-Rules carried over from LogAtlas (see the root `docs/HANDOFF.md`): no port / no localhost (pywebview
+Rules carried over from LogAtlas (see `logatlas/docs/HANDOFF.md`): no port / no localhost (pywebview
 JS bridge + stdio bridge); large old field performance; little text on analysis views - the
 visualisations are the key elements; no view may depend on a working GPU (Canvas 2D first, WebGL
 with context-loss recovery); one subagent at a time if agents are used; commit + push at every

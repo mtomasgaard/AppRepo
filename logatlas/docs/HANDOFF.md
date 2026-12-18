@@ -1,8 +1,12 @@
 # LogAtlas - where the work stands
 
-A working note for whoever (person or agent) continues this branch
-(`claude/admiring-gauss-mhtdnd`). The README describes the product; this file describes the state
-of the work and what is left. Delete it when the list at the bottom is empty.
+A working note for whoever (person or agent) continues this work. The README describes the product;
+this file describes the state of the work and what is left. Delete it when the list at the bottom is empty.
+
+**Layout since 2026-12-18:** LogAtlas lives in `logatlas/` of the repository (it was the repository
+root on branch `claude/admiring-gauss-mhtdnd`), beside `simatlas/`, on branch `main`. Paths in this
+note are relative to `logatlas/`; the Python environment is the shared one in the repository root,
+so commands run from `logatlas/` use `../.venv/bin/python` (the e2e harness finds either).
 
 ## What the user asked for (in their words, in order)
 
@@ -290,15 +294,16 @@ document's pending sections fillable; fill them in at each merge.
 ## How to verify quickly
 
 ```sh
-.venv/bin/python -m pytest -q
-cd frontend && npm run build && npm run check && npm run e2e
-QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox .venv/bin/python tests/desktop_smoke.py
+cd logatlas                                     # from the repository root
+../.venv/bin/python -m pytest
+cd frontend && npm run build && npm run check && npm run e2e && cd ..
+QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox ../.venv/bin/python tests/desktop_smoke.py
 node tests/e2e/shot.mjs --sample drogon --view statistics --theme light --size 1480x940 --out /tmp/x.png
 # the assistant: the real Copilot SDK and runtime with the scripted stand-in for a model (needs the
 # `assistant` extra and the runtime; without them the SDK tests are skipped and say so)
-.venv/bin/python -m logatlas assistant-check --simulated-model
+../.venv/bin/python -m logatlas assistant-check --simulated-model
 # the panel with the scripted demo: Ctrl+I, or the sparkle button at the top of the sidebar
-LOGATLAS_ASSISTANT=simulated .venv/bin/python -m logatlas --sample drogon
+LOGATLAS_ASSISTANT=simulated ../.venv/bin/python -m logatlas --sample drogon
 ```
 
 `pytest` puts `data/` back as it found it (tests that change a sample used to leave

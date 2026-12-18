@@ -4,18 +4,18 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 node_modules/
-frontend/dist/
-# raw downloads and the large sample grids are rebuilt by scripts/fetch_sample_grids.py, not committed
-data/_raw/
-data/*/grid/
+logatlas/frontend/dist/
+# raw downloads and the large sample grids are rebuilt by logatlas/scripts/fetch_sample_grids.py, not committed
+logatlas/data/_raw/
+logatlas/data/*/grid/
 .DS_Store
-tests/e2e/out/
+logatlas/tests/e2e/out/
 # agent worktrees
 .claude/worktrees/
 # user data-quality edits saved beside sample projects
-data/*/logatlas.edits.json
-data/*/logatlas.saturation.json
-data/*/logatlas.workflow.json
+logatlas/data/*/logatlas.edits.json
+logatlas/data/*/logatlas.saturation.json
+logatlas/data/*/logatlas.workflow.json
 simatlas/frontend/node_modules/
 *.simatlas/
 simatlas/tests/e2e/out/

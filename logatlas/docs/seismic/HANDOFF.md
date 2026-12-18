@@ -1,7 +1,9 @@
 # Seismic forward modelling - where the work stands
 
-Working note for whoever (person or agent) continues this on branch `claude/great-darwin-lg3mx7`.
-Read this, then `git log --oneline -- docs/seismic logatlas/seismic tests/test_seismic_*`.
+Working note for whoever (person or agent) continues this. Built on branch `claude/great-darwin-lg3mx7`;
+since 2026-12-18 it is on `main`, inside LogAtlas's folder: paths here are relative to `logatlas/`
+(the engine is `logatlas/logatlas/seismic`, imported as `logatlas.seismic`).
+Read this, then (from `logatlas/`) `git log --oneline -- docs/seismic logatlas/seismic tests/test_seismic_*`.
 
 ## What the user asked for (2026-12-10, their words)
 

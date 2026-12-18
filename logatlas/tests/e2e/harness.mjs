@@ -10,7 +10,8 @@
  *   app.problems();   // console errors, page errors, failed (non-user) API calls
  *   await app.close();
  *
- * Env: LOGATLAS_PYTHON overrides the interpreter (default /home/user/AppRepo/.venv/bin/python).
+ * Env: LOGATLAS_PYTHON overrides the interpreter (default: .venv/bin/python in this app's folder,
+ * else in the repository root above it, where LogAtlas and SimAtlas share one environment).
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -23,7 +24,10 @@ import { createFakeBridge } from './fakeBridge.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO = resolve(HERE, '../..');
 export const INDEX = resolve(REPO, 'logatlas/web/index.html');
-const PYTHON = process.env.LOGATLAS_PYTHON || resolve(REPO, '.venv/bin/python');
+const PYTHON =
+  process.env.LOGATLAS_PYTHON ||
+  [resolve(REPO, '.venv/bin/python'), resolve(REPO, '../.venv/bin/python')].find((p) => existsSync(p)) ||
+  resolve(REPO, '../.venv/bin/python');
 
 /** Playwright is installed globally; ESM imports ignore NODE_PATH, so resolve it by hand. */
 function loadPlaywright() {
