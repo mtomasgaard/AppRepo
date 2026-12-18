@@ -47,6 +47,9 @@ _warm_thread: threading.Thread | None = None
 
 # kernel name -> its module in this package (imported only when the kernel is built)
 _MODULES = {"gibbs_sweeps": "gibbs", "cells": "cells", "volumes": "volumes", "idw": "idw"}
+# on-demand kernels (name -> absolute module): built by require() only, never by warm_up() /
+# wait_ready(), so the app's start-up does not compile what a user may never call
+_ON_DEMAND = {"seismic": "logatlas.seismic._numba"}
 
 _PARALLEL = threading.Lock()
 
@@ -134,7 +137,8 @@ def _build(name: str) -> Callable | None:
     try:
         import importlib
 
-        fn = importlib.import_module(f"{__name__}.{_MODULES[name]}").build()
+        mod = f"{__name__}.{_MODULES[name]}" if name in _MODULES else _ON_DEMAND[name]
+        fn = importlib.import_module(mod).build()
         with _lock:
             _ready[name] = fn
             _times[name] = round(time.perf_counter() - t0, 3)

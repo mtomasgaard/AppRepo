@@ -26,6 +26,8 @@ grid = ["xtgeo>=4.0", "threadpoolctl>=3.1"]
 # Compiled loops (Gibbs sampler, cell location, ...): optional, results identical without it
 # (docs/performance.md section 17). LOGATLAS_NUMBA=0 turns them off.
 fast = ["numba>=0.60"]
+# SEG-Y output of the seismic engine (Synthetic.to_segy, Lattice.from_segy; docs/seismic/README.md).
+seismic = ["segyio"]
 # The optional AI assistant through the GitHub Copilot SDK (docs/assistant.md). Deliberately NOT in
 # `all`: the SDK is alpha, it fetches a ~250 MB native runtime, and installing it is the user's
 # decision to let questions about their data reach a language model service.

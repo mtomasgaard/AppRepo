@@ -1,0 +1,300 @@
+{
+ "environment": {
+  "date": "2026-12-11T22:43:33",
+  "commit": "ecd933a",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cores": 4,
+  "memory_gb": 15.7,
+  "python": "3.13.18",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "numba": "0.68.1",
+  "numba_threads": 4,
+  "numba_threading_layer": "omp",
+  "command": ".venv/bin/python scripts/bench_seismic.py --suite step5 --only 1d_1e6x150,1d_1e5x150_threads4,psf_1e5x150_threads4,drogon_1d_10x4_pressure_skip1,drogon_1d_10x4_saturation_only_skip1,drogon_psf_10x4_pressure_skip1 --out docs/seismic/bench/bench_step6_2026-12-11.json"
+ },
+ "kernels": {
+  "wanted": true,
+  "numba": "0.68.1",
+  "error": null,
+  "ready": [
+   "seismic"
+  ],
+  "failed": {},
+  "compileSeconds": {
+   "seismic": 0.115
+  },
+  "cacheDir": "/root/.cache/logatlas/numba"
+ },
+ "records": [
+  {
+   "method": "1d",
+   "precision": "double",
+   "id": "1d_1e6x150",
+   "traces": 1000000,
+   "layers": 150,
+   "elements": 1,
+   "angle_stretch": true,
+   "numba": true,
+   "model_dtype": "float32",
+   "numba_threads": 4,
+   "lattice": [
+    1000,
+    1000
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 89,
+   "seconds_total": 26.333,
+   "seconds_per_element": 26.333,
+   "timings": {
+    "window_pass_s": 0.652,
+    "layers_s": 0.602,
+    "reflectivity_s": 5.808,
+    "synthesis_s": 19.264
+   },
+   "model_gb": 2.801,
+   "output_gb": 0.995,
+   "rss_before_gb": 3.061,
+   "peak_rss_gb": 4.393,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "estimated_peak_gb": 4.74,
+   "wall_s_incl_model_build": 31.5
+  },
+  {
+   "method": "1d",
+   "precision": "double",
+   "id": "1d_1e5x150_threads4",
+   "traces": 99856,
+   "layers": 150,
+   "elements": 2,
+   "angle_stretch": true,
+   "numba": true,
+   "threads": 4,
+   "numba_threads": 4,
+   "lattice": [
+    316,
+    316
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 88,
+   "seconds_total": 5.4,
+   "seconds_per_element": 2.7,
+   "timings": {
+    "window_pass_s": 0.128,
+    "layers_s": 0.115,
+    "reflectivity_s": 1.158,
+    "synthesis_s": 3.908
+   },
+   "model_gb": 0.67,
+   "output_gb": 0.196,
+   "rss_before_gb": 0.842,
+   "peak_rss_gb": 1.34,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "estimated_peak_gb": 1.83,
+   "wall_s_incl_model_build": 6.5
+  },
+  {
+   "method": "psf",
+   "precision": "double",
+   "id": "psf_1e5x150_threads4",
+   "traces": 99856,
+   "layers": 150,
+   "elements": 1,
+   "angle_stretch": true,
+   "numba": true,
+   "threads": 4,
+   "numba_threads": 4,
+   "lattice": [
+    316,
+    316
+   ],
+   "interfaces": 151,
+   "stacks": 3,
+   "n_q": 3,
+   "dt": 0.004,
+   "samples": 87,
+   "seconds_total": 4.638,
+   "seconds_per_element": 4.638,
+   "timings": {
+    "window_pass_s": 0.179,
+    "layers_s": 0.066,
+    "reflectivity_s": 0.847,
+    "psf_dtft_s": 1.823,
+    "psf_fft_s": 0.987,
+    "psf_filter_s": 0.424,
+    "psf_inverse_s": 0.274,
+    "psf_total_s": 4.457
+   },
+   "model_gb": 0.447,
+   "output_gb": 0.097,
+   "rss_before_gb": 0.618,
+   "peak_rss_gb": 2.594,
+   "peak_is_during_synthesize": true,
+   "kernels": "numba",
+   "psf": {
+    "velocity_m_s": 2870.933501505925,
+    "padded_lattice": [
+     343,
+     343
+    ],
+    "period_s": 0.84,
+    "n_time": 210,
+    "n_freq": 99,
+    "f_band_hz": 117.10599353553809,
+    "passes": 1,
+    "freq_block": 35,
+    "spectra_bytes_per_pass": 1423547136,
+    "lateral_sampling": {
+     "wavelet": "ricker(30 Hz)",
+     "k_h_max_at_band_top": 0.3926628554043153,
+     "k_nyquist": 0.12566370614359174,
+     "f_alias_hz": 37.69268611586812,
+     "spectrum_at_f_alias_rel": 0.8850960404502817,
+     "dx_needed_m": 8.000738064095653,
+     "dx_needed_for_warning_level_m": 9.821979631369913
+    }
+   },
+   "estimated_peak_gb": 3.32,
+   "wall_s_incl_model_build": 5.7
+  },
+  {
+   "id": "drogon_1d_10x4_pressure_skip1",
+   "drogon": true,
+   "method": "1d",
+   "realisations": 10,
+   "pressure": true,
+   "skip_unchanged": true,
+   "traces": 485070,
+   "segments": 94,
+   "elements": 40,
+   "elements_seen": 40,
+   "samples": 122,
+   "seconds_inputs_and_rock_physics": 4.14,
+   "seconds_geometry": 16.2,
+   "seconds_synthesize": 111.95,
+   "seconds_per_element": 2.799,
+   "seconds_per_realisation_4_steps": 11.19,
+   "counts": {
+    "filled_cells": 11000,
+    "thin_cells_merged": 885502500,
+    "empty_traces": 37230,
+    "outside_traces": 37230,
+    "traces_computed": 19261140,
+    "traces_copied": 141660,
+    "postcritical_pairs": [
+     1424756
+    ],
+    "near_critical_pairs": [
+     44268494
+    ]
+   },
+   "timings": {
+    "window_pass_s": 8.757,
+    "layers_s": 18.427,
+    "reflectivity_s": 38.194,
+    "synthesis_s": 35.637
+   },
+   "peak_rss_gb": 5.189,
+   "kernels": "numba",
+   "peak_is_during_synthesize": true,
+   "wall_s_incl_model_build": 133.2
+  },
+  {
+   "id": "drogon_1d_10x4_saturation_only_skip1",
+   "drogon": true,
+   "method": "1d",
+   "realisations": 10,
+   "pressure": false,
+   "skip_unchanged": true,
+   "traces": 485070,
+   "segments": 94,
+   "elements": 40,
+   "elements_seen": 40,
+   "samples": 122,
+   "seconds_inputs_and_rock_physics": 4.15,
+   "seconds_geometry": 17.58,
+   "seconds_synthesize": 73.84,
+   "seconds_per_element": 1.846,
+   "seconds_per_realisation_4_steps": 7.38,
+   "counts": {
+    "filled_cells": 5030,
+    "thin_cells_merged": 448968958,
+    "empty_traces": 37230,
+    "outside_traces": 37230,
+    "traces_computed": 9964386,
+    "traces_copied": 9438414,
+    "postcritical_pairs": [
+     1051270
+    ],
+    "near_critical_pairs": [
+     23249787
+    ]
+   },
+   "timings": {
+    "window_pass_s": 9.048,
+    "layers_s": 10.519,
+    "reflectivity_s": 20.222,
+    "synthesis_s": 18.931
+   },
+   "peak_rss_gb": 5.276,
+   "kernels": "numba",
+   "peak_is_during_synthesize": true,
+   "wall_s_incl_model_build": 96.4
+  },
+  {
+   "id": "drogon_psf_10x4_pressure_skip1",
+   "drogon": true,
+   "method": "psf",
+   "realisations": 10,
+   "pressure": true,
+   "skip_unchanged": true,
+   "traces": 485070,
+   "segments": 94,
+   "elements": 40,
+   "elements_seen": 40,
+   "samples": 122,
+   "seconds_inputs_and_rock_physics": 4.05,
+   "seconds_geometry": 16.76,
+   "seconds_synthesize": 543.12,
+   "seconds_per_element": 13.578,
+   "seconds_per_realisation_4_steps": 54.31,
+   "counts": {
+    "filled_cells": 11000,
+    "thin_cells_merged": 888150120,
+    "empty_traces": 148920,
+    "outside_traces": 148920,
+    "traces_computed": 19402800,
+    "traces_copied": 0,
+    "elements_copied": 0,
+    "postcritical_pairs": [
+     1424756
+    ],
+    "near_critical_pairs": [
+     44273444
+    ]
+   },
+   "timings": {
+    "window_pass_s": 8.976,
+    "layers_s": 18.636,
+    "reflectivity_s": 44.045,
+    "psf_dtft_s": 257.716,
+    "psf_fft_s": 138.815,
+    "psf_filter_s": 26.154,
+    "psf_inverse_s": 38.915,
+    "psf_total_s": 534.142
+   },
+   "peak_rss_gb": 10.172,
+   "kernels": "numba",
+   "peak_is_during_synthesize": true,
+   "wall_s_incl_model_build": 564.7
+  }
+ ]
+}
