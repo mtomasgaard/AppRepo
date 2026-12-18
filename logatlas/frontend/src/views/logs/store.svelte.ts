@@ -21,6 +21,8 @@ export interface CorrelationSettings {
 class LogsStore {
   mode = $state<Mode>('single');
   well = $state<string | null>(null);
+  /** the single-well plot's well list; collapsed, a slim strip keeps previous / next */
+  listOpen = $state(true);
   axis = $state<DepthAxis>('md');
   /** dim samples the analyses do not use: null = automatic (on while a cutoff or data-quality rule is active) */
   showFilterPref = $state<boolean | null>(null);

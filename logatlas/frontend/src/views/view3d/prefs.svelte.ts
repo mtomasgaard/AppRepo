@@ -7,6 +7,8 @@ export type ColorMode = 'neutral' | 'zone' | 'curve';
 
 class View3dPrefs {
   colorMode = $state<ColorMode>('zone');
+  /** the settings column (wells, zones, grid, view): on demand so the scene has the window */
+  panelOpen = $state(false);
   /** curve used by colour mode 'curve' */
   curve = $state('');
   /** tube radius grows with the curve value */

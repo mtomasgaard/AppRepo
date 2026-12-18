@@ -887,6 +887,13 @@
   </div>
 
   <div class="body">
+    {#if !logs.listOpen}
+    <aside class="side slim" aria-label="Wells">
+      <IconButton icon="chevronRight" label="Show the well list" onclick={() => (logs.listOpen = true)} data-logs-list />
+      <IconButton icon="chevronRight" class="up" label="Previous well" onclick={() => step(-1)} />
+      <IconButton icon="chevronRight" class="down" label="Next well" onclick={() => step(1)} />
+    </aside>
+    {:else}
     <aside class="side">
       <div class="nav">
         <IconButton icon="chevronRight" class="flip" label="Previous well" onclick={() => step(-1)} />
@@ -897,9 +904,13 @@
         </div>
         <IconButton icon="chevronRight" label="Next well" onclick={() => step(1)} />
       </div>
+      <button type="button" class="hide" onclick={() => (logs.listOpen = false)} title="Hide the well list (the tracks get the width)" data-logs-list>
+        Hide list
+      </button>
       <WellPicker {wells} selected={logs.well} {inFilter} onselect={choose} typeOf={(n) => quality.wellType(n)}
         markedOf={(n) => (marking.active ? marking.well(n)?.nMarked : undefined)} />
     </aside>
+    {/if}
 
     <section class="plotcol">
       <div class="status muted">
@@ -1121,6 +1132,31 @@
     align-items: center;
     gap: 4px;
     padding: 0 6px 8px;
+  }
+  .side.slim {
+    width: 40px;
+    align-items: center;
+    gap: 4px;
+  }
+  .side.slim :global(.ibtn.up) {
+    transform: rotate(-90deg);
+  }
+  .side.slim :global(.ibtn.down) {
+    transform: rotate(90deg);
+  }
+  .hide {
+    align-self: flex-end;
+    margin: -4px 8px 4px 0;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font: inherit;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+  }
+  .hide:hover {
+    color: var(--ink);
   }
   .cur {
     flex: 1;

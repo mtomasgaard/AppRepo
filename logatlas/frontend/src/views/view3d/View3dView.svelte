@@ -1341,6 +1341,8 @@
         >Mark</button>
         <span class="sep"></span>
         <IconButton icon="download" label="Save view as PNG" size="sm" onclick={savePng} />
+        <IconButton icon="settings" label={prefs.panelOpen ? 'Hide 3D settings' : '3D settings (wells, zones, grid, view)'} size="sm"
+          pressed={prefs.panelOpen} onclick={() => (prefs.panelOpen = !prefs.panelOpen)} data-v3d-settings />
       </div>
 
       <div class="status num" style:max-width="calc(100% - {tbW + 32}px)" bind:offsetWidth={stW} bind:offsetHeight={stH}>
@@ -1439,6 +1441,7 @@
     <LoadingVeil show={firstLoad} label="Loading well paths" />
   </div>
 
+  {#if prefs.panelOpen}
   <Panel
     {curveOptions}
     {curveName}
@@ -1462,6 +1465,7 @@
     {pathScope}
     {gridFollow}
   />
+  {/if}
 </div>
 
 <style>

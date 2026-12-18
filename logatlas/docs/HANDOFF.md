@@ -81,6 +81,27 @@ engines were explicitly given to **Fable** agents; the final reviewers **Opus**.
 * Verification: `python -m pytest`, `npm run e2e`, `tests/desktop_smoke.py` (real pywebview window,
   asserts no listening TCP socket).
 
+## Layout like SimAtlas (2026-12-18)
+
+After comparing the two apps' maps (the LogAtlas map had 46 % of a 1560 x 960 window, SimAtlas 87 %)
+the user typed "Do it": the views get the window.
+
+* Shell (`lib/ui/AppShell.svelte`): the 208 px labelled sidebar is a 52 px icon rail
+  (`--sidebar-w`), hover labels with the view's description, the assistant button under the views
+  when it is on, project card (name, attribution, path) and theme as pop-overs at the foot. The
+  attribution is also on the Overview.
+* Map: zone / variable / curve and the well count sit on the map (`views/map/MapPicks.svelte`);
+  the settings column (`ControlPanel`, `settings.controlsOpen`) and the results column
+  (`settings.resultsOpen`) open on demand, closed at start. The grid property's default moved from
+  ControlPanel into MapView (the column is usually closed).
+* 3D: the settings column opens from the toolbar (`prefs.panelOpen`, closed at start).
+* Log viewer: the well list folds to a 40 px strip with previous / next (`logs.listOpen`).
+* Statistics, Spatial, Grid QC, Modelling, Simulation model and the Overview keep their card
+  pages (several cards each, so they scroll); they gain the rail's width.
+* README gallery (`docs/img/*.png`) re-shot except `linked.png` (needs a marked selection).
+
+Checked: `npm run check`, `npm run e2e` (smoke, linked, chain, perf checks, assistant) all pass.
+
 ## State when this note was last updated
 
 Finished and merged: both engines (`logatlas/modeling/`, `logatlas/saturation/`, `logatlas/simready/`)
@@ -217,7 +238,7 @@ Where it stands (2026-11-27):
    sandboxed frame), `frontend/src/lib/state/apply.ts` (the view-change code shared by the test
    hook and the assistant, with Undo snapshots), `tests/e2e/assistant.mjs` (in `npm run e2e`;
    104 checks against the scripted model), `tests/desktop_smoke.py` opens the panel in the real
-   window. The sparkle button at the top of the sidebar, or Ctrl+I, opens it. `docs/assistant.md`
+   window. The sparkle button in the rail (under the views), or Ctrl+I, opens it. `docs/assistant.md`
    section 9.1 describes it, U1-U4 are its test records. The views' breakpoints became container
    queries so a view beside the panel lays out like a narrower window (needs Chromium 105+).
    Screenshots: `docs/img/assistant/`.
@@ -307,7 +328,7 @@ node tests/e2e/shot.mjs --sample drogon --view statistics --theme light --size 1
 # the assistant: the real Copilot SDK and runtime with the scripted stand-in for a model (needs the
 # `assistant` extra and the runtime; without them the SDK tests are skipped and say so)
 ../.venv/bin/python -m logatlas assistant-check --simulated-model
-# the panel with the scripted demo: Ctrl+I, or the sparkle button at the top of the sidebar
+# the panel with the scripted demo: Ctrl+I, or the sparkle button in the rail
 LOGATLAS_ASSISTANT=simulated ../.venv/bin/python -m logatlas --sample drogon
 ```
 

@@ -108,9 +108,6 @@
 
   const gridProps = $derived((grid?.properties ?? []).map((p) => ({ value: p.name, label: p.curve ? `${p.name} (${p.curve})` : p.name })));
   const nLayers = $derived(grid?.dimensions[2] ?? 1);
-  $effect(() => {
-    if (grid && !settings.gridProperty && grid.properties.length) settings.gridProperty = grid.properties[0].name;
-  });
   const gridSel = $derived(
     settings.gridFilterZones ? 'filter' : settings.gridZone ? `zone:${settings.gridZone}` : settings.gridK != null ? 'layer' : 'all',
   );

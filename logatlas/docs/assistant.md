@@ -712,10 +712,11 @@ hook's functions are unchanged and now call it), the button and the panel slot i
 
 What it does, and the decisions behind it:
 
-* **Where.** One icon button (sparkle) at the top of the sidebar, beside the app name - the shell
-  has no top bar, and the sidebar head is the one place every view shows; **Ctrl+I** (Cmd+I)
+* **Where.** One icon button (sparkle) in the icon rail, under the views (until 2026-12-18 at the
+  top of a labelled sidebar) - the rail is the one place every view shows; **Ctrl+I** (Cmd+I)
   toggles. The panel is the right-hand column of the shell. It **pushes the view aside** when the
-  view keeps at least 760 px (window >= sidebar 208 + panel + 760; at the default width 420 px,
+  view keeps at least 760 px (window >= rail 52 + panel + 760; the numbers below are from the
+  208 px sidebar; at the default width 420 px,
   1,388 px); on a narrower window it **lies over the right part of the view** (with a shadow) so
   the analysis keeps its size and one click closes it. Width: 420 px by default (the charts in
   the chat are drawn 440 px wide for it, see below), 300 - 720 px by dragging

@@ -264,6 +264,11 @@
     untrack(() => gridSum.refetch());
   });
   const grid = $derived(gridCapable && project.summary?.grid ? (gridSum.data ?? null) : null);
+  // the grid background's property: the first one until the user picks (the settings column is
+  // usually closed, so the default is chosen here)
+  $effect(() => {
+    if (grid && !settings.gridProperty && grid.properties.length) settings.gridProperty = grid.properties[0].name;
+  });
   /** grid zones matching the global zone filter, aggregated as one K range (spans any gap between them) */
   const gridFilterZones = $derived((grid?.zones ?? []).filter((z) => filter.activeZones.includes(z.name)));
   const gridFilterRange = $derived<[number, number] | null>(
