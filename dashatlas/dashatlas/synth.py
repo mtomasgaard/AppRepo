@@ -23,6 +23,7 @@ NX, NY, DX = 120, 100, 100.0
 GOC, OWC = 2_525.0, 2_620.0  # TVDSS, m
 ZONES = ["Cap shale", "Sand A", "Sand B", "Shaly C", "Sand D", "Base shale"]
 SURFACES = ["Top Sand A", "Top Sand B", "Top Shaly C", "Top Sand D", "Base reservoir"]
+WELL_TYPES = ["Producer", "Water injector", "Gas injector", "Exploration"]
 FACIES = ["Channel sand", "Shoreface", "Heterolithic", "Shale", "Cemented"]
 MONTHS = np.arange("2015-01", "2025-01", dtype="datetime64[M]")
 
@@ -137,7 +138,7 @@ def build(seed: int = 7) -> list[Dataset]:
 
     # trajectories, tops ------------------------------------------------------
     traj: dict[str, tuple] = {}
-    tcols = {k: [] for k in ("well", "md", "x", "y", "tvdss")}
+    tcols = {k: [] for k in ("well", "type", "md", "x", "y", "tvdss")}
     tops = {k: [] for k in ("well", "surface", "md", "tvdss")}
     zone_tops: dict[str, np.ndarray] = {}
     for name, plat, wtype, sx, sy, tx, ty in plan:
@@ -149,6 +150,7 @@ def build(seed: int = 7) -> list[Dataset]:
         md, x, y, tvd = _trajectory(sx, sy, tx, ty, top, td, kop=rng.uniform(400, 800) if sx != tx else 1e9)
         traj[name] = (md, x, y, tvd)
         tcols["well"] += [name] * len(md)
+        tcols["type"] += [wtype] * len(md)
         for k, v in (("md", md), ("x", x), ("y", y), ("tvdss", tvd)):
             tcols[k].append(v)
         for sname, z in zip(SURFACES, zt):
@@ -158,7 +160,7 @@ def build(seed: int = 7) -> list[Dataset]:
             tops["tvdss"].append(float(z))
     names = [p[0] for p in plan]
     out.append(Dataset("trajectories", "Well paths", [
-        cat("well", tcols["well"], names), num("md", np.concatenate(tcols["md"]), "m"),
+        cat("well", tcols["well"], names), cat("type", tcols["type"], WELL_TYPES), num("md", np.concatenate(tcols["md"]), "m"),
         num("x", np.concatenate(tcols["x"]), "m", precise=True), num("y", np.concatenate(tcols["y"]), "m", precise=True),
         num("tvdss", np.concatenate(tcols["tvdss"]), "m"),
     ], "Deviation surveys, 25 m stations (synthetic)."))
@@ -373,7 +375,7 @@ def build(seed: int = 7) -> list[Dataset]:
     out.insert(1, Dataset("wells", "Well header", [
         cat("well", H["well"], names), cat("platform", H["platform"], ["A", "B", "Exploration"]),
         cat("segment", H["segment"], ["North", "South", "East"]),
-        cat("type", H["type"], ["Producer", "Water injector", "Gas injector", "Exploration"]),
+        cat("type", H["type"], WELL_TYPES),
         cat("status", H["status"], ["Producing", "Injecting", "Shut in", "P&A"]),
         *[num(k, H[k], hunits[k], precise=k in ("x", "y", "surface_x", "surface_y")) for k in
           ("x", "y", "surface_x", "surface_y", "kb", "td_md")],

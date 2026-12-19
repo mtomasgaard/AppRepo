@@ -7,6 +7,19 @@
  *   runColor(i)                      // categorical colour of the i-th run
  */
 import { app } from '$lib/state/app.svelte';
+import type { Column } from '$lib/data/types';
+
+/**
+ * A reference line or band on one axis: a value, a date (time axes), a statistic of the axis's
+ * column (mean, median, min, max, p10 / p50 / p90: P10 is the high case, as on S-curves), or a
+ * [from, to] band of those.
+ */
+export interface RefSpec {
+  x?: number | string | (number | string)[];
+  y?: number | string | (number | string)[];
+  label?: string;
+  color?: string;
+}
 
 export interface ChartTheme {
   mode: 'light' | 'dark';
@@ -31,8 +44,14 @@ export interface ChartTheme {
   fixed?: Record<string, Record<string, string>>;
   /** domain colours on (fluids, lithology, well type by meaning; the dashboard's "Domain colours" switch) */
   semantic?: boolean;
-  /** a tile's look options that every plot honours: no legend, own axis titles ('' hides one) */
-  look?: { legend?: boolean; xTitle?: string; yTitle?: string };
+  /**
+   * a tile's look options that every plot honours: no legend, own axis titles ('' hides one),
+   * highlight (category labels brought forward, lower case; the rest go grey) and reference
+   * lines / bands (frame() draws them)
+   */
+  look?: { legend?: boolean; xTitle?: string; yTitle?: string; highlight?: string[]; refs?: RefSpec[] };
+  /** columns and rows that stat references (mean, P50...) are taken from: the tile's bound columns, matched by axis title */
+  refData?: { cols: Column[]; rows: Int32Array };
   /** trellis panels: frame() hands its category legend here instead of drawing it (one shared legend) */
   legendSink?: (items: { label: string; color: string; kind?: 'dot' | 'line' | 'box' | 'dash' }[]) => void;
 }
@@ -271,6 +290,12 @@ export function domainColors(th: ChartTheme, column: string, labels: string[]): 
   if (domCache.size > 256) domCache.clear();
   domCache.set(key, out);
   return out;
+}
+
+/** a fluid's domain colour (gas, oil, water, injection, condensate, neutral) in the theme's mode */
+export function fluidColor(th: ChartTheme, fluid: string): string {
+  const f = FLUID[fluid] ?? FLUID.neutral;
+  return f[th.mode === 'dark' ? 1 : 0];
 }
 
 /** domain colours for numeric series named by fluid (oil_rate, gas_rate, water_rate...): null unless every one maps to a different fluid */

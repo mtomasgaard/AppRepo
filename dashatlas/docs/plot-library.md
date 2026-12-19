@@ -29,6 +29,8 @@ also has a sample binding, so the Library page and the palette show it with real
 | Text area, KPI chart, cross table | text, KPI, table and cross-table widgets |
 | Pages | dashboard pages (tabs) |
 | Trellis | *Split by* role on line, scatter and histogram (small multiples); `options.trellis` on every 2D plot: one panel per category, one shared legend (panels on their own scales) |
+| Lines & curves (reference lines, curve fits), highlighting | `options.refs` on every plot with axes: a value, date, statistic (mean, median, P10 / P50 / P90, min, max) or band; `options.highlight` greys all but the named categories; curve fits on the scatter |
+| Well symbols on maps (Petrel / Spotfire map layers) | `symbol` role on map, section and 3D scene: oil, gas, injector, dry / P&A, shut-in, exploration and planned symbols in their fluid colours |
 
 Spotfire docs: a details visualization shows what is marked in its master; marking has a
 resolution of rows; by default a visualization follows its page's filtering. Sources:

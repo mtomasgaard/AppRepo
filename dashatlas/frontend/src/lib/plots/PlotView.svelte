@@ -14,6 +14,7 @@
   import type { Binding, Hit, Model, PlotCtx, PlotDef, Selection, Side, View } from './types';
   import { lookOf } from './registry';
   import { trellis } from './trellis';
+  import { drawModel } from './kit';
 
   interface Props {
     def: PlotDef;
@@ -104,10 +105,12 @@
     if (tname && !data.col(dataset, tname)) return null; // loading
     const base = themed(chartTheme(), palette, colors, semantic);
     const look = lookOf(opts);
-    const theme = look ? { ...base, look } : base;
+    const sd = side(dataset, bind, limit);
+    // stat references (mean, P50) take the bound column an axis is titled by, over the rows in view
+    const theme = look ? { ...base, look, ...(look.refs ? { refData: { cols: names(bind).map((n) => data.col(dataset, n)!).filter(Boolean), rows: sd.rows } } : {}) } : base;
     const defaults = Object.fromEntries((def.options ?? []).map((o) => [o.key, o.default]));
     const ctx: PlotCtx = {
-      ...side(dataset, bind, limit),
+      ...sd,
       opt: <T,>(k: string) => (k in opts ? opts[k] : defaults[k]) as T,
       second: dataset2 && data.meta(dataset2) ? side(dataset2, bind2, false) : null,
       theme,
@@ -137,7 +140,7 @@
           g.textAlign = 'center';
           g.textBaseline = 'middle';
           g.fillText(m.empty, W / 2, H / 2);
-        } else m.draw(g, W, H, v);
+        } else drawModel(m, g, W, H, v);
       } catch (e) {
         drawFailure = (e as Error).message;
         console.error(e);

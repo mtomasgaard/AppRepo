@@ -76,7 +76,7 @@ function buildPareto(ctx: PlotCtx): Model {
       const ySpecTop: AxisSpec = { domain: [0, 100], at: [0, 50, cut, 100].filter((t, i, a) => a.indexOf(t) === i).sort((a, b) => a - b), fmt: (t) => `${t}%`, label: 'Cumulative share' };
       const ySpecBot: AxisSpec = { domain: [0, items[0].v * 1.06], label: vLabel };
       const { hTop, minLeft } = stacked(g, w, h, 0.36, [ySpecTop, ySpecBot]);
-      const ft = frame(g, w, hTop, th, { x: { domain: [0, 0], bands: names, hidden: true }, y: ySpecTop, minLeft, grid: 'y' });
+      const ft = frame(g, w, hTop, th, { x: { domain: [0, 0], bands: names, hidden: true }, y: ySpecTop, minLeft, grid: 'y', refs: 'none' });
       g.save();
       g.translate(0, hTop);
       const fb = frame(g, w, h - hTop, th, { x: { domain: [0, 0], bands: names }, y: ySpecBot, minLeft, grid: 'y' });
@@ -398,7 +398,7 @@ function buildCashflow(ctx: PlotCtx): Model {
       const ySpecTop: AxisSpec = { domain: [c0, c1], label: cumName };
       const ySpecBot: AxisSpec = { domain: [b0, b1], label: vName };
       const { hTop, minLeft } = stacked(g, w, h, 0.5, [ySpecTop, ySpecBot]);
-      const ft: Frame = frame(g, w, hTop, th, { x: { ...xSpec, hidden: true }, y: ySpecTop, minLeft, grid: 'y' });
+      const ft: Frame = frame(g, w, hTop, th, { x: { ...xSpec, hidden: true }, y: ySpecTop, minLeft, grid: 'y', refs: 'x' });
       // zero line, J-curve, exposure and payback
       g.strokeStyle = th.axis;
       g.lineWidth = 1;

@@ -11,10 +11,10 @@
  */
 import { scaleLinear, scaleLog, scaleUtc } from 'd3-scale';
 import { format } from 'd3-format';
-import { autoColormap, colormap, domainColors, type ChartTheme } from '$lib/charts/colors';
+import { autoColormap, colormap, domainColors, fluidColor, type ChartTheme, type RefSpec } from '$lib/charts/colors';
 import type { Column } from '$lib/data/types';
 import { isNum } from '$lib/data/stats';
-import type { Hit, PlotCtx, Selection } from './types';
+import type { Hit, Model, PlotCtx, Selection, View } from './types';
 
 const FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 export const FONT = `11px ${FAMILY}`;
@@ -77,6 +77,8 @@ export interface AxisSpec {
   bands?: string[];
   /** tick values of a linear axis, as given (bin edges); the domain is kept as given too */
   at?: number[];
+  /** the values drawn along this axis (aggregates), for stat references (mean, P50...); else the bound column matched by label */
+  vals?: ArrayLike<number>;
 }
 
 export interface Scale {
@@ -208,6 +210,8 @@ export interface LegendItem {
   label: string;
   color: string;
   kind?: 'dot' | 'line' | 'box' | 'dash';
+  /** a well symbol in place of the swatch */
+  sym?: WellKind;
 }
 
 export interface Gradient {
@@ -235,6 +239,8 @@ export interface FrameSpec {
    * time on line charts, both ways on crossplots.
    */
   grid?: 'x' | 'y' | 'xy' | 'none';
+  /** which axes take the tile's reference lines (default both; stacked panels give the secondary ones fewer) */
+  refs?: 'x' | 'y' | 'xy' | 'none';
 }
 
 export interface Frame {
@@ -328,6 +334,211 @@ export function foldLegend(items: LegendItem[] | undefined, th: ChartTheme): Leg
   return [...keep, { label: 'Other', color: th.other, kind: rest[0].kind }];
 }
 
+// ---------------------------------------------------------------- references
+interface Ref {
+  axis: 'x' | 'y';
+  a: number;
+  b?: number;
+  stat: string | null;
+  label: string;
+  color?: string;
+}
+
+const STATS: Record<string, [string, number]> = {
+  mean: ['Mean', -1], avg: ['Mean', -1], average: ['Mean', -1], median: ['Median', 0.5], p50: ['P50', 0.5],
+  p10: ['P10', 0.9], p90: ['P90', 0.1], min: ['Min', 0], max: ['Max', 1],
+};
+const sortedCache = new WeakMap<object, Map<string, Float64Array>>();
+
+function sortedOf(key: object, name: string, get: () => ArrayLike<number>): Float64Array {
+  let m = sortedCache.get(key);
+  if (!m) sortedCache.set(key, (m = new Map()));
+  let v = m.get(name);
+  if (!v) {
+    const src = get();
+    const out: number[] = [];
+    for (let i = 0; i < src.length; i++) if (isNum(src[i])) out.push(src[i]);
+    v = Float64Array.from(out).sort();
+    m.set(name, v);
+  }
+  return v;
+}
+
+function statOf(sorted: Float64Array, stat: string): number {
+  const n = sorted.length;
+  if (!n) return Number.NaN;
+  const q = STATS[stat][1];
+  if (q < 0) {
+    let s = 0;
+    for (let i = 0; i < n; i++) s += sorted[i];
+    return s / n;
+  }
+  const pos = q * (n - 1), i = Math.floor(pos), t = pos - i;
+  return i + 1 < n ? sorted[i] * (1 - t) + sorted[i + 1] * t : sorted[i];
+}
+
+/** the tile's reference specs as numbers on this frame's axes (unknown stats, band axes and bad values dropped) */
+function resolveRefs(th: ChartTheme, spec: FrameSpec): Ref[] {
+  // a legend-only frame (both axes hidden) takes none
+  const which = spec.x.hidden && spec.y.hidden ? 'none' : (spec.refs ?? 'xy');
+  const out: Ref[] = [];
+  for (const r of th.look?.refs ?? []) {
+    const axis: 'x' | 'y' = r.x !== undefined ? 'x' : 'y';
+    if (!which.includes(axis)) continue;
+    const ax = axis === 'x' ? spec.x : spec.y;
+    if (ax.bands) continue;
+    const raw = axis === 'x' ? r.x : r.y;
+    const parts = Array.isArray(raw) ? raw.slice(0, 2) : [raw];
+    let stat: string | null = null;
+    const nums = parts.map((v) => {
+      if (typeof v === 'number') return v;
+      const s = String(v ?? '').trim().toLowerCase();
+      if (STATS[s]) {
+        stat = s;
+        const vals = ax.vals;
+        let sorted: Float64Array | null = null;
+        if (vals) sorted = sortedOf(vals as object, '', () => vals);
+        else if (th.refData && ax.label) {
+          const c = th.refData.cols.find((cc) => cc.kind !== 'cat' && (label(cc) === ax.label || cc.name === ax.label));
+          if (c) {
+            const rows = th.refData.rows;
+            sorted = sortedOf(rows, c.name, () => Array.from(rows, (row) => c.data[row]));
+          }
+        }
+        return sorted ? statOf(sorted, s) : Number.NaN;
+      }
+      const n = Number(s);
+      if (s && isNum(n)) return n;
+      const d = ax.type === 'time' ? Date.parse(String(v)) : Number.NaN;
+      return isNum(d) ? d : Number.NaN;
+    });
+    if (!nums.every(isNum)) continue;
+    const time = ax.type === 'time';
+    const fmt = (v: number) => (time ? fdate(v) : fnum(v));
+    const st = stat as string | null;
+    const auto = nums.length === 2 ? `${fmt(Math.min(nums[0], nums[1]))}–${fmt(Math.max(nums[0], nums[1]))}` : st ? `${STATS[st][0]} ${fmt(nums[0])}` : fmt(nums[0]);
+    out.push({
+      axis, a: nums[0], b: nums.length === 2 ? nums[1] : undefined, stat: st,
+      label: typeof r.label === 'string' && r.label.trim() ? r.label.trim() : auto,
+      color: typeof r.color === 'string' && r.color.trim() ? r.color.trim() : undefined,
+    });
+  }
+  return out;
+}
+
+/** callouts and reference lines wait for the data to be drawn; drawModel runs them after the plot */
+let overlay: (() => void)[] = [];
+
+/** a plot model's draw, then its reference lines and callouts on top */
+export function drawModel(m: Model, g: CanvasRenderingContext2D, w: number, h: number, view: View) {
+  overlay = [];
+  try {
+    m.draw(g, w, h, view);
+    for (const fn of overlay) fn();
+  } finally {
+    overlay = [];
+  }
+}
+
+/** the shared callout style: small text in the text ink, haloed off whatever lies beneath */
+export function callout(g: CanvasRenderingContext2D, th: ChartTheme, s: string, x: number, y: number, align: CanvasTextAlign = 'left', base: CanvasTextBaseline = 'middle') {
+  g.font = FONT;
+  g.textAlign = align;
+  g.textBaseline = base;
+  haloText(g, s, x, y, th.ink2, th.surface);
+}
+
+function drawRefs(g: CanvasRenderingContext2D, th: ChartTheme, refs: Ref[], sx: Scale, sy: Scale, box: { left: number; top: number; right: number; bottom: number }) {
+  const { left, top, right, bottom } = box;
+  const clampX = (v: number) => Math.max(left, Math.min(right, v)), clampY = (v: number) => Math.max(top, Math.min(bottom, v));
+  // bands now, under the data
+  for (const r of refs) {
+    if (r.b === undefined) continue;
+    g.fillStyle = withAlpha(r.color ?? th.ink3, th.mode === 'dark' ? 0.16 : 0.1);
+    if (r.axis === 'y') {
+      const y0 = clampY(sy(r.a)), y1 = clampY(sy(r.b!));
+      g.fillRect(left, Math.min(y0, y1), right - left, Math.abs(y1 - y0));
+    } else {
+      const x0 = clampX(sx(r.a)), x1 = clampX(sx(r.b!));
+      g.fillRect(Math.min(x0, x1), top, Math.abs(x1 - x0), bottom - top);
+    }
+  }
+  const at = g.getTransform();
+  overlay.push(() => {
+    g.save();
+    g.setTransform(at);
+    g.font = FONT;
+    const yLabels: { y: number; text: string; above: boolean }[] = [];
+    // x labels along the top, in up to four rows so neighbours do not collide
+    const taken: [number, number, number][] = [];
+    const later: (() => void)[] = []; // labels after every line, so no line crosses one
+    const xLabel = (text: string, x: number, align: CanvasTextAlign) => {
+      const tw = g.measureText(text).width;
+      const x0 = align === 'right' ? x - tw : x, x1 = x0 + tw;
+      let row = 0;
+      while (row < 3 && taken.some(([a, b, rr]) => rr === row && x0 < b + 6 && x1 > a - 6)) row++;
+      taken.push([x0, x1, row]);
+      later.push(() => callout(g, th, text, x, top + 8 + row * 13, align));
+    };
+    for (const r of refs) {
+      const band = r.b !== undefined;
+      if (r.axis === 'y') {
+        const y = sy(band ? Math.max(r.a, r.b!) : r.a);
+        const yb = band ? sy(Math.min(r.a, r.b!)) : y;
+        const top2 = Math.min(y, yb);
+        if (!isNum(top2)) continue;
+        if (band && (Math.max(y, yb) < top || top2 > bottom)) continue;
+        if (!band && (y < top - 1 || y > bottom + 1)) {
+          // off the scale: named at that edge with an arrow
+          yLabels.push({ y: y < top ? top + 8 : bottom - 8, text: `${r.label} ${y < top ? '↑' : '↓'}`, above: true });
+          continue;
+        }
+        if (!band) {
+          g.strokeStyle = r.color ?? th.ink2;
+          g.lineWidth = 1.25;
+          g.setLineDash(r.stat ? [5, 3] : []);
+          g.beginPath();
+          g.moveTo(left, Math.round(y) + 0.5);
+          g.lineTo(right, Math.round(y) + 0.5);
+          g.stroke();
+          g.setLineDash([]);
+        }
+        // above the line (inside the top of a band), below it when there is no room above
+        const ly = band ? clampY(top2) + 8 : y - 9;
+        yLabels.push({ y: ly < top + 6 ? y + 9 : ly, text: r.label, above: true });
+      } else {
+        const x = sx(band ? Math.min(r.a, r.b!) : r.a);
+        if (!isNum(x)) continue;
+        if (band && (x > right || sx(Math.max(r.a, r.b!)) < left)) continue;
+        if (!band && (x < left - 1 || x > right + 1)) {
+          if (x < left) xLabel(`← ${r.label}`, left + 4, 'left');
+          else xLabel(`${r.label} →`, right - 4, 'right');
+          continue;
+        }
+        if (!band) {
+          g.strokeStyle = r.color ?? th.ink2;
+          g.lineWidth = 1.25;
+          g.setLineDash(r.stat ? [5, 3] : []);
+          g.beginPath();
+          g.moveTo(Math.round(x) + 0.5, top);
+          g.lineTo(Math.round(x) + 0.5, bottom);
+          g.stroke();
+          g.setLineDash([]);
+        }
+        const tw = g.measureText(r.label).width;
+        const flip = !band && x + 5 + tw > right;
+        xLabel(clip(g, r.label, Math.max(40, (flip ? x - left : right - clampX(x)) - 8)), band ? clampX(x) + 5 : flip ? x - 5 : x + 5, flip ? 'right' : 'left');
+      }
+    }
+    for (const fn of later) fn();
+    if (yLabels.length) {
+      const ys = spread(yLabels.map((l) => l.y), 13, top + 6, bottom - 6);
+      yLabels.forEach((l, i) => callout(g, th, clip(g, l.text, right - left - 8), right - 4, ys[i], 'right'));
+    }
+    g.restore();
+  });
+}
+
 const Y_TITLE = 20;
 
 /**
@@ -345,6 +556,23 @@ export function yAxisWidth(g: CanvasRenderingContext2D, w: number, h: number, y:
 
 export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: ChartTheme, spec: FrameSpec): Frame {
   const look = th.look;
+  const refs = look?.refs?.length ? resolveRefs(th, spec) : [];
+  // value references outside the data widen the axis (a target above every bar still shows)
+  for (const r of refs) {
+    if (r.stat) continue;
+    const ax = r.axis === 'x' ? spec.x : spec.y;
+    const d = ax.domain;
+    const vs = [r.a, ...(r.b !== undefined ? [r.b] : [])].filter((v) => ax.type !== 'log' || v > 0);
+    if (!vs.length || ax.at) continue;
+    const lo = Math.min(d[0], d[1], ...vs), hi = Math.max(d[0], d[1], ...vs);
+    // at most 60 % more axis: a value further off (other units?) is flagged at the edge, the data keeps its room
+    const span = (v0: number, v1: number) => (ax.type === 'log' ? Math.log10(v1 / v0) : v1 - v0);
+    const was = span(Math.min(d[0], d[1]), Math.max(d[0], d[1]));
+    if (was > 0 && span(lo, hi) > was * 1.6) continue;
+    const dom: [number, number] = d[0] <= d[1] ? [lo, hi] : [hi, lo];
+    if (r.axis === 'x') spec = { ...spec, x: { ...spec.x, domain: dom } };
+    else spec = { ...spec, y: { ...spec.y, domain: dom } };
+  }
   if (look) {
     if (look.legend === false) spec = { ...spec, legend: undefined, gradient: null };
     if (look.xTitle !== undefined) spec = { ...spec, x: { ...spec.x, label: look.xTitle || undefined } };
@@ -394,6 +622,8 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
       g.lineTo(x, bottom);
     }
   g.stroke();
+  // reference bands under the data; their labels and the reference lines over it (drawModel)
+  if (refs.length) drawRefs(g, th, refs, sx, sy, { left, top, right, bottom });
   // one baseline: the category axis of horizontal bars, else the x axis
   g.strokeStyle = th.axis;
   g.beginPath();
@@ -472,20 +702,34 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
 const LEG_ROW = 17;
 const itemW = (g: CanvasRenderingContext2D, it: LegendItem) => 15 + textW(g, it.label) + 14;
 
-export function legendHeight(g: CanvasRenderingContext2D, w: number, items?: LegendItem[], grad?: Gradient | null): number {
-  if (grad) return 30;
-  if (!items || items.length < 2) return 0;
+/** the colour ramp of a legend: its x and width, and where its title starts (items keep left of that) */
+function rampBox(g: CanvasRenderingContext2D, w: number, grad: Gradient) {
+  const gw = Math.min(150, w * 0.38);
+  const x0 = w - gw - 14;
+  g.font = FONT_TITLE;
+  const tw = Math.min(g.measureText(grad.title).width, x0 - 18);
+  return { x0, gw, left: x0 - 10 - tw - 14 };
+}
+
+function legendRows(g: CanvasRenderingContext2D, maxW: number, items: LegendItem[]): number {
   g.font = FONT;
   let x = 0, rows = 1;
   for (const it of items) {
     const iw = itemW(g, it);
-    if (x + iw > w - 16 && x > 0) {
+    if (x + iw > maxW && x > 0) {
       rows++;
       x = 0;
     }
     x += iw;
   }
-  return Math.min(rows, 3) * LEG_ROW + 4;
+  return rows;
+}
+
+export function legendHeight(g: CanvasRenderingContext2D, w: number, items?: LegendItem[], grad?: Gradient | null): number {
+  const many = !!items && items.length >= 2;
+  if (grad) return many ? Math.max(30, Math.min(legendRows(g, rampBox(g, w, grad).left - 12, items!), 2) * LEG_ROW + 4) : 30;
+  if (!many) return 0;
+  return Math.min(legendRows(g, w - 16, items!), 3) * LEG_ROW + 4;
 }
 
 export function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -504,10 +748,12 @@ export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartThem
   g.font = FONT;
   g.textBaseline = 'middle';
   g.textAlign = 'left';
+  let maxX = w - 4, maxRows = 3;
   if (grad) {
-    // a rounded ramp, title at its left, low and high values under its ends
-    const gw = Math.min(150, w * 0.38);
-    const x0 = w - gw - 14;
+    // a rounded ramp, title at its left, low and high values under its ends; category items (well symbols) to its left
+    const { x0, gw, left } = rampBox(g, w, grad);
+    maxX = left;
+    maxRows = 2;
     const y = top + 5;
     const lut = colormap(grad.map);
     const gr = g.createLinearGradient(x0, 0, x0 + gw, 0);
@@ -528,15 +774,16 @@ export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartThem
     g.fillText(f(grad.lo), x0, y + 17);
     g.textAlign = 'right';
     g.fillText(f(grad.hi), x0 + gw, y + 17);
-    return;
+    g.font = FONT;
+    g.textAlign = 'left';
   }
   if (!items || items.length < 2) return;
   let x = 12, y = top + 7, rows = 1;
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     const iw = itemW(g, it);
-    if (x + iw > w - 4 && x > 12) {
-      if (rows === 3) {
+    if (x + iw > maxX && x > 12) {
+      if (rows === maxRows) {
         // the rest, counted
         g.fillStyle = th.ink2;
         g.fillText(`+${items.length - i} more`, x, y);
@@ -554,7 +801,7 @@ export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartThem
 }
 
 export function swatch(g: CanvasRenderingContext2D, x: number, y: number, it: LegendItem, th: ChartTheme) {
-  void th;
+  if (it.sym) return wellSymbol(g, x + 5, y, 3.6, it.sym, it.color, th);
   g.fillStyle = it.color;
   g.strokeStyle = it.color;
   if (it.kind === 'line' || it.kind === 'dash') {
@@ -589,6 +836,159 @@ export function dot(g: CanvasRenderingContext2D, x: number, y: number, r: number
   g.arc(x, y, r, 0, Math.PI * 2);
   g.fillStyle = fill;
   g.fill();
+}
+
+// ------------------------------------------------------------- well symbols
+/**
+ * Map symbols by well type, after the usual subsurface convention: oil a filled circle, gas a
+ * circle with rays, oil and gas half filled with rays, injectors a down triangle, dry / P&A a
+ * crossed open circle, shut in a ringed dot, exploration / observation an open circle, planned a
+ * dashed one.
+ */
+export type WellKind = 'oil' | 'gas' | 'oilgas' | 'water' | 'winj' | 'ginj' | 'dry' | 'shut' | 'expl' | 'planned' | 'other';
+
+export function wellKind(labelText: string): WellKind {
+  const t = labelText.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean);
+  const has = (...w: string[]) => w.some((x) => t.includes(x));
+  const pre = (...w: string[]) => t.some((x) => w.some((p) => x.startsWith(p)));
+  if (pre('plan', 'propos', 'future', 'locat', 'candidat')) return 'planned';
+  if (pre('inject') || has('inj', 'wi', 'gi', 'wag')) return has('gas', 'gi', 'co2') ? 'ginj' : 'winj';
+  if (has('dry', 'p&a', 'pa', 'plugged') || pre('abandon')) return 'dry';
+  if (pre('shut', 'suspend', 'inactiv', 'closed')) return 'shut';
+  if (pre('explor', 'apprais', 'observ', 'monitor', 'obs', 'pilot', 'wildcat')) return 'expl';
+  if ((has('gas') && has('oil')) || pre('condens')) return 'oilgas';
+  if (has('gas')) return 'gas';
+  if (has('water', 'source', 'disposal')) return 'water';
+  if (has('oil', 'producer', 'production', 'prod', 'producing')) return 'oil';
+  return 'other';
+}
+
+/** a well kind's domain colour (domain colours on), else null */
+export function wellColor(th: ChartTheme, k: WellKind): string | null {
+  if (!th.semantic) return null;
+  const f = ({ oil: 'oil', gas: 'gas', oilgas: 'condensate', water: 'water', winj: 'injection', ginj: 'gas', shut: 'oil' } as Partial<Record<WellKind, string>>)[k];
+  return f ? fluidColor(th, f) : null;
+}
+
+export function wellSymbol(g: CanvasRenderingContext2D, x: number, y: number, r: number, k: WellKind, color: string, th: ChartTheme) {
+  const ring = () => {
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+  };
+  g.save();
+  g.lineWidth = Math.max(1.25, r / 3.2);
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  g.setLineDash([]);
+  const rays = () => {
+    // eight short rays round the circle (gas)
+    g.lineWidth = Math.max(1, r / 4);
+    g.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4, c = Math.cos(a), s = Math.sin(a);
+      g.moveTo(x + c * (r + 1.2), y + s * (r + 1.2));
+      g.lineTo(x + c * (r * 1.75 + 1.2), y + s * (r * 1.75 + 1.2));
+    }
+    g.stroke();
+  };
+  const halo = (rr: number) => {
+    g.beginPath();
+    g.arc(x, y, rr, 0, Math.PI * 2);
+    g.fillStyle = th.surface;
+    g.fill();
+    g.fillStyle = color;
+  };
+  switch (k) {
+    case 'oil':
+    case 'water':
+      halo(r + 1.25);
+      ring();
+      g.fill();
+      break;
+    case 'gas':
+      halo(r + 1.25);
+      ring();
+      g.fill();
+      rays();
+      break;
+    case 'oilgas':
+      halo(r + 1.25);
+      ring();
+      g.stroke();
+      g.beginPath();
+      g.arc(x, y, r, Math.PI / 2, (3 * Math.PI) / 2);
+      g.closePath();
+      g.fill();
+      rays();
+      break;
+    case 'winj':
+    case 'ginj': {
+      const s = r * 1.3;
+      g.beginPath();
+      g.moveTo(x - s, y - s * 0.75);
+      g.lineTo(x + s, y - s * 0.75);
+      g.lineTo(x, y + s * 0.95);
+      g.closePath();
+      g.lineWidth = 2.5;
+      g.strokeStyle = th.surface;
+      g.lineJoin = 'round';
+      g.stroke();
+      g.fill();
+      break;
+    }
+    case 'dry': {
+      halo(r + 1);
+      ring();
+      g.stroke();
+      const d = r * 1.55 * Math.SQRT1_2;
+      g.beginPath();
+      g.moveTo(x - d, y - d);
+      g.lineTo(x + d, y + d);
+      g.moveTo(x - d, y + d);
+      g.lineTo(x + d, y - d);
+      g.stroke();
+      break;
+    }
+    case 'shut':
+      halo(r + 1);
+      ring();
+      g.stroke();
+      g.beginPath();
+      g.arc(x, y, r * 0.42, 0, Math.PI * 2);
+      g.fill();
+      break;
+    case 'planned':
+      g.setLineDash([2, 2]);
+      ring();
+      g.stroke();
+      g.setLineDash([]);
+      break;
+    default:
+      halo(r + 1);
+      ring();
+      g.stroke();
+  }
+  g.restore();
+}
+
+/**
+ * The symbol layer of a well plot: kind and colour per row from a well-type column (colours from
+ * the colour column when one is bound, else the type's domain colour), and its legend.
+ */
+export function wellSymbols(th: ChartTheme, c: Column | undefined, colorOf: ((row: number) => string) | null, rows: ArrayLike<number>): {
+  kind: (row: number) => WellKind;
+  color: (row: number) => string;
+  legend: LegendItem[];
+} | null {
+  if (!c || c.kind !== 'cat' || !c.labels) return null;
+  const kinds = c.labels.map(wellKind);
+  const fallback = colorOf ? null : c.labels.map((_, k) => wellColor(th, kinds[k]) ?? (kinds[k] === 'dry' || kinds[k] === 'expl' || kinds[k] === 'planned' || kinds[k] === 'other' ? th.ink2 : th.cat[0]));
+  const kind = (row: number) => (c.data[row] >= 0 ? kinds[c.data[row]] : 'other');
+  const color = (row: number) => (colorOf ? colorOf(row) : c.data[row] >= 0 ? fallback![c.data[row]] : th.ink2);
+  const present = new Set<number>();
+  for (let i = 0; i < rows.length; i++) present.add(c.data[rows[i]]);
+  const legend: LegendItem[] = c.labels.flatMap((l, k) => (present.has(k) ? [{ label: l, color: fallback ? fallback[k] : th.ink2, sym: kinds[k] }] : []));
+  return { kind, color, legend };
 }
 
 /**
@@ -701,6 +1101,30 @@ export interface Colorer {
   gradient: Gradient | null;
   /** category code of a row (cat colour), -1 otherwise */
   code(row: number): number;
+  /** the tile highlights some of this column's categories: is the row one of them (others are grey context) */
+  focus: ((row: number) => boolean) | null;
+}
+
+/**
+ * Focus + context: the tile's highlight option names categories (wells, platforms...) to bring
+ * forward; the rest of the plot goes grey. The category codes of c named there, or null when the
+ * tile highlights nothing of c.
+ */
+export function focusCodes(th: ChartTheme, c: Column | undefined): Set<number> | null {
+  const hl = th.look?.highlight;
+  if (!hl?.length || !c || c.kind !== 'cat' || !c.labels) return null;
+  const want = new Set(hl);
+  const out = new Set<number>();
+  c.labels.forEach((l, k) => want.has(l.toLowerCase()) && out.add(k));
+  return out.size ? out : null;
+}
+
+/** is a name (a series, a y column) one the tile highlights; null when the tile highlights none of these names */
+export function focusNames(th: ChartTheme, names: string[]): ((name: string) => boolean) | null {
+  const hl = th.look?.highlight;
+  if (!hl?.length) return null;
+  const want = new Set(hl);
+  return names.some((n) => want.has(n.toLowerCase())) ? (n) => want.has(n.toLowerCase()) : null;
 }
 
 /**
@@ -762,7 +1186,7 @@ export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, 
   const th = ctx.theme;
   const base = fallback ?? th.cat[0];
   map = seqMap(ctx, map, c?.kind === 'num' ? c : null);
-  if (!c) return { of: () => base, legend: [], gradient: null, code: () => -1 };
+  if (!c) return { of: () => base, legend: [], gradient: null, code: () => -1, focus: null };
   if (c.kind === 'cat') {
     const present = new Set<number>();
     for (let i = 0; i < ctx.rows.length; i++) {
@@ -786,6 +1210,14 @@ export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, 
     for (const code of c.labels!.length <= 8 ? allCodes : codes.filter((x) => !color.has(x))) {
       if (k < free.length) color.set(code, free[k++]);
     }
+    // highlight: the named categories keep their colours (or take a free slot), the rest go grey
+    const fc = focusCodes(th, c);
+    if (fc) {
+      for (const code of [...color.keys()]) if (!fc.has(code)) color.delete(code);
+      const left = th.cat.filter((css) => ![...color.values()].includes(css));
+      let q = 0;
+      for (const code of [...fc].sort((a, b) => a - b)) if (!color.has(code) && q < left.length) color.set(code, left[q++]);
+    }
     const legend: LegendItem[] = [];
     let other = false;
     for (const code of codes) {
@@ -802,6 +1234,7 @@ export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, 
       legend,
       gradient: null,
       code: (row) => c.data[row],
+      focus: fc ? (row) => fc.has(c.data[row]) : null,
     };
   }
   const [lo, hi] = extent(c, ctx.rows);
@@ -815,6 +1248,7 @@ export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, 
     legend: [],
     gradient: { title: c.name, lo, hi, map, fmt: c.kind === 'date' ? fmonth : fnum },
     code: () => -1,
+    focus: null,
   };
 }
 

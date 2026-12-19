@@ -1,5 +1,5 @@
 /** Every plot type of the library, by id and by group. */
-import { COLORMAPS, type ChartTheme } from '$lib/charts/colors';
+import { COLORMAPS, type ChartTheme, type RefSpec } from '$lib/charts/colors';
 import { BASIC } from './basic';
 import { UNCERTAINTY } from './uncertainty';
 import { PETRO } from './petro';
@@ -23,22 +23,46 @@ export const XTITLE_OPT: OptDef = { key: 'xtitle', label: 'X axis title', type: 
 export const YTITLE_OPT: OptDef = { key: 'ytitle', label: 'Y axis title', type: 'text', default: '' };
 /** Trellis: the plot once per category of a column (small multiples), for every plot but the 3D ones. */
 export const TRELLIS_OPT: OptDef = { key: 'trellis', label: 'Trellis by', type: 'column', default: '' };
+/** Focus + context: categories (wells, platforms, series) to bring forward, comma separated; the rest go grey. */
+export const HIGHLIGHT_OPT: OptDef = { key: 'highlight', label: 'Highlight', type: 'text', default: '' };
+/** Reference lines and bands on the axes: [{"y": 0.15, "label": "Cut-off"}, {"y": "mean"}, {"x": ["2030-01-01", "2032-01-01"]}]. */
+export const REFS_OPT: OptDef = { key: 'refs', label: 'Reference lines', type: 'json', default: null };
 const NO_TRELLIS = new Set(['scene3d', 'scatter3d']);
 /** plots without plain x / y axes (no axis-title options) */
 const NO_AXES = new Set(['treemap', 'parallel', 'corrmatrix', 'splom', 'ternary', 'map', 'contour', 'scene3d', 'scatter3d', 'rose', 'stereonet', 'logtrack', 'correlation', 'spider', 'tornadomc', 'variogram']);
 
 function withCommon(p: PlotDef): PlotDef {
   const have = new Set((p.options ?? []).map((o) => o.key));
-  const add = [COLORMAP_OPT, LEGEND_OPT, ...(NO_AXES.has(p.id) ? [] : [XTITLE_OPT, YTITLE_OPT]), ...(NO_TRELLIS.has(p.id) ? [] : [TRELLIS_OPT])]
-    .filter((o) => !have.has(o.key));
+  const cats = p.roles.some((r) => r.kind === 'cat' || r.kind === 'any') || p.id === 'line';
+  const add = [
+    COLORMAP_OPT, LEGEND_OPT,
+    ...(NO_AXES.has(p.id) ? [] : [XTITLE_OPT, YTITLE_OPT, REFS_OPT]),
+    ...(cats ? [HIGHLIGHT_OPT] : []),
+    ...(NO_TRELLIS.has(p.id) ? [] : [TRELLIS_OPT]),
+  ].filter((o) => !have.has(o.key));
   return add.length ? { ...p, options: [...(p.options ?? []), ...add] } : p;
 }
 
 /** a tile's look options as the theme carries them (see ChartTheme.look) */
 export function lookOf(opts: Record<string, unknown>): ChartTheme['look'] | undefined {
   const t = (v: unknown) => (typeof v === 'string' && v.trim() ? (v.trim().toLowerCase() === 'none' ? '' : v.trim()) : undefined);
-  const look = { legend: opts.legend === 'off' ? false : undefined, xTitle: t(opts.xtitle), yTitle: t(opts.ytitle) };
-  return look.legend === undefined && look.xTitle === undefined && look.yTitle === undefined ? undefined : look;
+  const hl = Array.isArray(opts.highlight) ? opts.highlight.map(String) : typeof opts.highlight === 'string' ? opts.highlight.split(',') : [];
+  const highlight = hl.map((x) => x.trim().toLowerCase()).filter(Boolean);
+  let refs = opts.refs;
+  if (typeof refs === 'string') {
+    try {
+      refs = JSON.parse(refs);
+    } catch {
+      refs = null;
+    }
+  }
+  if (refs && !Array.isArray(refs)) refs = [refs];
+  const rs = Array.isArray(refs) ? (refs.filter((r) => r && typeof r === 'object' && ('x' in r || 'y' in r)) as RefSpec[]).slice(0, 12) : [];
+  const look = {
+    legend: opts.legend === 'off' ? false : undefined, xTitle: t(opts.xtitle), yTitle: t(opts.ytitle),
+    highlight: highlight.length ? highlight : undefined, refs: rs.length ? rs : undefined,
+  };
+  return Object.values(look).every((v) => v === undefined) ? undefined : look;
 }
 
 export const PLOT_LIST: PlotDef[] = [...BASIC, ...COMPARE, ...UNCERTAINTY, ...PETRO, ...PRODUCTION, ...SPATIAL, ...SUBSURFACE, ...CUSTOM].map(withCommon);

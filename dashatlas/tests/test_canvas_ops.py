@@ -64,6 +64,40 @@ def test_round2_options_are_checked(cv):
         cv.add_widget(kind="table", dataset="wells", options={"spark": {"dataset": "logs", "key": "zone", "x": "md", "y": "GR"}})
 
 
+def test_round3_highlight_refs_and_symbols(cv):
+    # highlight: labels of a bound category column (case-insensitive), a list is joined; unknown labels are named
+    t = cv.add_widget(kind="plot", plot="line", dataset="production", bind={"x": "date", "y": "oil_rate", "series": "well"},
+                      options={"highlight": ["a-03", "A-07"], "endvalues": True, "refs": {"y": "p50", "label": "Field P50"}})
+    assert t["opts"]["highlight"] == "a-03, A-07" and t["opts"]["refs"] == [{"y": "p50", "label": "Field P50"}]
+    with pytest.raises(OpError, match=r"highlight: \['Z-99'\] not found"):
+        cv.add_widget(kind="plot", plot="line", dataset="production", bind={"x": "date", "y": "oil_rate", "series": "well"},
+                      options={"highlight": "A-03, Z-99"})
+    # on a line without a series column the y columns are the names
+    cv.add_widget(kind="plot", plot="line", dataset="production", bind={"x": "date", "y": ["oil_rate", "water_rate"]},
+                  options={"highlight": "water_rate"})
+    with pytest.raises(OpError, match="bind a category column"):
+        cv.add_widget(kind="plot", plot="histogram", dataset="logs", bind={"value": "PHIE"}, options={"highlight": "Shale"})
+    # refs: values, dates, stats and bands; bad shapes say what they take
+    ok = [{"x": 0.1, "label": "Cut-off"}, {"x": "p90"}, {"y": ["10", 20]}, {"x": "2030-01-01"}]
+    assert cv.add_widget(kind="plot", plot="histogram", dataset="logs", bind={"value": "PHIE"}, options={"refs": ok})["opts"]["refs"] == ok
+    for bad, msg in (([{"x": 1, "y": 2}], "one of x or y"), ([{"y": "average-ish"}], "a number, a date"), ([{"y": [1, 2, 3]}], r"\[from, to\]"),
+                     ([{"y": 1, "width": 2}], "takes x or y, label, color"), ("[{bad json", "takes JSON")):
+        with pytest.raises(OpError, match=msg):
+            cv.add_widget(kind="plot", plot="histogram", dataset="logs", bind={"value": "PHIE"}, options={"refs": bad})
+    # plots without axes take no refs; the help explains both options
+    with pytest.raises(OpError, match="option 'refs' is not one of"):
+        cv.add_widget(kind="plot", plot="treemap", dataset="wells", bind={"group": "platform", "size": "cum_oil"}, options={"refs": [{"y": 1}]})
+    assert "highlight" in cv.describe_plot("bar")["help"]
+    # a partial binding on the sample dataset gets no optional sample roles (no colour nobody asked for)
+    b = cv.add_widget(kind="plot", plot="bar", dataset="wells", bind={"category": "well", "value": "cum_oil"})
+    assert set(b["bind"]) == {"category", "value"}
+    # well symbols: the map, section and 3D scene take a well-type column
+    for pid in ("map", "section", "scene3d"):
+        assert any(r["key"] == "symbol" for r in cv.describe_plot(pid)["roles"]), pid
+    m = cv.add_widget(kind="plot", plot="map", dataset="wells")
+    assert m["bind"].get("symbol") == "type"
+
+
 def test_round2_plots_take_their_samples(cv):
     for pid in ("pareto", "bullet", "dumbbell", "ridgeline", "cashflow", "typewell", "daysdepth", "vpc", "shf", "section"):
         p = cv.describe_plot(pid)

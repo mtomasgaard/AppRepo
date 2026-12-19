@@ -8,8 +8,8 @@ import { isNum, linfit, qSorted, rowsBy } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import { cellAt, GRID_ROLES, gridOf } from './spatial';
 import {
-  catColor, clip, colorer, dot, extentOf, fnum, FONT, FONT_B, frame, haloText, label, markerFor, message, need, Points,
-  placeLabels, polyline, spread, validRows, withAlpha, type LegendItem,
+  catColor, clip, colorer, dot, extentOf, fnum, focusCodes, FONT, FONT_B, frame, fval, haloText, label, markerFor, message, need, Points,
+  placeLabels, polyline, spread, validRows, wellSymbol, wellSymbols, withAlpha, type LegendItem,
 } from './kit';
 import { codesOf } from './basic';
 import type { Model, PlotCtx, PlotDef } from './types';
@@ -420,7 +420,13 @@ function buildSection(ctx: PlotCtx): Model {
   const th = ctx.theme;
   const lab = ctx.col('label'), cc = ctx.col('color');
   const rows = validRows(ctx.rows, x, y, z);
-  const col = colorer(ctx, cc);
+  const col0 = colorer(ctx, cc);
+  // highlight on the colour column, else on the label column (wells by name)
+  const lf = !col0.focus && lab ? focusCodes(th, lab) : null;
+  const isFocus = col0.focus ?? (lf ? (r: number) => lf.has(lab!.data[r]) : null);
+  const col = lf ? { ...col0, of: (r: number) => (lf.has(lab!.data[r]) ? col0.of(r) : th.other) } : col0;
+  // well symbols on top of the sticks
+  const sym = wellSymbols(th, ctx.col('symbol'), cc || lf ? (r) => col.of(r) : null, rows);
   if (!rows.length) return need('No rows');
   // the line: through the wells' centre, along the azimuth given or their long axis
   let cx = 0, cy = 0;
@@ -464,8 +470,10 @@ function buildSection(ctx: PlotCtx): Model {
       const f = frame(g, w, h, th, {
         x: { domain: [d0 - d0, d1 - d0], label: `Distance along ${az.toFixed(0)}° (m)` },
         y: { domain: [z0, z1], reverse: true, label: label(z) },
-        legend: [...col.legend, ...(prof.length ? [{ label: gv!.name, color: th.ink2, kind: 'line' as const }] : [])],
+        legend: [...col.legend, ...(sym?.legend ?? []), ...(prof.length ? [{ label: gv!.name, color: th.ink2, kind: 'line' as const }] : [])],
       });
+      // the symbols sit in a row along the top of the plot (the depth axis is padded clear of the wells)
+      const head = f.top + 7;
       const X = (s: number) => f.sx(s - d0);
       if (prof.length) {
         // rock below the surface, a light wash
@@ -484,13 +492,14 @@ function buildSection(ctx: PlotCtx): Model {
         polyline(g, prof.map((p) => X(p[0])), prof.map((p) => (isNum(p[1]) ? f.sy(p[1]) : Number.NaN)), th.ink2, 1.5);
       }
       // stems from the top of the plot to each well's point: the "barrel" read
-      const sorted = inRows.slice().sort((a, b) => along(a) - along(b));
+      let sorted = inRows.slice().sort((a, b) => along(a) - along(b));
+      if (isFocus) sorted = [...sorted.filter((r) => !isFocus(r)), ...sorted.filter((r) => isFocus(r))]; // context under focus
       for (const r of sorted) {
         const px = X(along(r)), py = f.sy(z.data[r]);
         g.strokeStyle = withAlpha(th.ink3, 0.5);
         g.lineWidth = 1;
         g.beginPath();
-        g.moveTo(Math.round(px) + 0.5, f.top);
+        g.moveTo(Math.round(px) + 0.5, sym ? head : f.top);
         g.lineTo(Math.round(px) + 0.5, py);
         g.stroke();
       }
@@ -498,9 +507,11 @@ function buildSection(ctx: PlotCtx): Model {
       for (const r of sorted) {
         const px = X(along(r)), py = f.sy(z.data[r]);
         const m = ctx.marked?.[r];
-        dot(g, px, py, m ? 5 : 4.5, m ? th.mark : dimIf(ctx, cc ? col.of(r) : catColor(th, 0)), th.surface, 1.5);
+        const c = cc || lf ? col.of(r) : sym ? sym.color(r) : catColor(th, 0);
+        if (sym) wellSymbol(g, px, head, 4, sym.kind(r), m ? th.mark : dimIf(ctx, c), th);
+        dot(g, px, py, m ? 5 : 4.5, m ? th.mark : dimIf(ctx, c), th.surface, 1.5);
         pts.push(px, py, r);
-        if (lab?.kind === 'cat') items.push({ x: px, y: py, text: lab.labels![lab.data[r]] ?? '', r: 5 });
+        if (lab?.kind === 'cat' && (!isFocus || isFocus(r))) items.push({ x: px, y: py, text: lab.labels![lab.data[r]] ?? '', r: 5 });
       }
       placeLabels(g, items, th, f);
       if (isFinite(maxOff)) {
@@ -517,7 +528,7 @@ function buildSection(ctx: PlotCtx): Model {
       const r = pts.rows[i];
       return {
         x: pts.xs[i], y: pts.ys[i], title: lab?.kind === 'cat' ? lab.labels![lab.data[r]] : 'Well', color: col.of(r),
-        lines: [[z.name, fnum(z.data[r])], ['Along line', `${fnum(along(r) - d0)} m`], ['Off line', `${fnum(off(r))} m`]], rows: [r],
+        lines: [[z.name, fnum(z.data[r])], ...(ctx.col('symbol') ? [[ctx.col('symbol')!.name, fval(ctx.col('symbol'), r)] as [string, string]] : []), ['Along line', `${fnum(along(r) - d0)} m`], ['Off line', `${fnum(off(r))} m`]], rows: [r],
       };
     },
     pick: (sel) => pts.select(sel),
@@ -573,13 +584,13 @@ export const SUBSURFACE: PlotDef[] = [
     id: 'section', name: 'Section (gun barrel)', group: 'spatial', glyph: 'section', blurb: 'Wells along a line at their depth, the surface beneath',
     roles: [
       { key: 'x', label: 'X', kind: 'num', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true }, { key: 'depth', label: 'Depth', kind: 'num', required: true },
-      { key: 'label', label: 'Label', kind: 'cat' }, { key: 'color', label: 'Colour', kind: 'any' },
+      { key: 'label', label: 'Label', kind: 'cat' }, { key: 'color', label: 'Colour', kind: 'any' }, { key: 'symbol', label: 'Well type (symbol)', kind: 'cat' },
     ],
     second: GRID_ROLES,
     options: [
       { key: 'azimuth', label: 'Line azimuth (−1: auto)', type: 'number', default: -1, min: -1, max: 180, step: 1 },
       { key: 'corridor', label: 'Corridor half-width (m, 0: all)', type: 'number', default: 0, min: 0, step: 50 },
     ],
-    interaction: 'xy', sample: { dataset: 'wells', bind: { x: 'x', y: 'y', depth: 'top_res', label: 'well', color: 'type' }, dataset2: 'surfaces', bind2: { x: 'x', y: 'y', value: 'top_res' } }, build: buildSection,
+    interaction: 'xy', sample: { dataset: 'wells', bind: { x: 'x', y: 'y', depth: 'top_res', label: 'well', symbol: 'type' }, dataset2: 'surfaces', bind2: { x: 'x', y: 'y', value: 'top_res' } }, build: buildSection,
   },
 ];

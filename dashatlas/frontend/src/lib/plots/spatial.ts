@@ -9,7 +9,7 @@ import { isNum } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import {
   catColor, colorer, dot, drawLegend, extentOf, fnum, FONT, FONT_B, frame, fval, haloText, legendHeight, lutColor, message,
-  need, placeLabels, Points, polyline, seqMap, validRows, withAlpha, type Gradient, type LegendItem,
+  focusCodes, need, placeLabels, Points, polyline, seqMap, validRows, wellSymbol, wellSymbols, withAlpha, type Gradient, type LegendItem,
 } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef, Side, View } from './types';
 
@@ -211,7 +211,13 @@ function buildMap(ctx: PlotCtx): Model {
   const th = ctx.theme;
   const cc = ctx.col('color'), sc = ctx.col('size'), lab = ctx.col('label'), path = ctx.col('path');
   const rows = x && y ? validRows(ctx.rows, x, y) : new Int32Array(0);
-  const col = colorer(ctx, cc);
+  const col0 = colorer(ctx, cc);
+  // highlight on the colour column (the colourer greys the rest), else on the label column (wells by name)
+  const lf = !col0.focus && lab ? focusCodes(th, lab) : null;
+  const isFocus = col0.focus ?? (lf ? (r: number) => lf.has(lab!.data[r]) : null);
+  const col = lf ? { ...col0, of: (r: number) => (lf.has(lab!.data[r]) ? col0.of(r) : th.other) } : col0;
+  // well symbols by type (oil, gas, injector, dry...)
+  const sym = wellSymbols(th, ctx.col('symbol'), cc || lf ? (r) => col.of(r) : null, rows);
   const grid = gx && gy && gv && s2 ? gridOf(s2.rows, gx, gy, gv) : null;
   const gmap = seqMap(ctx, ctx.opt<string>('gridmap') || 'blues', gv);
   const showContours = ctx.opt<boolean>('contours') ?? true;
@@ -248,7 +254,7 @@ function buildMap(ctx: PlotCtx): Model {
   return {
     draw(g, w, h, view) {
       pts.reset();
-      const legend: LegendItem[] = col.legend.length ? col.legend : [];
+      const legend: LegendItem[] = [...col.legend, ...(sym?.legend ?? [])];
       const top = (th.look?.legend === false ? 0 : legendHeight(g, w, legend.length ? legend : undefined, grad)) + 8;
       const t = mapTransform([x0, x1, y0, y1], w, h, top, view);
       tf = t;
@@ -315,18 +321,29 @@ function buildMap(ctx: PlotCtx): Model {
         }
       }
       const show = lat ? [] : paths.length ? paths.map((p) => p.rows[p.rows.length - 1]) : Array.from(rows);
-      const order = sc ? show.slice().sort((a, b) => sc.data[b] - sc.data[a]) : show;
+      let order = sc ? show.slice().sort((a, b) => sc.data[b] - sc.data[a]) : show;
+      if (isFocus) order = [...order.filter((r) => !isFocus(r)), ...order.filter((r) => isFocus(r))]; // context under focus
       for (const r of order) {
         const px = t.sx(x!.data[r]), py = t.sy(y!.data[r]);
         if (!paths.length) pts.push(px, py, r);
         if (marked?.[r]) continue;
+        if (sym) {
+          const c = sym.color(r);
+          wellSymbol(g, px, py, rad(r), sym.kind(r), marked ? withAlpha(c, 0.35) : c, th);
+          continue;
+        }
         const c = col.of(r);
         dot(g, px, py, rad(r), marked ? withAlpha(c, 0.35) : sc ? withAlpha(c, 0.8) : c, th.surface);
       }
-      if (marked) for (const r of order) if (marked[r]) dot(g, t.sx(x!.data[r]), t.sy(y!.data[r]), Math.max(4, rad(r)), th.mark, th.surface);
+      if (marked)
+        for (const r of order)
+          if (marked[r]) {
+            if (sym) wellSymbol(g, t.sx(x!.data[r]), t.sy(y!.data[r]), Math.max(4, rad(r)), sym.kind(r), th.mark, th);
+            else dot(g, t.sx(x!.data[r]), t.sy(y!.data[r]), Math.max(4, rad(r)), th.mark, th.surface);
+          }
       const labelCol = lab ?? (paths.length ? path : undefined);
-      if (labelCol && order.length <= 600) {
-        const pri = order.slice().sort((a, b) => (marked?.[b] ?? 0) - (marked?.[a] ?? 0));
+      if (labelCol && (order.length <= 600 || isFocus)) {
+        const pri = order.filter((r) => !isFocus || isFocus(r)).sort((a, b) => (marked?.[b] ?? 0) - (marked?.[a] ?? 0));
         placeLabels(g, pri.map((r) => ({ x: t.sx(x!.data[r]), y: t.sy(y!.data[r]), text: fval(labelCol, r), r: rad(r) })), th, { left: 0, top, right: w, bottom: h }, 80);
       }
       g.restore();
@@ -339,6 +356,8 @@ function buildMap(ctx: PlotCtx): Model {
         const r = pts.rows[i];
         const lines: [string, string][] = [];
         if (cc) lines.push([cc.name, fval(cc, r)]);
+        const symCol = ctx.col('symbol');
+        if (symCol && symCol !== cc) lines.push([symCol.name, fval(symCol, r)]);
         if (sc) lines.push([sc.name, fval(sc, r)]);
         lines.push(['X', fnum(x!.data[r])], ['Y', fnum(y!.data[r])]);
         if (grid && tf) {
@@ -518,6 +537,8 @@ function buildScene3D(ctx: PlotCtx): Model {
   const path = ctx.col('path'), cc = ctx.col('color');
   const rows = x && y && z ? validRows(ctx.rows, x, y, z) : new Int32Array(0);
   const col = colorer(ctx, cc);
+  // well symbols by type at the top of each path; the path takes the type's colour when nothing else colours it
+  const sym = wellSymbols(th, ctx.col('symbol'), cc ? (r) => col.of(r) : null, rows);
   const Z = (v: number) => (depthDown ? -v : v);
   // surface, decimated to <= 90 x 90 quads
   const grid = gx && gy && gz && s2 ? gridOf(s2.rows, gx, gy, gz) : null;
@@ -548,7 +569,7 @@ function buildScene3D(ctx: PlotCtx): Model {
   return {
     draw(g, w, h, view) {
       pts.reset();
-      const legend = col.legend.length ? col.legend : undefined;
+      const legend = col.legend.length || sym?.legend.length ? [...col.legend, ...(sym?.legend ?? [])] : undefined;
       const top = (th.look?.legend === false ? 0 : legendHeight(g, w, legend, grad)) + 8;
       const cam = camera(b, w, h, top, view, vex);
       box3d(g, cam, b, th, [x?.name ?? gx!.name, y?.name ?? gy!.name, z?.name ?? gz!.name]);
@@ -589,9 +610,10 @@ function buildScene3D(ctx: PlotCtx): Model {
           }
       }
       for (const [code, rs] of groups) {
-        const color = rs.some((r) => ctx.marked?.[r]) ? th.mark : cc ? col.of(rs[0]) : code >= 0 ? th.ink : th.ink2;
+        const color = rs.some((r) => ctx.marked?.[r]) ? th.mark : cc ? col.of(rs[0]) : sym && path ? sym.color(rs[0]) : code >= 0 ? th.ink : th.ink2;
         const P = rs.map((r) => cam.p(PX(r), PY(r), PZ(r)));
         rs.forEach((r, k) => pts.push(P[k][0], P[k][1], r));
+        if (sym && path && P.length) prims.push({ d: P[0][2] + 2e-6, f: () => wellSymbol(g, P[0][0], P[0][1], 4.5, sym.kind(rs[0]), color, th) });
         if (path) {
           for (let k = 1; k < P.length; k++) {
             const a = P[k - 1], c = P[k];
@@ -917,12 +939,12 @@ export const SPATIAL: PlotDef[] = [
     roles: [
       { key: 'x', label: 'X / easting', kind: 'num', required: true }, { key: 'y', label: 'Y / northing', kind: 'num', required: true },
       { key: 'color', label: 'Colour', kind: 'any' }, { key: 'size', label: 'Size', kind: 'num' }, { key: 'label', label: 'Label', kind: 'cat' },
-      { key: 'path', label: 'Connect as paths by', kind: 'cat' },
+      { key: 'path', label: 'Connect as paths by', kind: 'cat' }, { key: 'symbol', label: 'Well type (symbol)', kind: 'cat' },
     ],
     second: GRID_ROLES,
     options: MAP_OPTS,
     interaction: 'map',
-    sample: { dataset: 'wells', bind: { x: 'x', y: 'y', color: 'segment', size: 'cum_oil', label: 'well' }, dataset2: 'surfaces', bind2: { x: 'x', y: 'y', value: 'top_res' } },
+    sample: { dataset: 'wells', bind: { x: 'x', y: 'y', symbol: 'type', label: 'well' }, dataset2: 'surfaces', bind2: { x: 'x', y: 'y', value: 'top_res' } },
     build: buildMap,
   },
   {
@@ -935,12 +957,12 @@ export const SPATIAL: PlotDef[] = [
     id: 'scene3d', name: '3D scene', group: 'spatial', glyph: 'cube', blurb: 'Well paths and a surface mesh; drag to orbit, Shift-drag to mark',
     roles: [
       { key: 'x', label: 'X', kind: 'num', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true }, { key: 'z', label: 'Z / depth', kind: 'num', required: true },
-      { key: 'path', label: 'Path by', kind: 'cat' }, { key: 'color', label: 'Colour', kind: 'any' },
+      { key: 'path', label: 'Path by', kind: 'cat' }, { key: 'color', label: 'Colour', kind: 'any' }, { key: 'symbol', label: 'Well type (symbol)', kind: 'cat' },
     ],
     second: { label: 'Surface (grid)', grid: true, roles: [{ key: 'x', label: 'X', kind: 'num', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true }, { key: 'z', label: 'Z / depth', kind: 'num', required: true }, { key: 'color', label: 'Colour by', kind: 'num' }] },
     options: [{ key: 'vex', label: 'Vertical exaggeration', type: 'number', default: 5, min: 1, max: 50, step: 1 }, { key: 'depth', label: 'Z is depth (down)', type: 'bool', default: true }],
     interaction: 'orbit',
-    sample: { dataset: 'trajectories', bind: { x: 'x', y: 'y', z: 'tvdss', path: 'well' }, dataset2: 'surfaces', bind2: { x: 'x', y: 'y', z: 'top_res', color: 'top_res' } },
+    sample: { dataset: 'trajectories', bind: { x: 'x', y: 'y', z: 'tvdss', path: 'well', symbol: 'type' }, dataset2: 'surfaces', bind2: { x: 'x', y: 'y', z: 'top_res', color: 'top_res' } },
     build: buildScene3D,
   },
   {

@@ -297,6 +297,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -368,6 +380,12 @@
      "default": false
     },
     {
+     "key": "endvalues",
+     "label": "Last values",
+     "type": "bool",
+     "default": false
+    },
+    {
      "key": "colormap",
      "label": "Colour map",
      "type": "select",
@@ -405,6 +423,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -496,6 +526,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -634,6 +676,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -748,6 +802,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -847,6 +913,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
     },
     {
      "key": "trellis",
@@ -949,6 +1021,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -1031,6 +1115,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -1120,6 +1216,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -1229,6 +1337,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -1308,6 +1428,12 @@
      ]
     },
     {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -1375,6 +1501,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
     },
     {
      "key": "trellis",
@@ -1520,6 +1652,12 @@
      ]
     },
     {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -1607,6 +1745,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -1703,6 +1853,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -1784,6 +1946,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -1892,6 +2066,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -1987,6 +2173,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -2121,6 +2319,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -2249,6 +2459,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -2344,6 +2566,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -2430,6 +2664,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
     },
     {
      "key": "trellis",
@@ -2556,6 +2796,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -2740,6 +2992,12 @@
      ]
     },
     {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -2842,6 +3100,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -2962,6 +3232,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
     },
     {
      "key": "trellis",
@@ -3094,6 +3370,12 @@
      ]
     },
     {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -3194,6 +3476,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -3318,6 +3612,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -3431,6 +3737,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -3526,6 +3844,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -3611,6 +3941,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -3713,6 +4055,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
     },
     {
      "key": "trellis",
@@ -3820,6 +4168,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -3953,6 +4313,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -4047,6 +4419,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -4155,6 +4539,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -4247,6 +4643,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -4356,6 +4764,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -4436,6 +4856,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
     },
     {
      "key": "trellis",
@@ -4545,6 +4971,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -4636,6 +5074,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -4738,6 +5188,12 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -4805,6 +5261,13 @@
     {
      "key": "path",
      "label": "Connect as paths by",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "symbol",
+     "label": "Well type (symbol)",
      "kind": "cat",
      "required": false,
      "multi": false
@@ -4881,6 +5344,12 @@
      ]
     },
     {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -4892,8 +5361,7 @@
     "bind": {
      "x": "x",
      "y": "y",
-     "color": "segment",
-     "size": "cum_oil",
+     "symbol": "type",
      "label": "well"
     },
     "dataset2": "surfaces",
@@ -5028,6 +5496,13 @@
      "kind": "any",
      "required": false,
      "multi": false
+    },
+    {
+     "key": "symbol",
+     "label": "Well type (symbol)",
+     "kind": "cat",
+     "required": false,
+     "multi": false
     }
    ],
    "second": {
@@ -5107,6 +5582,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
     }
    ],
    "sample": {
@@ -5115,7 +5596,8 @@
      "x": "x",
      "y": "y",
      "z": "tvdss",
-     "path": "well"
+     "path": "well",
+     "symbol": "type"
     },
     "dataset2": "surfaces",
     "bind2": {
@@ -5206,6 +5688,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
     }
    ],
    "sample": {
@@ -5284,6 +5772,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
     },
     {
      "key": "trellis",
@@ -5365,6 +5859,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
     },
     {
      "key": "trellis",
@@ -5572,6 +6072,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -5669,6 +6181,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -5782,6 +6306,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },
@@ -5921,6 +6457,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -5984,6 +6532,13 @@
      "key": "color",
      "label": "Colour",
      "kind": "any",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "symbol",
+     "label": "Well type (symbol)",
+     "kind": "cat",
      "required": false,
      "multi": false
     }
@@ -6073,6 +6628,18 @@
      "default": ""
     },
     {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "trellis",
      "label": "Trellis by",
      "type": "column",
@@ -6086,7 +6653,7 @@
      "y": "y",
      "depth": "top_res",
      "label": "well",
-     "color": "type"
+     "symbol": "type"
     },
     "dataset2": "surfaces",
     "bind2": {
@@ -6157,6 +6724,18 @@
     {
      "key": "ytitle",
      "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "refs",
+     "label": "Reference lines",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "highlight",
+     "label": "Highlight",
      "type": "text",
      "default": ""
     },

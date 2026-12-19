@@ -5,7 +5,7 @@ import { fluidSeriesColors } from '$lib/charts/colors';
 import {
   bar, Boxes, catColor, clip, colorer, dot, extent, extentOf, fdate, fnum, FONT, FONT_B, frame, fval, haloText, label,
   inkOn, lutColor, lutInk, markerFor, placeLabels, seqMap, spread, makeScale, message, need, Points, polyline, positiveExtent, seriesOf, sortRows, validRows, withAlpha,
-  axisType, roundRect, type Frame, type LegendItem,
+  axisType, callout, focusCodes, focusNames, roundRect, type Frame, type LegendItem,
 } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef, Selection } from './types';
 
@@ -83,15 +83,19 @@ function buildBar(ctx: PlotCtx): Model {
   const boxes = new Boxes();
   const names = codes.map((k) => cat.labels![k]);
   const vLabel = val ? `${AGGS.find((a) => a[0] === agg)![1]} of ${label(val)}` : 'Count';
+  // highlight on the categories: those bars keep their colour and show their value, the rest go grey
+  const fc = split ? null : focusCodes(th, cat);
+  const barVals = Float64Array.from(codes.map((k) => totals.get(k)!));
   return {
     draw(g, w, h) {
       boxes.reset();
       if (!codes.length) return message(g, w, h, th, 'No rows');
       const f = frame(g, w, h, th, {
-        x: horiz ? { domain: [lo, hi * 1.04], label: vLabel } : { domain: [0, 0], bands: names },
-        y: horiz ? { domain: [0, 0], bands: names, reverse: true } : { domain: [lo, hi * 1.04], label: vLabel },
+        x: horiz ? { domain: [lo, hi * 1.04], label: vLabel, vals: barVals } : { domain: [0, 0], bands: names },
+        y: horiz ? { domain: [0, 0], bands: names, reverse: true } : { domain: [lo, hi * 1.04], label: vLabel, vals: barVals },
         legend: split ? col.legend : undefined,
       });
+      const callouts: { x: number; y: number; text: string }[] = [];
       const band = Math.abs((horiz ? f.sy(1) - f.sy(0) : f.sx(1) - f.sx(0)));
       // one colour per segment, as the colourer gives it (fixed colours, slot order)
       const segColor = segs.map((sg, j) => {
@@ -112,7 +116,14 @@ function buildBar(ctx: PlotCtx): Model {
           const base = stack ? (s.v >= 0 ? pos : neg) : 0;
           const end = base + s.v;
           if (stack) s.v >= 0 ? (pos = end) : (neg = end);
-          const color = catCol && s.rows.length ? catCol.of(s.rows[0]) : segColor[j];
+          const color = fc && !fc.has(codes[i]) ? th.other : catCol && s.rows.length ? catCol.of(s.rows[0]) : segColor[j];
+          if (fc?.has(codes[i]) && j === c.length - 1 && isNum(totals.get(codes[i])!)) {
+            // one bar per category here (no split): its end is the total
+            const tv = totals.get(codes[i])!;
+            const e = horiz ? f.sx(end) : f.sy(end);
+            const mid = horiz ? f.sy(i) : f.sx(i);
+            callouts.push(horiz ? { x: e + (tv < 0 ? -5 : 5), y: mid, text: fnum(tv) } : { x: mid, y: e + (tv < 0 ? 8 : -8), text: fnum(tv) });
+          }
           const c0 = (horiz ? f.sy(i) : f.sx(i)) - bw / 2 + (stack ? 0 : j * (sub + gap));
           const width = stack ? bw : sub;
           const a = horiz ? f.sx(base) : f.sy(base);
@@ -136,6 +147,7 @@ function buildBar(ctx: PlotCtx): Model {
           else boxes.add(c0, Math.min(a, b), width, Math.abs(b - a), s.rows, () => ({ x: c0 + width / 2, y: b, title: names[i], lines: [[label2 || vLabel, fnum(s.v)], ['Rows', String(s.rows.length)]], color }));
         });
       });
+      for (const cl of callouts) callout(g, th, cl.text, cl.x, cl.y, horiz ? 'left' : 'center');
     },
     hit(x, y) {
       const b = boxes.at(x, y);
@@ -153,6 +165,8 @@ interface Series {
   ys: number[];
   rows: number[][];
   dash?: number[];
+  /** the tile highlights some series: is this one of them (undefined: no highlight) */
+  focus?: boolean;
 }
 
 function lineSeries(ctx: PlotCtx, x: Column, ys: Column[], by: Column | undefined, agg: string): Series[] {
@@ -162,6 +176,8 @@ function lineSeries(ctx: PlotCtx, x: Column, ys: Column[], by: Column | undefine
   const col = colorer(ctx, by);
   // oil, gas and water rate columns take their fluid colours (domain colours on)
   const fluid = fluidSeriesColors(th, ys.map((c) => c.name));
+  // highlight: series of the series column, else y columns by name
+  const byName = col.focus ? null : focusNames(th, ys.map((c) => c.name));
   groups.forEach(([code, rs], gi) => {
     ys.forEach((yc, yi) => {
       const sorted = sortRows(rs, x);
@@ -190,8 +206,9 @@ function lineSeries(ctx: PlotCtx, x: Column, ys: Column[], by: Column | undefine
         }
       }
       const name = [code >= 0 ? by!.labels![code] : '', ys.length > 1 || code < 0 ? yc.name : ''].filter(Boolean).join(' · ');
-      const color = code >= 0 && ys.length === 1 ? col.of(rs[0]) : fluid && code < 0 ? fluid[yi] : catColor(th, code >= 0 ? gi * ys.length + yi : yi);
-      out.push({ name, color, xs, ys: vs, rows: rr });
+      const focus = col.focus ? col.focus(rs[0]) : byName ? byName(yc.name) : undefined;
+      const color = focus === false ? th.other : code >= 0 && ys.length === 1 ? col.of(rs[0]) : fluid && code < 0 ? fluid[yi] : catColor(th, code >= 0 ? gi * ys.length + yi : yi);
+      out.push({ name, color, xs, ys: vs, rows: rr, focus });
     });
   });
   return out;
@@ -273,9 +290,23 @@ function buildLine(ctx: PlotCtx, area = false): Model {
     });
   }
   const panelSeries = panels.map((names) => series.filter((s) => names.some((n) => s.name === n || s.name.endsWith(` · ${n}`) || (ys.length === 1))));
+  // highlight: grey context first, the named series over it; the named ones are labelled at their ends
+  const hl = series.some((s) => s.focus !== undefined);
+  if (hl) panelSeries.forEach((ss) => ss.sort((a, b) => Number(!!a.focus) - Number(!!b.focus)));
+  const endValues = !area && !!ctx.opt<boolean>('endvalues');
+  const labelled = (ss: Series[]) => (hl ? ss.filter((s) => s.focus) : ss);
   // a few series per panel are named at their line ends (in a gutter), so they need no legend
-  const direct = (ss: Series[]) => !area && ss.length <= 4 && (ss.length > 1 || (!!by && ss.length === 1));
+  const direct = (ss: Series[]) => {
+    const n = labelled(ss).length;
+    return !area && n <= (hl ? 6 : 4) && (n > 1 || ((!!by || hl || endValues) && n === 1));
+  };
   const allDirect = panelSeries.every(direct);
+  // the values drawn in each panel: stat references (mean, P50) are of these
+  const panelVals = panelSeries.map((ss) => Float64Array.from(ss.flatMap((s) => s.ys)));
+  const endText = (s: Series, i: number) => {
+    const v = endValues && isNum(s.ys[i]) ? fnum(s.ys[i]) : '';
+    return s.name && v ? `${s.name}  ${v}` : s.name || v;
+  };
   // many series: the coloured ones are named and the grey rest fold into one "Other" (frame's foldLegend)
   const coloured = series.filter((s) => s.color !== th.other).length;
   const legend: LegendItem[] = allDirect ? [] : series.length <= 24 || coloured <= 12 ? series.map((s) => ({ label: s.name, color: s.color, kind: area ? 'box' : 'line' })) : [];
@@ -288,7 +319,12 @@ function buildLine(ctx: PlotCtx, area = false): Model {
       panels.forEach((names, pi) => {
         const ss = panelSeries[pi];
         const named = direct(ss);
-        const gutter = named ? Math.min(w * 0.3, Math.max(...ss.map((s) => g.measureText(s.name).width)) + 16) : 0;
+        const lastOf = (s: Series) => {
+          let i = s.ys.length - 1;
+          while (i > 0 && !isNum(s.ys[i])) i--;
+          return i;
+        };
+        const gutter = named ? Math.min(w * 0.3, Math.max(...labelled(ss).map((s) => g.measureText(endText(s, lastOf(s))).width)) + 16) : 0;
         const vals = area ? [...stackTop[stackTop.length - 1].values(), 0] : ss.flatMap((s) => s.ys);
         let dom = logY ? extentOf(vals.filter((v) => v > 0)) : extentOf(vals);
         if (!logY && dom[0] > 0 && dom[0] < dom[1] * 0.4) dom = [0, dom[1]];
@@ -297,9 +333,11 @@ function buildLine(ctx: PlotCtx, area = false): Model {
         const unit = ys.find((c) => names.includes(c.name))?.unit;
         const f = frame(g, w, ph, th, {
           x: { type: axisType(x), domain: extentOf(series.flatMap((s) => s.xs)), label: pi === panels.length - 1 ? label(x) : undefined, hidden: pi < panels.length - 1 },
-          y: { type: logY ? 'log' : 'linear', domain: dom, label: names.length === 1 ? label(ys.find((c) => c.name === names[0])) : unit ?? '' },
+          y: { type: logY ? 'log' : 'linear', domain: dom, label: names.length === 1 ? label(ys.find((c) => c.name === names[0])) : unit ?? '', vals: area ? undefined : panelVals[pi] },
           legend: pi === 0 ? legend : undefined,
           right: gutter,
+          // y references on the first panel (one unit); time markers across every panel
+          refs: pi === 0 ? 'xy' : 'x',
         });
         frames.push({ ...f, top: f.top + pi * ph, bottom: f.bottom + pi * ph, inside: (px, py) => f.inside(px, py - pi * ph) });
         if (area) {
@@ -324,23 +362,24 @@ function buildLine(ctx: PlotCtx, area = false): Model {
           for (const s of ss) {
             const px = s.xs.map((v) => f.sx(v));
             const py = s.ys.map((v) => f.sy(v));
+            const context = s.focus === false;
             if (ss.length === 1 && !logY) wash(g, px, py, f.bottom, s.color);
-            polyline(g, px, py, dimIf(ctx, s.color), 2);
+            // many grey context lines read as one texture: lighter still
+            polyline(g, px, py, dimIf(ctx, context && ss.length > 10 ? withAlpha(s.color, 0.6) : s.color), context ? 1.25 : 2);
             px.forEach((xx, i) => {
               if (!isNum(py[i])) return;
               const m = ctx.marked && s.rows[i].some((r) => ctx.marked![r]);
               if (m) dot(g, xx, py[i] + 0, 3.5, th.mark, th.surface);
-              else if (markers || s.xs.length < 40) dot(g, xx, py[i], 2.5, s.color, th.surface);
+              else if (!context && (markers || s.xs.length < 40)) dot(g, xx, py[i], 2.5, s.color, th.surface);
               pts.push(xx, py[i] + pi * ph, s.rows[i][0]);
             });
           }
           // the latest value of each series stands out; few series are named in the right gutter
-          const ends = ss.map((s) => {
-            let i = s.ys.length - 1;
-            while (i > 0 && !isNum(s.ys[i])) i--;
+          const ends = labelled(ss).map((s) => {
+            const i = lastOf(s);
             return { s, i, x: f.sx(s.xs[i]), y: isNum(s.ys[i]) ? f.sy(s.ys[i]) : Number.NaN };
           }).filter((e) => isNum(e.y) && isNum(e.x));
-          if (ss.length <= 4) for (const e of ends) dot(g, e.x, e.y, 3.5, dimIf(ctx, e.s.color), th.surface, 1.5);
+          if (ends.length <= (hl ? 6 : 4)) for (const e of ends) dot(g, e.x, e.y, 3.5, dimIf(ctx, e.s.color), th.surface, 1.5);
           if (named) {
             g.font = FONT;
             g.textAlign = 'left';
@@ -358,7 +397,7 @@ function buildLine(ctx: PlotCtx, area = false): Model {
                 g.stroke();
               }
               g.fillStyle = th.ink2;
-              g.fillText(clip(g, e.s.name, gutter - 10), lx, ys2[k]);
+              g.fillText(clip(g, endText(e.s, e.i), gutter - 10), lx, ys2[k]);
             });
           }
         }
@@ -430,7 +469,11 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
   const logy = opts.logy ?? !!ctx.opt<boolean>('logy');
   const fitKind = ctx.opt<string>('fit') ?? 'none';
   const rows = validRows(ctx.rows, x, y).filter((r) => (!logx || x.data[r] > 0) && (!logy || y.data[r] > 0));
-  const col = colorer(ctx, cc);
+  const col0 = colorer(ctx, cc);
+  // highlight: on the colour column (the colourer greys the rest), else on the label column (wells by name)
+  const lf = !col0.focus && lab ? focusCodes(th, lab) : null;
+  const isFocus = col0.focus ?? (lf ? (r: number) => lf.has(lab!.data[r]) : null);
+  const col = lf ? { ...col0, of: (r: number) => (lf.has(lab!.data[r]) ? col0.of(r) : th.other) } : col0;
   const big = rows.length > 20_000;
   const mk = markerFor(rows.length, 4);
   const baseR = ctx.opt<number>('size') ?? (big ? 1.4 : mk.r);
@@ -470,7 +513,8 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
       g.rect(f.left, f.top, f.right - f.left, f.bottom - f.top);
       g.clip();
       opts.under?.(g, f);
-      const order = sc ? sortRows(rows, sc).reverse() : rows; // big bubbles first
+      let order = sc ? sortRows(rows, sc).reverse() : rows; // big bubbles first
+      if (isFocus) order = Int32Array.from([...order.filter((r) => !isFocus(r)), ...order.filter((r) => isFocus(r))]); // context under focus
       const marked = ctx.marked;
       for (let i = 0; i < order.length; i++) {
         const r = order[i];
@@ -500,9 +544,9 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
         }
         polyline(g, xs, yv, ft.color, 2, [6, 4]);
       }
-      if (lab && rows.length <= 2000) {
-        // biggest (or marked) first; labels that would collide are left to the tooltip
-        const pri = (sc ? sortRows(rows, sc).reverse() : rows).slice().sort((a, b) => (marked?.[b] ?? 0) - (marked?.[a] ?? 0));
+      if (lab && (rows.length <= 2000 || isFocus)) {
+        // biggest (or marked) first; labels that would collide are left to the tooltip; with a highlight only the highlighted
+        const pri = (sc ? sortRows(rows, sc).reverse() : rows).filter((r) => !isFocus || isFocus(r)).sort((a, b) => (marked?.[b] ?? 0) - (marked?.[a] ?? 0));
         placeLabels(g, Array.from(pri, (r) => ({ x: f.sx(x.data[r]), y: f.sy(y.data[r]), text: fval(lab, r), r: rad(r) })), th, f, 40);
       }
       opts.over?.(g, f);
@@ -1342,7 +1386,7 @@ export const BASIC: PlotDef[] = [
   {
     id: 'line', name: 'Line chart', group: 'basic', glyph: 'line', blurb: 'Rates and other values over time or depth, per well or series; one panel per unit',
     roles: [{ key: 'x', label: 'X', kind: 'numdate', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true, multi: true }, { key: 'series', label: 'Series', kind: 'cat' }],
-    options: [{ key: 'agg', label: 'Same x', type: 'select', default: 'sum', options: [['sum', 'Sum'], ['mean', 'Mean'], ['max', 'Max'], ['none', 'Keep all']] }, LOGY, { key: 'markers', label: 'Markers', type: 'bool', default: false }],
+    options: [{ key: 'agg', label: 'Same x', type: 'select', default: 'sum', options: [['sum', 'Sum'], ['mean', 'Mean'], ['max', 'Max'], ['none', 'Keep all']] }, LOGY, { key: 'markers', label: 'Markers', type: 'bool', default: false }, { key: 'endvalues', label: 'Last values', type: 'bool', default: false }],
     interaction: 'xy', sample: { dataset: 'production', bind: { x: 'date', y: ['oil_rate', 'water_rate'], series: 'platform' } }, build: (c) => buildLine(c),
   },
   {

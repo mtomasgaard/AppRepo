@@ -31,6 +31,7 @@ import json
 import random
 import re
 import string
+from datetime import date as _date
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,14 @@ WIDGET_OPTIONS = {
 TABLE_HELP = ("bars: numeric columns of the table drawn as in-cell bars (scaled to the largest value in view), e.g. [\"cum_oil\"]; "
               "spark: a trend column per row from another dataset joined on a category column both have, "
               "{\"dataset\": \"production\", \"key\": \"well\", \"x\": \"date\", \"y\": \"oil_rate\"}.")
+LOOK_HELP = ("highlight: categories to bring forward, comma separated (wells, platforms: labels of a category column the tile binds, "
+             "or y column names on a line chart); the rest goes grey and the highlighted ones are named. "
+             "refs: reference lines and bands on the axes, a list of {\"y\" or \"x\": value, label?, color?}; the value is a number, "
+             "a date on a time axis (\"2030-01-01\"), a statistic of what the axis shows (mean, median, p10, p50, p90, min, max; "
+             "P10 is the high case, as on S-curves) or a [from, to] band of those, e.g. "
+             "[{\"y\": 0.15, \"label\": \"Cut-off\"}, {\"y\": \"mean\"}, {\"x\": [\"2030-01-01\", \"2032-01-01\"], \"label\": \"Plateau\"}]. "
+             "A value outside the data widens the axis to show it.")
+REF_STATS = {"mean", "avg", "average", "median", "p50", "p10", "p90", "min", "max"}
 KPI_HELP = ("value: a number column (sum / mean / ...) or a category column (agg count or distinct: how many wells ...); "
             "x: a date or number column gives a sparkline and, with at last, the latest step; format auto / int / dec1 / dec2 / pct (a fraction "
             "shown as %) / compact; unit and caption replace the column's unit and the 'sum of column' line. With x and at last, a chip shows "
@@ -519,7 +528,7 @@ class Canvas:
                     raise OpError(f"option {k!r} must be one of {o['choices']}")
                 v = str(v)
             else:
-                v = "" if v is None else str(v)
+                v = ", ".join(map(str, v)) if isinstance(v, list) else str(v)  # highlight may come as a list
             out[k] = v
         return out
 
@@ -596,7 +605,9 @@ class Canvas:
     def describe_plot(self, plot: str) -> dict:
         """A library plot (its roles, options and sample binding), or a tile kind (kpi, table, crosstab, filter, text, image, section: its roles and options)."""
         if plot in self.plots:
-            return self.plots[plot]
+            p = self.plots[plot]
+            keys = {o["key"] for o in p.get("options", [])}
+            return {**p, "help": LOOK_HELP} if keys & {"highlight", "refs"} else p
         if plot in KINDS and plot != "plot":
             out = {"kind": plot, "roles": WIDGET_ROLES.get(plot, []), "options": WIDGET_OPTIONS.get(plot, []), "size": list(SIZE[plot])}
             if plot == "kpi":
@@ -683,7 +694,10 @@ class Canvas:
             if not b and ds == p["sample"]["dataset"]:
                 b = p["sample"]["bind"]
             elif b and ds == p["sample"]["dataset"]:
-                b = {**{k: v for k, v in p["sample"]["bind"].items() if k not in b}, **b}
+                # a partial binding on the sample dataset takes the sample's *required* roles it lacks, never its
+                # optional ones (a colour, series or size nobody asked for)
+                req = {r["key"] for r in p["roles"] if r.get("required")}
+                b = {**{k: v for k, v in p["sample"]["bind"].items() if k not in b and k in req}, **b}
             wd["dataset"] = ds
             wd["bind"] = {k: v for k, v in self._check_bind(kind, p, ds, b).items() if v}
             o = options if options is not None else (p["sample"].get("opts", {}) if ds == p["sample"]["dataset"] else {})
@@ -851,13 +865,63 @@ class Canvas:
             raise OpError("agg distinct counts the different values of a column: bind value")
 
     def _check_column_opts(self, wd: dict) -> None:
-        """options that name a column (trellis): a category column of the tile's dataset"""
-        t = (wd.get("opts") or {}).get("trellis")
-        if not t:
-            return
-        cats = [n for n, c in self.columns(wd.get("dataset") or "").items() if c.get("kind") == "cat"]
-        if t not in cats:
-            raise OpError(f"trellis takes a category column of {wd.get('dataset')}: {cats}")
+        """options that name columns or values: trellis (a category column), highlight (its labels), refs (values on the axes)"""
+        o = wd.get("opts") or {}
+        cols = self.columns(wd.get("dataset") or "")
+        t = o.get("trellis")
+        if t:
+            cats = [n for n, c in cols.items() if c.get("kind") == "cat"]
+            if t not in cats:
+                raise OpError(f"trellis takes a category column of {wd.get('dataset')}: {cats}")
+        hl = o.get("highlight")
+        if hl:
+            want = [x.strip() for x in str(hl).split(",") if x.strip()]
+            bound = [n for v in (wd.get("bind") or {}).values() for n in (v if isinstance(v, list) else [v]) if n]
+            names: list[str] = []
+            for n in bound:
+                c = cols.get(n) or {}
+                if c.get("kind") == "cat":
+                    names += c.get("labels") or []
+            y = (wd.get("bind") or {}).get("y")
+            if wd.get("plot") == "line" and y:
+                names += y if isinstance(y, list) else [y]
+            low = {n.lower() for n in names if n}
+            bad = [x for x in want if x.lower() not in low]
+            if bad:
+                cat_cols = [n for n in bound if (cols.get(n) or {}).get("kind") == "cat"]
+                hint = f"labels of {cat_cols}: {sorted(set(names), key=_natural)[:30]}" if cat_cols else "bind a category column (colour, series, label) to highlight its labels"
+                raise OpError(f"highlight: {bad} not found; it takes {hint}")
+            o["highlight"] = ", ".join(want)
+        refs = o.get("refs")
+        if refs not in (None, "", []):
+            if isinstance(refs, dict):
+                refs = o["refs"] = [refs]
+            if not isinstance(refs, list) or len(refs) > 12:
+                raise OpError("refs takes a list of up to 12 references: " + LOOK_HELP)
+            for r in refs:
+                if not isinstance(r, dict) or sum(k in r for k in ("x", "y")) != 1:
+                    raise OpError(f"each ref has one of x or y: {r!r}; " + LOOK_HELP)
+                extra = set(r) - {"x", "y", "label", "color"}
+                if extra:
+                    raise OpError(f"a ref takes x or y, label, color: not {sorted(extra)}")
+                v = r.get("x", r.get("y"))
+                if isinstance(v, list) and len(v) != 2:
+                    raise OpError(f"a band takes [from, to]: {v!r}")
+                for x in v if isinstance(v, list) else [v]:
+                    if isinstance(x, bool) or not isinstance(x, (int, float, str)):
+                        raise OpError(f"a ref value is a number, a date, or one of {sorted(REF_STATS)}: {x!r}")
+                    if isinstance(x, str) and x.strip().lower() not in REF_STATS:
+                        try:
+                            float(x)
+                        except ValueError:
+                            try:
+                                _date.fromisoformat(x.strip()[:10])
+                            except ValueError as exc:
+                                raise OpError(f"a ref value is a number, a date (2030-01-01), or one of {sorted(REF_STATS)}: {x!r}") from exc
+                if "label" in r and (not isinstance(r["label"], str) or len(r["label"]) > 60):
+                    raise OpError("a ref label is text of up to 60 characters")
+                if "color" in r and not isinstance(r["color"], str):
+                    raise OpError("a ref color is a CSS colour, e.g. \"#c0392b\"")
 
     def _looks(self, wd: dict, frame: str | None, hide_title: bool | None, locked: bool | None, subtitle: str | None = None) -> None:
         if subtitle is not None:

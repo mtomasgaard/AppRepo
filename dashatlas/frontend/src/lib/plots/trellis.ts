@@ -7,7 +7,7 @@
 import { rowsBy } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import { codesOf } from './basic';
-import { clip, drawLegend, FONT, FONT_B, legendHeight, message, type LegendItem } from './kit';
+import { clip, drawLegend, drawModel, FONT, FONT_B, legendHeight, message, type LegendItem } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef, Selection } from './types';
 
 export const TRELLIS_MAX = 24;
@@ -50,10 +50,12 @@ export function trellis(def: PlotDef, ctx: PlotCtx, by: Column): Model {
     return [...out.values()];
   };
   const theme = { ...ctx.theme, legendSink: sink };
-  const panels: Panel[] = shown.map((k) => ({
-    name: by.labels![k], x: 0, y: 0, w: 0, h: 0,
-    model: def.build({ ...ctx, rows: Int32Array.from(groups.get(k) ?? []), theme }),
-  }));
+  const panels: Panel[] = shown.map((k) => {
+    const rows = Int32Array.from(groups.get(k) ?? []);
+    // stat references per panel (each panel's own mean / P50)
+    const pt = theme.refData ? { ...theme, refData: { cols: theme.refData.cols, rows } } : theme;
+    return { name: by.labels![k], x: 0, y: 0, w: 0, h: 0, model: def.build({ ...ctx, rows, theme: pt }) };
+  });
   let measured = false;
   const th = ctx.theme;
   const at = (px: number, py: number) => panels.find((p) => px >= p.x && px <= p.x + p.w && py >= p.y && py <= p.y + p.h);
@@ -63,7 +65,7 @@ export function trellis(def: PlotDef, ctx: PlotCtx, by: Column): Model {
       // the legend items are known once the panels have drawn: measure them once, off screen
       if (!measured) {
         const off = document.createElement('canvas').getContext('2d');
-        if (off) for (const p of panels) if (!p.model.empty) p.model.draw(off, Math.max(60, w / 2), Math.max(60, h / 2), view);
+        if (off) for (const p of panels) if (!p.model.empty) drawModel(p.model, off, Math.max(60, w / 2), Math.max(60, h / 2), view);
         measured = true;
       }
       const legend = merged();
@@ -91,7 +93,7 @@ export function trellis(def: PlotDef, ctx: PlotCtx, by: Column): Model {
         g.rect(0, 0, p.w, p.h);
         g.clip();
         if (p.model.empty) message(g, p.w, p.h, th, p.model.empty);
-        else p.model.draw(g, p.w, p.h, view);
+        else drawModel(p.model, g, p.w, p.h, view);
         g.restore();
       });
       if (legend.length > 1) drawLegend(g, w, th, legend, null, 4);

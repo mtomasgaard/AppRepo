@@ -119,6 +119,23 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
 - **Subtitle:** `subtitle` on any tile but an image is a short line after the title in lighter ink:
   the measure, unit or filter (`"subtitle": "Sm3/d · producers"`). Keep the title short and put
   that detail here rather than in the title; `update_widget` with `"subtitle": ""` removes it.
+- **Highlight (focus + context):** `"options": {"highlight": "A-03, A-07"}` brings those categories
+  forward and greys the rest: labels of a category column the tile binds (series, colour, label,
+  the bar category; on a line without series, y column names). Highlighted lines and bars are
+  named or valued directly, so the legend goes. Use it when the story is about a few wells among
+  many, rather than a separate chart per well. A line chart's `"endvalues": true` writes each
+  named series' last value at its end.
+- **Reference lines and bands:** every plot with x / y axes takes `"options": {"refs": [...]}`, each
+  `{"y" or "x": value, "label"?, "color"?}`. The value is a number, a date on a time axis
+  (`"2030-01-01"`), a statistic of what the axis shows (`mean`, `median`, `p10`, `p50`, `p90`,
+  `min`, `max`; P10 is the high case) or a `[from, to]` band. Use them for cut-offs, targets,
+  plans and events: `[{"y": 2600, "label": "Target"}, {"y": "mean"}, {"x": ["2030-01-01", "2032-01-01"], "label": "Plateau"}]`.
+  Values must be in the axis's units (`describe_dataset` gives them): a value far off the data
+  is only flagged at the edge with an arrow.
+- **Well symbols:** `map`, `section` and `scene3d` take a `symbol` role, a well-type column (`type`
+  or `status`): oil producers filled dots, gas with rays, injectors down triangles, dry / P&A
+  crossed circles, exploration open circles, in their fluid colours unless `color` is bound.
+  Prefer it to colouring wells by type.
 
 ## Tiles and layout
 
