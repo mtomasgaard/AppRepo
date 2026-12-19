@@ -38,7 +38,12 @@ function buildTornado(ctx: PlotCtx): Model {
       g.font = FONT;
       const labW = Math.min(w * 0.35, Math.max(...items.map((it) => g.measureText(it.name).width)) + 12);
       const xs = items.flatMap((it) => [it.lo, it.hi]).concat(b0);
-      const [a, b] = extentOf(xs, 0.12);
+      // room for the value labels outside both ends, in pixels, so they never meet the names
+      const valW = Math.max(...items.flatMap((it) => [g.measureText(fnum(it.lo)).width, g.measureText(fnum(it.hi)).width])) + 10;
+      const plotW = Math.max(60, w - labW - 30);
+      const [mn, mx] = extentOf(xs);
+      const pad = ((mx - mn || 1) * valW) / Math.max(20, plotW - 2 * valW);
+      const [a, b] = [mn - pad, mx + pad];
       g.save();
       g.translate(labW, 0);
       const f = frame(g, w - labW, h, th, {
@@ -119,7 +124,7 @@ function buildTornadoMC(ctx: PlotCtx): Model {
     items = items.map((it) => ({ ...it, r: (Math.sign(it.r) * it.r * it.r) / tot }));
   }
   items.sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
-  const neg = lutColor('diverging', 0.12), pos = lutColor('diverging', 0.88);
+  const neg = lutColor('diverging', 0.2), pos = lutColor('diverging', 0.8);
   const boxes = new Boxes();
   const xLab = method === 'variance' ? `Share of variance of ${out.name}` : `${method === 'pearson' ? 'Pearson' : 'Rank'} correlation with ${out.name}`;
   return {

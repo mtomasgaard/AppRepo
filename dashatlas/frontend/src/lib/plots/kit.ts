@@ -16,8 +16,13 @@ import type { Column } from '$lib/data/types';
 import { isNum } from '$lib/data/stats';
 import type { Hit, PlotCtx, Selection } from './types';
 
-export const FONT = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
-export const FONT_B = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+const FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+export const FONT = `11px ${FAMILY}`;
+export const FONT_B = `600 11px ${FAMILY}`;
+/** tick labels: a half step smaller than text, so data and titles lead */
+export const FONT_TICK = `10.5px ${FAMILY}`;
+/** axis titles */
+export const FONT_TITLE = `500 11px ${FAMILY}`;
 
 // ------------------------------------------------------------------ formats
 const f3 = format('.3~r');
@@ -118,8 +123,7 @@ export function makeScale(ax: AxisSpec, r0: number, r1: number): Scale {
     const s = ((v: number) => sc(v)) as Scale;
     s.invert = (px) => +sc.invert(px);
     s.ticks = sc.ticks(n).map((d) => +d);
-    const tf = sc.tickFormat(n);
-    s.fmt = ax.fmt ?? ((v) => tf(new Date(v)));
+    s.fmt = ax.fmt ?? timeFmt(s.ticks);
     s.domain = sc.domain().map((d) => +d) as [number, number];
     return s;
   }
@@ -133,6 +137,27 @@ export function makeScale(ax: AxisSpec, r0: number, r1: number): Scale {
   s.fmt = ax.fmt ?? ((v) => (span >= 1e4 ? tf(v).replace('G', 'B') : fnum(v)));
   s.domain = sc.domain() as [number, number];
   return s;
+}
+
+/** Short time tick labels: years as 2024, months as Mar (January as its year), days as Mar 05. */
+function timeFmt(ticks: number[]): (v: number) => string {
+  const step = ticks.length > 1 ? ticks[1] - ticks[0] : 365 * 864e5;
+  const day = 864e5;
+  if (step >= 360 * day) return (v) => String(new Date(v).getUTCFullYear());
+  if (step >= 28 * day)
+    return (v) => {
+      const d = new Date(v);
+      return d.getUTCMonth() === 0 ? String(d.getUTCFullYear()) : MONTHS[d.getUTCMonth()];
+    };
+  if (step >= day)
+    return (v) => {
+      const d = new Date(v);
+      return `${MONTHS[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2, '0')}`;
+    };
+  return (v) => {
+    const d = new Date(v);
+    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  };
 }
 
 /** min / max of a column over rows (finite values; with optional padding fraction) */
@@ -201,6 +226,11 @@ export interface FrameSpec {
   right?: number;
   top?: number;
   xTop?: boolean;
+  /**
+   * Gridlines: across value axes only. Default: none along a band (category) axis, none along
+   * time on line charts, both ways on crossplots.
+   */
+  grid?: 'x' | 'y' | 'xy' | 'none';
 }
 
 export interface Frame {
@@ -285,110 +315,160 @@ export function placeLabels(
   }
 }
 
-/** Axes, grid, labels and legend; returns the scales of the plot area. */
+/** Legend items with every series drawn in the neutral "other" colour folded into one "Other". */
+export function foldLegend(items: LegendItem[] | undefined, th: ChartTheme): LegendItem[] | undefined {
+  if (!items) return items;
+  const keep = items.filter((it) => it.color !== th.other);
+  const rest = items.filter((it) => it.color === th.other);
+  if (rest.length <= 1 || keep.length === 0) return items;
+  return [...keep, { label: 'Other', color: th.other, kind: rest[0].kind }];
+}
+
+const Y_TITLE = 20;
+
+/**
+ * Axes, grid, labels and legend; returns the scales of the plot area.
+ * Style: horizontal axis titles (the y title sits over its tick labels, the x title at the end of
+ * its axis), gridlines only across value axes, a single baseline, no tick marks or box.
+ */
 export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: ChartTheme, spec: FrameSpec): Frame {
-  g.font = FONT;
+  const legend = foldLegend(spec.legend, th);
+  g.font = FONT_TICK;
   // y tick labels decide the left margin
   const yTmp = makeScale(spec.y, 0, Math.max(40, h - 40));
-  const yLabW = spec.y.hidden ? 0 : Math.max(18, ...yTmp.ticks.map((t) => textW(g, yTmp.fmt(t))));
-  const legendH = legendHeight(g, w, spec.legend, spec.gradient);
-  const top = (spec.top ?? 8) + legendH + (spec.xTop ? 22 : 0);
-  const left = Math.min(w * 0.4, 8 + yLabW + 6 + (spec.y.label ? 16 : 0));
-  const bottom = h - (spec.xTop ? 8 : 6 + 16 + (spec.x.label ? 15 : 0) + (spec.x.hidden ? -16 : 0));
-  const right = w - 10 - (spec.right ?? 0);
+  const yLabW = spec.y.hidden ? 0 : Math.max(14, ...yTmp.ticks.map((t) => textW(g, yTmp.fmt(t))));
+  const legendH = legendHeight(g, w, legend, spec.gradient);
+  const yTitle = !!spec.y.label && !spec.y.hidden;
+  const xTitle = !!spec.x.label && !spec.x.hidden;
+  const top0 = (spec.top ?? 8) + legendH;
+  const top = top0 + (spec.xTop ? 18 + (xTitle || yTitle ? Y_TITLE : 0) : yTitle ? Y_TITLE : 2);
+  const left = Math.min(w * 0.4, 8 + yLabW + 8);
+  const bottom = h - (spec.xTop ? 8 : spec.x.hidden ? 6 : 6 + 16 + (xTitle ? 15 : 0));
+  const right = w - 12 - (spec.right ?? 0);
   const sx = makeScale(spec.x, left, right);
   const sy = makeScale(spec.y, bottom, top);
+  const mode = spec.grid ?? (spec.y.bands ? 'x' : spec.x.bands || spec.x.type === 'time' ? 'y' : 'xy');
   // grid
   g.lineWidth = 1;
   g.strokeStyle = th.grid;
   g.beginPath();
-  if (!spec.y.hidden)
+  if (!spec.y.hidden && (mode === 'y' || mode === 'xy'))
     for (const t of sy.ticks) {
       const y = Math.round(sy(t)) + 0.5;
-      if (y < top - 1 || y > bottom + 1) continue;
+      if (y < top - 1 || y > bottom - 1) continue;
       g.moveTo(left, y);
       g.lineTo(right, y);
     }
-  if (!spec.x.hidden)
+  if (!spec.x.hidden && (mode === 'x' || mode === 'xy'))
     for (const t of sx.ticks) {
       const x = Math.round(sx(t)) + 0.5;
-      if (x < left - 1 || x > right + 1) continue;
+      if (x < left + 1 || x > right + 1) continue;
       g.moveTo(x, top);
       g.lineTo(x, bottom);
     }
   g.stroke();
-  // axes lines
+  // one baseline: the category axis of horizontal bars, else the x axis
   g.strokeStyle = th.axis;
   g.beginPath();
-  g.moveTo(left + 0.5, top);
-  g.lineTo(left + 0.5, bottom + 0.5);
-  const ax = spec.xTop ? top + 0.5 : bottom + 0.5;
-  g.moveTo(left, ax);
-  g.lineTo(right, ax);
+  if (spec.y.bands) {
+    g.moveTo(left + 0.5, top);
+    g.lineTo(left + 0.5, bottom);
+  } else {
+    const ax = spec.xTop ? top + 0.5 : Math.round(bottom) + 0.5;
+    g.moveTo(left, ax);
+    g.lineTo(right, ax);
+  }
   g.stroke();
   // tick labels
   g.fillStyle = th.ink2;
-  g.font = FONT;
+  g.font = FONT_TICK;
   if (!spec.y.hidden) {
     g.textAlign = 'right';
     g.textBaseline = 'middle';
-    for (const t of sy.ticks) {
+    let lastY = Infinity;
+    const ticks = [...sy.ticks].sort((a, b) => sy(b) - sy(a));
+    for (const t of ticks) {
       const y = sy(t);
       if (y < top - 1 || y > bottom + 1) continue;
-      g.fillText(sy.fmt(t), left - 6, y);
+      if (lastY - y < 11) continue; // no collisions (bands on a short axis)
+      g.fillText(clip(g, sy.fmt(t), left - 10), left - 7, y);
+      lastY = y;
     }
   }
   if (!spec.x.hidden) {
-    g.textAlign = 'center';
     g.textBaseline = spec.xTop ? 'bottom' : 'top';
     let lastEnd = -Infinity;
+    const ty = spec.xTop ? top - 5 : bottom + 6;
     for (const t of sx.ticks) {
       const x = sx(t);
       if (x < left - 1 || x > right + 1) continue;
-      const s = sx.fmt(t);
+      // category names shorten to their band rather than vanish
+      const s = spec.x.bands ? clip(g, sx.fmt(t), Math.max(14, Math.abs(sx(1) - sx(0)) - 6)) : sx.fmt(t);
       const tw = textW(g, s);
-      if (x - tw / 2 < lastEnd + 6) continue; // no collisions
-      g.fillText(s, x, spec.xTop ? top - 5 : bottom + 5);
-      lastEnd = x + tw / 2;
+      // keep the end labels inside the tile rather than clipped by it
+      let x0 = x - tw / 2;
+      if (x0 + tw > w - 3) x0 = w - 3 - tw;
+      if (x0 < 2) x0 = 2;
+      if (x0 < lastEnd + 8) continue; // no collisions
+      g.textAlign = 'left';
+      g.fillText(s, x0, ty);
+      lastEnd = x0 + tw;
     }
   }
-  // axis titles
+  // axis titles, horizontal: y over its tick labels, x at the end of its axis
+  g.font = FONT_TITLE;
   g.fillStyle = th.ink2;
-  if (spec.x.label) {
-    g.textAlign = 'center';
-    g.textBaseline = 'bottom';
-    g.fillText(spec.x.label, (left + right) / 2, spec.xTop ? top - 22 + 12 : h - 2);
-  }
-  if (spec.y.label) {
-    g.save();
-    g.translate(10, (top + bottom) / 2);
-    g.rotate(-Math.PI / 2);
-    g.textAlign = 'center';
+  const titleY = spec.xTop ? top0 + 7 : top - 14;
+  if (yTitle) {
+    g.textAlign = 'left';
     g.textBaseline = 'middle';
-    g.fillText(clip(g, spec.y.label, bottom - top), 0, 0);
-    g.restore();
+    g.fillText(clip(g, spec.y.label!, spec.xTop ? w * 0.45 : w - 16), Math.max(4, left - 7 - yLabW), titleY);
   }
-  drawLegend(g, w, th, spec.legend, spec.gradient, spec.top ?? 8);
+  if (xTitle) {
+    g.textAlign = 'right';
+    if (spec.xTop) {
+      g.textBaseline = 'middle';
+      g.fillText(clip(g, spec.x.label!, w * 0.5), right, titleY);
+    } else {
+      g.textBaseline = 'bottom';
+      g.fillText(clip(g, spec.x.label!, right - left), right, h - 2);
+    }
+  }
+  drawLegend(g, w, th, legend, spec.gradient, spec.top ?? 8);
   return {
     sx, sy, left, top, right, bottom, w, h,
     inside: (x, y) => x >= left && x <= right && y >= top && y <= bottom,
   };
 }
 
+const LEG_ROW = 17;
+const itemW = (g: CanvasRenderingContext2D, it: LegendItem) => 15 + textW(g, it.label) + 14;
+
 export function legendHeight(g: CanvasRenderingContext2D, w: number, items?: LegendItem[], grad?: Gradient | null): number {
-  if (grad) return 26;
+  if (grad) return 30;
   if (!items || items.length < 2) return 0;
   g.font = FONT;
   let x = 0, rows = 1;
   for (const it of items) {
-    const iw = 16 + textW(g, it.label) + 12;
+    const iw = itemW(g, it);
     if (x + iw > w - 16 && x > 0) {
       rows++;
       x = 0;
     }
     x += iw;
   }
-  return Math.min(rows, 3) * 16 + 4;
+  return Math.min(rows, 3) * LEG_ROW + 4;
+}
+
+export function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rr = Math.min(r, w / 2, h / 2);
+  g.beginPath();
+  g.moveTo(x + rr, y);
+  g.arcTo(x + w, y, x + w, y + h, rr);
+  g.arcTo(x + w, y + h, x, y + h, rr);
+  g.arcTo(x, y + h, x, y, rr);
+  g.arcTo(x, y, x + w, y, rr);
+  g.closePath();
 }
 
 export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartTheme, items?: LegendItem[], grad?: Gradient | null, top = 8) {
@@ -396,65 +476,83 @@ export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartThem
   g.textBaseline = 'middle';
   g.textAlign = 'left';
   if (grad) {
-    const gw = Math.min(160, w * 0.4);
-    const x0 = w - gw - 12;
-    const y = top + 6;
+    // a rounded ramp, title at its left, low and high values under its ends
+    const gw = Math.min(150, w * 0.38);
+    const x0 = w - gw - 14;
+    const y = top + 5;
     const lut = colormap(grad.map);
-    for (let i = 0; i < gw; i++) {
-      const k = Math.round((i / (gw - 1)) * 255) * 3;
-      g.fillStyle = `rgb(${lut[k]},${lut[k + 1]},${lut[k + 2]})`;
-      g.fillRect(x0 + i, y, 1.5, 8);
+    const gr = g.createLinearGradient(x0, 0, x0 + gw, 0);
+    for (let i = 0; i <= 8; i++) {
+      const k = Math.round((i / 8) * 255) * 3;
+      gr.addColorStop(i / 8, `rgb(${lut[k]},${lut[k + 1]},${lut[k + 2]})`);
     }
+    g.fillStyle = gr;
+    roundRect(g, x0, y, gw, 7, 3.5);
+    g.fill();
     const f = grad.fmt ?? fnum;
+    g.font = FONT_TITLE;
     g.fillStyle = th.ink2;
     g.textAlign = 'right';
-    g.fillText(grad.title, x0 - 8, y + 4);
+    g.fillText(clip(g, grad.title, x0 - 18), x0 - 10, y + 4);
+    g.font = FONT_TICK;
     g.textAlign = 'left';
-    g.fillText(f(grad.lo), x0, y + 16);
+    g.fillText(f(grad.lo), x0, y + 17);
     g.textAlign = 'right';
-    g.fillText(f(grad.hi), x0 + gw, y + 16);
+    g.fillText(f(grad.hi), x0 + gw, y + 17);
     return;
   }
   if (!items || items.length < 2) return;
-  let x = 12, y = top + 6, rows = 1;
-  for (const it of items) {
-    const iw = 16 + textW(g, it.label) + 12;
+  let x = 12, y = top + 7, rows = 1;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const iw = itemW(g, it);
     if (x + iw > w - 4 && x > 12) {
+      if (rows === 3) {
+        // the rest, counted
+        g.fillStyle = th.ink2;
+        g.fillText(`+${items.length - i} more`, x, y);
+        return;
+      }
       rows++;
-      if (rows > 3) break;
       x = 12;
-      y += 16;
+      y += LEG_ROW;
     }
     swatch(g, x, y, it, th);
     g.fillStyle = th.ink2;
-    g.fillText(it.label, x + 14, y);
+    g.fillText(it.label, x + 15, y);
     x += iw;
   }
 }
 
 export function swatch(g: CanvasRenderingContext2D, x: number, y: number, it: LegendItem, th: ChartTheme) {
+  void th;
   g.fillStyle = it.color;
   g.strokeStyle = it.color;
   if (it.kind === 'line' || it.kind === 'dash') {
-    g.lineWidth = 2;
-    g.setLineDash(it.kind === 'dash' ? [4, 3] : []);
+    g.lineWidth = 2.5;
+    g.lineCap = it.kind === 'dash' ? 'butt' : 'round';
+    g.setLineDash(it.kind === 'dash' ? [3.5, 2.5] : []);
     g.beginPath();
-    g.moveTo(x - 1, y);
+    g.moveTo(x, y);
     g.lineTo(x + 10, y);
     g.stroke();
     g.setLineDash([]);
+    g.lineCap = 'butt';
   } else if (it.kind === 'box') {
-    g.fillRect(x, y - 5, 10, 10);
+    roundRect(g, x, y - 4.5, 10, 9, 2.5);
+    g.fill();
   } else {
-    dot(g, x + 5, y, 4, it.color, th.surface);
+    g.beginPath();
+    g.arc(x + 5, y, 4, 0, Math.PI * 2);
+    g.fill();
   }
 }
 
 // ------------------------------------------------------------------ markers
-export function dot(g: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string, ring?: string) {
-  if (ring) {
+export function dot(g: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string, ring?: string, ringW = 1.25) {
+  if (ring && ringW > 0) {
     g.beginPath();
-    g.arc(x, y, r + 1.5, 0, Math.PI * 2);
+    g.arc(x, y, r + ringW, 0, Math.PI * 2);
     g.fillStyle = ring;
     g.fill();
   }
@@ -464,8 +562,19 @@ export function dot(g: CanvasRenderingContext2D, x: number, y: number, r: number
   g.fill();
 }
 
+/**
+ * Marker size for n points: full 4 px dots with a surface ring when sparse, smaller dots with a
+ * hairline ring in clouds, and plain translucent dots in dense clouds (no "bubble wrap").
+ */
+export function markerFor(n: number, base = 4): { r: number; ring: number; alpha: number } {
+  if (n <= 400) return { r: base, ring: 1.25, alpha: 1 };
+  if (n <= 2500) return { r: Math.max(2.5, base - 0.75), ring: 0.75, alpha: 0.95 };
+  if (n <= 12000) return { r: Math.max(2, base - 1.5), ring: 0, alpha: 0.8 };
+  return { r: Math.max(1.5, base - 2), ring: 0, alpha: 0.65 };
+}
+
 export function haloText(g: CanvasRenderingContext2D, s: string, x: number, y: number, ink: string, halo: string) {
-  g.lineWidth = 3;
+  g.lineWidth = 3.5;
   g.strokeStyle = halo;
   g.lineJoin = 'round';
   g.strokeText(s, x, y);
@@ -473,10 +582,10 @@ export function haloText(g: CanvasRenderingContext2D, s: string, x: number, y: n
   g.fillText(s, x, y);
 }
 
-/** rounded top bar (data end rounded 3px, baseline square) */
+/** rounded top bar (data end rounded 4px, baseline square) */
 export function bar(g: CanvasRenderingContext2D, x: number, y0: number, w: number, y1: number, fill: string, horizontal = false) {
   g.fillStyle = fill;
-  const r = 3;
+  const r = 4;
   if (!horizontal) {
     const top = Math.min(y0, y1), h = Math.abs(y1 - y0);
     const up = y1 < y0;
@@ -756,7 +865,7 @@ export function validRows(rows: Int32Array, ...cols: (Column | undefined)[]): In
 /** Draw a message centred (empty states inside a plot) */
 export function message(g: CanvasRenderingContext2D, w: number, h: number, th: ChartTheme, s: string) {
   g.font = FONT;
-  g.fillStyle = th.ink3;
+  g.fillStyle = th.ink2;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(s, w / 2, h / 2);

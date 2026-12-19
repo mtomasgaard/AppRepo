@@ -143,6 +143,65 @@ function scaleBar(g: CanvasRenderingContext2D, s: number, w: number, h: number, 
   g.fillText('N', nx, ny + 6);
 }
 
+/**
+ * Evenly spaced points (simulation cells, any grid rotation, one or many layers) as cells: one
+ * per x/y column with its rows and mean colour value, the spacing and the grid angle. Null for
+ * scattered points (wells).
+ */
+function cellsOf(rows: Int32Array, x: Column, y: Column, v: Column | undefined) {
+  if (rows.length < 64) return null;
+  const at = new Map<string, { cx: number; cy: number; rows: number[]; sum: number; n: number }>();
+  for (const r of rows) {
+    const k = `${x.data[r]},${y.data[r]}`;
+    let c = at.get(k);
+    if (!c) at.set(k, (c = { cx: x.data[r], cy: y.data[r], rows: [], sum: 0, n: 0 }));
+    c.rows.push(r);
+    const val = v && v.kind !== 'cat' ? v.data[r] : Number.NaN;
+    if (isNum(val)) (c.sum += val), c.n++;
+  }
+  const cells = [...at.values()];
+  const m = cells.length;
+  if (m < 64) return null;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const c of cells) (x0 = Math.min(x0, c.cx)), (x1 = Math.max(x1, c.cx)), (y0 = Math.min(y0, c.cy)), (y1 = Math.max(y1, c.cy));
+  const hs = Math.sqrt(((x1 - x0 || 1) * (y1 - y0 || 1)) / m) || 1;
+  const hash = new Map<string, number[]>();
+  const key = (i: number, j: number) => `${i},${j}`;
+  cells.forEach((c, k) => {
+    const kk = key(Math.floor((c.cx - x0) / hs), Math.floor((c.cy - y0) / hs));
+    let a = hash.get(kk);
+    if (!a) hash.set(kk, (a = []));
+    a.push(k);
+  });
+  // nearest neighbour of a sample of cells: spacing and direction
+  const ds: number[] = [];
+  let s4 = 0, c4 = 0;
+  const stride = Math.max(1, Math.floor(m / 1500));
+  for (let k = 0; k < m; k += stride) {
+    const c = cells[k];
+    const i = Math.floor((c.cx - x0) / hs), j = Math.floor((c.cy - y0) / hs);
+    let best = Infinity, bx = 0, by = 0;
+    for (let di = -1; di <= 1; di++)
+      for (let dj = -1; dj <= 1; dj++)
+        for (const o of hash.get(key(i + di, j + dj)) ?? []) {
+          if (o === k) continue;
+          const ex = cells[o].cx - c.cx, ey = cells[o].cy - c.cy;
+          const d = ex * ex + ey * ey;
+          if (d < best) (best = d), (bx = ex), (by = ey);
+        }
+    if (!isFinite(best)) continue;
+    ds.push(Math.sqrt(best));
+    const ang = 4 * Math.atan2(by, bx);
+    s4 += Math.sin(ang);
+    c4 += Math.cos(ang);
+  }
+  if (ds.length < 32) return null;
+  ds.sort((a, b) => a - b);
+  const d = ds[ds.length >> 1];
+  if (!(d > 0) || ds.filter((t) => t > d * 0.7 && t < d * 1.3).length < ds.length * 0.8) return null;
+  return { cells, d, theta: Math.atan2(s4, c4) / 4 };
+}
+
 // ======================================================================== map
 function buildMap(ctx: PlotCtx): Model {
   const x = ctx.col('x'), y = ctx.col('y');
@@ -180,6 +239,10 @@ function buildMap(ctx: PlotCtx): Model {
   if (grid) bx.push(grid.xs[0] - grid.dx / 2, grid.xs[grid.nx - 1] + grid.dx / 2), by.push(grid.ys[0] - grid.dy / 2, grid.ys[grid.ny - 1] + grid.dy / 2);
   const [x0, x1] = extentOf(bx, 0.03), [y0, y1] = extentOf(by, 0.03);
   const pts = new Points(rows.length);
+  // simulation cells: filled cells per column (mean over layers), not a cloud of dots
+  const lat = !grid && !paths.length && !sc && x && y && (!cc || cc.kind !== 'cat') ? cellsOf(rows, x, y, cc) : null;
+  const cellRows = new Map<number, number[]>();
+  if (lat) for (const c of lat.cells) cellRows.set(c.rows[0], c.rows);
   let tf: ReturnType<typeof mapTransform> | null = null;
   const grad: Gradient | null = grid ? { title: `${gv!.name}${gv!.unit ? ` (${gv!.unit})` : ''}`, lo: grid.lo, hi: grid.hi, map: gmap } : col.gradient;
   return {
@@ -230,7 +293,28 @@ function buildMap(ctx: PlotCtx): Model {
       }
       // points (paths: only their ends)
       const marked = ctx.marked;
-      const show = paths.length ? paths.map((p) => p.rows[p.rows.length - 1]) : Array.from(rows);
+      if (lat) {
+        const gr = col.gradient;
+        const tOf = (v: number) => (gr ? 0.12 + 0.88 * ((v - gr.lo) / (gr.hi - gr.lo || 1)) : 0);
+        // one rotated square per cell, a touch larger than the spacing so neighbours close up
+        const half = (lat.d * t.s * 1.04) / 2;
+        const ca = Math.cos(lat.theta) * half, sa = Math.sin(lat.theta) * half;
+        const off = [[ca - sa, -(sa + ca)], [-ca - sa, -(-sa + ca)], [-ca + sa, -(-sa - ca)], [ca + sa, -(sa - ca)]];
+        for (const c of lat.cells) {
+          const px = t.sx(c.cx), py = t.sy(c.cy);
+          if (px < -half * 2 || px > w + half * 2 || py < top - half * 2 || py > h + half * 2) continue;
+          const m = !!marked && c.rows.some((r) => marked[r]);
+          const base = gr && c.n ? lutColor(gr.map, tOf(c.sum / c.n)) : cc ? th.other : catColor(th, 0);
+          g.fillStyle = m ? th.mark : marked ? withAlpha(base, 0.35) : base;
+          g.beginPath();
+          g.moveTo(px + off[0][0], py + off[0][1]);
+          for (let q = 1; q < 4; q++) g.lineTo(px + off[q][0], py + off[q][1]);
+          g.closePath();
+          g.fill();
+          pts.push(px, py, c.rows[0]);
+        }
+      }
+      const show = lat ? [] : paths.length ? paths.map((p) => p.rows[p.rows.length - 1]) : Array.from(rows);
       const order = sc ? show.slice().sort((a, b) => sc.data[b] - sc.data[a]) : show;
       for (const r of order) {
         const px = t.sx(x!.data[r]), py = t.sy(y!.data[r]);
@@ -262,7 +346,12 @@ function buildMap(ctx: PlotCtx): Model {
           if (isNum(z)) lines.push([gv!.name, fnum(z)]);
         }
         const title = lab ? fval(lab, r) : path ? fval(path, r) : undefined;
-        return { x: pts.xs[i], y: pts.ys[i], title, lines, rows: [r], color: col.of(r) };
+        const cr = cellRows.get(r);
+        if (cr && cc && cr.length > 1) {
+          const vs = cr.map((k) => cc.data[k]).filter(isNum);
+          lines[0] = [`${cc.name} (mean of ${cr.length})`, vs.length ? fnum(vs.reduce((a, b) => a + b, 0) / vs.length) : '–'];
+        }
+        return { x: pts.xs[i], y: pts.ys[i], title, lines, rows: cr ?? [r], color: col.of(r) };
       }
       if (grid && tf) {
         const wx = tf.ix(px), wy = tf.iy(py);
@@ -271,7 +360,7 @@ function buildMap(ctx: PlotCtx): Model {
       }
       return null;
     },
-    pick: (sel) => pts.select(sel),
+    pick: (sel) => (lat ? pts.select(sel).flatMap((r) => cellRows.get(r) ?? [r]) : pts.select(sel)),
   };
 }
 

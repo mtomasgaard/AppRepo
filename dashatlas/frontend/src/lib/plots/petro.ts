@@ -476,27 +476,35 @@ interface TLine {
   strong?: boolean;
 }
 /**
- * Template lines (lithology, Sw, BVW, R35...) with labels at their last point inside the frame,
- * spread vertically so they never collide.
+ * Template lines (lithology, Sw, BVW, R35...) labelled along themselves: each label walks back from
+ * the line's end to the first spot inside the frame that no earlier label covers, so lines that
+ * converge at one edge still get readable names (or none, rather than a pile).
  */
-function templates(g: CanvasRenderingContext2D, f: { sx: Scale; sy: Scale; left: number; right: number; top: number; bottom: number }, th: PlotCtx['theme'], lines: TLine[]) {
-  const anchors: { x: number; y: number; text: string; ink: string }[] = [];
+function templates(g: CanvasRenderingContext2D, f: { sx: Scale; sy: Scale; left: number; right: number; top: number; bottom: number }, th: PlotCtx['theme'], lines: TLine[]): () => void {
+  g.font = FONT;
+  const taken: [number, number, number, number][] = [];
+  const placed: { x: number; y: number; text: string; ink: string }[] = [];
   for (const l of lines) {
     const px = l.xs.map((v) => f.sx(v)), py = l.ys.map((v) => f.sy(v));
-    const ink = l.strong ? th.ink2 : th.ink3;
-    polyline(g, px, py, ink, 1, l.dash ?? []);
+    polyline(g, px, py, l.strong ? th.ink2 : th.ink3, 1, l.dash ?? []);
+    const tw = g.measureText(l.text).width;
     for (let i = px.length - 1; i >= 0; i--) {
-      if (px[i] >= f.left + 30 && px[i] <= f.right - 2 && py[i] >= f.top + 8 && py[i] <= f.bottom - 4) {
-        anchors.push({ x: px[i], y: py[i] - 7, text: l.text, ink });
-        break;
-      }
+      const x1 = px[i] - 3, y = py[i] - 8;
+      const box: [number, number, number, number] = [x1 - tw - 2, y - 6, x1 + 2, y + 6];
+      if (!isNum(x1) || !isNum(y) || box[0] < f.left + 2 || box[2] > f.right - 1 || box[1] < f.top + 1 || box[3] > f.bottom - 1) continue;
+      if (taken.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
+      taken.push(box);
+      placed.push({ x: x1, y, text: l.text, ink: th.ink2 });
+      break;
     }
   }
-  const ys = spread(anchors.map((a) => a.y), 12, f.top + 6, f.bottom - 6);
-  g.font = FONT;
-  g.textAlign = 'right';
-  g.textBaseline = 'middle';
-  anchors.forEach((a, i) => haloText(g, a.text, a.x - 2, ys[i], a.ink, th.surface));
+  // the names go on top of the points (drawn by the caller's over hook)
+  return () => {
+    g.font = FONT;
+    g.textAlign = 'right';
+    g.textBaseline = 'middle';
+    for (const a of placed) haloText(g, a.text, a.x, a.y, a.ink, th.surface);
+  };
 }
 
 // neutron (limestone units, fresh water) - density lines; approximate chart-book responses
@@ -508,11 +516,13 @@ const ND_LITH: [string, (phi: number) => [number, number]][] = [
 
 function buildND(ctx: PlotCtx): Model {
   const th = ctx.theme;
+  let names: (() => void) | null = null;
   return buildScatter(remap(ctx, { x: 'nphi', y: 'rhob' }), {
     xDomain: [-0.05, 0.45], yDomain: [1.9, 3.0], reverseY: true,
+    over: () => names?.(),
     under(g, f) {
       const ink = th.ink3;
-      templates(g, f, th, ND_LITH.map(([name, fn]) => {
+      names = templates(g, f, th, ND_LITH.map(([name, fn]) => {
         const ps = Array.from({ length: 46 }, (_, i) => fn(i / 100));
         return { xs: ps.map((p) => p[0]), ys: ps.map((p) => p[1]), text: name };
       }));
@@ -536,12 +546,14 @@ function buildND(ctx: PlotCtx): Model {
 function buildPickett(ctx: PlotCtx): Model {
   const th = ctx.theme;
   const a = ctx.opt<number>('a') ?? 1, m = ctx.opt<number>('m') ?? 2, n = ctx.opt<number>('n') ?? 2, rw = ctx.opt<number>('rw') ?? 0.05;
+  let names: (() => void) | null = null;
   return buildScatter(remap(ctx, { x: 'rt', y: 'phi' }), {
     logx: true, logy: true,
+    over: () => names?.(),
     under(g, f) {
       const [r0, r1] = f.sx.domain;
       const xs = Array.from({ length: 50 }, (_, i) => Math.pow(10, Math.log10(r0) + (i / 49) * (Math.log10(r1) - Math.log10(r0))));
-      templates(g, f, th, [1, 0.5, 0.3, 0.2].map((sw) => ({
+      names = templates(g, f, th, [1, 0.5, 0.3, 0.2].map((sw) => ({
         xs, ys: xs.map((rt) => Math.pow((a * rw) / (rt * Math.pow(sw, n)), 1 / m)), text: `Sw ${Math.round(sw * 100)}%`, strong: sw === 1, dash: sw === 1 ? [] : [5, 3],
       })));
     },
@@ -557,14 +569,16 @@ function buildPoroPerm(ctx: PlotCtx): Model {
   const th = ctx.theme;
   const phiC = ctx.col('phi');
   const pct = phiC && phiC.max > 1.5; // porosity in percent
+  let names: (() => void) | null = null;
   return buildScatter(remap(ctx, { x: 'phi', y: 'perm' }), {
     logy: true,
+    over: () => names?.(),
     under(g, f) {
       if (!ctx.opt<boolean>('winland')) return;
       const [p0, p1] = f.sx.domain;
       const xs = Array.from({ length: 40 }, (_, i) => Math.max(1e-3, p0 + (i / 39) * (p1 - p0)));
       // Winland: log R35 = 0.732 + 0.588 log k - 0.864 log phi(%)
-      templates(g, f, th, [0.5, 1, 2, 5, 10, 20].map((r35) => ({
+      names = templates(g, f, th, [0.5, 1, 2, 5, 10, 20].map((r35) => ({
         xs, ys: xs.map((p) => Math.pow(10, (Math.log10(r35) - 0.732 + 0.864 * Math.log10(pct ? p : p * 100)) / 0.588)), text: `${r35} µm`, dash: [5, 3],
       })));
     },
@@ -614,12 +628,14 @@ function buildMN(ctx: PlotCtx): Model {
 
 function buildBuckles(ctx: PlotCtx): Model {
   const th = ctx.theme;
+  let names: (() => void) | null = null;
   return buildScatter(remap(ctx, { x: 'phi', y: 'sw' }), {
     yDomain: [0, 1],
+    over: () => names?.(),
     under(g, f) {
       const [p0, p1] = f.sx.domain;
       const xs = Array.from({ length: 60 }, (_, i) => Math.max(0.005, p0 + (i / 59) * (p1 - p0)));
-      templates(g, f, th, [0.02, 0.04, 0.06, 0.08, 0.1, 0.15].map((b) => ({ xs, ys: xs.map((p) => b / p), text: `BVW ${b}`, dash: [5, 3] })));
+      names = templates(g, f, th, [0.02, 0.04, 0.06, 0.08, 0.1, 0.15].map((b) => ({ xs, ys: xs.map((p) => b / p), text: `BVW ${b}`, dash: [5, 3] })));
     },
     extra: (r) => {
       const p = ctx.col('phi')!.data[r], s = ctx.col('sw')!.data[r];

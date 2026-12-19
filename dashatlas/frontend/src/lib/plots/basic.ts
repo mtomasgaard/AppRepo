@@ -2,9 +2,9 @@
 import { aggregate, AGGS, binEdges, binIndex, groupBy, isNum, kde, linfit, pearson, probit, qSorted, rowsBy, values, type Agg } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import {
-  bar, Boxes, catColor, colorer, dot, extent, extentOf, fdate, fnum, FONT, FONT_B, frame, fval, haloText, label,
-  lutColor, placeLabels, seqMap, spread, makeScale, message, need, Points, polyline, positiveExtent, seriesOf, sortRows, validRows, withAlpha,
-  axisType, type Frame, type LegendItem,
+  bar, Boxes, catColor, clip, colorer, dot, extent, extentOf, fdate, fnum, FONT, FONT_B, frame, fval, haloText, label,
+  lutColor, markerFor, placeLabels, seqMap, spread, makeScale, message, need, Points, polyline, positiveExtent, seriesOf, sortRows, validRows, withAlpha,
+  axisType, roundRect, type Frame, type LegendItem,
 } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef, Selection } from './types';
 
@@ -208,6 +208,28 @@ function xyHover(series: Series[], f: () => Frame | null, x: number, xc: Column)
   return { x: fr.sx(bestX), y: fr.top + 10, title: xc.kind === 'date' ? fdate(bestX) : fnum(bestX), lines, rows };
 }
 
+/** A soft fade under a single line (no baseline claim: it fades out, it is not an area chart). */
+function wash(g: CanvasRenderingContext2D, px: number[], py: number[], bottom: number, color: string) {
+  let top = Infinity, first = -1, last = -1;
+  for (let i = 0; i < px.length; i++)
+    if (isNum(px[i]) && isNum(py[i])) {
+      if (first < 0) first = i;
+      last = i;
+      top = Math.min(top, py[i]);
+    }
+  if (first < 0 || last === first) return;
+  const gr = g.createLinearGradient(0, top, 0, bottom);
+  gr.addColorStop(0, withAlpha(color, 0.16));
+  gr.addColorStop(1, withAlpha(color, 0));
+  g.beginPath();
+  g.moveTo(px[first], bottom);
+  for (let i = first; i <= last; i++) if (isNum(px[i]) && isNum(py[i])) g.lineTo(px[i], py[i]);
+  g.lineTo(px[last], bottom);
+  g.closePath();
+  g.fillStyle = gr;
+  g.fill();
+}
+
 function buildLine(ctx: PlotCtx, area = false): Model {
   const x = ctx.col('x');
   const ys = ctx.cols('y');
@@ -235,14 +257,21 @@ function buildLine(ctx: PlotCtx, area = false): Model {
       return m;
     });
   }
-  const legend: LegendItem[] = series.length <= 24 ? series.map((s) => ({ label: s.name, color: s.color, kind: area ? 'box' : 'line' })) : [];
+  const panelSeries = panels.map((names) => series.filter((s) => names.some((n) => s.name === n || s.name.endsWith(` · ${n}`) || (ys.length === 1))));
+  // a few series per panel are named at their line ends (in a gutter), so they need no legend
+  const direct = (ss: Series[]) => !area && ss.length <= 4 && (ss.length > 1 || (!!by && ss.length === 1));
+  const allDirect = panelSeries.every(direct);
+  const legend: LegendItem[] = allDirect ? [] : series.length <= 24 ? series.map((s) => ({ label: s.name, color: s.color, kind: area ? 'box' : 'line' })) : [];
   return {
     draw(g, w, h) {
       pts.reset();
       frames = [];
       const ph = (h - 4) / panels.length;
+      g.font = FONT;
       panels.forEach((names, pi) => {
-        const ss = series.filter((s) => names.some((n) => s.name === n || s.name.endsWith(` · ${n}`) || (ys.length === 1)));
+        const ss = panelSeries[pi];
+        const named = direct(ss);
+        const gutter = named ? Math.min(w * 0.3, Math.max(...ss.map((s) => g.measureText(s.name).width)) + 16) : 0;
         const vals = area ? [...stackTop[stackTop.length - 1].values(), 0] : ss.flatMap((s) => s.ys);
         let dom = logY ? extentOf(vals.filter((v) => v > 0)) : extentOf(vals);
         if (!logY && dom[0] > 0 && dom[0] < dom[1] * 0.4) dom = [0, dom[1]];
@@ -253,6 +282,7 @@ function buildLine(ctx: PlotCtx, area = false): Model {
           x: { type: axisType(x), domain: extentOf(series.flatMap((s) => s.xs)), label: pi === panels.length - 1 ? label(x) : undefined, hidden: pi < panels.length - 1 },
           y: { type: logY ? 'log' : 'linear', domain: dom, label: names.length === 1 ? label(ys.find((c) => c.name === names[0])) : unit ?? '' },
           legend: pi === 0 ? legend : undefined,
+          right: gutter,
         });
         frames.push({ ...f, top: f.top + pi * ph, bottom: f.bottom + pi * ph, inside: (px, py) => f.inside(px, py - pi * ph) });
         if (area) {
@@ -274,6 +304,7 @@ function buildLine(ctx: PlotCtx, area = false): Model {
           for (const s of ss) {
             const px = s.xs.map((v) => f.sx(v));
             const py = s.ys.map((v) => f.sy(v));
+            if (ss.length === 1 && !logY) wash(g, px, py, f.bottom, s.color);
             polyline(g, px, py, dimIf(ctx, s.color), 2);
             px.forEach((xx, i) => {
               if (!isNum(py[i])) return;
@@ -283,18 +314,32 @@ function buildLine(ctx: PlotCtx, area = false): Model {
               pts.push(xx, py[i] + pi * ph, s.rows[i][0]);
             });
           }
-          // direct labels at line ends for few series, spread so they never collide
-          if (ss.length <= 4 && ss.length > 1) {
+          // the latest value of each series stands out; few series are named in the right gutter
+          const ends = ss.map((s) => {
+            let i = s.ys.length - 1;
+            while (i > 0 && !isNum(s.ys[i])) i--;
+            return { s, i, x: f.sx(s.xs[i]), y: isNum(s.ys[i]) ? f.sy(s.ys[i]) : Number.NaN };
+          }).filter((e) => isNum(e.y) && isNum(e.x));
+          if (ss.length <= 4) for (const e of ends) dot(g, e.x, e.y, 3.5, dimIf(ctx, e.s.color), th.surface, 1.5);
+          if (named) {
             g.font = FONT;
-            g.textAlign = 'right';
+            g.textAlign = 'left';
             g.textBaseline = 'middle';
-            const ends = ss.map((s) => {
-              let i = s.ys.length - 1;
-              while (i > 0 && !isNum(s.ys[i])) i--;
-              return { s, i, y: isNum(s.ys[i]) ? f.sy(s.ys[i]) - 9 : Number.NaN };
-            }).filter((e) => isNum(e.y));
-            const ys2 = spread(ends.map((e) => e.y), 13, f.top + 6, f.bottom - 6);
-            ends.forEach((e, k) => haloText(g, e.s.name, f.sx(e.s.xs[e.i]) - 4, ys2[k], th.ink2, th.surface));
+            const ys2 = spread(ends.map((e) => e.y), 14, f.top + 4, f.bottom - 4);
+            ends.forEach((e, k) => {
+              const lx = f.right + 8;
+              if (Math.abs(ys2[k] - e.y) > 3) {
+                // a short leader when the label had to move off its line
+                g.strokeStyle = th.grid;
+                g.lineWidth = 1;
+                g.beginPath();
+                g.moveTo(Math.max(e.x + 4, f.right + 1), e.y);
+                g.lineTo(lx - 2, ys2[k]);
+                g.stroke();
+              }
+              g.fillStyle = th.ink2;
+              g.fillText(clip(g, e.s.name, gutter - 10), lx, ys2[k]);
+            });
           }
         }
         g.restore();
@@ -367,7 +412,8 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
   const rows = validRows(ctx.rows, x, y).filter((r) => (!logx || x.data[r] > 0) && (!logy || y.data[r] > 0));
   const col = colorer(ctx, cc);
   const big = rows.length > 20_000;
-  const baseR = ctx.opt<number>('size') ?? (big ? 1.4 : 3.5);
+  const mk = markerFor(rows.length, 4);
+  const baseR = ctx.opt<number>('size') ?? (big ? 1.4 : mk.r);
   let sLo = 0, sHi = 1;
   if (sc) [sLo, sHi] = extent(sc, rows);
   const rad = (r: number) => {
@@ -415,7 +461,7 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
         if (big) {
           g.fillStyle = marked ? withAlpha(c, 0.25) : withAlpha(c, 0.55);
           g.fillRect(px - 1, py - 1, 2, 2);
-        } else dot(g, px, py, rad(r), marked ? withAlpha(c, 0.3) : opts.bubble ? withAlpha(c, 0.75) : c, marked ? undefined : th.surface);
+        } else dot(g, px, py, rad(r), marked ? withAlpha(c, 0.3) : opts.bubble ? withAlpha(c, 0.75) : mk.alpha < 1 ? withAlpha(c, mk.alpha) : c, marked ? undefined : th.surface, sc ? 1.25 : mk.ring);
       }
       if (marked)
         for (let i = 0; i < order.length; i++) {
@@ -820,7 +866,8 @@ function buildTreemap(ctx: PlotCtx): Model {
           if (sw < 1 || sh < 1) continue;
           const m = ctx.marked && rr.some((r) => ctx.marked![r]);
           g.fillStyle = m ? th.mark : dimIf(ctx, color);
-          g.fillRect(sx + 1, sy + 1, sw - 2, sh - 2);
+          roundRect(g, sx + 1, sy + 1, sw - 2, sh - 2, 3);
+          g.fill();
           const name = g2?.kind === 'cat' ? g2.labels![s] : g1.labels![k];
           if (sw > 40 && sh > 26) {
             g.fillStyle = '#fff';
@@ -951,7 +998,7 @@ function buildCorr(ctx: PlotCtx): Model {
       cs.forEach((_, i) => cs.forEach((__, j) => {
         const v = r[i][j];
         const px = f.sx(i) - cw / 2 + 1, py = f.sy(j) - ch / 2 + 1;
-        g.fillStyle = lutColor('diverging', (v + 1) / 2);
+        g.fillStyle = lutColor('diverging', 0.5 + v * 0.4);
         g.fillRect(px, py, cw - 2, ch - 2);
         if (cw > 28) {
           g.fillStyle = Math.abs(v) > 0.6 ? '#fff' : th.ink;
