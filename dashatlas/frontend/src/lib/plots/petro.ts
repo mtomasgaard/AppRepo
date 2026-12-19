@@ -6,7 +6,7 @@ import { isNum } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import { buildScatter } from './basic';
 import {
-  catColor, clip, colorer, dot, drawLegend, legendHeight, extent, extentOf, fnum, FONT, FONT_B, frame, fval, haloText, labelColor, makeScale, message,
+  callout, catColor, clip, colorer, dot, drawLegend, legendHeight, extent, extentOf, fnum, FONT, FONT_B, frame, fval, haloText, labelColor, makeScale, message,
   need, placeLabels, Points, polyline, sortRows, spread, validRows, withAlpha, FONT_TICK, type Scale,
 } from './kit';
 import { curveColor, fluidColor, lithoColor } from '$lib/charts/colors';
@@ -945,9 +945,31 @@ const ND_LITH: [string, (phi: number) => [number, number]][] = [
 function buildND(ctx: PlotCtx): Model {
   const th = ctx.theme;
   let names: (() => void) | null = null;
+  // where gas and shale move a point on this chart (gas: lower neutron and density; shale: higher neutron)
+  const arrow = (g: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number, text: string, align: CanvasTextAlign) => {
+    const ink = th.ink2, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
+    polyline(g, [x, x + dx], [y, y + dy], ink, 1.25);
+    g.fillStyle = ink;
+    g.beginPath();
+    g.moveTo(x + dx, y + dy);
+    g.lineTo(x + dx - 6 * ux + 3 * uy, y + dy - 6 * uy - 3 * ux);
+    g.lineTo(x + dx - 6 * ux - 3 * uy, y + dy - 6 * uy + 3 * ux);
+    g.closePath();
+    g.fill();
+    g.font = FONT;
+    g.textAlign = align;
+    g.textBaseline = 'middle';
+    haloText(g, text, x + dx + (align === 'right' ? -4 : 4), y + dy, ink, th.surface);
+  };
   return buildScatter(remap(ctx, { x: 'nphi', y: 'rhob' }), {
     xDomain: [-0.05, 0.45], yDomain: [1.9, 3.0], reverseY: true,
-    over: () => names?.(),
+    over: (g, f) => {
+      names?.();
+      // lower left is empty on this chart (no rock is that dense at that neutron): the reading key goes there
+      const x = f.left + 46, y = f.bottom - 26;
+      arrow(g, x, y, -22, -16, 'Gas', 'right');
+      arrow(g, x, y, 24, 8, 'Shale', 'left');
+    },
     under(g, f) {
       const ink = th.ink3;
       names = templates(g, f, th, ND_LITH.map(([name, fn]) => {
@@ -977,7 +999,11 @@ function buildPickett(ctx: PlotCtx): Model {
   let names: (() => void) | null = null;
   return buildScatter(remap(ctx, { x: 'rt', y: 'phi' }), {
     logx: true, logy: true,
-    over: () => names?.(),
+    over: (g, f) => {
+      names?.();
+      // the Archie parameters the lines are drawn with, and the porosity exponent as the lines' slope
+      callout(g, th, `a ${fnum(a)} · m ${fnum(m)} · n ${fnum(n)} · Rw ${fnum(rw)} Ω·m`, f.right - 6, f.top + 8, 'right');
+    },
     under(g, f) {
       const [r0, r1] = f.sx.domain;
       const xs = Array.from({ length: 50 }, (_, i) => Math.pow(10, Math.log10(r0) + (i / 49) * (Math.log10(r1) - Math.log10(r0))));

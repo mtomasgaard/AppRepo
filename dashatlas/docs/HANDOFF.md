@@ -70,9 +70,8 @@ Standing rules:
    - `correlation`: DONE. Header cell per well (name, curve, scale bar), GR lithology ramp fill, depth minor and
      major ticks, zones tinted from each top to the next inside the wells and across the gaps, a dashed "Datum" line
      when flattened, TD under each well, top names in a right column (inside the last well that has a top otherwise).
-   - `ndx`: CP-1 style matrix lines (sandstone, limestone, dolomite) with porosity ticks in p.u., gas and shale
-     directions, NPHI -0.05..0.45, RHOB reversed 1.9..3.0, colour by GR or VSH.
-   - `pickett`: log-log, iso-SW lines (100, 50, 30, 20 %) labelled, the m slope, a chip with a, m, n, Rw.
+   - `ndx`: DONE (CP-1 lines and p.u. ticks were there): gas and shale direction arrows in the empty lower left.
+   - `pickett`: DONE: iso-SW lines were there; a chip with a, m, n, Rw top right.
    - `poroperm`: Winland R35 pore-throat lines (0.5..20 um) labelled, rock-type colours, the fit with its equation.
    - `mn`, `buckles`, `ternary`: the mineral points / BVW hyperbolas / Folk QFL fields, drawn and labelled.
    - `pressuredepth`: depth down, fitted gradients per fluid (gas red, oil green, water blue), contacts labelled
