@@ -29,10 +29,28 @@
   },
   {
    "kind": "text",
-   "blurb": "Markdown text: # heading, **bold**, - bullets",
+   "blurb": "Markdown text: # heading, **bold**, - bullets; live values {{sum(col)}} on its dataset",
    "fields": [
     "text"
-   ]
+   ],
+   "options": {
+    "size": [
+     "s",
+     "m",
+     "l",
+     "xl"
+    ],
+    "align": [
+     "left",
+     "center",
+     "right"
+    ],
+    "valign": [
+     "top",
+     "middle",
+     "bottom"
+    ]
+   }
   },
   {
    "kind": "kpi",
@@ -112,6 +130,26 @@
      "kind": "any",
      "multi": true
     }
+   ]
+  },
+  {
+   "kind": "image",
+   "blurb": "A picture (data URI or URL): logo, photo, schematic",
+   "fields": [
+    "image"
+   ],
+   "options": {
+    "fit": [
+     "contain",
+     "cover"
+    ]
+   }
+  },
+  {
+   "kind": "section",
+   "blurb": "A background panel that groups the tiles on it; never pushes tiles",
+   "fields": [
+    "text"
    ]
   }
  ],
@@ -3765,6 +3803,100 @@
      "x": "x",
      "y": "y",
      "value": "porosity"
+    }
+   }
+  },
+  {
+   "id": "custom",
+   "name": "Custom plot",
+   "group": "basic",
+   "blurb": "Your own plot from a spec: point, line, area, bar, rect, text and rule layers",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "fields",
+     "label": "Fields",
+     "kind": "any",
+     "required": true,
+     "multi": true
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "spec",
+     "label": "Spec (JSON)",
+     "type": "json",
+     "default": null
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "fields": [
+      "PHIE",
+      "PERM",
+      "facies"
+     ]
+    },
+    "opts": {
+     "spec": {
+      "layers": [
+       {
+        "mark": "point",
+        "x": {
+         "field": "PHIE"
+        },
+        "y": {
+         "field": "PERM",
+         "scale": "log"
+        },
+        "color": {
+         "field": "facies"
+        },
+        "opacity": 0.7
+       },
+       {
+        "mark": "line",
+        "x": {
+         "field": "PHIE",
+         "bin": 12
+        },
+        "y": {
+         "field": "PERM",
+         "agg": "median"
+        },
+        "color": {
+         "value": "red"
+        }
+       }
+      ],
+      "rules": [
+       {
+        "x": 0.08,
+        "label": "Cut-off"
+       }
+      ]
+     }
     }
    }
   }

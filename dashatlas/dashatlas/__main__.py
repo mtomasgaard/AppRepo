@@ -1,4 +1,5 @@
-"""``python -m dashatlas [--dashboard ID] [--stdio] [--no-gpu]``, ``python -m dashatlas samples [FOLDER]``."""
+"""``python -m dashatlas [--dashboard ID] [--stdio] [--no-gpu]``, ``python -m dashatlas samples [FOLDER]``,
+``python -m dashatlas canvas FILE OP ['JSON args']`` (build a dashboard from a shell; see dashatlas/ai/cli.py)."""
 
 from __future__ import annotations
 
@@ -8,6 +9,10 @@ import sys
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "canvas":
+        from .ai.cli import main as canvas_main
+
+        return canvas_main(argv[1:])
     if argv and argv[0] == "samples":
         from . import synth
         from .store import samples_dir

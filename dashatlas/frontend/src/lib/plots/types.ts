@@ -25,7 +25,7 @@ export interface RoleDef {
 export interface OptDef {
   key: string;
   label: string;
-  type: 'bool' | 'number' | 'select' | 'text';
+  type: 'bool' | 'number' | 'select' | 'text' | 'json';
   default: unknown;
   options?: [string, string][];
   min?: number;

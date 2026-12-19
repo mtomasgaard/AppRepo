@@ -5,6 +5,7 @@ import { UNCERTAINTY } from './uncertainty';
 import { PETRO } from './petro';
 import { PRODUCTION } from './production';
 import { SPATIAL } from './spatial';
+import { CUSTOM } from './custom';
 import { GROUPS, type OptDef, type PlotDef } from './types';
 
 /** Every plot can take another sequential colour map (palette theme and fixed colours are dashboard-wide). */
@@ -15,7 +16,7 @@ export const COLORMAP_OPT: OptDef = {
 
 const withCommon = (p: PlotDef): PlotDef => (p.options?.some((o) => o.key === 'colormap') ? p : { ...p, options: [...(p.options ?? []), COLORMAP_OPT] });
 
-export const PLOT_LIST: PlotDef[] = [...BASIC, ...UNCERTAINTY, ...PETRO, ...PRODUCTION, ...SPATIAL].map(withCommon);
+export const PLOT_LIST: PlotDef[] = [...BASIC, ...UNCERTAINTY, ...PETRO, ...PRODUCTION, ...SPATIAL, ...CUSTOM].map(withCommon);
 
 export const PLOTS: Record<string, PlotDef> = Object.fromEntries(PLOT_LIST.map((p) => [p.id, p]));
 

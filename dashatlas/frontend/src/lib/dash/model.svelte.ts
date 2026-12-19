@@ -14,6 +14,7 @@ import { call } from '$lib/api/client';
 import { data, type Filter } from '$lib/data/store.svelte';
 import type { CalcDef } from '$lib/data/types';
 import { PLOTS } from '$lib/plots/registry';
+import { specFields, type Spec } from '$lib/plots/custom';
 import type { Binding, RoleDef, RoleKind } from '$lib/plots/types';
 
 export const COLS = 24;
@@ -59,6 +60,8 @@ export interface Widget {
   locked?: boolean;
   /** front-to-back order on layered pages (higher is in front) */
   z?: number;
+  /** where the tile came from: app:<app>/<visual>, library or custom (set by the agent) */
+  origin?: string;
 }
 
 /** a LogAtlas / SimAtlas project whose data the dashboard uses */
@@ -106,6 +109,8 @@ export interface DashDoc {
   colors?: Record<string, Record<string, string>>;
   /** app projects the dashboard's data comes from (opened on load) */
   sources?: Source[];
+  /** the page an agent works on (the canvas command line); the app opens on the first page */
+  page?: number;
   /** set by the engine on load: sources that could not be opened */
   missingSources?: (Source & { error: string })[];
 }
@@ -593,6 +598,15 @@ class Dash {
     if (!wd) return;
     this.snap();
     wd.opts = { ...(wd.opts ?? {}), [key]: value };
+  }
+
+  /** a custom plot's spec; the columns it reads become its `fields` binding (one undo step) */
+  setSpec(id: string, spec: Spec) {
+    const wd = this.widget(id);
+    if (!wd) return;
+    this.snap();
+    wd.opts = { ...(wd.opts ?? {}), spec };
+    wd.bind = { ...(wd.bind ?? {}), fields: specFields(spec) };
   }
 
   remove(id: string) {

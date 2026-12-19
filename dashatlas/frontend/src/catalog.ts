@@ -11,11 +11,13 @@ export function catalog() {
     groups: GROUPS.map(([id, name]) => ({ id, name })),
     widgets: [
       { kind: 'plot', blurb: 'Any plot of the library, bound to a dataset' },
-      { kind: 'text', blurb: 'Markdown text: # heading, **bold**, - bullets', fields: ['text'] },
+      { kind: 'text', blurb: 'Markdown text: # heading, **bold**, - bullets; live values {{sum(col)}} on its dataset', fields: ['text'], options: { size: ['s', 'm', 'l', 'xl'], align: ['left', 'center', 'right'], valign: ['top', 'middle', 'bottom'] } },
       { kind: 'kpi', blurb: 'Hero number with sparkline', roles: [{ key: 'value', kind: 'num' }, { key: 'x', kind: 'numdate' }], options: { agg: ['sum', 'mean', 'max', 'min', 'count', 'median', 'last'], at: ['last', 'all'] } },
       { kind: 'table', blurb: 'Sortable table; click rows to mark', roles: [{ key: 'columns', kind: 'any', multi: true }] },
       { kind: 'crosstab', blurb: 'Category x category heat table', roles: [{ key: 'rows', kind: 'cat' }, { key: 'cols', kind: 'cat' }, { key: 'value', kind: 'num' }], options: { agg: ['sum', 'mean', 'max', 'min', 'count', 'median', 'last'] } },
       { kind: 'filter', blurb: 'Checklists and range sliders; filters are shared by column name', roles: [{ key: 'columns', kind: 'any', multi: true }] },
+      { kind: 'image', blurb: 'A picture (data URI or URL): logo, photo, schematic', fields: ['image'], options: { fit: ['contain', 'cover'] } },
+      { kind: 'section', blurb: 'A background panel that groups the tiles on it; never pushes tiles', fields: ['text'] },
     ],
     plots: PLOT_LIST.map((p) => ({
       id: p.id, name: p.name, group: p.group, blurb: p.blurb, interaction: p.interaction ?? 'xy',

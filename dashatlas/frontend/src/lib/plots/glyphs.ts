@@ -1,6 +1,7 @@
 /** 24x24 stroke glyphs for the plot palette and widget headers (1.6 stroke, currentColor). */
 export const GLYPHS = {
   bar: 'M4 20h16M6 20v-8M10 20V6M14 20v-11M18 20v-5',
+  custom: 'M4 20h16M4 4v16M7 16l4-5 3 2 5-7M8 9h.01M12 15h.01M17 13h.01',
   hbar: 'M4 4v16M4 6h9M4 10h14M4 14h6M4 18h11',
   line: 'M3 20h18M3 16l4-6 4 3 4-7 6 5',
   area: 'M3 20h18M3 20v-6l4-4 4 3 4-6 6 4v9z',

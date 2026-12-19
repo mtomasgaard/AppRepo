@@ -14,8 +14,14 @@ correct itself; the document never holds a binding the UI cannot draw.
 Visuals of LogAtlas / SimAtlas are plot widgets on their datasets (``source_visuals``); the
 service adds them through ``add_widget`` and records the source in ``doc["sources"]``.
 
-The layout rules are the UI's (``model.svelte.ts``): a 24-column grid, rows of 30 px, gravity
-(tiles float up; a moved or resized tile pushes the others down).
+The layout rules are the UI's (``model.svelte.ts``): a 24-column grid, rows of 30 px, and a
+layout mode per page: free (tiles stay where they are put, gaps kept; tiles in the way move
+down), packed (tiles float up) or layered (tiles may overlap, front-to-back order by ``z``).
+Sections are background panels: they never push or get pushed.
+
+Agents work in this order (see ``find``): reuse a visual of an app (``list_app_visuals``,
+``add_app_visual``), else use a library plot as a template (``list_plots``, ``add_widget``),
+else draw a new plot from a spec (``add_custom_plot``).
 """
 
 from __future__ import annotations
@@ -30,8 +36,13 @@ from typing import Any
 
 COLS = 24
 MAX_H = 80
-KINDS = ("plot", "text", "kpi", "table", "crosstab", "filter")
-SIZE = {"plot": (8, 10), "text": (8, 3), "kpi": (4, 4), "table": (12, 9), "crosstab": (8, 8), "filter": (5, 10)}
+KINDS = ("plot", "text", "kpi", "table", "crosstab", "filter", "image", "section")
+SIZE = {"plot": (8, 10), "text": (8, 3), "kpi": (4, 4), "table": (12, 9), "crosstab": (8, 8), "filter": (5, 10), "image": (6, 6), "section": (12, 12)}
+LAYOUTS = ("free", "packed", "layered")
+FRAMES = ("card", "flat", "none")
+ALIGNS = ("left", "right", "top", "bottom", "width", "height", "size", "hspread")
+LIVE_FUNCS = ("sum", "mean", "median", "min", "max", "last", "count", "distinct", "all", "marked")
+LIVE_RE = re.compile(r"\{\{\s*([a-zA-Z]+)\s*\(\s*([^)]*?)\s*\)\s*\}\}")
 PALETTES = ("atlas", "ember", "forest", "lagoon", "dusk", "bloom")
 HUES = ("blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red")
 AGGS = ("sum", "mean", "max", "min", "count", "median", "last")
@@ -46,9 +57,143 @@ WIDGET_ROLES = {
 WIDGET_OPTIONS = {
     "kpi": [{"key": "agg", "type": "select", "choices": list(AGGS), "default": "sum"}, {"key": "at", "type": "select", "choices": ["last", "all"], "default": "last"}],
     "crosstab": [{"key": "agg", "type": "select", "choices": list(AGGS), "default": "sum"}],
+    "text": [{"key": "size", "type": "select", "choices": ["s", "m", "l", "xl"], "default": "m"},
+             {"key": "align", "type": "select", "choices": ["left", "center", "right"], "default": "left"},
+             {"key": "valign", "type": "select", "choices": ["top", "middle", "bottom"], "default": "top"}],
+    "image": [{"key": "fit", "type": "select", "choices": ["contain", "cover"], "default": "contain"}],
 }
 EXPR_WORDS = {"abs", "sqrt", "exp", "ln", "log10", "log", "pow", "min", "max", "clamp", "round", "floor", "ceil", "if", "isnan",
               "coalesce", "year", "month", "day", "and", "or", "not", "nan", "pi", "e", "true", "false"}
+
+
+# ------------------------------------------------------------------ custom plot spec (lib/plots/custom.ts)
+MARKS = ("point", "line", "area", "bar", "rect", "text", "rule")
+CHANNELS = ("x", "y", "color", "size", "text", "series")
+SPEC_AGGS = ("sum", "mean", "count", "min", "max", "median", "p10", "p90", "first", "last")
+ENC_KEYS = {"field", "value", "agg", "bin", "scale", "title", "sort", "zero"}
+LAYER_KEYS = {"mark", "opacity", "stack", *CHANNELS}
+SPEC_KEYS = {"layers", "rules", "legend", *LAYER_KEYS}
+SPEC_HELP = {
+    "what": "A custom plot draws layers of marks from one dataset. Use it only when no app visual and no library plot shows what is needed.",
+    "marks": {
+        "point": "one dot per row (or per group): x, y, optional color, size",
+        "line": "lines along x, one per series (series field, or a category color); sorted by x",
+        "area": "a line filled down to zero",
+        "bar": "bars on a category or binned axis; the other axis aggregates (agg). Vertical when x is the category, horizontal when y is. color splits bars side by side; stack: true stacks them",
+        "rect": "heat map cells: x and y categories or binned, color aggregates (agg mean / count ...)",
+        "text": "labels at x, y from the text field",
+        "rule": "a line across the plot at each row's x (x only) or y (y only)",
+    },
+    "encoding": {
+        "field": "column name",
+        "agg": list(SPEC_AGGS),
+        "bin": "true or a bin count (x / y, numeric): groups rows into bins (histograms, binned medians)",
+        "scale": "linear | log (x / y)",
+        "sort": "asc | desc: order a category axis by the other axis's value",
+        "zero": "include zero in the axis (default for bars and areas)",
+        "title": "axis or legend title",
+        "value": "a constant: color hue name (blue, orange, aqua, yellow, magenta, green, violet, red) or #hex; size in px",
+    },
+    "grouping": "When any encoding has agg or bin, rows group by the plain fields (category x, color category, series ...) and each group is one mark.",
+    "top_level": {"layers": "list of layers; each inherits the top-level encodings", "rules": "[{x: 0.1, label: 'Cut-off'}, {y: 50}] dashed reference lines", "legend": "false hides it"},
+    "examples": [
+        {"mark": "bar", "x": {"field": "zone"}, "y": {"field": "PHIE", "agg": "mean"}},
+        {"mark": "bar", "x": {"field": "zone", "sort": "desc"}, "y": {"agg": "count"}, "color": {"field": "facies"}, "stack": True},
+        {"mark": "bar", "x": {"field": "PHIE", "bin": 25}, "color": {"field": "facies"}, "stack": True},
+        {"layers": [{"mark": "point", "x": {"field": "PHIE"}, "y": {"field": "PERM", "scale": "log"}, "color": {"field": "facies"}, "opacity": 0.6},
+                    {"mark": "line", "x": {"field": "PHIE", "bin": 12}, "y": {"field": "PERM", "agg": "median"}, "color": {"value": "red"}}],
+         "rules": [{"x": 0.08, "label": "Cut-off"}]},
+        {"mark": "rect", "x": {"field": "zone"}, "y": {"field": "well"}, "color": {"field": "PHIE", "agg": "mean"}},
+        {"mark": "line", "x": {"field": "date"}, "y": {"field": "oil_rate", "agg": "sum"}, "color": {"field": "well"}},
+    ],
+}
+
+# ------------------------------------------------------------------ need matching (find)
+_STOP = {"a", "an", "the", "of", "for", "per", "by", "and", "or", "to", "in", "on", "with", "vs", "versus", "over", "show", "plot", "chart",
+         "graph", "see", "how", "what", "each", "all", "is", "are", "as", "at", "from", "i", "want", "need", "me", "my", "our", "it",
+         "its", "this", "that", "view", "display", "visual", "visualization", "panel", "tile", "data", "value", "values"}
+_SYN = {
+    "rate": ["rate", "wopr", "fopr", "opr", "oil_rate", "qo"], "average": ["mean", "bar", "aggregate"], "mean": ["average", "bar"],
+    "total": ["sum", "bar", "aggregate"], "sum": ["total", "bar"], "count": ["bar", "histogram"], "share": ["pie", "treemap", "bar"], "production": ["rate", "wopr", "fopr", "wopt", "fopt", "cum", "decline"],
+    "oil": ["oil", "soil", "wopr", "fopr", "fopt", "wopt", "cum_oil", "stoiip"], "water": ["water", "wct", "wwct", "fwct", "swat", "sw", "wwpr"],
+    "watercut": ["wct", "wwct", "fwct", "wctcum"], "cut": ["wct", "wwct", "fwct"], "pressure": ["pressure", "bhp", "wbhp", "fpr"],
+    "cumulative": ["cum", "fopt", "wopt", "cum_oil", "ratecum"], "cum": ["cumulative", "fopt", "wopt"],
+    "porosity": ["poro", "phi", "phie", "phit"], "permeability": ["perm", "permx", "poroperm"], "perm": ["permeability", "permx"],
+    "poro": ["porosity", "phie", "phi"], "saturation": ["soil", "swat", "sw", "saturation"], "map": ["map", "spatial", "x", "y"],
+    "spatial": ["map"], "time": ["date", "time", "line"], "trend": ["line", "date"], "history": ["date", "line"],
+    "decline": ["decline", "arps"], "forecast": ["decline", "fan"], "uncertainty": ["fan", "realization", "p10", "p90", "cdf", "tornado", "run", "range", "spread"],
+    "range": ["fan", "spread", "p10", "p90"], "spread": ["fan", "range"], "run": ["run", "realization", "ensemble"], "ensemble": ["run", "realization", "fan"],
+    "scenario": ["run", "realization"], "log": ["logtrack", "gr", "rhob", "nphi", "track"], "track": ["logtrack", "log"],
+    "distribution": ["histogram", "box", "violin", "cdf"], "histogram": ["distribution"], "compare": ["bar", "box"],
+    "crossplot": ["scatter", "crossplot"], "scatter": ["crossplot"], "correlation": ["correlation", "corrmatrix", "scatter"],
+    "depth": ["depth", "md", "tvdss"], "3d": ["scatter3d"], "gas": ["gas", "fgor", "gor"], "gor": ["fgor", "gas"],
+    "kpi": ["kpi"], "zone": ["zone", "zones"], "facies": ["facies"], "net": ["ntg"], "volume": ["stoiip", "grv", "volumetrics"],
+    "volumetric": ["stoiip", "grv"], "economics": ["npv", "waterfall"], "npv": ["waterfall", "economics"], "top": ["tops", "surface"],
+    "well": ["well", "wells"], "field": ["field"], "neutron": ["nphi", "ndx"], "density": ["rhob", "ndx"], "gamma": ["gr"],
+    "resistivity": ["rt", "pickett"], "shale": ["vsh", "gr"],
+}
+
+
+# what a role's column is usually called (beyond its key and label)
+_ROLE_SYN = {"depth": ["md", "tvdss", "tvd", "depth"], "time": ["date", "time"], "start": ["start", "date"], "end": ["end", "date"],
+             "well": ["well"], "realization": ["run", "realization", "real"], "cum": ["cum", "cumulative", "wopt", "fopt"],
+             "rate": ["rate", "wopr", "fopr"], "pressure": ["pressure", "bhp", "fpr", "wbhp"], "phi": ["phie", "phit", "poro", "phi"],
+             "perm": ["perm", "permx", "klogh"], "sw": ["sw", "swat", "swe"], "nphi": ["nphi", "tnph"], "rhob": ["rhob", "rhoz"],
+             "rt": ["rt", "rdep", "ild"], "dt": ["dt", "dtc"], "facies": ["facies"], "lane": ["lane", "rig", "well"],
+             "parameter": ["parameter", "param"], "low": ["low"], "high": ["high"], "base": ["base"], "step": ["step"],
+             "azimuth": ["azimuth", "azi", "strike"], "dip": ["dip"], "gp": ["gp", "cum_gas", "fgpt"], "pz": ["pz", "p_z"]}
+_GENERIC = {"x", "y", "z", "value", "color", "size", "label", "category", "series", "group", "subgroup", "columns", "axes", "fields",
+            "curve", "curves", "tracks", "inputs", "output", "path", "fitby"}
+
+
+def _role_terms(r: dict, p: dict) -> set[str]:
+    """terms a column for role r of plot p is likely named by (empty: any column of the kind will do)"""
+    key = r["key"]
+    if key in _GENERIC:
+        if key in ("x", "y", "z") and p.get("group") == "spatial":
+            return {key, *{"x": ["easting"], "y": ["northing"], "z": ["depth", "tvdss"]}[key]}
+        label = (r.get("label") or "").lower()
+        return _toks(label) - {"x", "y", "z", "value", "colour", "size", "label", "category", "series", "group", "column", "axe", "curve", "by", "per", "split", "stack", "mean"}
+    return _toks(key + " " + (r.get("label") or "")) | set(_ROLE_SYN.get(key, []))
+
+
+def _stem(t: str) -> str:
+    if len(t) > 4 and t.endswith("ies"):
+        return t[:-3] + "y"
+    if len(t) > 3 and t.endswith("s") and not t.endswith("ss"):
+        return t[:-1]
+    return t
+
+
+def _toks(text: str) -> set[str]:
+    out = set()
+    for raw in re.findall(r"[a-z0-9]+(?:_[a-z0-9]+)*", (text or "").lower()):
+        out.add(_stem(raw))
+        for part in raw.split("_"):
+            out.add(_stem(part))
+    return {t for t in out if t and t not in _STOP}
+
+
+def _terms(need: str) -> set[str]:
+    return _toks(need)
+
+
+def _score(want: set[str], name: str, rest: str) -> float:
+    """how well a candidate (its name, then everything else about it) covers the need's terms"""
+    nt, rt = _toks(name), _toks(rest)
+    sc = 0.0
+    for t in want:
+        if t in nt:
+            sc += 2
+        elif t in rt:
+            sc += 1.2
+        else:
+            syn = {_stem(s) for s in _SYN.get(t, [])}
+            if syn & nt:
+                sc += 1.2
+            elif syn & rt:
+                sc += 0.7
+    return sc
 
 
 class OpError(ValueError):
@@ -78,34 +223,65 @@ def _overlap(a: dict, b: dict) -> bool:
     return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
 
 
-def settle(widgets: list[dict], fixed_id: str | None = None) -> None:
-    """Gravity layout, as in the UI: `fixed` keeps its place (floating up as far as the tiles
-    above allow), the others are pushed down out of its way, then everything floats up."""
-    fixed = next((w for w in widgets if w["id"] == fixed_id), None)
-    others = sorted((w for w in widgets if w is not fixed), key=lambda w: (w["y"], w["x"]))
-    placed: list[dict] = []
-    if fixed is not None:
-        above = [o for o in others if o["y"] + o["h"] <= fixed["y"]]
-        while fixed["y"] > 0 and not any(_overlap({**fixed, "y": fixed["y"] - 1}, p) for p in above):
-            fixed["y"] -= 1
-        placed.append(fixed)
+def _yx(w: dict) -> tuple:
+    return (w["y"], w["x"])
+
+
+def arrange_list(widgets: list[dict], mode: str = "free", moved: tuple | list = ()) -> None:
+    """Resolve overlaps after the `moved` tiles were put where wanted, as the UI does.
+
+    free: moved and locked tiles stay; a tile in their way moves just below, and so on down the
+    page; nothing floats up. packed: as free, then every tile floats up. layered: overlaps are
+    allowed. Sections never push or get pushed."""
+    for b in widgets:
+        b["x"] = max(0, min(COLS - b["w"], b["x"]))
+    if mode == "layered":
+        return
+    solid = [b for b in widgets if b.get("kind") != "section"]
+    pins = [b for b in solid if b.get("locked")]
+    lead = sorted((b for b in solid if not b.get("locked") and b["id"] in moved), key=_yx)
+    others = sorted((b for b in solid if not b.get("locked") and b["id"] not in moved), key=_yx)
+    placed = list(pins)
+
+    def below(w: dict) -> None:
+        while True:
+            hit = next((p for p in placed if _overlap(w, p)), None)
+            if hit is None:
+                return
+            w["y"] = hit["y"] + hit["h"]
+
+    for f in lead:
+        if mode == "packed":
+            above = [o for o in others if o["y"] + o["h"] <= f["y"]] + placed
+            while f["y"] > 0 and not any(_overlap({**f, "y": f["y"] - 1}, p) for p in above):
+                f["y"] -= 1
+        below(f)
+        placed.append(f)
     for w in others:
-        w["y"] = 0
-        while any(_overlap(w, p) for p in placed):
-            w["y"] += 1
+        if mode == "packed":
+            w["y"] = 0
+        below(w)
         placed.append(w)
 
 
-def free_spot(widgets: list[dict], w: int, h: int) -> tuple[int, int]:
+def settle(widgets: list[dict], fixed_id: str | None = None) -> None:
+    """Gravity (packed) layout: `fixed` keeps its place, the others float up around it."""
+    arrange_list(widgets, "packed", [fixed_id] if fixed_id else [])
+
+
+def free_spot(widgets: list[dict], w: int, h: int, *, layered: bool = False, section: bool = False) -> tuple[int, int]:
+    ws = [o for o in widgets if section or o.get("kind") != "section"]
+    if layered and not section:
+        return 0, max((o["y"] + o["h"] for o in ws), default=0)
     for y in range(400):
         for x in range(COLS - w + 1):
-            if not any(_overlap({"x": x, "y": y, "w": w, "h": h}, o) for o in widgets):
+            if not any(_overlap({"x": x, "y": y, "w": w, "h": h}, o) for o in ws):
                 return x, y
-    return 0, max((o["y"] + o["h"] for o in widgets), default=0)
+    return 0, max((o["y"] + o["h"] for o in ws), default=0)
 
 
 class Canvas:
-    def __init__(self, doc: dict | None, *, catalog: dict, datasets: list[dict], page: int = 0):
+    def __init__(self, doc: dict | None, *, catalog: dict, datasets: list[dict], page: int = 0, sources: Any = None):
         d = copy.deepcopy(doc) if doc else {}
         d.setdefault("format", "dashatlas/1")
         d.setdefault("name", "Untitled dashboard")
@@ -119,6 +295,8 @@ class Canvas:
         self.datasets = {m["id"]: m for m in datasets}
         self.page = max(0, min(int(page or 0), len(d["pages"]) - 1))
         self.log: list[dict] = []
+        # app sources (LogAtlas / SimAtlas projects): an object with apps() and visuals(app, sample)
+        self.sources = sources
 
     # ================================================================ helpers
     def _note(self, op: str, args: dict, summary: str) -> None:
@@ -218,6 +396,12 @@ class Canvas:
                 if "min" in o and v < o["min"] or "max" in o and v > o["max"]:
                     raise OpError(f"option {k!r} must be in {o.get('min')}..{o.get('max')}")
                 v = int(v) if v.is_integer() else v
+            elif t == "json":
+                if isinstance(v, str):
+                    try:
+                        v = json.loads(v)
+                    except ValueError as exc:
+                        raise OpError(f"option {k!r} takes JSON: {exc}") from exc
             elif t == "select":
                 if o.get("choices") and str(v) not in o["choices"]:
                     raise OpError(f"option {k!r} must be one of {o['choices']}")
@@ -229,25 +413,37 @@ class Canvas:
 
     def _place(self, page: dict, w: dict, x: int | None, y: int | None) -> None:
         ws = [o for o in page["widgets"] if o is not w]
+        layered = page.get("layout") == "layered"
         if x is None and y is None:
-            w["x"], w["y"] = free_spot(ws, w["w"], w["h"])
+            w["x"], w["y"] = free_spot(ws, w["w"], w["h"], layered=layered, section=w["kind"] == "section")
         else:
             w["x"] = max(0, min(COLS - w["w"], int(x if x is not None else 0)))
             w["y"] = max(0, int(y if y is not None else 0))
         if w not in page["widgets"]:
+            if layered and w["kind"] != "section" and "z" not in w:
+                w["z"] = max((o.get("z", 0) for o in ws), default=0) + 1
             page["widgets"].append(w)
-        settle(page["widgets"], w["id"])
+        self._settle(page, w["id"])
+
+    def _settle(self, page: dict, *moved: str) -> None:
+        arrange_list(page["widgets"], page.get("layout", "free"), moved)
 
     @staticmethod
     def _brief(w: dict) -> dict:
-        keys = ("id", "kind", "title", "plot", "dataset", "bind", "dataset2", "bind2", "opts", "limit", "x", "y", "w", "h")
+        keys = ("id", "kind", "title", "plot", "dataset", "bind", "dataset2", "bind2", "opts", "limit", "x", "y", "w", "h",
+                "frame", "hideTitle", "locked", "z", "origin")
         out = {k: w[k] for k in keys if w.get(k) not in (None, {}, "", False)}
-        if w.get("kind") == "text":
-            out["text"] = (w.get("text") or "")[:120]
+        if w.get("kind") in ("text", "section") and w.get("text"):
+            out["text"] = (w.get("text") or "")[:160]
+        if w.get("image"):
+            out["image"] = w["image"][:40] + ("…" if len(w["image"]) > 40 else "")
+        if out.get("opts", {}).get("spec"):
+            out["opts"] = {**out["opts"], "spec": "(custom spec; describe_widget shows it)"}
         return out
 
     # ================================================================ reading
     def list_datasets(self) -> list[dict]:
+        """Every dataset with its columns (name, kind, unit). App sources add theirs once opened."""
         out = []
         for m in self.datasets.values():
             cols = []
@@ -258,6 +454,7 @@ class Canvas:
         return out
 
     def describe_dataset(self, dataset: str) -> dict:
+        """A dataset's columns: kind (num / cat / date), unit, range, category labels."""
         m = self._dataset(dataset)
         cols = []
         for n, c in self.columns(dataset).items():
@@ -271,6 +468,7 @@ class Canvas:
         return {"id": m["id"], "name": m.get("name"), "rows": m.get("rows"), "kind": m.get("kind"), "grid": m.get("grid"), "description": m.get("description"), "columns": cols}
 
     def list_plots(self, group: str | None = None) -> list[dict]:
+        """The library's plot types with their roles (key:kind, * required, [] several columns)."""
         def roles(rs):
             return ", ".join(f"{r['key']}:{r['kind']}{'*' if r.get('required') else ''}{'[]' if r.get('multi') else ''}" for r in rs)
         out = []
@@ -284,11 +482,13 @@ class Canvas:
         return out
 
     def describe_plot(self, plot: str) -> dict:
+        """A library plot: its roles (what each binds), options and sample binding."""
         if plot not in self.plots:
             raise OpError(f"no plot {plot!r}; plots: {sorted(self.plots)}")
         return self.plots[plot]
 
     def get_dashboard(self) -> dict:
+        """The whole dashboard: pages and their tiles (positions, bindings), filters, calculated columns, theme."""
         d = self.doc
         return {
             "name": d["name"], "description": d.get("description", ""), "palette": d.get("palette", "atlas"), "colors": d.get("colors", {}),
@@ -314,10 +514,18 @@ class Canvas:
                    options: dict | None = None, title: str | None = None, text: str | None = None,
                    x: int | None = None, y: int | None = None, w: int | None = None, h: int | None = None,
                    page: int | str | None = None, dataset2: str | None = None, bind2: dict | None = None,
-                   limit: bool | None = None) -> dict:
+                   limit: bool | None = None, frame: str | None = None, hide_title: bool | None = None, locked: bool | None = None,
+                   image: str | None = None, origin: str | None = None) -> dict:
+        """Add a tile. kind plot (a library plot: plot, dataset, bind role -> column(s), options), text (markdown; live values {{sum(col)}} with dataset), kpi, table, crosstab, filter (dataset, bind), image (image: data URI, URL or file path) or section. Placed at x, y (grid cells, 24 columns) or in the first free spot; w, h in cells. frame card / flat / none, hide_title, locked."""
         args = dict(kind=kind, plot=plot, dataset=dataset, bind=bind, options=options, title=title, x=x, y=y, w=w, h=h, page=page)
         if kind not in KINDS:
             raise OpError(f"kind must be one of {list(KINDS)}")
+        if kind == "plot" and plot == "custom":
+            spec = (options or {}).get("spec")
+            if spec is None:
+                raise OpError("a custom plot needs options.spec (or use add_custom_plot)")
+            return self.add_custom_plot(dataset=dataset or "", spec=spec, title=title, x=x, y=y, w=w, h=h, page=page,
+                                        frame=frame, hide_title=hide_title, limit=limit)
         pg = self._page(page)
         dw, dh = SIZE[kind]
         wd: dict[str, Any] = {"id": _uid(), "kind": kind, "x": 0, "y": 0,
@@ -353,6 +561,29 @@ class Canvas:
             wd["text"] = text or (f"## {title}" if title else "## Notes")
             if title and text:
                 wd["title"] = title
+            if dataset:
+                self._dataset(dataset)
+                wd["dataset"] = dataset
+            self._check_live(wd)
+            o = self._check_opts(kind, None, options)
+            if o:
+                wd["opts"] = o
+        elif kind == "image":
+            wd["image"] = self._image(image) if image else None
+            if not wd["image"]:
+                wd.pop("image")
+            if title:
+                wd["title"] = title
+            o = self._check_opts(kind, None, options)
+            if o:
+                wd["opts"] = o
+            wd.setdefault("hideTitle", True)
+            wd.setdefault("frame", "none")
+        elif kind == "section":
+            wd["title"] = title or "Section"
+            if text:
+                wd["text"] = text
+            wd.setdefault("frame", "flat")
         else:
             if not dataset:
                 raise OpError(f"a {kind} widget needs `dataset` (see list_datasets)")
@@ -363,16 +594,112 @@ class Canvas:
             wd["title"] = title or {"kpi": "KPI", "table": "Table", "crosstab": "Cross table", "filter": "Filters"}[kind]
         if limit:
             wd["limit"] = True
+        self._looks(wd, frame, hide_title, locked)
+        if kind == "plot":
+            wd["origin"] = origin or "library"
         self._place(pg, wd, x, y)
         self._note("add_widget", args, f"added {wd.get('plot') or kind} {wd['id']}")
         return self._brief(wd)
 
+    def _looks(self, wd: dict, frame: str | None, hide_title: bool | None, locked: bool | None) -> None:
+        if frame is not None:
+            if frame not in FRAMES:
+                raise OpError(f"frame must be one of {list(FRAMES)}")
+            wd["frame"] = frame
+        if hide_title is not None:
+            if hide_title:
+                wd["hideTitle"] = True
+            else:
+                wd.pop("hideTitle", None)
+        if locked is not None:
+            if locked:
+                wd["locked"] = True
+            else:
+                wd.pop("locked", None)
+
+    def _check_live(self, wd: dict) -> None:
+        """live values in text: {{fn(column)}} on the text's dataset"""
+        toks = LIVE_RE.findall(wd.get("text") or "")
+        if not toks:
+            return
+        ds = wd.get("dataset")
+        if not ds:
+            raise OpError(f"live values {['{{%s(%s)}}' % t for t in toks][:3]} need the text's `dataset`")
+        cols = self.columns(ds)
+        for fn, col in toks:
+            if fn.lower() not in LIVE_FUNCS:
+                raise OpError(f"live value function {fn!r} is not one of {list(LIVE_FUNCS)}")
+            if col and col not in cols:
+                raise OpError(f"live value column {col!r} is not in {ds!r}; columns: {list(cols)[:40]}")
+            if not col and fn.lower() != "count":
+                raise OpError(f"{{{{{fn}()}}}} needs a column, e.g. {{{{{fn}({next(iter(cols))})}}}}")
+
+    @staticmethod
+    def _image(src: str) -> str:
+        """a data URI or http(s) URL as given; a local file path becomes a data URI"""
+        if src.startswith(("data:image/", "http://", "https://")):
+            return src
+        p = Path(src).expanduser()
+        if not p.is_file():
+            raise OpError("image must be a data:image/... URI, an http(s) URL or a path to an image file")
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp"}.get(p.suffix.lower())
+        if not mime:
+            raise OpError("image files: png, jpg, gif, svg or webp")
+        data = p.read_bytes()
+        if len(data) > 4 * 1024 * 1024:
+            raise OpError("image is over 4 MB")
+        import base64
+
+        return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+
     def update_widget(self, id: str, title: str | None = None, plot: str | None = None, dataset: str | None = None,
                       bind: dict | None = None, options: dict | None = None, text: str | None = None, limit: bool | None = None,
-                      dataset2: str | None = None, bind2: dict | None = None) -> dict:
+                      dataset2: str | None = None, bind2: dict | None = None, frame: str | None = None, hide_title: bool | None = None,
+                      locked: bool | None = None, image: str | None = None) -> dict:
+        """Change a tile: title, plot type, dataset, bind (merged; a role set to null is removed), options (merged), text, limit to marked rows, frame, hide_title, locked, image."""
         args = dict(id=id, title=title, plot=plot, dataset=dataset, bind=bind, options=options, limit=limit)
         _, w = self._find(id)
         kind = w["kind"]
+        self._looks(w, frame, hide_title, locked)
+        if image is not None:
+            if kind != "image":
+                raise OpError("only image widgets have an image")
+            if image:
+                w["image"] = self._image(image)
+            else:
+                w.pop("image", None)
+        if kind == "plot" and w.get("plot") == "custom" and plot in (None, "custom") and (options or {}).get("spec") is not None:
+            spec, fields = self.check_spec(dataset or w["dataset"], options["spec"])
+            options = {k: v for k, v in options.items() if k != "spec"}
+            w["opts"] = {**(w.get("opts") or {}), "spec": spec}
+            w["bind"] = {"fields": fields}
+            if dataset:
+                w["dataset"] = dataset
+                dataset = None
+        if kind in ("text", "section", "image"):
+            if dataset is not None:
+                if kind != "text":
+                    raise OpError(f"a {kind} widget has no dataset")
+                if dataset:
+                    self._dataset(dataset)
+                    w["dataset"] = dataset
+                else:
+                    w.pop("dataset", None)
+            if text is not None:
+                if kind == "image":
+                    raise OpError("image widgets have no text")
+                w["text"] = text
+            if kind == "text":
+                self._check_live(w)
+            if options is not None:
+                w["opts"] = {**(w.get("opts") or {}), **self._check_opts(kind, None, options)}
+            if title is not None:
+                if title:
+                    w["title"] = title
+                else:
+                    w.pop("title", None)
+            self._note("update_widget", args, f"updated {id}")
+            return self._brief(w)
         if plot is not None:
             if kind != "plot":
                 raise OpError("only plot widgets have a plot type")
@@ -439,9 +766,7 @@ class Canvas:
             if not w["title"]:
                 w.pop("title")
         if text is not None:
-            if kind != "text":
-                raise OpError("only text widgets have text")
-            w["text"] = text
+            raise OpError("only text and section widgets have text")
         if limit is not None:
             if limit:
                 w["limit"] = True
@@ -451,37 +776,40 @@ class Canvas:
         return self._brief(w)
 
     def move_widget(self, id: str, x: int, y: int, page: int | str | None = None) -> dict:
+        """Move a tile to x, y (cells), optionally to another page; tiles in the way move down (free / packed pages)."""
         pg, w = self._find(id)
         if page is not None:
             target = self._page(page)
             if target is not pg:
                 pg["widgets"].remove(w)
-                settle(pg["widgets"])
+                self._settle(pg)
                 pg = target
         self._place(pg, w, x, y)
         self._note("move_widget", dict(id=id, x=x, y=y, page=page), f"moved {id} to x{w['x']} y{w['y']}")
         return self._brief(w)
 
     def resize_widget(self, id: str, w: int, h: int) -> dict:
+        """Resize a tile to w x h cells (24 columns across; a row is 30 px)."""
         pg, wd = self._find(id)
         wd["w"] = max(2, min(COLS, int(w)))
         wd["h"] = max(2, min(MAX_H, int(h)))
         wd["x"] = min(wd["x"], COLS - wd["w"])
-        settle(pg["widgets"], id)
+        self._settle(pg, id)
         self._note("resize_widget", dict(id=id, w=w, h=h), f"resized {id} to {wd['w']}x{wd['h']}")
         return self._brief(wd)
 
     def remove_widget(self, id: str) -> dict:
+        """Remove a tile."""
         pg, w = self._find(id)
         pg["widgets"].remove(w)
-        settle(pg["widgets"])
+        self._settle(pg)
         self._note("remove_widget", dict(id=id), f"removed {id}")
         return {"removed": id}
 
     def arrange(self, columns: int = 2, order: list[str] | None = None, page: int | str | None = None) -> dict:
         """Tidy a page: KPIs in a band on top, then the other tiles in rows of `columns` equal widths."""
         pg = self._page(page)
-        ws = pg["widgets"]
+        ws = [w for w in pg["widgets"] if w["kind"] != "section" and not w.get("locked")]
         if order:
             rank = {wid: i for i, wid in enumerate(order)}
             ws.sort(key=lambda w: (rank.get(w["id"], len(rank)), w["y"], w["x"]))
@@ -499,24 +827,465 @@ class Canvas:
         width = COLS // cols
         for i, w in enumerate(rest):
             w.update(x=(i % cols) * width, y=y + (i // cols) * 100, w=width if (i % cols) < cols - 1 else COLS - (cols - 1) * width)
-        settle(ws)
+        arrange_list(pg["widgets"], "packed")
         self._note("arrange", dict(columns=columns, page=page), f"arranged {len(ws)} tiles in {cols} columns")
         return {"widgets": [self._brief(w) for w in ws]}
 
+    # ================================================================ layout
+    def set_page_layout(self, layout: str | None = None, fit: bool | None = None, page: int | str | None = None) -> dict:
+        """free (tiles stay where put; gaps kept), packed (tiles float up) or layered (overlap allowed, z order);
+        fit: the page scales its rows to fill the window height (a one-screen dashboard)."""
+        pg = self._page(page)
+        if layout is not None:
+            if layout not in LAYOUTS:
+                raise OpError(f"layout must be one of {list(LAYOUTS)}")
+            if layout == "free":
+                pg.pop("layout", None)
+            else:
+                pg["layout"] = layout
+            if layout != "layered":
+                self._settle(pg)
+        if fit is not None:
+            if fit:
+                pg["fit"] = True
+            else:
+                pg.pop("fit", None)
+        self._note("set_page_layout", dict(layout=layout, fit=fit, page=page), f"page {pg['name']!r}: {pg.get('layout', 'free')}{', fit' if pg.get('fit') else ''}")
+        return {"page": pg["name"], "layout": pg.get("layout", "free"), "fit": bool(pg.get("fit"))}
+
+    def align_widgets(self, ids: list[str], how: str) -> dict:
+        """left / right / top / bottom: to the outermost edge; width / height / size: match the LAST id;
+        hspread: share the row's width equally, left to right."""
+        if how not in ALIGNS:
+            raise OpError(f"how must be one of {list(ALIGNS)}")
+        found = [self._find(i) for i in ids]
+        if len(found) < 2:
+            raise OpError("give two or more widget ids")
+        pg = found[0][0]
+        if any(p is not pg for p, _ in found):
+            raise OpError("the widgets must be on one page")
+        ws = [w for _, w in found]
+        ref = ws[-1]
+        l, r = min(w["x"] for w in ws), max(w["x"] + w["w"] for w in ws)
+        t, b = min(w["y"] for w in ws), max(w["y"] + w["h"] for w in ws)
+        for w in ws:
+            if how == "left":
+                w["x"] = l
+            elif how == "right":
+                w["x"] = r - w["w"]
+            elif how == "top":
+                w["y"] = t
+            elif how == "bottom":
+                w["y"] = b - w["h"]
+            if how in ("width", "size"):
+                w["w"] = ref["w"]
+            if how in ("height", "size"):
+                w["h"] = ref["h"]
+        if how == "hspread":
+            row = sorted(ws, key=lambda w: w["x"])
+            each = max(1, (r - l) // len(row))
+            for i, w in enumerate(row):
+                w["x"] = l + i * each
+                w["w"] = each if i < len(row) - 1 else r - l - each * (len(row) - 1)
+        self._settle(pg, *ids)
+        self._note("align_widgets", dict(ids=ids, how=how), f"aligned {len(ws)} ({how})")
+        return {"widgets": [self._brief(w) for w in ws]}
+
+    def order_widget(self, id: str, where: str) -> dict:
+        """front / back on a layered page"""
+        if where not in ("front", "back"):
+            raise OpError("where must be front or back")
+        pg, w = self._find(id)
+        zs = [o.get("z", 0) for o in pg["widgets"] if o is not w]
+        w["z"] = (max([0, *zs]) + 1) if where == "front" else (min([0, *zs]) - 1)
+        self._note("order_widget", dict(id=id, where=where), f"{id} to the {where}")
+        return self._brief(w)
+
+    def add_heading(self, text: str, subtitle: str | None = None, size: str = "l", x: int | None = None, y: int | None = None,
+                    w: int | None = None, h: int | None = None, page: int | str | None = None) -> dict:
+        """A page or section heading: large text, no card, no title bar."""
+        body = f"# {text}" + (f"\n{subtitle}" if subtitle else "")
+        return self.add_widget(kind="text", text=body, options={"size": size}, frame="none", hide_title=True,
+                               x=x, y=y, w=w or 16, h=h or (3 if subtitle else 2), page=page)
+
+    def add_section(self, title: str = "Section", note: str | None = None, x: int | None = None, y: int | None = None,
+                    w: int | None = None, h: int | None = None, page: int | str | None = None, frame: str | None = None) -> dict:
+        """A background panel; tiles placed fully on it move with it in the app. Place it first, then the tiles on it."""
+        return self.add_widget(kind="section", title=title, text=note, x=x, y=y, w=w, h=h, page=page, frame=frame)
+
+    # ================================================================ custom plots
+    def check_spec(self, dataset: str, spec: Any) -> tuple[dict, list[str]]:
+        """Validate a custom plot spec against a dataset; returns (spec, the fields it reads)."""
+        cols = self.columns(dataset)
+        if isinstance(spec, str):
+            try:
+                spec = json.loads(spec)
+            except ValueError as exc:
+                raise OpError(f"spec is not JSON: {exc}") from exc
+        if not isinstance(spec, dict):
+            raise OpError("spec must be an object: {mark, x, y, color, ...} or {layers: [...]}")
+        bad = [k for k in spec if k not in SPEC_KEYS]
+        if bad:
+            raise OpError(f"unknown spec key(s) {bad}; keys: {sorted(SPEC_KEYS)}")
+        layers = spec.get("layers")
+        if layers is not None and (not isinstance(layers, list) or not layers or not all(isinstance(l, dict) for l in layers)):
+            raise OpError("layers must be a non-empty list of objects")
+        base = {k: spec[k] for k in CHANNELS + ("opacity", "stack") if k in spec}
+        eff = [{**base, **l, "mark": l.get("mark") or spec.get("mark")} for l in (layers or [{}])]
+        fields: list[str] = []
+
+        def kind_of(e: dict) -> str:
+            return cols[e["field"]].get("kind") if e.get("field") in cols else ""
+
+        for i, l in enumerate(eff):
+            where = f"layer {i}" if layers else "spec"
+            badk = [k for k in l if k not in LAYER_KEYS]
+            if badk:
+                raise OpError(f"{where}: unknown key(s) {badk}; a layer has {sorted(LAYER_KEYS)}")
+            m = l.get("mark")
+            if m not in MARKS:
+                raise OpError(f"{where}: mark must be one of {list(MARKS)}")
+            for ch in CHANNELS:
+                e = l.get(ch)
+                if e is None:
+                    continue
+                if not isinstance(e, dict):
+                    raise OpError(f"{where}.{ch} must be an object like {{\"field\": \"col\"}} or {{\"value\": ...}}")
+                badk = [k for k in e if k not in ENC_KEYS]
+                if badk:
+                    raise OpError(f"{where}.{ch}: unknown key(s) {badk}; an encoding has {sorted(ENC_KEYS)}")
+                f = e.get("field")
+                if f is not None:
+                    if f not in cols:
+                        raise OpError(f"{where}.{ch}: dataset {dataset!r} has no column {f!r}; columns: {list(cols)[:60]}")
+                    if f not in fields:
+                        fields.append(f)
+                agg = e.get("agg")
+                if agg is not None:
+                    if agg not in SPEC_AGGS:
+                        raise OpError(f"{where}.{ch}.agg must be one of {list(SPEC_AGGS)}")
+                    if agg != "count" and not f:
+                        raise OpError(f"{where}.{ch}: agg {agg!r} needs a field")
+                    if agg not in ("count", "first", "last") and f and kind_of(e) == "cat":
+                        raise OpError(f"{where}.{ch}: {f!r} is a category; agg {agg!r} needs a number (use count)")
+                if e.get("bin") not in (None, False):
+                    b = e["bin"]
+                    if ch not in ("x", "y"):
+                        raise OpError(f"{where}.{ch}: only x and y can bin")
+                    if not (b is True or (isinstance(b, int) and 2 <= b <= 200)):
+                        raise OpError(f"{where}.{ch}.bin must be true or a bin count 2..200")
+                    if not f or kind_of(e) == "cat":
+                        raise OpError(f"{where}.{ch}: bin needs a numeric field")
+                if e.get("scale") not in (None, "linear", "log"):
+                    raise OpError(f"{where}.{ch}.scale must be linear or log")
+                if e.get("sort") not in (None, "asc", "desc"):
+                    raise OpError(f"{where}.{ch}.sort must be asc or desc")
+                if "value" in e:
+                    v = e["value"]
+                    if ch == "color" and not (v in HUES or (isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v))):
+                        raise OpError(f"{where}.color.value must be one of {list(HUES)} or a #rrggbb hex")
+                    if ch == "size" and not isinstance(v, (int, float)):
+                        raise OpError(f"{where}.size.value must be a number (marker radius)")
+                    if ch in ("x", "y", "text", "series"):
+                        raise OpError(f"{where}.{ch}: use a field, not a constant (rules draw constant lines)")
+                elif f is None and agg != "count":
+                    raise OpError(f"{where}.{ch} needs a field (or agg count, or a value for color / size)")
+
+            def has(ch: str) -> bool:
+                e = l.get(ch) or {}
+                return bool(e.get("field") or e.get("agg"))
+
+            def band(ch: str) -> bool:
+                e = l.get(ch) or {}
+                return (kind_of(e) == "cat" and not e.get("agg")) or e.get("bin") not in (None, False)
+
+            if m in ("point", "line", "area", "text") and not (has("x") and has("y")):
+                raise OpError(f"{where}: a {m} mark needs x and y")
+            if m == "text" and not has("text"):
+                raise OpError(f"{where}: a text mark needs a text encoding (a field)")
+            if m == "bar":
+                xb, yb = band("x"), band("y")
+                if not (xb or yb):
+                    raise OpError(f"{where}: a bar needs a category or binned axis (x or y), e.g. x: {{field: zone}} or x: {{field: PHIE, bin: 20}}")
+                other = "y" if xb else "x"
+                oe = l.get(other) or {}
+                if (l.get("x") or {}).get("bin") is None and (l.get("y") or {}).get("bin") is None and not oe.get("agg"):
+                    raise OpError(f"{where}: bars per category need an aggregate on {other} (agg sum / mean / count ...), else rows overdraw")
+            if m == "rect":
+                if not (band("x") and band("y")):
+                    raise OpError(f"{where}: rect cells need x and y to be categories or binned")
+                if not has("color"):
+                    raise OpError(f"{where}: rect cells need a color encoding (e.g. {{\"agg\": \"count\"}} or {{\"field\": \"PHIE\", \"agg\": \"mean\"}})")
+            if m == "rule" and not (has("x") or has("y")):
+                raise OpError(f"{where}: a rule needs x or y")
+            if m in ("line", "area") and band("y") and not band("x"):
+                raise OpError(f"{where}: lines run along x; put the category or bins on x")
+        # one kind of axis per channel across layers
+        for ch in ("x", "y"):
+            kinds = set()
+            for l in eff:
+                e = l.get(ch) or {}
+                if e.get("field") and not e.get("agg") and e.get("bin") in (None, False):
+                    kinds.add("cat" if kind_of(e) == "cat" else "num")
+                elif e.get("agg") or e.get("bin") not in (None, False):
+                    kinds.add("num" if e.get("agg") else "bin")
+            if "cat" in kinds and len(kinds) > 1:
+                raise OpError(f"layers mix a category {ch} axis with a numeric one")
+        rules = spec.get("rules", [])
+        if not isinstance(rules, list) or not all(isinstance(r, dict) and ("x" in r or "y" in r) for r in rules):
+            raise OpError("rules: a list of {x: number, label?} or {y: number, label?}")
+        for r in rules:
+            for k in ("x", "y"):
+                if k in r and not isinstance(r[k], (int, float)):
+                    raise OpError("a rule's x / y is a number")
+        if not fields:
+            raise OpError("the spec reads no column: give x / y fields")
+        return copy.deepcopy(spec), fields
+
+    def add_custom_plot(self, dataset: str, spec: Any, title: str | None = None, x: int | None = None, y: int | None = None,
+                        w: int | None = None, h: int | None = None, page: int | str | None = None, frame: str | None = None,
+                        hide_title: bool | None = None, limit: bool | None = None) -> dict:
+        """A new plot from a spec (step 3 of reuse -> template -> new). See SPEC_HELP / spec_help."""
+        self._dataset(dataset)
+        sp, fields = self.check_spec(dataset, spec)
+        pg = self._page(page)
+        dw, dh = SIZE["plot"]
+        wd: dict[str, Any] = {"id": _uid(), "kind": "plot", "plot": "custom", "x": 0, "y": 0,
+                              "w": max(2, min(COLS, int(w or dw))), "h": max(2, min(MAX_H, int(h or dh))),
+                              "title": title or "Custom plot", "dataset": dataset, "bind": {"fields": fields}, "opts": {"spec": sp},
+                              "origin": "custom"}
+        if limit:
+            wd["limit"] = True
+        self._looks(wd, frame, hide_title, None)
+        self._place(pg, wd, x, y)
+        self._note("add_custom_plot", dict(dataset=dataset, title=title), f"added custom plot {wd['id']}")
+        return self._brief(wd)
+
+    def spec_help(self) -> dict:
+        """The custom plot spec: marks, encodings, examples."""
+        return SPEC_HELP
+
+    # ================================================================ app sources (step 1: reuse)
+    def _need_sources(self):
+        if self.sources is None:
+            raise OpError("no app sources in this session")
+        return self.sources
+
+    def list_app_sources(self) -> list[dict]:
+        """Apps (LogAtlas, SimAtlas ...) whose projects / samples can supply data and ready-made visuals."""
+        used = {(s.get("app"), s.get("sample"), s.get("path")) for s in self.doc.get("sources", [])}
+        out = []
+        for a in self._need_sources().apps():
+            out.append({"app": a["id"], "name": a["name"], "description": a.get("description", ""), "available": a.get("available", True),
+                        "samples": [{"sample": s["id"], "name": s.get("name", s["id"]), "in_dashboard": (a["id"], s["id"], None) in used}
+                                    for s in a.get("samples", [])]})
+        return out
+
+    def _open_source(self, app: str, sample: str | None, path: str | None) -> dict:
+        r = self._need_sources().visuals(app, sample, path)
+        for m in r.get("metas", []):
+            self.datasets[m["id"]] = m
+        return r
+
+    def list_app_visuals(self, app: str, sample: str | None = None, path: str | None = None) -> dict:
+        """Open an app source and list its ready-made visuals (plot + binding on its datasets)."""
+        r = self._open_source(app, sample, path)
+        vis = []
+        for v in r["visuals"]:
+            p = self.plots.get(v["plot"], {})
+            vis.append({"visual": v["id"], "name": v["name"], "plot": v["plot"], "plot_name": p.get("name"), "dataset": v["dataset"],
+                        "bind": v["bind"], **({"opts": v["opts"]} if v.get("opts") else {}), "size": [v.get("w"), v.get("h")]})
+        return {"source": r["source"], "datasets": [m["id"] for m in r.get("metas", [])], "visuals": vis}
+
+    def add_app_visual(self, app: str, visual: str, sample: str | None = None, path: str | None = None, title: str | None = None,
+                       x: int | None = None, y: int | None = None, w: int | None = None, h: int | None = None, page: int | str | None = None,
+                       options: dict | None = None, frame: str | None = None, hide_title: bool | None = None) -> dict:
+        """Add an app's ready-made visual as a tile (step 1 of reuse -> template -> new). The dashboard records the source."""
+        r = self._open_source(app, sample, path)
+        v = next((v for v in r["visuals"] if v["id"] == visual), None)
+        if v is None:
+            raise OpError(f"{app} {sample or path} has no visual {visual!r}; visuals: {[x['id'] for x in r['visuals']]}")
+        out = self.add_widget(kind="plot", plot=v["plot"], dataset=v["dataset"], bind=v["bind"],
+                              options={**(v.get("opts") or {}), **(options or {})}, title=title or v["name"],
+                              dataset2=v.get("dataset2"), bind2=v.get("bind2"), x=x, y=y, w=w or v.get("w"), h=h or v.get("h"), page=page,
+                              frame=frame, hide_title=hide_title, origin=f"app:{app}/{sample or path}/{visual}")
+        src = r["source"]
+        key = (src.get("app"), src.get("sample"), src.get("path"))
+        srcs = self.doc.setdefault("sources", [])
+        if not any((s.get("app"), s.get("sample"), s.get("path")) == key for s in srcs):
+            srcs.append(src)
+        return out
+
+    # ================================================================ find: reuse -> template -> new
+    def find(self, need: str, dataset: str | None = None, app: str | None = None, sample: str | None = None, limit: int = 6) -> dict:
+        """What to add for a need, in the order to use it: 1 reuse an app's visual, 2 a library plot as a
+        template (with a proposed binding), 3 a new custom plot. Each candidate carries the call to make."""
+        want = _terms(need)
+        if not want:
+            raise OpError("describe the need in a few words, e.g. 'oil rate per well over time'")
+        limit = max(1, min(20, int(limit)))
+        reuse = []
+        if self.sources is not None:
+            for a in self.sources.apps():
+                if app and a["id"] != app or not a.get("available", True):
+                    continue
+                for smp in a.get("samples", []):
+                    if sample and smp["id"] != sample:
+                        continue
+                    try:
+                        r = self._open_source(a["id"], smp["id"], None)
+                    except Exception:  # noqa: BLE001 - one broken source does not hide the others
+                        continue
+                    ctx = f"{a['id']} {a['name']} {smp['id']} {smp.get('name', '')}"
+                    for v in r["visuals"]:
+                        p = self.plots.get(v["plot"], {})
+                        cols = " ".join(x for val in v["bind"].values() for x in (val if isinstance(val, list) else [val]))
+                        sc = _score(want, v["name"], f"{v['plot']} {p.get('name', '')} {p.get('blurb', '')} {cols} {v['dataset']} {ctx}")
+                        if sc >= 1.5:
+                            reuse.append({"step": 1, "use": "reuse", "score": round(sc, 2), "name": v["name"], "from": f"{a['name']} · {smp.get('name', smp['id'])}",
+                                          "plot": v["plot"], "dataset": v["dataset"], "bind": v["bind"],
+                                          "call": {"op": "add_app_visual", "args": {"app": a["id"], "sample": smp["id"], "visual": v["id"]}}})
+        reuse.sort(key=lambda c: -c["score"])
+        # the same visual of several samples of an app: one entry, the best-matching sample first
+        grouped: dict[tuple, dict] = {}
+        for c in reuse:
+            k = (c["call"]["args"]["app"], c["call"]["args"]["visual"])
+            if k in grouped:
+                grouped[k].setdefault("also_in_samples", []).append(c["call"]["args"]["sample"])
+            else:
+                grouped[k] = c
+        reuse = list(grouped.values())
+        for c in reuse:
+            del c["step"], c["use"]
+        # datasets worth binding a template to
+        if dataset:
+            self._dataset(dataset)
+            dss = [dataset]
+        else:
+            ranked = sorted(self.datasets.values(), key=lambda m: -_score(want, m.get("name", "") + " " + m["id"],
+                                                                         " ".join(c["name"] for c in m["columns"]) + " " + (m.get("description") or "")))
+            dss = [m["id"] for m in ranked[:4]]
+        template = []
+        for p in self.plots.values():
+            if p["id"] == "custom":
+                continue
+            ps = _score(want, p["name"], f"{p['id']} {p['blurb']} {p['group']}")
+            for ds in dss:
+                ab = self._autobind(p, ds, want)
+                if ab is None:
+                    continue
+                b, quality = ab
+                cols = " ".join(x for val in b.values() for x in (val if isinstance(val, list) else [val]))
+                sc = (ps + 0.6 * _score(want, "", cols + " " + ds)) * (0.4 + 0.6 * quality)
+                if ps >= 1 and sc >= 1.5 and quality >= 0.5:
+                    args = {"kind": "plot", "plot": p["id"], "dataset": ds, "bind": b}
+                    agg = next((a for t, a in (("average", "mean"), ("mean", "mean"), ("total", "sum"), ("sum", "sum"), ("count", "count"),
+                                                ("median", "median"), ("max", "max"), ("min", "min")) if t in want), None)
+                    if agg and any(o["key"] == "agg" and agg in (o.get("choices") or []) for o in p.get("options", [])):
+                        args["options"] = {"agg": agg}
+                    template.append({"score": round(sc, 2), "plot": p["id"], "name": p["name"], "blurb": p["blurb"],
+                                     "dataset": ds, "bind": b, "call": {"op": "add_widget", "args": args}})
+        template.sort(key=lambda c: -c["score"])
+        seen, tl = set(), []
+        for c in template:  # best dataset per plot
+            if c["plot"] not in seen:
+                seen.add(c["plot"])
+                tl.append(c)
+        best = dss[0] if dss else None
+        new = {"call": {"op": "add_custom_plot", "args": {"dataset": best, "spec": "<see spec_help>"}},
+               "when": "only if no reuse or template candidate shows what is needed"}
+        return {"need": need, "order": "Take the first that shows what is needed: 1 reuse (an app's visual), 2 template (a library plot), 3 new (custom spec).",
+                "1_reuse": reuse[:limit], "2_template": tl[:limit], "3_new": new,
+                **({} if self.sources is not None else {"note": "no app sources in this session: reuse is empty"})}
+
+    def _autobind(self, p: dict, ds: str, want: set[str]) -> tuple[dict, float] | None:
+        """A binding of plot p on dataset ds and how sensible it is (0..1): the sample's on the sample dataset;
+        else for each role a column of the right kind that its meaning (key, label) or the need names.
+        None when a required role cannot be filled."""
+        if ds == p["sample"]["dataset"]:
+            return copy.deepcopy(p["sample"]["bind"]), 1.0
+        cols = self.columns(ds)
+        used: set[str] = set()
+        out: dict[str, Any] = {}
+        good = total = 0
+        for r in p["roles"]:
+            cands = [n for n, c in cols.items() if fits(r["kind"], c.get("kind"))]
+            if not cands:
+                if r.get("required"):
+                    return None
+                continue
+            meaning = _role_terms(r, p)
+
+            def fit(n: str) -> float:
+                return 2 * _score(meaning, n, "") + _score(want, n, "")
+
+            scored = sorted(cands, key=lambda n: (-fit(n), n in used))
+            hit = [n for n in scored if fit(n) > 0 and n not in used]
+            if r.get("required") and meaning and not any(_score(meaning, n, "") > 0 for n in hit):
+                return None  # the dataset has nothing this role means (a depth, a date ...)
+            if r.get("multi"):
+                top = fit(hit[0]) if hit else 0
+                pick = [n for n in hit if fit(n) >= 0.75 * top][:4] or ([scored[0]] if r.get("required") else [])
+                if pick:
+                    out[r["key"]] = pick
+                    used.update(pick)
+            elif r.get("required") or hit:
+                choice = (hit or [n for n in scored if n not in used] or scored)[0]
+                out[r["key"]] = choice
+                used.add(choice)
+            if r.get("required"):
+                total += 1
+                good += 1 if hit else (0.5 if not meaning else 0)
+        return out, (good / total if total else 1.0)
+
+    # ================================================================ checks
+    def validate(self) -> dict:
+        """Problems the app would show: bad bindings, broken specs, live text on missing columns, overlapping tiles."""
+        issues = []
+        for i, pg in enumerate(self.doc["pages"]):
+            lay = pg.get("layout", "free")
+            ws = pg["widgets"]
+            for w in ws:
+                where = f"page {i} {w['id']} ({w.get('title') or w.get('plot') or w['kind']})"
+                try:
+                    if w["kind"] == "plot":
+                        if w.get("plot") == "custom":
+                            self.check_spec(w.get("dataset", ""), (w.get("opts") or {}).get("spec"))
+                        else:
+                            self._check_bind("plot", self.describe_plot(w.get("plot", "")), w.get("dataset", ""), w.get("bind"))
+                    elif w["kind"] in ("kpi", "table", "filter", "crosstab"):
+                        self._check_bind(w["kind"], None, w.get("dataset", ""), w.get("bind"), partial=w["kind"] != "crosstab")
+                    elif w["kind"] == "text":
+                        self._check_live(w)
+                except OpError as exc:
+                    issues.append(f"{where}: {exc}")
+                if w["x"] < 0 or w["x"] + w["w"] > COLS:
+                    issues.append(f"{where}: outside the 24 columns")
+            if lay != "layered":
+                solid = [w for w in ws if w["kind"] != "section"]
+                for a in range(len(solid)):
+                    for b in range(a + 1, len(solid)):
+                        if _overlap(solid[a], solid[b]):
+                            issues.append(f"page {i}: {solid[a]['id']} and {solid[b]['id']} overlap")
+        return {"ok": not issues, "issues": issues}
+
     # ================================================================ pages
     def add_page(self, name: str) -> dict:
+        """A new page (it becomes the current page)."""
         self.doc["pages"].append({"id": _uid("p"), "name": name or f"Page {len(self.doc['pages']) + 1}", "widgets": []})
         self.page = len(self.doc["pages"]) - 1
         self._note("add_page", dict(name=name), f"added page {name!r}")
         return {"index": self.page, "name": self.doc["pages"][-1]["name"]}
 
     def rename_page(self, page: int | str, name: str) -> dict:
+        """Rename a page."""
         p = self._page(page)
         p["name"] = name
         self._note("rename_page", dict(page=page, name=name), f"renamed page to {name!r}")
         return {"name": name}
 
     def remove_page(self, page: int | str) -> dict:
+        """Remove a page and its tiles."""
         if len(self.doc["pages"]) < 2:
             raise OpError("a dashboard keeps at least one page")
         p = self._page(page)
@@ -526,6 +1295,7 @@ class Canvas:
         return {"removed": p["name"]}
 
     def show_page(self, page: int | str) -> dict:
+        """Make a page the current one (ops without `page` act on it)."""
         p = self._page(page)
         self.page = self.doc["pages"].index(p)
         self._note("show_page", dict(page=page), f"showing {p['name']!r}")
@@ -564,12 +1334,14 @@ class Canvas:
         return f
 
     def clear_filters(self, column: str | None = None) -> dict:
+        """Clear one column's filter, or every filter."""
         before = len(self.doc["filters"])
         self.doc["filters"] = [f for f in self.doc["filters"] if column and f["col"] != column]
         self._note("clear_filters", dict(column=column), f"cleared {before - len(self.doc['filters'])} filter(s)")
         return {"filters": self.doc["filters"]}
 
     def add_calculated_column(self, dataset: str, name: str, expression: str) -> dict:
+        """A new column from an expression on other columns, e.g. [oil] / ([oil] + [water]) or if([PHIE] > 0.1, 'net', 'non-net')."""
         cols = self.columns(dataset)
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name or ""):
             raise OpError("name must be an identifier (letters, digits, underscore)")
@@ -585,6 +1357,7 @@ class Canvas:
         return {"dataset": dataset, "name": name, "expr": expression}
 
     def remove_calculated_column(self, dataset: str, name: str) -> dict:
+        """Remove a calculated column."""
         before = len(self.doc["calc"])
         self.doc["calc"] = [c for c in self.doc["calc"] if not (c["dataset"] == dataset and c["name"] == name)]
         if len(self.doc["calc"]) == before:
@@ -594,6 +1367,7 @@ class Canvas:
 
     # ================================================================ looks
     def set_theme(self, palette: str) -> dict:
+        """The dashboard's palette theme (one per dashboard)."""
         if palette not in PALETTES:
             raise OpError(f"palette must be one of {list(PALETTES)}")
         if palette == "atlas":
@@ -604,6 +1378,7 @@ class Canvas:
         return {"palette": palette}
 
     def set_category_color(self, column: str, label: str, color: str | None) -> dict:
+        """Fix the colour of one category label everywhere (hue name or #hex; null: automatic)."""
         c = self._any_column(column)
         if c.get("kind") != "cat":
             raise OpError(f"{column!r} is not a category column")
@@ -623,6 +1398,7 @@ class Canvas:
         return {"column": column, "label": label, "color": color}
 
     def set_dashboard_info(self, name: str | None = None, description: str | None = None) -> dict:
+        """The dashboard's name and description."""
         if name:
             self.doc["name"] = name
         if description is not None:

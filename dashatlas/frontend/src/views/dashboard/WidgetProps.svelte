@@ -13,6 +13,7 @@
   import Toggle from '$lib/ui/Toggle.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
   import { AGGS, names, readImage } from '$lib/widgets/common';
+  import type { Spec } from '$lib/plots/custom';
 
   let { w }: { w: Widget } = $props();
   const def = $derived(w.kind === 'plot' && w.plot ? PLOTS[w.plot] : undefined);
@@ -35,6 +36,19 @@
   });
   const frame = $derived(w.frame ?? (w.kind === 'section' ? 'flat' : 'card'));
   let imgErr = $state<string | null>(null);
+  let jsonErr = $state<string | null>(null);
+  function setJson(o: OptDef, text: string) {
+    let v: unknown;
+    try {
+      v = JSON.parse(text);
+    } catch (e) {
+      jsonErr = (e as Error).message;
+      return;
+    }
+    jsonErr = null;
+    if (o.key === 'spec' && v && typeof v === 'object') dash.setSpec(w.id, v as Spec);
+    else dash.setOpt(w.id, o.key, v);
+  }
   let file = $state<HTMLInputElement>();
 </script>
 
@@ -95,6 +109,11 @@
             <NumberField label={o.label} value={optVal(o) as number} min={o.min} max={o.max} step={o.step ?? 'any'} onchange={(v) => dash.setOpt(w.id, o.key, v ?? o.default)} />
           {:else if o.type === 'select'}
             <Select label={o.label} value={String(optVal(o))} options={(o.options ?? []).map(([v, l]) => ({ value: v, label: l }))} onchange={(v) => dash.setOpt(w.id, o.key, v)} />
+          {:else if o.type === 'json'}
+            <label class="f col"><span>{o.label}</span>
+              <textarea class="json" rows="12" spellcheck="false" value={JSON.stringify(optVal(o) ?? {}, null, 1)} onchange={(e) => setJson(o, e.currentTarget.value)}></textarea>
+            </label>
+            {#if jsonErr}<p class="err">{jsonErr}</p>{/if}
           {:else}
             <label class="f"><span>{o.label}</span><input type="text" value={String(optVal(o) ?? '')} onchange={(e) => dash.setOpt(w.id, o.key, e.currentTarget.value)} /></label>
           {/if}
@@ -237,6 +256,11 @@
   textarea {
     resize: vertical;
     font-family: var(--font-mono);
+  }
+  textarea.json {
+    font-size: var(--fs-xs);
+    white-space: pre;
+    tab-size: 2;
   }
   .help {
     margin: 0;
