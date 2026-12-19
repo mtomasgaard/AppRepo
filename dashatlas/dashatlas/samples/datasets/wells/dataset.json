@@ -1,0 +1,245 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "wells",
+ "name": "Well header",
+ "description": "One row per well: location at top reservoir, type, status, averages and cumulatives (synthetic).",
+ "kind": "table",
+ "rows": 34,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "well",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c000.bin",
+   "labels": [
+    "A-01",
+    "A-02",
+    "A-03",
+    "A-04",
+    "A-05",
+    "A-06",
+    "A-07",
+    "A-08",
+    "A-09",
+    "A-10",
+    "A-11",
+    "A-12",
+    "A-13",
+    "A-14",
+    "A-15",
+    "A-16",
+    "B-01",
+    "B-02",
+    "B-03",
+    "B-04",
+    "B-05",
+    "B-06",
+    "B-07",
+    "B-08",
+    "B-09",
+    "B-10",
+    "B-11",
+    "B-12",
+    "B-13",
+    "B-14",
+    "A-17",
+    "EXP-1",
+    "EXP-2",
+    "APP-3"
+   ]
+  },
+  {
+   "name": "platform",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c001.bin",
+   "labels": [
+    "A",
+    "B",
+    "Exploration"
+   ]
+  },
+  {
+   "name": "segment",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c002.bin",
+   "labels": [
+    "North",
+    "South",
+    "East"
+   ]
+  },
+  {
+   "name": "type",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c003.bin",
+   "labels": [
+    "Producer",
+    "Water injector",
+    "Gas injector",
+    "Exploration"
+   ]
+  },
+  {
+   "name": "status",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c004.bin",
+   "labels": [
+    "Producing",
+    "Injecting",
+    "Shut in",
+    "P&A"
+   ]
+  },
+  {
+   "name": "x",
+   "kind": "num",
+   "dtype": "f8",
+   "file": "c005.bin",
+   "unit": "m"
+  },
+  {
+   "name": "y",
+   "kind": "num",
+   "dtype": "f8",
+   "file": "c006.bin",
+   "unit": "m"
+  },
+  {
+   "name": "surface_x",
+   "kind": "num",
+   "dtype": "f8",
+   "file": "c007.bin",
+   "unit": "m"
+  },
+  {
+   "name": "surface_y",
+   "kind": "num",
+   "dtype": "f8",
+   "file": "c008.bin",
+   "unit": "m"
+  },
+  {
+   "name": "kb",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c009.bin",
+   "unit": "m"
+  },
+  {
+   "name": "td_md",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c010.bin",
+   "unit": "m"
+  },
+  {
+   "name": "spud",
+   "kind": "date",
+   "dtype": "f8",
+   "file": "c011.bin"
+  },
+  {
+   "name": "first_prod",
+   "kind": "date",
+   "dtype": "f8",
+   "file": "c012.bin"
+  },
+  {
+   "name": "azimuth",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c013.bin",
+   "unit": "deg"
+  },
+  {
+   "name": "max_incl",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c014.bin",
+   "unit": "deg"
+  },
+  {
+   "name": "top_res",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c015.bin",
+   "unit": "m TVDSS"
+  },
+  {
+   "name": "net_pay",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c016.bin",
+   "unit": "m"
+  },
+  {
+   "name": "phi_avg",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c017.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "sw_avg",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c018.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "perm_avg",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c019.bin",
+   "unit": "mD"
+  },
+  {
+   "name": "cum_oil",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c020.bin",
+   "unit": "kSm3"
+  },
+  {
+   "name": "cum_gas",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c021.bin",
+   "unit": "MSm3"
+  },
+  {
+   "name": "cum_water",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c022.bin",
+   "unit": "km3"
+  },
+  {
+   "name": "cum_inj",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c023.bin",
+   "unit": "km3"
+  },
+  {
+   "name": "ip_oil",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c024.bin",
+   "unit": "Sm3/d"
+  },
+  {
+   "name": "wct_last",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c025.bin",
+   "unit": "v/v"
+  }
+ ]
+}

@@ -1,0 +1,64 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "schedule",
+ "name": "Rig schedule",
+ "description": "Two-rig drilling and workover plan, 2025-2026 (synthetic).",
+ "kind": "table",
+ "rows": 30,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "rig",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c000.bin",
+   "labels": [
+    "Rig 1 (jack-up)",
+    "Rig 2 (platform)"
+   ]
+  },
+  {
+   "name": "well",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c001.bin",
+   "labels": [
+    "A-02",
+    "A-05",
+    "A-12",
+    "A-18",
+    "A-19",
+    "A-20",
+    "A-21",
+    "B-11",
+    "B-12",
+    "B-13"
+   ]
+  },
+  {
+   "name": "activity",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c002.bin",
+   "labels": [
+    "Drill",
+    "Complete",
+    "Workover",
+    "Move"
+   ]
+  },
+  {
+   "name": "start",
+   "kind": "date",
+   "dtype": "f8",
+   "file": "c003.bin"
+  },
+  {
+   "name": "end",
+   "kind": "date",
+   "dtype": "f8",
+   "file": "c004.bin"
+  }
+ ]
+}

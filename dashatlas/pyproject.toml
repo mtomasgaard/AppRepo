@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dashatlas"
+version = "0.1.0"
+description = "Spotfire-style subsurface dashboards: a library of ~50 plot types on a blank canvas. Svelte UI + Python engine, no network port."
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "pyarrow>=14",
+]
+
+[project.optional-dependencies]
+desktop = ["pywebview>=5.0"]
+excel = ["openpyxl>=3.1"]
+dev = ["pytest>=8"]
+all = ["dashatlas[desktop,excel,dev]"]
+
+[project.scripts]
+dashatlas = "dashatlas.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["dashatlas*"]
+
+[tool.setuptools.package-data]
+dashatlas = ["web/*", "samples/datasets/*/*", "samples/dashboards/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,38 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "ensemble",
+ "name": "Forecast ensemble",
+ "description": "Field oil-rate forecasts of 60 history-matched realisations, 2025-2040 (synthetic).",
+ "kind": "table",
+ "rows": 11520,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "realization",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c000.bin"
+  },
+  {
+   "name": "date",
+   "kind": "date",
+   "dtype": "f8",
+   "file": "c001.bin"
+  },
+  {
+   "name": "oil_rate",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin",
+   "unit": "Sm3/d"
+  },
+  {
+   "name": "oil_cum",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin",
+   "unit": "MSm3"
+  }
+ ]
+}

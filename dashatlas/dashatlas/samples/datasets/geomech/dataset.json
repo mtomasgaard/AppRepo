@@ -1,0 +1,54 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "geomech",
+ "name": "Drilling window",
+ "description": "Pressure gradients for a planned well, as equivalent mud weights (synthetic).",
+ "kind": "table",
+ "rows": 330,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "tvdss",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c000.bin",
+   "unit": "m"
+  },
+  {
+   "name": "hydrostatic",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c001.bin",
+   "unit": "sg"
+  },
+  {
+   "name": "pore_pressure",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin",
+   "unit": "sg"
+  },
+  {
+   "name": "frac_gradient",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin",
+   "unit": "sg"
+  },
+  {
+   "name": "overburden",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c004.bin",
+   "unit": "sg"
+  },
+  {
+   "name": "mud_weight",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c005.bin",
+   "unit": "sg"
+  }
+ ]
+}

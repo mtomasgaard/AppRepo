@@ -1,0 +1,59 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "sensitivity",
+ "name": "STOIIP sensitivities",
+ "description": "One-at-a-time P10 / P90 swings around the P50 case (synthetic).",
+ "kind": "table",
+ "rows": 6,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "parameter",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c000.bin",
+   "labels": [
+    "GRV",
+    "Net/gross",
+    "Porosity",
+    "Water saturation",
+    "Bo",
+    "Recovery factor (reserves)"
+   ]
+  },
+  {
+   "name": "low",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c001.bin",
+   "unit": "MSm3"
+  },
+  {
+   "name": "high",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin",
+   "unit": "MSm3"
+  },
+  {
+   "name": "base",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin",
+   "unit": "MSm3"
+  },
+  {
+   "name": "low_input",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c004.bin"
+  },
+  {
+   "name": "high_input",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c005.bin"
+  }
+ ]
+}

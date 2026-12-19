@@ -1,0 +1,45 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "gasfield",
+ "name": "Gas field pressures",
+ "description": "Static reservoir pressure surveys of a separate gas field, GIIP about 12 GSm3 (synthetic).",
+ "kind": "table",
+ "rows": 30,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "date",
+   "kind": "date",
+   "dtype": "f8",
+   "file": "c000.bin"
+  },
+  {
+   "name": "gp",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c001.bin",
+   "unit": "GSm3"
+  },
+  {
+   "name": "pressure",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin",
+   "unit": "bar"
+  },
+  {
+   "name": "z",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin"
+  },
+  {
+   "name": "p_over_z",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c004.bin",
+   "unit": "bar"
+  }
+ ]
+}

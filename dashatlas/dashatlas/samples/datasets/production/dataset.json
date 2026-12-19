@@ -1,0 +1,168 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "production",
+ "name": "Monthly production",
+ "description": "Monthly allocated rates, cumulatives and pressures, 2015-2024 (synthetic).",
+ "kind": "table",
+ "rows": 2798,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "date",
+   "kind": "date",
+   "dtype": "f8",
+   "file": "c000.bin"
+  },
+  {
+   "name": "well",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c001.bin",
+   "labels": [
+    "A-01",
+    "A-02",
+    "A-03",
+    "A-04",
+    "A-05",
+    "A-06",
+    "A-07",
+    "A-08",
+    "A-09",
+    "A-10",
+    "A-11",
+    "A-12",
+    "A-13",
+    "A-14",
+    "A-15",
+    "A-16",
+    "B-01",
+    "B-02",
+    "B-03",
+    "B-04",
+    "B-05",
+    "B-06",
+    "B-07",
+    "B-08",
+    "B-09",
+    "B-10",
+    "B-11",
+    "B-12",
+    "B-13",
+    "B-14",
+    "A-17",
+    "EXP-1",
+    "EXP-2",
+    "APP-3"
+   ]
+  },
+  {
+   "name": "platform",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c002.bin",
+   "labels": [
+    "A",
+    "B"
+   ]
+  },
+  {
+   "name": "oil_rate",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin",
+   "unit": "Sm3/d"
+  },
+  {
+   "name": "gas_rate",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c004.bin",
+   "unit": "kSm3/d"
+  },
+  {
+   "name": "water_rate",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c005.bin",
+   "unit": "m3/d"
+  },
+  {
+   "name": "inj_rate",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c006.bin",
+   "unit": "m3/d"
+  },
+  {
+   "name": "oil_cum",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c007.bin",
+   "unit": "kSm3"
+  },
+  {
+   "name": "gas_cum",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c008.bin",
+   "unit": "MSm3"
+  },
+  {
+   "name": "water_cum",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c009.bin",
+   "unit": "km3"
+  },
+  {
+   "name": "inj_cum",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c010.bin",
+   "unit": "km3"
+  },
+  {
+   "name": "wct",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c011.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "gor",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c012.bin",
+   "unit": "Sm3/Sm3"
+  },
+  {
+   "name": "wor",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c013.bin",
+   "unit": "m3/Sm3"
+  },
+  {
+   "name": "bhp",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c014.bin",
+   "unit": "bar"
+  },
+  {
+   "name": "whp",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c015.bin",
+   "unit": "bar"
+  },
+  {
+   "name": "days_on",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c016.bin",
+   "unit": "d"
+  }
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "spider",
+ "name": "STOIIP spider",
+ "description": "Response as each input sweeps its P10..P90 (synthetic).",
+ "kind": "table",
+ "rows": 45,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "parameter",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c000.bin",
+   "labels": [
+    "GRV",
+    "Net/gross",
+    "Porosity",
+    "Water saturation",
+    "Bo"
+   ]
+  },
+  {
+   "name": "input_pct",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c001.bin",
+   "unit": "%"
+  },
+  {
+   "name": "stoiip",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin",
+   "unit": "MSm3"
+  },
+  {
+   "name": "change_pct",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin",
+   "unit": "%"
+  }
+ ]
+}

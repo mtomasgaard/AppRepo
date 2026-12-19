@@ -1,0 +1,89 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "surfaces",
+ "name": "Atlas surfaces",
+ "description": "Gridded maps of the Atlas reservoir (synthetic): top and base, thickness, porosity, net pay.",
+ "kind": "grid",
+ "rows": 12000,
+ "grid": {
+  "nx": 120,
+  "ny": 100,
+  "x0": 452000.0,
+  "y0": 6782000.0,
+  "dx": 100.0,
+  "dy": 100.0
+ },
+ "source": "sample",
+ "columns": [
+  {
+   "name": "x",
+   "kind": "num",
+   "dtype": "f8",
+   "file": "c000.bin",
+   "unit": "m"
+  },
+  {
+   "name": "y",
+   "kind": "num",
+   "dtype": "f8",
+   "file": "c001.bin",
+   "unit": "m"
+  },
+  {
+   "name": "top_res",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin",
+   "unit": "m TVDSS"
+  },
+  {
+   "name": "base_res",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin",
+   "unit": "m TVDSS"
+  },
+  {
+   "name": "thickness",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c004.bin",
+   "unit": "m"
+  },
+  {
+   "name": "porosity",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c005.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "ntg",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c006.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "oil_column",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c007.bin",
+   "unit": "m"
+  },
+  {
+   "name": "gas_column",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c008.bin",
+   "unit": "m"
+  },
+  {
+   "name": "net_pay",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c009.bin",
+   "unit": "m"
+  }
+ ]
+}

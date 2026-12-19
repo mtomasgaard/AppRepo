@@ -1,0 +1,74 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "volumetrics",
+ "name": "STOIIP Monte Carlo",
+ "description": "2 000 realisations of the in-place volume (synthetic inputs; phi and Sw correlated).",
+ "kind": "table",
+ "rows": 2000,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "realization",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c000.bin"
+  },
+  {
+   "name": "grv",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c001.bin",
+   "unit": "1e6 m3"
+  },
+  {
+   "name": "ntg",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "phi",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "sw",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c004.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "bo",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c005.bin",
+   "unit": "rm3/Sm3"
+  },
+  {
+   "name": "rf",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c006.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "stoiip",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c007.bin",
+   "unit": "MSm3"
+  },
+  {
+   "name": "reserves",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c008.bin",
+   "unit": "MSm3"
+  }
+ ]
+}

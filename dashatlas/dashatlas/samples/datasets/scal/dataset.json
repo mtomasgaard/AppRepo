@@ -1,0 +1,49 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "scal",
+ "name": "SCAL curves",
+ "description": "Corey relative permeability and drainage capillary pressure by rock type (synthetic).",
+ "kind": "table",
+ "rows": 108,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "rocktype",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c000.bin",
+   "labels": [
+    "RT1 channel",
+    "RT2 shoreface",
+    "RT3 heterolithic"
+   ]
+  },
+  {
+   "name": "sw",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c001.bin",
+   "unit": "v/v"
+  },
+  {
+   "name": "krw",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin"
+  },
+  {
+   "name": "kro",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin"
+  },
+  {
+   "name": "pc",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c004.bin",
+   "unit": "bar"
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "npv",
+ "name": "NPV bridge",
+ "description": "Project NPV10 build-up by item (synthetic).",
+ "kind": "table",
+ "rows": 8,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "step",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c000.bin",
+   "labels": [
+    "Oil revenue",
+    "Gas revenue",
+    "Wells capex",
+    "Facilities capex",
+    "Opex",
+    "Tariffs",
+    "Abandonment",
+    "Tax"
+   ]
+  },
+  {
+   "name": "value",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c001.bin",
+   "unit": "MUSD"
+  },
+  {
+   "name": "kind",
+   "kind": "cat",
+   "dtype": "u1",
+   "file": "c002.bin",
+   "labels": [
+    "Inflow",
+    "Outflow"
+   ]
+  }
+ ]
+}
