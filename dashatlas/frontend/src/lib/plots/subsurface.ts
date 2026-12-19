@@ -8,7 +8,7 @@ import { isNum, linfit, qSorted, rowsBy } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import { cellAt, GRID_ROLES, gridOf } from './spatial';
 import {
-  catColor, clip, colorer, dot, extentOf, fnum, focusCodes, FONT, FONT_B, frame, fval, haloText, label, markerFor, message, need, Points,
+  callout, catColor, clip, colorer, dot, extentOf, fnum, focusCodes, FONT, FONT_B, frame, fval, haloText, label, markerFor, message, need, Points,
   placeLabels, polyline, spread, validRows, wellSymbol, wellSymbols, withAlpha, type LegendItem,
 } from './kit';
 import { codesOf } from './basic';
@@ -177,8 +177,18 @@ function buildDaysDepth(ctx: PlotCtx): Model {
         xs.forEach((x, i) => pts.push(x, ys[i], rs[i]));
         ends.push({ x: xs[xs.length - 1], y: ys[ys.length - 1], text: well.labels![k] });
       }
-      // the subject well on top, by phase
+      // the subject well's flat time (under 10 m a day: casing, testing, waiting), shaded behind everything
       const rs = groups.get(subj) ?? [];
+      let flat = 0;
+      g.fillStyle = withAlpha(th.ink3, th.mode === 'dark' ? 0.14 : 0.09);
+      for (let i = 1; i < rs.length; i++) {
+        const a = rs[i - 1], b = rs[i], dd = day.data[b] - day.data[a];
+        if (!(dd > 0) || (md.data[b] - md.data[a]) / dd >= 10) continue;
+        flat += dd;
+        const x0 = f.sx(day.data[a]), x1 = f.sx(day.data[b]);
+        g.fillRect(x0, f.top, Math.max(1, x1 - x0), f.bottom - f.top);
+      }
+      // the subject well on top, by phase
       for (let i = 1; i < rs.length; i++) {
         const a = rs[i - 1], b = rs[i];
         g.strokeStyle = dimIf(ctx, phase ? phase.of(b) : th.cat[0]);
@@ -190,10 +200,50 @@ function buildDaysDepth(ctx: PlotCtx): Model {
         g.stroke();
       }
       for (const r of rs) pts.push(f.sx(day.data[r]), f.sy(md.data[r]), r);
+      // a casing shoe at the end of each section but the last, named left of it (the space under the curve)
+      if (ph?.kind === 'cat')
+        for (let i = 1; i < rs.length; i++) {
+          const a = rs[i - 1], b = rs[i];
+          if (ph.data[a] === ph.data[b]) continue;
+          const x = f.sx(day.data[a]), y = f.sy(md.data[a]);
+          g.fillStyle = th.ink;
+          g.beginPath();
+          g.moveTo(x, y);
+          g.lineTo(x - 6, y);
+          g.lineTo(x, y - 7);
+          g.closePath();
+          g.fill();
+          callout(g, th, `${ph.labels![ph.data[a]]} · ${fnum(md.data[a])}`, x - 9, y - 3, 'right');
+        }
       if (rs.length) {
         const r = rs[rs.length - 1];
         dot(g, f.sx(day.data[r]), f.sy(md.data[r]), 3.5, th.ink, th.surface);
         ends.push({ x: f.sx(day.data[r]), y: f.sy(md.data[r]), text: `${sub} · ${fnum(day.data[r])} d` });
+        // the reading, lower left (under every curve): days to depth, flat time, and the offsets' median to that depth
+        const target = md.data[r], days = day.data[r];
+        const reach: number[] = [];
+        for (const [k, ors] of groups) {
+          if (k === subj) continue;
+          for (let i = 1; i < ors.length; i++) {
+            const a = ors[i - 1], b = ors[i];
+            if (md.data[b] < target) continue;
+            const t = (target - md.data[a]) / (md.data[b] - md.data[a] || 1);
+            reach.push(day.data[a] + Math.max(0, Math.min(1, t)) * (day.data[b] - day.data[a]));
+            break;
+          }
+        }
+        reach.sort((a, b) => a - b);
+        const p50 = reach.length ? reach[Math.floor((reach.length - 1) / 2)] : Number.NaN;
+        const lines = [
+          `Flat time ${fnum(flat)} d · ${days > 0 ? Math.round((flat / days) * 100) : 0} %`,
+          ...(isNum(p50) ? [`Offsets P50 ${fnum(Math.round(p50))} d to this depth · ${Math.abs(p50 - days) < 10 ? Math.abs(p50 - days).toFixed(1) : Math.round(Math.abs(p50 - days))} d ${days <= p50 ? 'ahead' : 'behind'}`] : []),
+        ];
+        let yy = f.bottom - 8 - lines.length * 14;
+        g.font = FONT_B;
+        g.textAlign = 'left';
+        g.textBaseline = 'alphabetic';
+        haloText(g, `${sub} · ${fnum(days)} d to ${fnum(target)}${md.unit ? ` ${md.unit}` : ''}`, f.left + 8, yy, th.ink, th.surface);
+        for (const l of lines) callout(g, th, l, f.left + 8, (yy += 14), 'left', 'alphabetic');
       }
       g.font = FONT;
       g.textBaseline = 'middle';

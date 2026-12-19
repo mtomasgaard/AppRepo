@@ -328,6 +328,13 @@ const CURVE: Record<string, [string, string]> = {
   phi: ['#1f7a8c', '#5cc0d0'],
   sw: ['#2a6fd6', '#4b8bee'],
   perm: ['#a8457f', '#d888b8'],
+  // pressure gradients (PPFG plots): pore pressure red, fracture gradient blue, mud weight orange (the validated
+  // resistivity trio), overburden near-ink, hydrostatic grey
+  pp: ['#c0392b', '#ef6b5b'],
+  fg: ['#2c6fbb', '#5b9be8'],
+  mw: ['#b8701a', '#d4882e'],
+  ob: ['#3d4148', '#c9ccd1'],
+  hyd: ['#7a8088', '#8f959c'],
 };
 export function curveColor(th: ChartTheme, key: string): string | null {
   const c = CURVE[key];

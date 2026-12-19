@@ -74,8 +74,9 @@ Standing rules:
    - `pickett`: DONE: iso-SW lines were there; a chip with a, m, n, Rw top right.
    - `poroperm`: Winland R35 pore-throat lines (0.5..20 um) labelled, rock-type colours, the fit with its equation.
    - `mn`, `buckles`, `ternary`: the mineral points / BVW hyperbolas / Folk QFL fields, drawn and labelled.
-   - `pressuredepth`: depth down, fitted gradients per fluid (gas red, oil green, water blue), contacts labelled
-     at the intersections, a hydrostatic reference.
+   - `pressuredepth`: DONE: each fluid's zone (contact to contact) tinted, its gradient solid there and dashed
+     beyond, labelled with the density it means (g/cc), a hydrostatic line from sea level (sea water 1.025 g/cc;
+     option `hydro`, for bar/m, psi/ft, kPa/m, MPa/m only).
    - `relperm`: DONE. One rock type: curves in phase colours (krw water, kro oil, krg gas), Swc and 1-Sor lines,
      the mobile range shaded, the crossover marked with a wettability reading (Craig: Sw > 0.5 water-wet). Several
      rock types: rock-type colours, phase by dash, crossover dots and a ranked "Crossover Sw" block.
@@ -94,8 +95,12 @@ Standing rules:
      one well draws both slopes and a callout, several wells a ranked block lower right.
      `wctcum`: DONE: a "WCT limit 95 %" line unless the tile sets its own refs (95 when the column is in %).
      `spider`: DONE: up to 8 parameters named at their line ends (`buildLine(ctx, area, nameUpTo)`).
-   - `depthprofile`: the mud window (pore pressure, fracture gradient, overburden) shaded, casing shoes.
-     `daysdepth`: plan vs actual, NPT shaded, casing points.
+   - `depthprofile`: DONE: pressure curves by name in drilling colours (pore pressure red, fracture blue, mud weight
+     orange, overburden near-ink dashed, hydrostatic grey dashed; `ppfgKey`, CURVE keys pp / fg / mw / ob / hyd),
+     x titled "Equivalent mud weight" for sg / ppg, the window grey and named "Mud window" where widest, a half
+     casing schematic right of the plot with shoes where the mud weight steps (option `shoes`: depths, or none).
+     `daysdepth`: DONE: the subject's flat time (< 10 m/d) shaded, a shoe and "section · depth" at each phase end,
+     a lower-left reading (days to depth, flat time %, offsets' P50 days to that depth, ahead / behind).
    - `map`, `contour`: north arrow, scale bar, E / N ticks, labelled index contours, faults heavy.
      `section`: zones filled by formation colour between the wells. `scene3d`: axes box and vertical exaggeration.
    - `contour`: DONE: ink isolines over the bands, index contours (every 5th, or 2nd with few levels) heavier and

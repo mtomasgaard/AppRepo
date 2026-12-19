@@ -8,11 +8,11 @@ import type { Column } from '$lib/data/types';
 import { buildLine } from './basic';
 import { trellis } from './trellis';
 import {
-  axisType, callout, catColor, colorer, dot, extentOf, fdate, fnum, FONT, FONT_B, frame, fval, haloText, label, labelColor, message, need,
+  axisType, callout, catColor, colorer, dot, extentOf, fdate, fnum, FONT, FONT_B, FONT_TICK, frame, fval, haloText, label, labelColor, message, need,
   placeLabels, Points, polyline, readings, spread, validRows, withAlpha, type Frame, type LegendItem,
 } from './kit';
 import type { Model, PlotCtx, PlotDef } from './types';
-import { fluidColor } from '$lib/charts/colors';
+import { curveColor, fluidColor } from '$lib/charts/colors';
 
 const YEAR = 365.25 * 864e5;
 const DAY = 864e5;
@@ -535,16 +535,25 @@ function buildPressureDepth(ctx: PlotCtx): Model {
     }
     grads.sort((a, b) => a.lo - b.lo);
   }
-  // contacts where consecutive (by depth) gradient lines cross
+  // contacts where consecutive (by depth) gradient lines cross; below[i] is the contact under gradient i
   const contacts: { name: string; depth: number; pressure: number }[] = [];
+  const below: number[] = grads.map(() => Number.NaN);
   for (let i = 0; i + 1 < grads.length; i++) {
     const A = grads[i], B = grads[i + 1];
     if (Math.abs(A.b - B.b) < 1e-12) continue;
     const dc = (B.a - A.a) / (A.b - B.b);
-    if (isNum(dc)) contacts.push({ name: `${A.name[0]}${B.name[0]}C`.toUpperCase(), depth: dc, pressure: A.a + A.b * dc });
+    if (!isNum(dc)) continue;
+    below[i] = dc;
+    contacts.push({ name: `${A.name[0]}${B.name[0]}C`.toUpperCase(), depth: dc, pressure: A.a + A.b * dc });
   }
   const pts = new Points(rows.length);
-  const gunit = `${p.unit ?? ''}/${(d.unit ?? 'm').split(' ')[0]}`;
+  const du = (d.unit ?? 'm').split(' ')[0];
+  const gunit = `${p.unit ?? ''}/${du}`;
+  // the units' water: the gradient of 1 g/cc, and the hydrostatic line from sea level (sea water, 1.025 g/cc)
+  const pu = (p.unit ?? '').toLowerCase(), dm = du.toLowerCase().startsWith('m'), df = du.toLowerCase().startsWith('ft');
+  const unitG: [number, number] | null =
+    pu === 'bar' && dm ? [0.0981, 1.013] : pu === 'psi' && df ? [0.4335, 14.7] : pu === 'kpa' && dm ? [9.81, 101.3] : pu === 'mpa' && dm ? [0.00981, 0.1013] : null;
+  const hydro = (ctx.opt<boolean>('hydro') ?? true) && unitG ? { b: unitG[0] * 1.025, a: unitG[1] } : null;
   return {
     draw(g, w, h) {
       pts.reset();
@@ -559,13 +568,30 @@ function buildPressureDepth(ctx: PlotCtx): Model {
       g.beginPath();
       g.rect(f.left, f.top, f.right - f.left, f.bottom - f.top);
       g.clip();
-      // gradient lines across the plot, labelled with the gradient
+      // each fluid owns the depths from the contact above it to the contact below: tinted, its gradient solid there
+      // and dashed beyond; labelled with the gradient and the density it means
       const labels: { x: number; y: number; text: string }[] = [];
-      for (const gr of grads) {
-        const d0 = f.sy.invert(f.top), d1 = f.sy.invert(f.bottom);
-        polyline(g, [f.sx(gr.a + gr.b * d0), f.sx(gr.a + gr.b * d1)], [f.sy(d0), f.sy(d1)], withAlpha(gr.color, 0.8), 1.5, [6, 4]);
-        const dm = (gr.lo + gr.hi) / 2;
-        labels.push({ x: f.sx(gr.a + gr.b * dm), y: f.sy(dm), text: `${gr.name} ${gr.b.toFixed(3)} ${gunit}` });
+      const d0 = f.sy.invert(f.top), d1 = f.sy.invert(f.bottom);
+      const legs = grads.map((gr, i) => ({ gr, top: i > 0 && isNum(below[i - 1]) ? below[i - 1] : d0, bot: isNum(below[i]) ? below[i] : d1 }));
+      for (const { gr, top, bot } of legs) {
+        const y0 = Math.max(f.top, f.sy(top)), y1 = Math.min(f.bottom, f.sy(bot));
+        if (y1 > y0) {
+          g.fillStyle = withAlpha(gr.color, th.mode === 'dark' ? 0.1 : 0.07);
+          g.fillRect(f.left, y0, f.right - f.left, y1 - y0);
+        }
+      }
+      if (hydro) {
+        polyline(g, [f.sx(hydro.a + hydro.b * d0), f.sx(hydro.a + hydro.b * d1)], [f.top, f.bottom], th.ink3, 1, [1.5, 3]);
+        const dh = d0 + (d1 - d0) * 0.12;
+        labels.push({ x: f.sx(hydro.a + hydro.b * dh), y: f.sy(dh), text: `Hydrostatic ${hydro.b.toFixed(3)} ${gunit}` });
+      }
+      for (const { gr, top, bot } of legs) {
+        const at = (dd: number) => f.sx(gr.a + gr.b * dd);
+        polyline(g, [at(d0), at(d1)], [f.top, f.bottom], withAlpha(gr.color, 0.45), 1, [5, 4]);
+        polyline(g, [at(top), at(bot)], [f.sy(top), f.sy(bot)], gr.color, 2);
+        const dmid = (gr.lo + gr.hi) / 2;
+        const rho = unitG ? ` · ${(gr.b / unitG[0]).toFixed(2)} g/cc` : '';
+        labels.push({ x: at(dmid), y: f.sy(dmid), text: `${gr.name} ${gr.b.toFixed(3)} ${gunit}${rho}` });
       }
       g.font = FONT;
       g.textAlign = 'left';
@@ -730,6 +756,17 @@ function buildRelperm(ctx: PlotCtx): Model {
 }
 
 // ============================================================== depth profile
+/** a pressure-gradient curve by its name: pore pressure, fracture gradient, mud weight, overburden, hydrostatic */
+function ppfgKey(name: string): 'pp' | 'fg' | 'mw' | 'ob' | 'hyd' | null {
+  const n = name.toLowerCase();
+  if (/pore|^pp\b|^ppg$/.test(n)) return 'pp';
+  if (/frac|^fg\b|^fit\b|^lot\b/.test(n)) return 'fg';
+  if (/mud|^mw\b|^ecd/.test(n)) return 'mw';
+  if (/overburden|^ob\b|^obg|^sv\b|vertical stress/.test(n)) return 'ob';
+  if (/hydro/.test(n)) return 'hyd';
+  return null;
+}
+
 function buildDepthProfile(ctx: PlotCtx): Model {
   const d = ctx.col('depth');
   const curves = ctx.cols('curves');
@@ -741,37 +778,66 @@ function buildDepthProfile(ctx: PlotCtx): Model {
   // curves in the same unit share the axis (one x scale per chart)
   const unit = curves[0].unit ?? '';
   const use = curves.filter((c) => (c.unit ?? '') === unit);
+  // pressure curves keep their drilling colours (pore pressure red, fracture blue, mud weight orange, ...)
+  let other = 0;
+  const looks = use.map((c) => {
+    const k = ppfgKey(c.name);
+    const color = (k && curveColor(th, k)) ?? catColor(th, other++);
+    return { c, k, color, width: k === 'mw' ? 2.25 : k === 'hyd' ? 1.25 : 2, dash: k === 'hyd' ? [5, 4] : k === 'ob' ? [8, 3] : [] };
+  });
+  // casing shoes: the depths given, else where the mud weight steps (a new section is drilled below each shoe)
+  const shoeOpt = String(ctx.opt<string>('shoes') ?? '').trim().toLowerCase();
+  let shoes: number[] = [];
+  if (shoeOpt && shoeOpt !== 'none') shoes = shoeOpt.split(/[,; ]+/).map(Number).filter(isNum);
+  else if (!shoeOpt) {
+    const mw = looks.find((l) => l.k === 'mw')?.c;
+    if (mw)
+      for (let i = 1; i < rows.length; i++) {
+        const a = mw.data[rows[i - 1]], b = mw.data[rows[i]];
+        if (isNum(a) && isNum(b) && Math.abs(b - a) > 0.005 * Math.max(1, Math.abs(a))) shoes.push(d.data[rows[i - 1]]);
+      }
+  }
+  shoes = shoes.sort((a, b) => a - b).slice(0, 8);
+  const emw = /^(sg|ppg|g\/cc|g\/cm3|kg\/l)$/i.test(unit.trim());
   return {
     draw(g, w, h) {
       pts.reset();
       if (!rows.length) return message(g, w, h, th, 'No rows');
       const xs = use.flatMap((c) => Array.from(rows, (r) => c.data[r]));
-      const legend = use.map((c, i) => ({ label: c.name, color: catColor(th, i), kind: 'line' as const }));
+      const legend = looks.map((l) => ({ label: l.c.name, color: l.color, kind: (l.dash.length ? 'dash' : 'line') as 'dash' | 'line' }));
+      const casingW = shoes.length ? 16 + shoes.length * 5 + g.measureText('0,000').width : 0;
+      const xName = emw ? 'Equivalent mud weight' : use.length === 1 ? use[0].name : 'Value';
       const f = frame(g, w, h, th, {
-        x: { domain: extentOf(xs, 0.04), label: unit ? `${use.length === 1 ? use[0].name : 'Value'} (${unit})` : use[0].name },
+        x: { domain: extentOf(xs, 0.04), label: unit ? `${xName} (${unit})` : use[0].name },
         y: { domain: extentOf(Array.from(rows, (r) => d.data[r])), label: label(d), reverse: true },
         legend: use.length > 4 ? legend : undefined,
         xTop: true,
+        ...(casingW ? { right: casingW } : {}),
       });
-      // window between two curves (mud weight window: pore pressure .. fracture gradient)
+      // the window between two curves (the mud window: pore pressure .. fracture gradient), named where widest
       if (lo && hi) {
         g.beginPath();
         rows.forEach((r, i) => (i ? g.lineTo(f.sx(lo.data[r]), f.sy(d.data[r])) : g.moveTo(f.sx(lo.data[r]), f.sy(d.data[r]))));
         for (let i = rows.length - 1; i >= 0; i--) g.lineTo(f.sx(hi.data[rows[i]]), f.sy(d.data[rows[i]]));
         g.closePath();
-        g.fillStyle = withAlpha(th.cat[2], 0.12);
+        g.fillStyle = withAlpha(th.ink3, th.mode === 'dark' ? 0.14 : 0.09);
         g.fill();
+        let best = -1, bw = 0;
+        rows.forEach((r, i) => {
+          const wpx = f.sx(hi.data[r]) - f.sx(lo.data[r]);
+          if (i > rows.length * 0.08 && i < rows.length * 0.92 && wpx > bw) (bw = wpx), (best = r);
+        });
+        if (best >= 0 && bw > 70) callout(g, th, `${lo && hi && ppfgKey(lo.name) === 'pp' && ppfgKey(hi.name) === 'fg' ? 'Mud window' : 'Window'}`, (f.sx(lo.data[best]) + f.sx(hi.data[best])) / 2, f.sy(d.data[best]), 'center');
       }
       const ends: { y: number; x: number; text: string }[] = [];
-      use.forEach((c, i) => {
-        const color = catColor(th, i);
-        const px = rows.map((r) => f.sx(c.data[r])), py = rows.map((r) => f.sy(d.data[r]));
-        polyline(g, px, py, color, 2);
+      for (const l of looks) {
+        const px = rows.map((r) => f.sx(l.c.data[r])), py = rows.map((r) => f.sy(d.data[r]));
+        polyline(g, px, py, l.color, l.width, l.dash);
         rows.forEach((r, k) => isNum(px[k]) && pts.push(px[k], py[k], r));
         let k = rows.length - 1;
         while (k > 0 && !isNum(px[k])) k--;
-        ends.push({ x: px[k], y: py[k] - 9, text: c.name });
-      });
+        ends.push({ x: px[k], y: py[k] - 9, text: l.c.name });
+      }
       if (use.length <= 4) {
         const ys = spread(ends.map((e) => e.y), 12, f.top + 6, f.bottom - 6);
         g.font = FONT;
@@ -779,6 +845,27 @@ function buildDepthProfile(ctx: PlotCtx): Model {
         ends.forEach((e, i) => {
           g.textAlign = e.x > (f.left + f.right) / 2 ? 'right' : 'left';
           haloText(g, e.text, e.x + (g.textAlign === 'right' ? -4 : 4), ys[i], th.ink2, th.surface);
+        });
+      }
+      // a half casing schematic right of the plot: each string from the top to its shoe, deeper strings inside
+      if (shoes.length) {
+        const axis = f.right + 8;
+        g.font = FONT_TICK;
+        g.textAlign = 'left';
+        g.textBaseline = 'middle';
+        shoes.forEach((z, i) => {
+          const x = axis + (shoes.length - i) * 5, y = f.sy(z);
+          if (!(y >= f.top && y <= f.bottom + 1)) return;
+          polyline(g, [x, x], [f.top, y], th.ink2, 1.5);
+          g.fillStyle = th.ink2;
+          g.beginPath();
+          g.moveTo(x, y);
+          g.lineTo(x + 5, y);
+          g.lineTo(x, y - 6);
+          g.closePath();
+          g.fill();
+          polyline(g, [f.right, x], [y, y], th.ink3, 1, [1.5, 2.5]);
+          haloText(g, fnum(z), axis + shoes.length * 5 + 8, y, th.ink2, th.surface);
         });
       }
     },
@@ -848,7 +935,10 @@ export const PRODUCTION: PlotDef[] = [
       { key: 'pressure', label: 'Pressure', kind: 'num', required: true }, { key: 'depth', label: 'Depth', kind: 'num', required: true }, { key: 'fluid', label: 'Fluid', kind: 'cat' },
       { key: 'color', label: 'Colour', kind: 'any' }, { key: 'fitby', label: 'Fit gradients only on', kind: 'cat' },
     ],
-    options: [{ key: 'fitvalue', label: 'Fit value (blank: first)', type: 'text', default: '' }],
+    options: [
+      { key: 'fitvalue', label: 'Fit value (blank: first)', type: 'text', default: '' },
+      { key: 'hydro', label: 'Hydrostatic line (bar/m, psi/ft, kPa/m, MPa/m)', type: 'bool', default: true },
+    ],
     interaction: 'xy', sample: { dataset: 'pressure', bind: { pressure: 'pressure', depth: 'tvdss', fluid: 'fluid', fitby: 'survey' } }, build: buildPressureDepth,
   },
   {
@@ -858,8 +948,9 @@ export const PRODUCTION: PlotDef[] = [
     interaction: 'xy', sample: { dataset: 'scal', bind: { sw: 'sw', kr: ['krw', 'kro'], series: 'rocktype' } }, build: buildRelperm,
   },
   {
-    id: 'depthprofile', name: 'Depth profile', group: 'production', glyph: 'depth', blurb: 'Curves against depth; shaded window (mud weight)',
+    id: 'depthprofile', name: 'Depth profile', group: 'production', glyph: 'depth', blurb: 'Curves against depth; shaded window (mud weight) and casing shoes',
     roles: [{ key: 'depth', label: 'Depth', kind: 'num', required: true }, { key: 'curves', label: 'Curves', kind: 'num', required: true, multi: true }, { key: 'low', label: 'Window low', kind: 'num' }, { key: 'high', label: 'Window high', kind: 'num' }],
+    options: [{ key: 'shoes', label: 'Casing shoe depths (blank: where the mud weight steps; none: off)', type: 'text', default: '' }],
     interaction: 'xy',
     sample: { dataset: 'geomech', bind: { depth: 'tvdss', curves: ['hydrostatic', 'pore_pressure', 'mud_weight', 'frac_gradient', 'overburden'], low: 'pore_pressure', high: 'frac_gradient' } },
     build: buildDepthProfile,

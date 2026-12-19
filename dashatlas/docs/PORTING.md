@@ -93,7 +93,8 @@ hand.
   these names and every plot follows. Palettes (Basin, Jewel, Atlas), the domain colours
   (fluids, lithology, well type) and the colour maps are in the same file.
 - **Domain conventions.** Plots carry their domain's drawing conventions in code, e.g. the log track's
-  mnemonic table (`FAMS`, `LOG_TRACKS` in petro.ts), curve colours (`curveColor`), lithology and fluid
+  mnemonic table (`FAMS`, `LOG_TRACKS` in petro.ts), curve colours (`curveColor`, also the pressure keys
+  pp / fg / mw / ob / hyd that `ppfgKey` in production.ts picks by curve name), lithology and fluid
   colours (`lithoColor`, `fluidColor`, `domainColors` in colors.ts). A host with its own mnemonics or
   colour standards changes these tables, not the plots.
 - **Readings.** A plot says its result once, in its empty corner, in one of two kit forms: `callout` for a

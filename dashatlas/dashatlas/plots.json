@@ -4957,6 +4957,12 @@
      "default": ""
     },
     {
+     "key": "hydro",
+     "label": "Hydrostatic line (bar/m, psi/ft, kPa/m, MPa/m)",
+     "type": "bool",
+     "default": true
+    },
+    {
      "key": "colormap",
      "label": "Colour map",
      "type": "select",
@@ -5139,7 +5145,7 @@
    "id": "depthprofile",
    "name": "Depth profile",
    "group": "production",
-   "blurb": "Curves against depth; shaded window (mud weight)",
+   "blurb": "Curves against depth; shaded window (mud weight) and casing shoes",
    "interaction": "xy",
    "roles": [
     {
@@ -5173,6 +5179,12 @@
    ],
    "second": null,
    "options": [
+    {
+     "key": "shoes",
+     "label": "Casing shoe depths (blank: where the mud weight steps; none: off)",
+     "type": "text",
+     "default": ""
+    },
     {
      "key": "colormap",
      "label": "Colour map",
