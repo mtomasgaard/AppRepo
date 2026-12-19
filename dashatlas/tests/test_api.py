@@ -1,10 +1,12 @@
 import base64
 import importlib.util
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+import dashatlas
 from dashatlas import synth
 from dashatlas.store import Catalog, Dataset, cat, date, num
 
@@ -104,11 +106,13 @@ def test_dashboards_round_trip(api):
 
 def test_example_dashboards_bind_existing_columns(api):
     """Every widget in the bundled examples points at datasets and columns that exist."""
-    metas = {m["id"]: {c["name"] for c in m["columns"]} for m in call(api, "datasets")}
     examples = [d for d in call(api, "dashboards_list") if d["source"] == "example"]
     assert len(examples) >= 3
     for e in examples:
-        doc = call(api, "dashboard_load", id=e["id"])
+        doc = call(api, "dashboard_load", id=e["id"])  # opens the app sources it uses
+        if doc.get("missingSources"):
+            continue  # an app is not installed here
+        metas = {m["id"]: {c["name"] for c in m["columns"]} for m in call(api, "datasets")}
         calc = {(c["dataset"], c["name"]) for c in doc.get("calc", [])}
         for page in doc["pages"]:
             for w in page["widgets"]:
@@ -135,7 +139,7 @@ def test_store_round_trip(tmp_path):
 
 
 @pytest.mark.skipif(importlib.util.find_spec("logatlas") is None, reason="LogAtlas not installed")
-def test_logatlas_source_and_embed(api):
+def test_logatlas_source_and_visuals(api):
     info = call(api, "app_info")
     assert {a["id"] for a in info["apps"] if a["available"]} >= {"logatlas"}
     made = call(api, "source_open", app="logatlas", sample="volve")
@@ -143,11 +147,16 @@ def test_logatlas_source_and_embed(api):
     assert ids[:2] == ["log_volve_wells", "log_volve_logs"]
     logs = made[1]
     assert logs["rows"] > 10_000 and {"well", "md", "GR"} <= {c["name"] for c in logs["columns"]}
-    html = call(api, "embed_bundle", app="logatlas")["html"]
-    assert html.lstrip().lower().startswith("<!doctype html")
-    raw = api.call("embed_call", json.dumps({"app": "logatlas", "instance": "t1", "method": "app_info", "params": "{}"}))
-    env = json.loads(raw)
-    assert env["ok"] and "version" in json.dumps(env["result"])
+    # visuals are plot specs on those datasets; the source is opened once
+    r = call(api, "source_visuals", app="logatlas", sample="volve")
+    assert r["datasets"] == ids and r["source"] == {"app": "logatlas", "sample": "volve"}
+    plots = {p["id"]: p for p in json.loads((Path(dashatlas.__file__).parent / "plots.json").read_text())["plots"]}
+    metas = {m["id"]: {c["name"] for c in m["columns"]} for m in call(api, "datasets")}
+    assert {"log_tracks", "well_map"} <= {v["id"] for v in r["visuals"]}
+    for v in r["visuals"]:
+        assert v["plot"] in plots, v
+        for cols in v["bind"].values():
+            assert set(cols if isinstance(cols, list) else [cols]) <= metas[v["dataset"]], v
 
 
 @pytest.mark.skipif(importlib.util.find_spec("simatlas") is None, reason="SimAtlas not installed")

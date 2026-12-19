@@ -26,7 +26,7 @@ Writing an endpoint::
   flight finish first and later calls wait, so readers never see a half-changed
   project whichever transport delivers the calls.
 * ``raw=True``: the function returns a complete response envelope as a JSON string, passed
-  through untouched (the embedded LogAtlas / SimAtlas engines answer this way).
+  through untouched.
 * ``lock=False``: run without the read / write lock (plain readers that must answer while
   a state-changing call runs, e.g. progress polls).
 """

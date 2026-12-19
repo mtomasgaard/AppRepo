@@ -7,14 +7,12 @@
   import { data } from '$lib/data/store.svelte';
   import { PLOT_LIST, PLOTS } from '$lib/plots/registry';
   import { GROUPS, type OptDef, type RoleDef } from '$lib/plots/types';
-  import { app } from '$lib/state/app.svelte';
   import Select from '$lib/ui/Select.svelte';
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
   import NumberField from '$lib/ui/NumberField.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
   import { AGGS, names } from '$lib/widgets/common';
-  import { APP_VIEWS } from '$lib/widgets/AppWidget.svelte';
 
   let { w }: { w: Widget } = $props();
   const def = $derived(w.kind === 'plot' && w.plot ? PLOTS[w.plot] : undefined);
@@ -55,7 +53,7 @@
     <Select label="Plot type" value={w.plot ?? ''} options={plotOptions} onchange={(v) => dash.setPlot(w.id, v)} />
   {/if}
 
-  {#if w.kind !== 'text' && w.kind !== 'app'}
+  {#if w.kind !== 'text'}
     <Select label="Dataset" value={w.dataset ?? ''} options={dsOptions} onchange={(v) => dash.setDataset(w.id, v)} />
   {/if}
 
@@ -128,17 +126,6 @@
       <span>Text (markdown)</span>
       <textarea rows="8" value={w.text ?? ''} onchange={(e) => dash.update(w.id, { text: e.currentTarget.value })}></textarea>
     </label>
-  {:else if w.kind === 'app'}
-    {@const apps = app.info?.apps ?? []}
-    {@const cur = apps.find((a) => a.id === w.app?.id)}
-    <fieldset>
-      <legend>Embedded app</legend>
-      <Select label="App" value={w.app?.id ?? 'simatlas'} options={apps.map((a) => ({ value: a.id, label: a.name, disabled: !a.available }))} onchange={(v) => dash.update(w.id, { app: { id: v as 'simatlas' | 'logatlas', sample: apps.find((a) => a.id === v)?.samples[0]?.id, view: 'map' }, title: apps.find((a) => a.id === v)?.name })} />
-      {#if cur?.samples.length}
-        <Select label="Project" value={w.app?.sample ?? ''} options={cur.samples.map((s) => ({ value: s.id, label: s.name }))} onchange={(v) => dash.update(w.id, { app: { ...w.app!, sample: v } })} />
-      {/if}
-      <Select label="View" value={w.app?.view ?? 'map'} options={(APP_VIEWS[w.app?.id ?? 'simatlas'] ?? []).map(([v, l]) => ({ value: v, label: l }))} onchange={(v) => dash.update(w.id, { app: { ...w.app!, view: v } })} />
-    </fieldset>
   {/if}
 
   {#if w.kind === 'plot' || w.kind === 'table' || w.kind === 'kpi' || w.kind === 'crosstab'}

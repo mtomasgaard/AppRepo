@@ -113,15 +113,6 @@
      "multi": true
     }
    ]
-  },
-  {
-   "kind": "app",
-   "blurb": "A live LogAtlas or SimAtlas view",
-   "fields": [
-    "app.id",
-    "app.sample",
-    "app.view"
-   ]
   }
  ],
  "plots": [

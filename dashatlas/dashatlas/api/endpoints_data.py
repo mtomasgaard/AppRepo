@@ -11,7 +11,7 @@ from ..encoding import nd
 from ..store import StoreError, from_frame, read_table_file, slug
 from .core import ApiError, endpoint
 
-EMBEDDABLE = (("simatlas", "SimAtlas", "Simulation results: maps, 3D, time series, wells, sections, ensembles"),
+SOURCE_APPS = (("simatlas", "SimAtlas", "Simulation results: maps, 3D, time series, wells, sections, ensembles"),
               ("logatlas", "LogAtlas", "Well logs: maps, log viewer, crossplots, 3D, petrophysics"))
 
 
@@ -24,9 +24,9 @@ def _ds(api, id: str):
 
 @endpoint
 def app_info(api):
-    """Name, version and host; which LogAtlas / SimAtlas engines can be embedded here."""
+    """Name, version and host; which LogAtlas / SimAtlas engines can supply data and visuals here."""
     apps = []
-    for mod, name, desc in EMBEDDABLE:
+    for mod, name, desc in SOURCE_APPS:
         ok = importlib.util.find_spec(mod) is not None
         apps.append({"id": mod, "name": name, "description": desc, "available": ok, "samples": _app_samples(mod) if ok else []})
     return {"name": "DashAtlas", "version": __version__, "backend": "python", "desktop": api.window is not None,
@@ -100,12 +100,25 @@ def dashboards_list(api):
     return dashboards.list_all()
 
 
-@endpoint
+@endpoint(mutates=True)
 def dashboard_load(api, id: str):
+    """A dashboard document; the app sources it uses (``doc.sources``) are opened first, and
+    those that cannot be (app not installed, project moved) are listed in ``missingSources``."""
+    from .endpoints_sources import ensure_source
+
     try:
-        return dashboards.load(id)
+        doc = dashboards.load(id)
     except StoreError as exc:
         raise ApiError(str(exc)) from exc
+    missing = []
+    for src in doc.get("sources") or []:
+        try:
+            ensure_source(api, src.get("app", ""), src.get("sample"), src.get("path"))
+        except ApiError as exc:
+            missing.append({**src, "error": str(exc)})
+    if missing:
+        doc["missingSources"] = missing
+    return doc
 
 
 @endpoint

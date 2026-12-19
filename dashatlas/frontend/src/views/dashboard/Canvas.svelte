@@ -4,7 +4,7 @@
   preview) and the drop snaps to the grid. Plots from the palette can be dropped anywhere.
 -->
 <script lang="ts">
-  import { COLS, GAP, ROW, dash, type Box, type Widget } from '$lib/dash/model.svelte';
+  import { COLS, GAP, ROW, dash, type Box, type Source, type Visual, type Widget } from '$lib/dash/model.svelte';
   import Tile from './Tile.svelte';
 
   let el = $state<HTMLDivElement>();
@@ -76,8 +76,8 @@
     drop = null;
     if (!raw || !d) return;
     e.preventDefault();
-    const { plot, kind } = JSON.parse(raw) as { plot?: string; kind?: Widget['kind'] };
-    const w = plot ? dash.addPlot(plot) : kind ? dash.addKind(kind) : undefined;
+    const { plot, kind, visual, source } = JSON.parse(raw) as { plot?: string; kind?: Widget['kind']; visual?: Visual; source?: Source };
+    const w = visual && source ? dash.addVisual(visual, source) : plot ? dash.addPlot(plot) : kind ? dash.addKind(kind) : undefined;
     if (w) dash.place(w.id, d.x, d.y);
   }
 

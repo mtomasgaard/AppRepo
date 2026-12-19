@@ -3,8 +3,11 @@
   first free spot; drag drops where you let go.
 -->
 <script lang="ts">
-  import { dash, type WidgetKind } from '$lib/dash/model.svelte';
-  import { byGroup } from '$lib/plots/registry';
+  import { dash, type Source, type Visual, type WidgetKind } from '$lib/dash/model.svelte';
+  import { byGroup, PLOTS } from '$lib/plots/registry';
+  import { call } from '$lib/api/client';
+  import { data } from '$lib/data/store.svelte';
+  import { app } from '$lib/state/app.svelte';
   import Glyph from '$lib/plots/Glyph.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
 
@@ -14,7 +17,6 @@
     { kind: 'table', label: 'Table', icon: 'table' },
     { kind: 'crosstab', label: 'Cross table', icon: 'gridqc' },
     { kind: 'filter', label: 'Filters', icon: 'filter' },
-    { kind: 'app', label: 'App view', icon: 'external' },
   ];
   let q = $state('');
   const groups = $derived(
@@ -22,6 +24,34 @@
       .map(([g, name, l]) => [g, name, l.filter((p) => !q || `${p.name} ${p.blurb} ${p.id}`.toLowerCase().includes(q.toLowerCase()))] as const)
       .filter(([, , l]) => l.length),
   );
+  // visuals from LogAtlas / SimAtlas projects: plots of their data, drawn here
+  const apps = $derived((app.info?.apps ?? []).filter((a) => a.available));
+  let srcApp = $state('');
+  let srcSample = $state('');
+  let visuals = $state<{ source: Source; list: Visual[] } | null>(null);
+  let srcBusy = $state(false);
+  let srcError = $state<string | null>(null);
+  $effect(() => {
+    if (!srcApp && apps.length) srcApp = apps[0].id;
+  });
+  const samples = $derived(apps.find((a) => a.id === srcApp)?.samples ?? []);
+  $effect(() => {
+    if (samples.length && !samples.some((s) => s.id === srcSample)) srcSample = samples[0].id;
+  });
+  async function connect() {
+    srcBusy = true;
+    srcError = null;
+    try {
+      const r = await call<{ source: Source; visuals: Visual[] }>('source_visuals', { app: srcApp, sample: srcSample });
+      await data.refresh();
+      visuals = { source: r.source, list: r.visuals };
+    } catch (e) {
+      srcError = (e as Error).message;
+    } finally {
+      srcBusy = false;
+    }
+  }
+
   function drag(e: DragEvent, payload: object) {
     e.dataTransfer?.setData('application/x-dashatlas', JSON.stringify(payload));
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
@@ -37,6 +67,32 @@
       </button>
     {/each}
   </div>
+  {#if apps.length}
+    <section class="apps" aria-label="Visuals from apps">
+      <h3>From apps</h3>
+      <div class="row">
+        <select aria-label="App" bind:value={srcApp} onchange={() => (visuals = null)}>
+          {#each apps as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+        </select>
+        <select aria-label="Project" bind:value={srcSample} onchange={() => (visuals = null)}>
+          {#each samples as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+        </select>
+      </div>
+      {#if !visuals || visuals.source.app !== srcApp || visuals.source.sample !== srcSample}
+        <button class="connect" onclick={connect} disabled={srcBusy || !srcSample} data-connect>{srcBusy ? 'Reading…' : 'Show visuals'}</button>
+      {:else}
+        <div class="vis">
+          {#each visuals.list as v (v.id)}
+            <button class="plot" draggable="true" ondragstart={(e) => drag(e, { visual: v, source: visuals!.source })} onclick={() => dash.addVisual(v, visuals!.source)} title={v.name} data-add-visual={v.id}>
+              <Glyph name={PLOTS[v.plot]?.glyph ?? 'scatter'} size={18} />
+              <span>{v.name}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if srcError}<p class="err">{srcError}</p>{/if}
+    </section>
+  {/if}
   <input type="search" placeholder="Find a plot" aria-label="Find a plot" bind:value={q} />
   <div class="list">
     {#each groups as [g, name, list] (g)}
@@ -86,6 +142,49 @@
   }
   button:focus-visible {
     box-shadow: var(--focus-ring);
+  }
+  .apps {
+    padding: 0 8px 8px;
+    border-bottom: 1px solid var(--grid);
+    margin-bottom: 6px;
+  }
+  .apps h3 {
+    margin: 4px 0 4px;
+  }
+  .row {
+    display: flex;
+    gap: 4px;
+  }
+  select {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 12px;
+  }
+  .connect {
+    margin-top: 6px;
+    width: 100%;
+    height: 28px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
+    font-size: var(--fs-sm);
+  }
+  .vis {
+    margin-top: 4px;
+    max-height: 220px;
+    overflow: auto;
+  }
+  .err {
+    color: var(--status-critical);
+    font-size: var(--fs-xs);
+    margin: 4px 0 0;
   }
   input {
     margin: 0 8px 6px;

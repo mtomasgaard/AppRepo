@@ -2,9 +2,10 @@
  * The dashboard document and its editing operations.
  *
  * A dashboard is pages of widgets on a 24-column grid (x, y, w, h in grid cells). Widgets:
- * plot (any library plot bound to a dataset), text, kpi, table, crosstab, filter, app (an
- * embedded LogAtlas / SimAtlas view). Calculated columns and the filter state are part of the
- * document, so a saved dashboard opens exactly as it was left.
+ * plot (any library plot bound to a dataset), text, kpi, table, crosstab, filter. Visuals from
+ * LogAtlas / SimAtlas are plot widgets on their data; the document lists those `sources` so they
+ * reopen with it. Calculated columns and the filter state are part of the document, so a saved
+ * dashboard opens exactly as it was left.
  */
 import { call } from '$lib/api/client';
 import { data, type Filter } from '$lib/data/store.svelte';
@@ -17,7 +18,7 @@ export const COLS = 24;
 export const ROW = 30;
 export const GAP = 8;
 
-export type WidgetKind = 'plot' | 'text' | 'kpi' | 'table' | 'crosstab' | 'filter' | 'app';
+export type WidgetKind = 'plot' | 'text' | 'kpi' | 'table' | 'crosstab' | 'filter';
 
 export interface Widget {
   id: string;
@@ -36,7 +37,27 @@ export interface Widget {
   /** show only the marked rows (details-on-demand) */
   limit?: boolean;
   text?: string;
-  app?: { id: 'simatlas' | 'logatlas'; sample?: string; path?: string; view?: string };
+}
+
+/** a LogAtlas / SimAtlas project whose data the dashboard uses */
+export interface Source {
+  app: 'simatlas' | 'logatlas';
+  sample?: string;
+  path?: string;
+}
+
+/** a ready-made visual of a source: a plot spec on its datasets */
+export interface Visual {
+  id: string;
+  name: string;
+  plot: string;
+  dataset: string;
+  bind: Binding;
+  opts?: Record<string, unknown>;
+  dataset2?: string;
+  bind2?: Binding;
+  w: number;
+  h: number;
 }
 
 export interface Page {
@@ -57,6 +78,10 @@ export interface DashDoc {
   palette?: string;
   /** fixed colours of categories, dashboard-wide: column -> label -> hue name or #hex */
   colors?: Record<string, Record<string, string>>;
+  /** app projects the dashboard's data comes from (opened on load) */
+  sources?: Source[];
+  /** set by the engine on load: sources that could not be opened */
+  missingSources?: (Source & { error: string })[];
 }
 
 export interface DashEntry {
@@ -126,7 +151,7 @@ function keepFitting(b: Binding | undefined, roles: RoleDef[], ds: string | unde
 
 /** default sizes by kind (grid cells) */
 const SIZE: Record<WidgetKind, [number, number]> = {
-  plot: [8, 10], text: [8, 3], kpi: [4, 4], table: [12, 9], crosstab: [8, 8], filter: [5, 10], app: [12, 14],
+  plot: [8, 10], text: [8, 3], kpi: [4, 4], table: [12, 9], crosstab: [8, 8], filter: [5, 10],
 };
 
 class Dash {
@@ -246,8 +271,19 @@ class Dash {
     if (kind === 'table') return this.add({ kind, title: 'Table', dataset: data.metas.find((m) => m.id === 'wells')?.id ?? ds, bind: {} });
     if (kind === 'crosstab') return this.add({ kind, title: 'Cross table', dataset: ds, bind: { rows: 'well', cols: 'platform', value: 'oil_cum' }, opts: { agg: 'max' } });
     if (kind === 'filter') return this.add({ kind, title: 'Filters', dataset: data.metas.find((m) => m.id === 'wells')?.id ?? ds, bind: { columns: ['platform', 'type', 'segment'] } });
-    if (kind === 'app') return this.add({ kind, title: 'SimAtlas', app: { id: 'simatlas', sample: 'synthetic', view: 'map' } });
     return this.add({ kind });
+  }
+
+  /** add a visual of an app source (a plot widget on its data); the source is recorded with the dashboard */
+  addVisual(v: Visual, source: Source): Widget {
+    const key = (s: Source) => `${s.app}|${s.sample ?? ''}|${s.path ?? ''}`;
+    const w = this.add({
+      kind: 'plot', plot: v.plot, title: v.name, dataset: v.dataset, bind: structuredClone(v.bind), opts: structuredClone(v.opts ?? {}),
+      dataset2: v.dataset2, bind2: structuredClone(v.bind2 ?? {}), w: v.w, h: v.h,
+    });
+    const srcs = this.doc.sources ?? [];
+    if (!srcs.some((s) => key(s) === key(source))) this.doc.sources = [...srcs, source];
+    return w;
   }
 
   /** change a plot widget's type, keeping the bindings that still fit (or the sample's, on its dataset) */
@@ -426,7 +462,9 @@ class Dash {
   async load(id: string) {
     this.busy = true;
     try {
-      this.open(await call<DashDoc>('dashboard_load', { id }));
+      const doc = await call<DashDoc>('dashboard_load', { id });
+      if (doc.sources?.length) await data.refresh(); // the engine opened them: new datasets
+      this.open(doc);
       this.edit = false;
     } finally {
       this.busy = false;
@@ -440,6 +478,7 @@ class Dash {
 
   async save(name?: string) {
     const doc = this.snapshot();
+    delete doc.missingSources;
     if (name) doc.name = name;
     const id = name && name !== this.doc.name ? undefined : doc.id;
     const r = await call<{ id: string }>('dashboard_save', { doc, id });

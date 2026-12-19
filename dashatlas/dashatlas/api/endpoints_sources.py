@@ -1,21 +1,23 @@
-"""Reuse of the sibling apps (Python host only).
+"""Visualizations and data from the sibling apps (Python host).
 
-Two ways:
+DashAtlas does not run the other apps' interfaces. It reads their data and offers their
+visualizations as dashboard tiles drawn by its own plot library, so they link (marking,
+filters), follow the dashboard's colour theme, resize like any tile and can be edited by the
+assistant:
 
-* **Data**: ``source_open`` reads a SimAtlas store or a LogAtlas project and adds dashboard
-  datasets (summary vectors, well rates, top-layer cells; well header, logs, tops), so every
-  plot in the library can show them.
-* **Views**: an *app* widget runs the real LogAtlas / SimAtlas UI inside a dashboard tile. Its
-  bundle comes from ``embed_bundle``. Its calls go through ``embed_call`` to a private engine
-  instance of that app, living in this process. The embedded app answers exactly as it does
-  on its own, with no port, because this endpoint passes its response envelopes through
-  untouched (``raw``).
+* ``source_open`` reads a SimAtlas store or a LogAtlas project into dashboard datasets
+  (field / well summary vectors and top-layer cells; well header, logs and tops);
+* ``source_visuals`` opens a source (once) and lists its ready-made visuals: a plot type with
+  its binding on those datasets (property map, field rates by run, log tracks ...). Adding one
+  is adding a plot widget; the dashboard records the source so it reopens with it.
+
+The same contract is how a host's sub-apps contribute (docs/INTEGRATION.md): datasets plus a
+list of visual specs; nothing of a sub-app's UI is loaded.
 """
 
 from __future__ import annotations
 
 import importlib
-import json
 import threading
 from pathlib import Path
 
@@ -23,73 +25,162 @@ import numpy as np
 
 from ..store import Dataset, StoreError, cat, date, num, slug
 from .core import ApiError, endpoint
-from .endpoints_data import EMBEDDABLE
+from .endpoints_data import SOURCE_APPS
 
-_APPS = {m for m, *_ in EMBEDDABLE}
-_EMBED_LOCK = threading.Lock()
+_APPS = {m for m, *_ in SOURCE_APPS}
+_LOCK = threading.Lock()
 
 
 def _require_app(app: str):
     if app not in _APPS:
-        raise ApiError(f"unknown app {app!r}")
+        raise ApiError(f"unknown app {app!r}; one of {sorted(_APPS)}")
     try:
         return importlib.import_module(app)
     except ImportError as exc:
         raise ApiError(f"{app} is not installed in this Python environment") from exc
 
 
-# ----------------------------------------------------------------- embedding
-@endpoint(cache=True)
-def embed_bundle(api, app: str):
-    """The app's single-file UI (``web/index.html``) as text, for an iframe ``srcdoc``."""
-    mod = _require_app(app)
-    index = Path(mod.__file__).resolve().parent / "web" / "index.html"
-    if not index.exists():
-        raise ApiError(f"{app}: UI bundle not built ({index})")
-    return {"app": app, "html": index.read_text(encoding="utf-8")}
-
-
-def _instance(api, app: str, instance: str):
-    with _EMBED_LOCK:
-        pool = api.state.setdefault("embeds", {})
-        inst = pool.get(instance)
-        if inst is None or inst[0] != app:
-            mod = importlib.import_module(f"{app}.api")
-            inst = (app, mod.Api())
-            pool[instance] = inst
-        return inst[1]
-
-
-@endpoint(raw=True, lock=False)
-def embed_call(api, app: str, instance: str, method: str, params: str | dict | None = None):
-    """Forward one call of an embedded app to its own engine; returns that engine's envelope."""
-    _require_app(app)
-    inner = _instance(api, app, str(instance))
-    return inner.call(method, params if isinstance(params, str) else json.dumps(params or {}))
-
-
-@endpoint
-def embed_close(api, instance: str):
-    with _EMBED_LOCK:
-        api.state.get("embeds", {}).pop(str(instance), None)
-    return {"instance": instance}
-
-
-# --------------------------------------------------------------------- data
-@endpoint(mutates=True)
-def source_open(api, app: str, sample: str | None = None, path: str | None = None):
-    """Add datasets from a SimAtlas store or a LogAtlas project (a sample id or a path)."""
+def ensure_source(api, app: str, sample: str | None = None, path: str | None = None) -> list[dict]:
+    """Open a source once per process; later calls return the metas of its datasets."""
     _require_app(app)
     if not sample and not path:
         raise ApiError("give a sample id or a path")
-    try:
-        made = _simatlas(sample, path) if app == "simatlas" else _logatlas(sample, path)
-    except (StoreError, KeyError, OSError) as exc:
-        raise ApiError(f"{app}: {exc}") from exc
-    for ds in made:
-        api.catalog.add(ds)
+    key = f"{app}|{sample or ''}|{path or ''}"
+    with _LOCK:
+        known = api.state.setdefault("sources", {})
+        ids = known.get(key)
+        if ids and all(_has(api, i) for i in ids):
+            return [api.catalog.get(i).meta() for i in ids]
+        try:
+            made = _simatlas(sample, path) if app == "simatlas" else _logatlas(sample, path)
+        except (StoreError, KeyError, OSError) as exc:
+            raise ApiError(f"{app}: {exc}") from exc
+        for ds in made:
+            api.catalog.add(ds)
+        known[key] = [ds.id for ds in made]
     api.invalidate()
     return [ds.meta() for ds in made]
+
+
+def _has(api, id: str) -> bool:
+    try:
+        api.catalog.get(id)
+        return True
+    except StoreError:
+        return False
+
+
+@endpoint(mutates=True)
+def source_open(api, app: str, sample: str | None = None, path: str | None = None):
+    """Add datasets from a SimAtlas store or a LogAtlas project (a sample id or a path)."""
+    return ensure_source(api, app, sample, path)
+
+
+@endpoint(mutates=True)
+def source_visuals(api, app: str, sample: str | None = None, path: str | None = None):
+    """Open a source (once) and list its ready-made visuals as plot specs on its datasets."""
+    metas = ensure_source(api, app, sample, path)
+    vis = _sim_visuals(metas) if app == "simatlas" else _log_visuals(metas)
+    src = {"app": app, **({"sample": sample} if sample else {}), **({"path": path} if path else {})}
+    return {"source": src, "datasets": [m["id"] for m in metas], "visuals": vis}
+
+
+# ------------------------------------------------------------------ visuals
+def _cols(meta: dict | None) -> dict:
+    return {c["name"]: c for c in (meta or {}).get("columns", [])}
+
+
+def _pick(cols: dict, *names: str) -> str | None:
+    low = {n.lower(): n for n in cols}
+    for n in names:
+        if n.lower() in low:
+            return low[n.lower()]
+    return None
+
+
+def _V(id, name, plot, dataset, bind, opts=None, dataset2=None, bind2=None, w=8, h=10):
+    v = {"id": id, "name": name, "plot": plot, "dataset": dataset, "bind": {k: x for k, x in bind.items() if x}, "w": w, "h": h}
+    if opts:
+        v["opts"] = opts
+    if dataset2:
+        v["dataset2"], v["bind2"] = dataset2, bind2 or {}
+    return v
+
+
+def _sim_visuals(metas: list[dict]) -> list[dict]:
+    by = {m["id"].rsplit("_", 1)[-1]: m for m in metas}
+    out = []
+    cells, field, wells = by.get("cells"), by.get("field"), by.get("wells")
+    if cells:
+        c = _cols(cells)
+        for prop, label in (("SOIL_last", "Oil saturation, last step"), ("PRESSURE_last", "Pressure, last step"),
+                            ("PORO", "Porosity"), ("PERMX", "Permeability")):
+            if prop in c:
+                out.append(_V(f"map_{prop.lower()}", f"{label} map", "map", cells["id"], {"x": "x", "y": "y", "color": prop}, w=8, h=12))
+        if "SOIL_first" in c and "SOIL_last" in c:
+            out.append(_V("soil_drop", "Oil saturation first vs last", "scatter", cells["id"], {"x": "SOIL_first", "y": "SOIL_last", "color": "PORO" if "PORO" in c else None}))
+        if "depth" in c:
+            out.append(_V("cells_3d", "Top layer in 3D", "scatter3d", cells["id"], {"x": "x", "y": "y", "z": "depth", "color": _pick(c, "SOIL_last", "PORO") or "depth"}, w=10, h=12))
+        if "PORO" in c and "PERMX" in c:
+            out.append(_V("poroperm", "Porosity vs permeability", "scatter", cells["id"], {"x": "PORO", "y": "PERMX"}, {"logy": True}))
+    if field:
+        c = _cols(field)
+        for vec, label in (("FOPR", "Field oil rate"), ("FWCT", "Field water cut"), ("FPR", "Field pressure"), ("FOPT", "Field cumulative oil"),
+                           ("FGOR", "Field gas-oil ratio")):
+            if vec in c:
+                out.append(_V(f"field_{vec.lower()}", f"{label} by run", "line", field["id"], {"x": "date", "y": [vec], "series": "run"}, w=12, h=8))
+        if "FOPT" in c:
+            out.append(_V("fopt_spread", "Cumulative oil range over runs", "fan", field["id"], {"x": "date", "y": "FOPT", "realization": "run"}, w=12, h=9))
+    if wells:
+        c = _cols(wells)
+        if "WOPR" in c:
+            out.append(_V("well_wopr", "Well oil rates", "line", wells["id"], {"x": "date", "y": ["WOPR"], "series": "well"}, w=12, h=9))
+            out.append(_V("well_decline", "Well decline", "decline", wells["id"], {"time": "date", "rate": "WOPR", "well": "well"}, {"scope": "all"}))
+        if "WOPT" in c and "WOPR" in c:
+            out.append(_V("well_ratecum", "Rate vs cumulative", "ratecum", wells["id"], {"cum": "WOPT", "rate": "WOPR", "series": "well"}))
+        if "WOPT" in c and "WWCT" in c:
+            out.append(_V("well_wctcum", "Water cut vs cumulative", "wctcum", wells["id"], {"x": "WOPT", "y": ["WWCT"], "series": "well"}))
+        if "WBHP" in c:
+            out.append(_V("well_bhp", "Bottom-hole pressure", "line", wells["id"], {"x": "date", "y": ["WBHP"], "series": "well"}, w=12, h=8))
+    return out
+
+
+def _log_visuals(metas: list[dict]) -> list[dict]:
+    by = {m["id"].rsplit("_", 1)[-1]: m for m in metas}
+    out = []
+    wells, logs, tops = by.get("wells"), by.get("logs"), by.get("tops")
+    if wells:
+        out.append(_V("well_map", "Well map", "map", wells["id"], {"x": "x", "y": "y", "label": "well"}, w=8, h=12))
+    if logs:
+        c = _cols(logs)
+        gr = _pick(c, "GR", "GR_EDTC", "SGR")
+        rhob = _pick(c, "RHOB", "RHOZ", "DEN")
+        nphi = _pick(c, "NPHI", "TNPH", "PHIN")
+        rt = _pick(c, "RT", "RDEP", "RD", "ILD", "RLLD")
+        phi = _pick(c, "PHIE", "PHIT", "PHIF", "PORO")
+        sw = _pick(c, "SW", "SWE", "SWT")
+        perm = _pick(c, "PERM", "KLOGH", "KLOG", "PERMX")
+        vsh = _pick(c, "VSH", "VCL", "VSHALE")
+        cont = [n for n, m in c.items() if m.get("kind") == "num" and n not in ("md", "tvdss")]
+        tracks = [x for x in (gr, rhob, nphi, rt, phi, sw, perm, vsh) if x][:6] or cont[:6]
+        t2 = {"well": "well", "name": "surface", "depth": "md"}
+        out.append(_V("log_tracks", "Log tracks", "logtrack", logs["id"], {"depth": "md", "tracks": tracks, "well": "well"},
+                      dataset2=tops["id"] if tops else None, bind2=t2 if tops else None, w=8, h=18))
+        if gr or tracks:
+            out.append(_V("correlation", "Well correlation", "correlation", logs["id"], {"well": "well", "depth": "tvdss", "curve": gr or tracks[0]}, {"max": 5},
+                          dataset2=tops["id"] if tops else None, bind2={"well": "well", "name": "surface", "depth": "tvdss"} if tops else None, w=16, h=14))
+        if nphi and rhob:
+            out.append(_V("ndx", "Neutron-density", "ndx", logs["id"], {"nphi": nphi, "rhob": rhob, "color": "zone"}))
+        if rt and phi:
+            out.append(_V("pickett", "Pickett", "pickett", logs["id"], {"rt": rt, "phi": phi, "color": sw or "zone"}))
+        if phi and perm:
+            out.append(_V("poroperm", "Porosity-permeability", "poroperm", logs["id"], {"phi": phi, "perm": perm, "color": "zone"}))
+        if phi:
+            out.append(_V("phi_hist", f"{phi} by zone", "histogram", logs["id"], {"value": phi, "color": "zone"}))
+            out.append(_V("phi_box", f"{phi} per well", "box", logs["id"], {"value": phi, "category": "well"}))
+        if phi and sw:
+            out.append(_V("buckles", "Buckles", "buckles", logs["id"], {"phi": phi, "sw": sw, "color": "zone"}))
+    return out
 
 
 def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:

@@ -13,7 +13,6 @@
   import TableWidget from '$lib/widgets/TableWidget.svelte';
   import CrosstabWidget from '$lib/widgets/CrosstabWidget.svelte';
   import FilterWidget from '$lib/widgets/FilterWidget.svelte';
-  import AppWidget from '$lib/widgets/AppWidget.svelte';
 
   interface Props {
     w: Widget;
@@ -64,8 +63,6 @@
       <CrosstabWidget {w} />
     {:else if w.kind === 'filter'}
       <FilterWidget {w} />
-    {:else if w.kind === 'app'}
-      <AppWidget {w} />
     {/if}
     {#if data.loading && w.kind === 'plot' && !data.metas.length}
       <div class="msg">Loading</div>

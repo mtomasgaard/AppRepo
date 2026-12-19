@@ -153,7 +153,7 @@ the classic one-at-a-time `tornado`. P50s do not add.
 | table | row table of a dataset (filtered, marked rows highlighted, sortable) |
 | crosstab | pivot: rows × columns × aggregated value |
 | filter | range sliders and check lists for chosen columns |
-| app | an embedded LogAtlas or SimAtlas view, running on its own engine (Python host only) |
+| (visuals from apps) | LogAtlas / SimAtlas data drawn as library plots: `source_visuals` lists ready-made plot specs; no app UI runs inside |
 
 ## Sample datasets (synthetic, `samples/`)
 

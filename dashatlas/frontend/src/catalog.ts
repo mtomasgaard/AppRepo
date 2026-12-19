@@ -16,7 +16,6 @@ export function catalog() {
       { kind: 'table', blurb: 'Sortable table; click rows to mark', roles: [{ key: 'columns', kind: 'any', multi: true }] },
       { kind: 'crosstab', blurb: 'Category x category heat table', roles: [{ key: 'rows', kind: 'cat' }, { key: 'cols', kind: 'cat' }, { key: 'value', kind: 'num' }], options: { agg: ['sum', 'mean', 'max', 'min', 'count', 'median', 'last'] } },
       { kind: 'filter', blurb: 'Checklists and range sliders; filters are shared by column name', roles: [{ key: 'columns', kind: 'any', multi: true }] },
-      { kind: 'app', blurb: 'A live LogAtlas or SimAtlas view', fields: ['app.id', 'app.sample', 'app.view'] },
     ],
     plots: PLOT_LIST.map((p) => ({
       id: p.id, name: p.name, group: p.group, blurb: p.blurb, interaction: p.interaction ?? 'xy',

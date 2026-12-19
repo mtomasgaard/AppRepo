@@ -1,0 +1,260 @@
+{
+ "format": "dashatlas/1",
+ "id": "from-apps",
+ "name": "From SimAtlas and LogAtlas",
+ "description": "Visuals of a SimAtlas run set and a LogAtlas project, drawn as dashboard plots: they link, filter and follow the theme.",
+ "sources": [
+  {
+   "app": "simatlas",
+   "sample": "synthetic"
+  },
+  {
+   "app": "logatlas",
+   "sample": "drogon"
+  }
+ ],
+ "pages": [
+  {
+   "id": "p1",
+   "name": "Simulation",
+   "widgets": [
+    {
+     "id": "v001",
+     "kind": "plot",
+     "x": 0,
+     "y": 0,
+     "w": 8,
+     "h": 12,
+     "plot": "map",
+     "title": "Oil saturation, last step map",
+     "dataset": "sim_synthetic_cells",
+     "bind": {
+      "x": "x",
+      "y": "y",
+      "color": "SOIL_last"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v002",
+     "kind": "plot",
+     "x": 8,
+     "y": 0,
+     "w": 8,
+     "h": 12,
+     "plot": "map",
+     "title": "Pressure, last step map",
+     "dataset": "sim_synthetic_cells",
+     "bind": {
+      "x": "x",
+      "y": "y",
+      "color": "PRESSURE_last"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v003",
+     "kind": "plot",
+     "x": 16,
+     "y": 0,
+     "w": 8,
+     "h": 12,
+     "plot": "scatter3d",
+     "title": "Top layer in 3D",
+     "dataset": "sim_synthetic_cells",
+     "bind": {
+      "x": "x",
+      "y": "y",
+      "z": "depth",
+      "color": "SOIL_last"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v004",
+     "kind": "plot",
+     "x": 0,
+     "y": 12,
+     "w": 12,
+     "h": 9,
+     "plot": "line",
+     "title": "Field oil rate by run",
+     "dataset": "sim_synthetic_field",
+     "bind": {
+      "x": "date",
+      "y": [
+       "FOPR"
+      ],
+      "series": "run"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v005",
+     "kind": "plot",
+     "x": 12,
+     "y": 12,
+     "w": 12,
+     "h": 9,
+     "plot": "fan",
+     "title": "Cumulative oil range over runs",
+     "dataset": "sim_synthetic_field",
+     "bind": {
+      "x": "date",
+      "y": "FOPT",
+      "realization": "run"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v006",
+     "kind": "plot",
+     "x": 0,
+     "y": 21,
+     "w": 12,
+     "h": 9,
+     "plot": "line",
+     "title": "Well oil rates",
+     "dataset": "sim_synthetic_wells",
+     "bind": {
+      "x": "date",
+      "y": [
+       "WOPR"
+      ],
+      "series": "well"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v007",
+     "kind": "plot",
+     "x": 12,
+     "y": 21,
+     "w": 12,
+     "h": 9,
+     "plot": "ratecum",
+     "title": "Rate vs cumulative",
+     "dataset": "sim_synthetic_wells",
+     "bind": {
+      "cum": "WOPT",
+      "rate": "WOPR",
+      "series": "well"
+     },
+     "opts": {}
+    }
+   ]
+  },
+  {
+   "id": "p2",
+   "name": "Logs",
+   "widgets": [
+    {
+     "id": "v008",
+     "kind": "plot",
+     "x": 0,
+     "y": 0,
+     "w": 7,
+     "h": 18,
+     "plot": "map",
+     "title": "Well map",
+     "dataset": "log_drogon_wells",
+     "bind": {
+      "x": "x",
+      "y": "y",
+      "label": "well"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v009",
+     "kind": "plot",
+     "x": 7,
+     "y": 0,
+     "w": 8,
+     "h": 18,
+     "plot": "logtrack",
+     "title": "Log tracks",
+     "dataset": "log_drogon_logs",
+     "bind": {
+      "depth": "md",
+      "tracks": [
+       "RHOB",
+       "PHIT",
+       "SW",
+       "KLOGH",
+       "VSH"
+      ],
+      "well": "well"
+     },
+     "opts": {},
+     "dataset2": "log_drogon_tops",
+     "bind2": {
+      "well": "well",
+      "name": "surface",
+      "depth": "md"
+     }
+    },
+    {
+     "id": "v010",
+     "kind": "plot",
+     "x": 15,
+     "y": 0,
+     "w": 9,
+     "h": 9,
+     "plot": "poroperm",
+     "title": "Porosity-permeability",
+     "dataset": "log_drogon_logs",
+     "bind": {
+      "phi": "PHIT",
+      "perm": "KLOGH",
+      "color": "zone"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v011",
+     "kind": "plot",
+     "x": 15,
+     "y": 9,
+     "w": 9,
+     "h": 9,
+     "plot": "histogram",
+     "title": "PHIT by zone",
+     "dataset": "log_drogon_logs",
+     "bind": {
+      "value": "PHIT",
+      "color": "zone"
+     },
+     "opts": {}
+    },
+    {
+     "id": "v012",
+     "kind": "plot",
+     "x": 0,
+     "y": 18,
+     "w": 24,
+     "h": 13,
+     "plot": "correlation",
+     "title": "Well correlation",
+     "dataset": "log_drogon_logs",
+     "bind": {
+      "well": "well",
+      "depth": "tvdss",
+      "curve": "RHOB"
+     },
+     "opts": {
+      "max": 5
+     },
+     "dataset2": "log_drogon_tops",
+     "bind2": {
+      "well": "well",
+      "name": "surface",
+      "depth": "tvdss"
+     }
+    }
+   ]
+  }
+ ],
+ "calc": [],
+ "filters": []
+}

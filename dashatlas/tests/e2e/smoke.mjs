@@ -24,7 +24,7 @@ try {
   const list = await app.run(() => window.__dashatlas.list());
   const examples = list.filter((d) => d.source === 'example').map((d) => d.id);
   ok('examples listed', examples.length >= 4, examples.join(', '));
-  for (const id of examples.filter((e) => e !== 'linked-apps')) {
+  for (const id of examples) {
     await app.load(id);
     const s = await st();
     for (let p = 0; p < s.pages; p++) {
