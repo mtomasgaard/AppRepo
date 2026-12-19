@@ -641,107 +641,234 @@ function buildCorrelation(ctx: PlotCtx): Model {
   const dDom = extentOf(all, 0.02);
   wells.forEach((wl, wi) => (wl.tops = wl.tops.filter((t) => sd(wi, t.depth) >= dDom[0] && sd(wi, t.depth) <= dDom[1])));
   const cs = trackScale(curve, rows);
-  const c0 = catColor(th, 0);
+  const fam = famOf(curve);
+  const cColor = curveColor(th, fam === 'res' ? 'resD' : fam) ?? catColor(th, 0);
+  const tint = (css: string, a: number) => mixCss(th.surface, css, a);
+  const sand = lithoColor(th, 'sand'), shale = lithoColor(th, 'shale');
+  const ramp = fam === 'gr' && sand && shale ? Array.from({ length: 24 }, (_, i) => tint(mixCss(sand, shale, i / 23), 0.62)) : null;
+  const plainFill = tint(cColor, 0.18);
+  const flatOn = !!flatten && wells.some((x) => x.flat);
   let geo: { left: number; cw: number; gap: number; top: number; bottom: number; y: Scale } | null = null;
   return {
     draw(g, w, h) {
       if (!wells.length) return message(g, w, h, th, 'No wells');
       g.font = FONT;
-      const left = depthGutter(g, dDom), top = 34, bottom = h - 8, gap = Math.min(60, Math.max(18, (w - left) * 0.08));
-      const cw = (w - left - 10 - gap * (wells.length - 1)) / wells.length;
-      const y = makeScale({ domain: dDom, nice: false }, top, bottom);
+      const head = 54, top = head + 1, bottom = h - 6;
+      const left = depthGutter(g, dDom);
+      const names = [...new Set(wells.flatMap((wl) => wl.tops.map((t) => t.name)))];
+      const tc = names.length && w > 520 ? Math.min(118, Math.ceil(Math.max(...names.map((s) => g.measureText(s).width))) + 16) : 0;
+      const gap = Math.min(70, Math.max(22, (w - left - tc) * 0.09));
+      const cw = (w - left - 6 - tc - gap * (wells.length - 1)) / wells.length;
+      const y = makeScale({ domain: dDom, nice: false, ticks: Math.max(3, Math.round((bottom - top) / 56)) }, top, bottom);
       geo = { left, cw, gap, top, bottom, y };
+      const xOf = (i: number) => left + i * (cw + gap);
+      const major = y.ticks;
+      const step = major.length > 1 ? major[1] - major[0] : 0;
+      const minor: number[] = [];
+      if (step > 0) for (let v = Math.ceil(dDom[0] / (step / 5)) * (step / 5); v <= dDom[1]; v += step / 5) minor.push(v);
+      // depth axis: labels, minor and major ticks, title
       g.fillStyle = th.ink2;
+      g.font = FONT_TICK;
       g.textAlign = 'right';
       g.textBaseline = 'middle';
-      for (const t of y.ticks) {
-        const py = y(t);
-        if (py >= top && py <= bottom) g.fillText(fnum(t), left - 6, py);
+      g.strokeStyle = th.ink3;
+      g.lineWidth = 1;
+      g.beginPath();
+      for (const v of minor) {
+        const p = Math.round(y(v)) + 0.5;
+        if (p >= top && p <= bottom) g.moveTo(left - 3, p), g.lineTo(left, p);
       }
+      for (const v of major) {
+        const p = Math.round(y(v)) + 0.5;
+        if (p < top || p > bottom) continue;
+        g.moveTo(left - 6, p), g.lineTo(left, p);
+        g.fillText(fnum(v), left - 8, p);
+      }
+      g.stroke();
       g.save();
       g.translate(10, (top + bottom) / 2);
       g.rotate(-Math.PI / 2);
       g.textAlign = 'center';
-      g.fillText(clip(g, flatten && wells.some((x) => x.flat) ? `${d.name} below ${flatten}` : `${d.name}${d.unit ? ` (${d.unit})` : ''}`, bottom - top), 0, 0);
+      g.font = FONT;
+      g.fillText(clip(g, flatOn ? `${d.name} below ${flatten}` : `${d.name}${d.unit ? ` (${d.unit})` : ''}`, bottom - top), 0, 0);
       g.restore();
-      // correlation lines between neighbouring wells (same top name)
+
+      // zones: tinted from each top to the next, inside the wells and across the gaps between them
+      const zoneCss = (t: Top) => tint(topColor(ctx, t, topName), 0.14);
+      wells.forEach((wl, i) => {
+        const x0 = xOf(i);
+        wl.tops.forEach((t, k) => {
+          const nx = wl.tops[k + 1];
+          if (!nx) return;
+          const a = Math.max(top, y(sd(i, t.depth))), b = Math.min(bottom, y(sd(i, nx.depth)));
+          if (b <= a) return;
+          g.fillStyle = zoneCss(t);
+          g.fillRect(x0, a, cw, b - a);
+        });
+      });
       for (let i = 0; i + 1 < wells.length; i++) {
-        const xa = left + i * (cw + gap) + cw, xb = xa + gap;
-        for (const t of wells[i].tops) {
-          const u = wells[i + 1].tops.find((v) => v.name === t.name);
+        const xa = xOf(i) + cw, xb = xOf(i + 1);
+        const A = wells[i].tops, B = wells[i + 1].tops;
+        const both = A.filter((t) => B.some((u) => u.name === t.name));
+        both.forEach((t, k) => {
+          const nx = both[k + 1];
+          if (!nx) return;
+          const u = B.find((v) => v.name === t.name)!, un = B.find((v) => v.name === nx.name)!;
+          g.fillStyle = zoneCss(t);
+          g.beginPath();
+          g.moveTo(xa, y(sd(i, t.depth)));
+          g.lineTo(xb, y(sd(i + 1, u.depth)));
+          g.lineTo(xb, y(sd(i + 1, un.depth)));
+          g.lineTo(xa, y(sd(i, nx.depth)));
+          g.closePath();
+          g.fill();
+        });
+        // correlation lines (same top name)
+        for (const t of A) {
+          const u = B.find((v) => v.name === t.name);
           if (!u) continue;
           g.strokeStyle = topColor(ctx, t, topName);
-          g.lineWidth = 1.5;
+          g.lineWidth = 1.25;
           g.beginPath();
           g.moveTo(xa, y(sd(i, t.depth)));
           g.lineTo(xb, y(sd(i + 1, u.depth)));
           g.stroke();
         }
       }
+
       wells.forEach((wl, i) => {
-        const x0 = left + i * (cw + gap);
-        const sx = makeScale({ type: cs.log ? 'log' : 'linear', domain: cs.dom, nice: false }, x0 + 2, x0 + cw - 2);
+        const x0 = xOf(i);
+        const sx = makeScale({ type: cs.log ? 'log' : 'linear', domain: cs.dom, nice: false }, x0 + 1, x0 + cw - 1);
+        // header cell: well name, curve and unit, the scale bar, its ends
+        g.fillStyle = th.surface2;
+        g.fillRect(x0, 0, cw, head);
         g.strokeStyle = th.axis;
         g.lineWidth = 1;
-        g.strokeRect(Math.round(x0) + 0.5, top + 0.5, Math.round(cw) - 1, bottom - top - 1);
-        // fill between the curve and the left edge (a GR "sand" fill reads as a profile)
+        g.strokeRect(Math.round(x0) + 0.5, 0.5, Math.round(cw), head);
+        g.font = FONT_B;
+        g.fillStyle = th.ink;
+        g.textAlign = 'center';
+        g.textBaseline = 'top';
+        // a long well name may run over the gap beside its column
+        const nmW = g.measureText(wl.name).width;
+        if (nmW > cw - 6) g.font = `600 10px ${th.fontFamily || 'system-ui, sans-serif'}`;
+        haloText(g, clip(g, wl.name, cw + gap - 6), x0 + cw / 2, 5, th.ink, th.surface2);
+        g.font = FONT_TICK;
+        g.fillStyle = th.ink3;
+        g.fillText(clip(g, `${curve.name}${curve.unit ? ` ${curve.unit}` : ''}`, cw - 6), x0 + cw / 2, 21);
+        polyline(g, [x0 + 4, x0 + cw - 4], [head - 15.5, head - 15.5], cColor, 2);
+        const e0 = fnum(cs.dom[0]), e1 = fnum(cs.dom[1]);
+        if (g.measureText(e0).width + g.measureText(e1).width + 10 < cw) {
+          g.textBaseline = 'top';
+          g.textAlign = 'left';
+          g.fillText(e0, x0 + 3, head - 13);
+          g.textAlign = 'right';
+          g.fillText(e1, x0 + cw - 3, head - 13);
+        }
+        // body: depth grid, fill, marking, curve, tops, TD
         g.save();
         g.beginPath();
         g.rect(x0, top, cw, bottom - top);
         g.clip();
-        g.beginPath();
-        let started = false;
+        g.lineWidth = 1;
+        for (const [vs, css] of [[minor, withAlpha(th.grid, 0.55)], [major, th.grid]] as [number[], string][]) {
+          g.strokeStyle = css;
+          g.beginPath();
+          for (const v of vs) {
+            const p = Math.round(y(v)) + 0.5;
+            g.moveTo(x0, p), g.lineTo(x0 + cw, p);
+          }
+          g.stroke();
+        }
         const pts: [number, number][] = [];
+        const vals: number[] = [];
         for (const r of wl.rows) {
           const v = curve.data[r];
           if (!isNum(v) || (cs.log && v <= 0)) continue;
           pts.push([sx(v), y(sd(i, d.data[r]))]);
+          vals.push(v);
         }
-        if (pts.length) {
-          g.moveTo(x0, pts[0][1]);
-          for (const [px, py] of pts) g.lineTo(px, py), (started = true);
-          g.lineTo(x0, pts[pts.length - 1][1]);
-          g.closePath();
-          if (started) {
-            g.fillStyle = withAlpha(c0, 0.1);
-            g.fill();
-          }
+        // fill from the track's left edge to the curve: the GR lithology ramp, else a light tint
+        const span = cs.dom[1] - cs.dom[0];
+        let last = '';
+        for (let k = 0; k < pts.length; k++) {
+          const [px, py] = pts[k];
+          const nyy = k + 1 < pts.length ? pts[k + 1][1] : py + 1;
+          const css = ramp ? ramp[Math.max(0, Math.min(23, Math.round(((vals[k] - cs.dom[0]) / span) * 23)))] : plainFill;
+          if (css !== last) (g.fillStyle = css), (last = css);
+          g.fillRect(x0, py, px - x0, Math.max(1, Math.min(nyy - py, 6) + 0.5));
         }
         for (const r of wl.rows)
           if (ctx.marked?.[r]) {
             g.fillStyle = withAlpha(th.mark, 0.25);
             g.fillRect(x0, y(sd(i, d.data[r])) - 1, cw, 2);
           }
-        polyline(g, pts.map((p) => p[0]), pts.map((p) => p[1]), ctx.marked ? withAlpha(c0, 0.6) : c0, 1.5);
+        polyline(g, pts.map((p) => p[0]), pts.map((p) => p[1]), ctx.marked ? withAlpha(cColor, 0.7) : cColor, 1.25);
         for (const t of wl.tops) {
-          const py = Math.round(y(sd(i, t.depth))) + 0.5;
+          const p = Math.round(y(sd(i, t.depth))) + 0.5;
           g.strokeStyle = topColor(ctx, t, topName);
-          g.lineWidth = 1.5;
+          g.lineWidth = 1.25;
           g.beginPath();
-          g.moveTo(x0, py);
-          g.lineTo(x0 + cw, py);
+          g.moveTo(x0, p);
+          g.lineTo(x0 + cw, p);
           g.stroke();
         }
         g.restore();
-        g.font = FONT_B;
-        g.fillStyle = th.ink;
-        g.textAlign = 'center';
-        g.textBaseline = 'top';
-        g.fillText(clip(g, wl.name, cw + gap - 4), x0 + cw / 2, 4);
-        g.font = FONT;
-        g.fillStyle = th.ink3;
-        g.fillText(clip(g, curve.name, cw), x0 + cw / 2, 18);
+        g.strokeStyle = th.axis;
+        g.lineWidth = 1;
+        g.strokeRect(Math.round(x0) + 0.5, top + 0.5, Math.round(cw), bottom - top - 1);
+        if (wl.rows.length) {
+          const td = d.data[wl.rows[wl.rows.length - 1]];
+          const p = y(sd(i, td));
+          if (p < bottom - 14) {
+            g.font = FONT_TICK;
+            g.textAlign = 'center';
+            g.textBaseline = 'top';
+            haloText(g, `TD ${fnum(td)}`, x0 + cw / 2, p + 3, th.ink3, th.surface);
+          }
+        }
       });
-      // top names once, at the right of the last well that has them
-      g.font = FONT;
-      g.textAlign = 'right';
+
+      // flattening datum
+      if (flatOn) {
+        const p = Math.round(y(0)) + 0.5;
+        polyline(g, [left, xOf(wells.length - 1) + cw], [p, p], th.ink, 1.5, [8, 4]);
+        g.font = FONT_B;
+        g.textAlign = 'left';
+        g.textBaseline = 'bottom';
+        haloText(g, `Datum: ${flatten}`, left + 4, p - 3, th.ink, th.surface);
+      }
+      // top names: in the column on the right for tops of the last well, else inside the last well that has them
+      g.font = FONT_TICK;
       g.textBaseline = 'middle';
-      const named = new Map<string, { x: number; y: number }>();
+      const lastX = xOf(wells.length - 1) + cw;
+      const right: { name: string; y: number; css: string }[] = [];
+      const inner: { name: string; x: number; y: number }[] = [];
+      const seen = new Set<string>();
       for (let i = wells.length - 1; i >= 0; i--)
-        for (const t of wells[i].tops) if (!named.has(t.name)) named.set(t.name, { x: left + i * (cw + gap) + cw - 3, y: y(sd(i, t.depth)) - 8 });
-      const ents = [...named.entries()];
-      const ly = spread(ents.map(([, p]) => p.y), 14, top + 6, bottom - 6);
-      ents.forEach(([name, p], i) => haloText(g, name, p.x, ly[i], th.ink, th.surface));
+        for (const t of wells[i].tops) {
+          if (seen.has(t.name)) continue;
+          seen.add(t.name);
+          if (i === wells.length - 1 && tc) right.push({ name: t.name, y: y(sd(i, t.depth)), css: topColor(ctx, t, topName) });
+          else inner.push({ name: t.name, x: xOf(i) + cw - 3, y: y(sd(i, t.depth)) - 7 });
+        }
+      const ry = spread(right.map((e) => e.y), 13, top + 7, bottom - 7);
+      right.forEach((e, k) => {
+        g.strokeStyle = e.css;
+        g.lineWidth = 1.25;
+        g.beginPath();
+        g.moveTo(lastX, Math.round(e.y) + 0.5);
+        g.lineTo(lastX + 5, Math.round(e.y) + 0.5);
+        g.lineTo(lastX + 9, ry[k]);
+        g.stroke();
+        g.textAlign = 'left';
+        haloText(g, clip(g, e.name, tc - 12), lastX + 11, ry[k], th.ink, th.surface);
+      });
+      const iy = spread(inner.map((e) => e.y), 13, top + 7, bottom - 7);
+      inner.forEach((e, k) => {
+        g.textAlign = 'right';
+        haloText(g, e.name, e.x, iy[k], th.ink, th.surface);
+      });
     },
     hit(px, py) {
       if (!geo || py < geo.top || py > geo.bottom) return null;

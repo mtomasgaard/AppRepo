@@ -67,8 +67,9 @@ Standing rules:
 2. **Plot-by-plot domain design pass (all 58 plots), NEXT.** Each plot drawn the way its domain draws it, with the
    log track as the bar. In order (domain plots first; one commit per plot or small group; render light and dark;
    update `describe_plot` help and the skill when options change):
-   - `correlation`: the log-track look (header cells, GR ramp fill, depth ticks), zone fills between correlated tops
-     from well to well, a marked flattening datum, a well header (name, TD).
+   - `correlation`: DONE. Header cell per well (name, curve, scale bar), GR lithology ramp fill, depth minor and
+     major ticks, zones tinted from each top to the next inside the wells and across the gaps, a dashed "Datum" line
+     when flattened, TD under each well, top names in a right column (inside the last well that has a top otherwise).
    - `ndx`: CP-1 style matrix lines (sandstone, limestone, dolomite) with porosity ticks in p.u., gas and shale
      directions, NPHI -0.05..0.45, RHOB reversed 1.9..3.0, colour by GR or VSH.
    - `pickett`: log-log, iso-SW lines (100, 50, 30, 20 %) labelled, the m slope, a chip with a, m, n, Rw.
