@@ -16,6 +16,8 @@
   import DashProps from './DashProps.svelte';
   import AiPanel from './AiPanel.svelte';
 
+  /** the assistant is parked (user decision); flip to show the button and panel again */
+  const AI_ENABLED = false;
   let ai = $state(false);
   let renaming = $state<number | null>(null);
   let openMenu = $state(false);
@@ -123,9 +125,11 @@
       <button class="mode" class:on={dash.edit} onclick={() => ((dash.edit = !dash.edit), (dash.selected = null))} data-edit-toggle>
         <Icon name={dash.edit ? 'eye' : 'pencil'} size={14} />{dash.edit ? 'View' : 'Edit'}
       </button>
-      <button class="mode ai" class:on={ai} onclick={() => (ai = !ai)} data-ai-toggle>
-        <Icon name="sparkle" size={14} />Assistant
-      </button>
+      {#if AI_ENABLED}
+        <button class="mode ai" class:on={ai} onclick={() => (ai = !ai)} data-ai-toggle>
+          <Icon name="sparkle" size={14} />Assistant
+        </button>
+      {/if}
     </div>
   </header>
 

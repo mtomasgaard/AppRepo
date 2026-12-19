@@ -35,7 +35,11 @@ Standing rules:
 
 ## In progress / next, in order
 
-1. **AI layer (task 14).** `dashatlas/ai/canvas.py` is written but not yet wired or tested.
+1. **AI layer (task 14): PARKED.** On 2026-12-19 the user said "Just leave the ai stuff for now". Do not work on it until they ask again. What exists:
+   - `dashatlas/ai/canvas.py`: validated canvas ops, tested, not wired to anything.
+   - `views/dashboard/AiPanel.svelte`: a stub behind the Assistant button.
+
+   The notes below are for when it resumes.
    - It holds the validated canvas operations: list/describe datasets and plots, get_dashboard,
      add/update/move/resize/remove widget, arrange, pages, filters, calculated columns, theme,
      category colours.
