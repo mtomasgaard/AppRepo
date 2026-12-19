@@ -174,7 +174,10 @@ The heat map needs a calculated column plus a custom `rect` spec, so all three s
 - 9: kit `padRange(lo, hi, pad)` (used by `extent`, `extentOf` and custom-spec axes): padding never crosses 0, and
   data inside 0..1 stays inside 0..1 (SW no longer runs to 1.5). The scatter clip reaches a marker past the plot edge,
   so points on those limits draw whole.
-**Next: items 10-11.**
+- 10: `correlation` takes its depth range from the logs (tops only when no logs) and leaves out tops outside it;
+  `logtrack` and `correlation` size the depth gutter to the widest tick label (`depthGutter` in petro.ts), so the
+  rotated title no longer collides.
+**Next: item 11.**
 
 Task: a two-page "Subsurface technical review" (petrophysics; production and pressure) that has to use many
 library templates. Result: validated, about 80 commands, the order reuse -> template -> custom was followed,

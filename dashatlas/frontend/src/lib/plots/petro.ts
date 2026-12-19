@@ -119,6 +119,12 @@ function topsOf(ctx: PlotCtx): Map<string, Top[]> {
 const topColor = (ctx: PlotCtx, t: Top, nameCol: string) => labelColor(ctx.theme, nameCol, t.name, t.slot < 8 ? t.slot : -1);
 
 // ================================================================= log tracks
+/** left gutter of a depth axis: the widest tick label, a gap, then the rotated title (they never overlap) */
+function depthGutter(g: CanvasRenderingContext2D, dom: [number, number]): number {
+  const wide = Math.max(g.measureText(fnum(dom[0])).width, g.measureText(fnum(dom[1])).width, g.measureText(fnum((dom[0] + dom[1]) / 2)).width);
+  return Math.max(46, Math.ceil(wide) + 6 + 20);
+}
+
 function buildLogTrack(ctx: PlotCtx): Model {
   const d = ctx.col('depth');
   const tracks = ctx.cols('tracks').slice(0, 8);
@@ -147,7 +153,7 @@ function buildLogTrack(ctx: PlotCtx): Model {
     draw(g, w, h) {
       if (!rows.length) return message(g, w, h, th, 'No samples for this well');
       g.font = FONT;
-      const head = 46, left = 50, facW = facCol ? 18 : 0, gap = 6;
+      const head = 46, left = depthGutter(g, dDom), facW = facCol ? 18 : 0, gap = 6;
       const top = head + 8, bottom = h - 8;
       const tw = (w - left - facW - 10 - gap * (tracks.length - 1 + (facW ? 1 : 0))) / tracks.length;
       area = { left, top, right: w - 10, bottom };
@@ -163,7 +169,7 @@ function buildLogTrack(ctx: PlotCtx): Model {
         g.fillText(fnum(t), left - 6, py);
       }
       g.save();
-      g.translate(12, (top + bottom) / 2);
+      g.translate(10, (top + bottom) / 2);
       g.rotate(-Math.PI / 2);
       g.textAlign = 'center';
       g.fillText(clip(g, `${d.name}${d.unit ? ` (${d.unit})` : ''}`, bottom - top), 0, 0);
@@ -333,12 +339,14 @@ function buildCorrelation(ctx: PlotCtx): Model {
     return { name, rows: rs, tops, shift: ft ? ft.depth : 0, flat: !!ft };
   });
   const sd = (wi: number, v: number) => v - wells[wi].shift;
+  // depth range of the logs (tops far above or below them would squash the curves); tops only without logs
   const all: number[] = [];
   wells.forEach((wl, wi) => {
     if (wl.rows.length) all.push(sd(wi, d.data[wl.rows[0]]), sd(wi, d.data[wl.rows[wl.rows.length - 1]]));
-    for (const t of wl.tops) all.push(sd(wi, t.depth));
   });
+  if (!all.length) wells.forEach((wl, wi) => wl.tops.forEach((t) => all.push(sd(wi, t.depth))));
   const dDom = extentOf(all, 0.02);
+  wells.forEach((wl, wi) => (wl.tops = wl.tops.filter((t) => sd(wi, t.depth) >= dDom[0] && sd(wi, t.depth) <= dDom[1])));
   const cs = trackScale(curve, rows);
   const c0 = catColor(th, 0);
   let geo: { left: number; cw: number; gap: number; top: number; bottom: number; y: Scale } | null = null;
@@ -346,7 +354,7 @@ function buildCorrelation(ctx: PlotCtx): Model {
     draw(g, w, h) {
       if (!wells.length) return message(g, w, h, th, 'No wells');
       g.font = FONT;
-      const left = 50, top = 34, bottom = h - 8, gap = Math.min(60, Math.max(18, (w - left) * 0.08));
+      const left = depthGutter(g, dDom), top = 34, bottom = h - 8, gap = Math.min(60, Math.max(18, (w - left) * 0.08));
       const cw = (w - left - 10 - gap * (wells.length - 1)) / wells.length;
       const y = makeScale({ domain: dDom, nice: false }, top, bottom);
       geo = { left, cw, gap, top, bottom, y };
@@ -358,7 +366,7 @@ function buildCorrelation(ctx: PlotCtx): Model {
         if (py >= top && py <= bottom) g.fillText(fnum(t), left - 6, py);
       }
       g.save();
-      g.translate(12, (top + bottom) / 2);
+      g.translate(10, (top + bottom) / 2);
       g.rotate(-Math.PI / 2);
       g.textAlign = 'center';
       g.fillText(clip(g, flatten && wells.some((x) => x.flat) ? `${d.name} below ${flatten}` : `${d.name}${d.unit ? ` (${d.unit})` : ''}`, bottom - top), 0, 0);
