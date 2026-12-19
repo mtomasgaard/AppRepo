@@ -3205,6 +3205,16 @@
      "default": ""
     },
     {
+     "key": "layout",
+     "label": "Tracks",
+     "type": "select",
+     "default": "composite",
+     "choices": [
+      "composite",
+      "separate"
+     ]
+    },
+    {
      "key": "colormap",
      "label": "Colour map",
      "type": "select",
@@ -3252,9 +3262,10 @@
      "depth": "md",
      "tracks": [
       "GR",
+      "RT",
       "RHOB",
       "NPHI",
-      "RT",
+      "VSH",
       "PHIE",
       "SW"
      ],

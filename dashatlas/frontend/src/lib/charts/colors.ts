@@ -307,6 +307,40 @@ export function fluidSeriesColors(th: ChartTheme, names: string[]): string[] | n
   return fl.map((f) => FLUID[f!][m]);
 }
 
+// ------------------------------------------------------------ log curves
+/*
+ * Composite-log curve colours by convention (light, dark). Curves that share a track are told apart by
+ * colour AND dash: resistivity deep red solid, medium blue dashed, shallow orange dotted (the trio passed
+ * the palette validator in both modes); density red solid with neutron blue dashed.
+ */
+const CURVE: Record<string, [string, string]> = {
+  gr: ['#2f6b3a', '#7fbf8a'],
+  sp: ['#5f646b', '#a3a8ae'],
+  cal: ['#8a6d3b', '#c2a26a'],
+  resD: ['#c0392b', '#ef6b5b'],
+  resM: ['#2c6fbb', '#5b9be8'],
+  resS: ['#b8701a', '#d4882e'],
+  den: ['#c0392b', '#ef6b5b'],
+  neu: ['#2c6fbb', '#5b9be8'],
+  pef: ['#8e44ad', '#b583d0'],
+  dt: ['#7d4fb3', '#a885d6'],
+  vsh: ['#56634f', '#a3ad99'],
+  phi: ['#1f7a8c', '#5cc0d0'],
+  sw: ['#2a6fd6', '#4b8bee'],
+  perm: ['#a8457f', '#d888b8'],
+};
+export function curveColor(th: ChartTheme, key: string): string | null {
+  const c = CURVE[key];
+  return c ? c[th.mode === 'dark' ? 1 : 0] : null;
+}
+
+/** a lithology's first shade (sand, shale, lime, ...) in the theme's mode, for log fills; null with domain colours off */
+export function lithoColor(th: ChartTheme, family: string): string | null {
+  if (!th.semantic) return null;
+  const f = LITHO.find(([k]) => k === family);
+  return f ? f[1].shades[0][th.mode === 'dark' ? 1 : 0] : null;
+}
+
 export function runColor(i: number): string {
   const c = chartTheme().cat;
   return c[i % c.length];

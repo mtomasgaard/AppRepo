@@ -50,13 +50,49 @@ Standing rules:
 
 ## Next, asked 2026-12-19 (user's words: "The design review we recently did may be applied to the other apps as well? And there are still some improvements to be made - the log track looks super generic for example")
 
-1. **Log track redesign (DashAtlas `logtrack`, petro.ts), IN PROGRESS.** Composite-log conventions instead of one
-   bare curve per track: curves grouped into standard tracks by mnemonic (GR / SP / CALI; resistivity on a log grid,
-   shallow and deep together; RHOB + NPHI overlaid on compatible scales with a crossover fill; PHIE / SW / VSH with
-   fills), curve-coloured scale bars in the header, a depth track with major / minor ticks, a lithology strip in
-   domain colours, tops across all tracks with decluttered names in their own column. Keep `layout: separate` (the
-   old one curve per track) as an option. Then the same look for `correlation`.
-2. **Apply the plot design review to LogAtlas and SimAtlas** (`plot-review-proposal.md` steps 1 and 3: Basin palette,
+1. **Log track redesign: DONE.** `logtrack` (petro.ts) is a composite log:
+   - Curves are grouped into tracks by mnemonic (`FAMS`, `LOG_TRACKS`): GR / SP / caliper, then depth (with the facies
+     strip), resistivity on a log grid (deep solid, medium dashed, shallow dotted), RHOB + NPHI with a crossover fill,
+     sonic, VSH, PHIE with bulk volume water (oil between PHIE and BVW, water below), SW (hydrocarbon 1-SW, water),
+     permeability; other curves get a track each.
+   - Each curve has a header row: name, unit, a scale bar in its colour and dash, and the scale ends.
+   - The depth column has major and minor ticks. The tracks touch; header cells sit on surface-2.
+   - Tops run across all tracks, with names in a "Tops" column that tints each zone.
+   - Fills use the lithology and fluid domain colours (neutral when those are off), pre-blended with the surface so
+     dense logs do not stack. Curve colours: `curveColor` and `lithoColor` in colors.ts (the resistivity trio and the
+     density/neutron pair pass the palette validator in both modes).
+   - Option `layout: separate` gives one curve per track.
+   The user then said (their words): "Nice! This type of plot-specific design should probably be done for all of
+   them!" -> the plot-by-plot pass below.
+2. **Plot-by-plot domain design pass (all 58 plots), NEXT.** Each plot drawn the way its domain draws it, with the
+   log track as the bar. In order (domain plots first; one commit per plot or small group; render light and dark;
+   update `describe_plot` help and the skill when options change):
+   - `correlation`: the log-track look (header cells, GR ramp fill, depth ticks), zone fills between correlated tops
+     from well to well, a marked flattening datum, a well header (name, TD).
+   - `ndx`: CP-1 style matrix lines (sandstone, limestone, dolomite) with porosity ticks in p.u., gas and shale
+     directions, NPHI -0.05..0.45, RHOB reversed 1.9..3.0, colour by GR or VSH.
+   - `pickett`: log-log, iso-SW lines (100, 50, 30, 20 %) labelled, the m slope, a chip with a, m, n, Rw.
+   - `poroperm`: Winland R35 pore-throat lines (0.5..20 um) labelled, rock-type colours, the fit with its equation.
+   - `mn`, `buckles`, `ternary`: the mineral points / BVW hyperbolas / Folk QFL fields, drawn and labelled.
+   - `pressuredepth`: depth down, fitted gradients per fluid (gas red, oil green, water blue), contacts labelled
+     at the intersections, a hydrostatic reference.
+   - `relperm`: krw blue, kro green, krg red; Swc, Sor and the crossover marked.
+   - `decline`, `ratecum`, `typewell`: history grey, fit in colour, forecast dashed, an EUR and b / Di chip,
+     an economic limit line; type well P10/P50/P90 over faint wells.
+   - `pz`: the line to P/Z = 0 with GIIP labelled, an abandonment line. `hall`: slope segments with the
+     plugging / fracturing reading. `wctcum`: the 95 / 98 % water-cut limit and recovery at it.
+   - `depthprofile`: the mud window (pore pressure, fracture gradient, overburden) shaded, casing shoes.
+     `daysdepth`: plan vs actual, NPT shaded, casing points.
+   - `map`, `contour`: north arrow, scale bar, E / N ticks, labelled index contours, faults heavy.
+     `section`: zones filled by formation colour between the wells. `scene3d`: axes box and vertical exaggeration.
+   - `rose`, `stereonet`: N / E / S / W, % rings; a Schmidt net grid, poles, Kamb contours, the mean plane.
+     `variogram`: points sized by pair count; sill, range, nugget marked.
+   - `cdf`, `fan`, `tornado`, `tornadomc`, `spider`, `cashflow`: P90 / P50 / P10 drop lines with values; P10-P90
+     and P25-P75 bands; a base-case line, low / high input values at bar ends; payback and maximum exposure marked.
+   - Basic plots (bar, line, area, scatter, histogram, box, violin, heatmap, waterfall, probit, timeline, pareto,
+     bullet, dumbbell, ridgeline, parallel, corrmatrix, splom, treemap): the dataviz rules plus their domain uses
+     (probit on log-probability paper with P90/P50/P10; timeline with a today line and milestone diamonds).
+3. **Apply the plot design review to LogAtlas and SimAtlas** (`plot-review-proposal.md` steps 1 and 3: Basin palette,
    domain colours for fluids / lithology / well type, lighter marks, tile anatomy, highlight, reference lines, well
    symbols). Each app has its own chart code (`logatlas/frontend`, `simatlas/frontend`); port the ideas, not the
    DashAtlas files, unless the apps move to the shared kit. Check each app's own HANDOFF first.

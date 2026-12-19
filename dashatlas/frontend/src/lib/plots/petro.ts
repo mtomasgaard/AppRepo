@@ -7,8 +7,9 @@ import type { Column } from '$lib/data/types';
 import { buildScatter } from './basic';
 import {
   catColor, clip, colorer, dot, drawLegend, legendHeight, extent, extentOf, fnum, FONT, FONT_B, frame, fval, haloText, labelColor, makeScale, message,
-  need, placeLabels, Points, polyline, sortRows, spread, validRows, withAlpha, type Scale,
+  need, placeLabels, Points, polyline, sortRows, spread, validRows, withAlpha, FONT_TICK, type Scale,
 } from './kit';
+import { curveColor, fluidColor, lithoColor } from '$lib/charts/colors';
 import type { Hit, Model, PlotCtx, PlotDef } from './types';
 
 /** the same context with plot roles read from other role keys (crossplots built on the scatter) */
@@ -50,6 +51,7 @@ const TRACK: { re: RegExp; dom?: [number, number]; log?: boolean }[] = [
   { re: /^(PHIE|PHIT|PHI|POR)/i, dom: [0.45, 0] },
   { re: /^(SW|SWE|SWT)$/i, dom: [1, 0] },
   { re: /^(VSH|VCL)/i, dom: [0, 1] },
+  { re: /^(CALI|CAL|HCAL|BS|BIT|C1)$/i, dom: [6, 16] },
 ];
 function trackScale(c: Column, rows: Int32Array): { dom: [number, number]; log: boolean } {
   const t = TRACK.find((x) => x.re.test(c.name));
@@ -118,20 +120,95 @@ function topsOf(ctx: PlotCtx): Map<string, Top[]> {
 }
 const topColor = (ctx: PlotCtx, t: Top, nameCol: string) => labelColor(ctx.theme, nameCol, t.name, t.slot < 8 ? t.slot : -1);
 
-// ================================================================= log tracks
 /** left gutter of a depth axis: the widest tick label, a gap, then the rotated title (they never overlap) */
 function depthGutter(g: CanvasRenderingContext2D, dom: [number, number]): number {
   const wide = Math.max(g.measureText(fnum(dom[0])).width, g.measureText(fnum(dom[1])).width, g.measureText(fnum((dom[0] + dom[1]) / 2)).width);
   return Math.max(46, Math.ceil(wide) + 6 + 20);
 }
 
+// ================================================================= log tracks
+/*
+ * A composite log in the conventions of log displays: curves grouped into tracks by mnemonic
+ * (GR, SP, caliper | depth | resistivity on a log grid | density-neutron with crossover | sonic |
+ * VSH | PHIE with bulk volume water | SW | permeability), tracks touching, each curve with a header
+ * scale bar in its colour and dash, standard fills, a lithology strip next to the depth, and tops
+ * across all tracks named in a zone column. Option layout "separate": one curve per track.
+ */
+type Fam = 'gr' | 'sp' | 'cal' | 'res' | 'den' | 'neu' | 'pef' | 'dt' | 'vsh' | 'phi' | 'sw' | 'perm' | 'other';
+const FAMS: [Fam, RegExp][] = [
+  ['gr', /^(GR|SGR|CGR|HGR|GRC|ECGR|HSGR)(_|$)/i],
+  ['sp', /^SP(_|$)/i],
+  ['cal', /^(CALI|CAL|HCAL|C1|C2|BS|BIT)(_|$)/i],
+  ['res', /^(RT|RD|RDEP|RMED|RSHA|RS|RM|RES|ILD|ILM|LLD|LLS|AT90|AT60|AT30|AT20|AT10|MSFL|RXO|RXOZ|HDRS|HMRS|SFL)(_|$)/i],
+  ['den', /^(RHOB|RHOZ|DEN|ZDEN)(_|$)/i],
+  ['neu', /^(NPHI|TNPH|NPOR|CNC|NPL|NPHIL)(_|$)/i],
+  ['pef', /^(PEF|PE|PEFZ)(_|$)/i],
+  ['dt', /^(DT|DTC|AC|DTCO|DT24|DTS|DTSM)(_|$)/i],
+  ['vsh', /^(VSH|VCL|VSHALE|VCLAY)(_|$)/i],
+  ['phi', /^(PHIE|PHIT|PHI|POR|PHIF)(_|$)/i],
+  ['sw', /^(SW|SWE|SWT|SWU)(_|$)/i],
+  ['perm', /^(PERM|K|KH|KLOG|KINT)(_|$)/i],
+];
+function famOf(c: Column): Fam {
+  const f = FAMS.find(([, re]) => re.test(c.name));
+  if (f) return f[0];
+  const u = (c.unit ?? '').toLowerCase();
+  if (/ohm/.test(u)) return 'res';
+  if (/^(api|gapi)$/.test(u)) return 'gr';
+  return 'other';
+}
+// composite tracks in display order (depth goes after the first)
+const LOG_TRACKS: [string, Fam[], number][] = [
+  ['gr', ['gr', 'sp', 'cal'], 1],
+  ['res', ['res'], 1.1],
+  ['nd', ['den', 'neu', 'pef'], 1.2],
+  ['dt', ['dt'], 0.9],
+  ['vsh', ['vsh'], 0.8],
+  ['phi', ['phi'], 0.9],
+  ['sw', ['sw'], 0.8],
+  ['perm', ['perm'], 0.9],
+];
+/** 0 deep, 1 medium, 2 shallow resistivity */
+const resRank = (n: string) => (/^(RT|RD|RDEP|ILD|LLD|AT90|HDRS)/i.test(n) ? 0 : /^(RMED|RM|ILM|AT60|AT30|AT20|HMRS)/i.test(n) ? 1 : 2);
+
+interface Curve {
+  c: Column;
+  fam: Fam;
+  dom: [number, number];
+  log: boolean;
+  color: string;
+  dash: number[];
+  width: number;
+}
+interface LTrack {
+  key: string;
+  curves: Curve[];
+  weight: number;
+}
+
+/** r, g, b of a #rgb, #rrggbb or rgb()/rgba() colour (null for anything else) */
+function rgbOf(css: string): [number, number, number] | null {
+  const s = css.trim();
+  if (/^#[0-9a-f]{3}$/i.test(s)) return [1, 2, 3].map((i) => parseInt(s[i] + s[i], 16)) as [number, number, number];
+  if (/^#[0-9a-f]{6}/i.test(s)) return [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16)) as [number, number, number];
+  const m = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+/** a mixed b at t (0..1) as an opaque colour */
+function mixCss(a: string, b: string, t: number): string {
+  const x = rgbOf(a), y = rgbOf(b);
+  if (!x || !y) return t < 0.5 ? a : b;
+  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`;
+}
+
 function buildLogTrack(ctx: PlotCtx): Model {
   const d = ctx.col('depth');
-  const tracks = ctx.cols('tracks').slice(0, 8);
-  if (!d || !tracks.length) return need('Bind depth and one or more curves');
+  const bound = ctx.cols('tracks').slice(0, 10);
+  if (!d || !bound.length) return need('Bind depth and one or more curves');
   const th = ctx.theme;
   const wellC = ctx.col('well');
   const fac = ctx.col('facies');
+  const separate = ctx.opt<string>('layout') === 'separate';
   let rows = validRows(ctx.rows, d);
   let wellName = '';
   if (wellC?.kind === 'cat') {
@@ -140,166 +217,382 @@ function buildLogTrack(ctx: PlotCtx): Model {
     wellName = wellC.labels![k] ?? '';
   }
   rows = sortRows(rows, d);
+  const n = rows.length;
   const facCol = fac?.kind === 'cat' ? colorer({ ...ctx, rows }, fac) : null;
   const tAll = topsOf(ctx);
   const tops = (tAll.get(wellName) ?? (tAll.size === 1 && tAll.has('') ? tAll.get('')! : [])).sort((a, b) => a.depth - b.depth);
   const topName = ctx.second?.col('name')?.name ?? '';
-  const scales = tracks.map((c) => trackScale(c, rows));
   const dDom = extent(d, rows);
   const runs = markedRuns(rows, d, ctx.marked);
-  let sy: Scale | null = null;
-  let area = { left: 0, top: 0, right: 0, bottom: 0 };
+
+  // curves: family, scale, colour and dash by convention
+  let other = 0;
+  const curves: Curve[] = bound.map((c) => {
+    const fam = famOf(c);
+    let { dom, log } = trackScale(c, rows);
+    if (fam === 'res' && log && dom[0] >= 0.1 && dom[1] <= 5000) dom = [0.2, 2000];
+    if (fam === 'cal' && !TRACK.some((t) => t.re.test(c.name) && t.dom)) dom = [6, 16];
+    if (fam === 'pef') dom = [0, 10];
+    const rk = fam === 'res' ? resRank(c.name) : 0;
+    const key = fam === 'res' ? ['resD', 'resM', 'resS'][rk] : fam;
+    const color = curveColor(th, key) ?? catColor(th, other++);
+    const dash = fam === 'res' ? [[], [6, 3], [2, 2]][rk] : fam === 'neu' ? [6, 3] : fam === 'sp' ? [4, 3] : fam === 'cal' ? (/^(BS|BIT)/i.test(c.name) ? [2, 3] : [5, 3]) : [];
+    return { c, fam, dom, log, color, dash, width: fam === 'cal' || fam === 'pef' ? 1 : 1.4 };
+  });
+  const tracks: LTrack[] = [];
+  if (separate) for (const cv of curves) tracks.push({ key: cv.fam, curves: [cv], weight: 1 });
+  else {
+    for (const [key, fams, weight] of LOG_TRACKS) {
+      const cs = curves.filter((cv) => fams.includes(cv.fam)).sort((a, b) => fams.indexOf(a.fam) - fams.indexOf(b.fam) || resRank(a.c.name) - resRank(b.c.name));
+      if (cs.length) tracks.push({ key, curves: cs.slice(0, 3), weight });
+    }
+    for (const cv of curves) if (cv.fam === 'other') tracks.push({ key: 'other', curves: [cv], weight: 0.9 });
+  }
+  const swCol = curves.find((cv) => cv.fam === 'sw')?.c ?? null;
+  // fills by convention, in the dashboard's lithology and fluid colours (neutral when domain colours are off)
+  const sand = lithoColor(th, 'sand'), shale = lithoColor(th, 'shale');
+  const oil = th.semantic ? fluidColor(th, 'oil') : null, water = th.semantic ? fluidColor(th, 'water') : null;
+  // fills are opaque (a colour blended into the surface): dense logs draw many overlapping sample bands,
+  // and translucent ones would stack up to solid colour
+  const tint = (css: string, a: number) => mixCss(th.surface, css, a);
+  const ramp = sand && shale ? Array.from({ length: 24 }, (_, i) => tint(mixCss(sand, shale, i / 23), 0.62)) : null;
+  const hasGr = tracks.length > 0 && tracks[0].key === 'gr' && !separate;
+  const nHead = Math.max(1, ...tracks.map((t) => t.curves.length));
+
+  let geo: { x0: number; x1: number; top: number; bottom: number; y: Scale } | null = null;
   return {
     draw(g, w, h) {
-      if (!rows.length) return message(g, w, h, th, 'No samples for this well');
+      if (!n) return message(g, w, h, th, 'No samples for this well');
       g.font = FONT;
-      const head = 46, left = depthGutter(g, dDom), facW = facCol ? 18 : 0, gap = 6;
-      const top = head + 8, bottom = h - 8;
-      const tw = (w - left - facW - 10 - gap * (tracks.length - 1 + (facW ? 1 : 0))) / tracks.length;
-      area = { left, top, right: w - 10, bottom };
-      sy = makeScale({ domain: dDom, nice: false }, top, bottom);
-      const y = sy;
-      // depth axis
-      g.fillStyle = th.ink2;
-      g.textAlign = 'right';
-      g.textBaseline = 'middle';
-      for (const t of y.ticks) {
-        const py = y(t);
-        if (py < top || py > bottom) continue;
-        g.fillText(fnum(t), left - 6, py);
-      }
-      g.save();
-      g.translate(10, (top + bottom) / 2);
-      g.rotate(-Math.PI / 2);
-      g.textAlign = 'center';
-      g.fillText(clip(g, `${d.name}${d.unit ? ` (${d.unit})` : ''}`, bottom - top), 0, 0);
-      g.restore();
-      // well name
-      g.font = FONT_B;
-      g.textAlign = 'left';
-      g.textBaseline = 'top';
-      g.fillStyle = th.ink;
-      g.fillText(wellName, 4, 4);
-      let x0 = left;
-      // facies strip
-      if (facCol && fac) {
-        for (let i = 0; i < rows.length; i++) {
-          const r = rows[i];
-          const ya = y(d.data[r]), yb = i + 1 < rows.length ? y(d.data[rows[i + 1]]) : ya + 1;
-          g.fillStyle = facCol.of(r);
-          g.fillRect(x0, ya, facW, Math.max(1, yb - ya + 0.5));
+      const pad = 4, rowH = 28;
+      const head = 22 + nHead * rowH, top = head, bottom = h - 6;
+      const y = makeScale({ domain: dDom, nice: false, ticks: Math.max(3, Math.round((bottom - top) / 56)) }, top, bottom);
+      const dw = Math.max(40, Math.ceil(Math.max(g.measureText(fnum(dDom[0])).width, g.measureText(fnum(dDom[1])).width)) + 16);
+      const facW = facCol ? 14 : 0;
+      const shownTops = tops.filter((t) => y(t.depth) >= top && y(t.depth) <= bottom);
+      const tc = shownTops.length && w > 420 ? Math.min(118, Math.ceil(Math.max(...shownTops.map((t) => g.measureText(t.name).width))) + 18) : 0;
+      const avail = Math.max(40, w - pad * 2 - dw - facW - tc);
+      const sumW = tracks.reduce((s, t) => s + t.weight, 0);
+      // columns left to right
+      type Col = { kind: 'track'; t: LTrack; x: number; w: number } | { kind: 'depth' | 'facies' | 'tops'; x: number; w: number };
+      const cols: Col[] = [];
+      let x = pad;
+      const addTrack = (t: LTrack) => {
+        const cw = (avail * t.weight) / sumW;
+        cols.push({ kind: 'track', t, x, w: cw });
+        x += cw;
+      };
+      tracks.forEach((t, i) => {
+        if (i === 0 && hasGr) addTrack(t);
+        if ((i === 0 && hasGr && tracks.length >= 1) || (i === 0 && !hasGr)) {
+          cols.push({ kind: 'depth', x, w: dw });
+          x += dw;
+          if (facW) cols.push({ kind: 'facies', x, w: facW }), (x += facW);
         }
-        g.save();
-        g.translate(x0 + facW / 2, head - 4);
-        g.rotate(-Math.PI / 2);
-        g.font = FONT;
-        g.fillStyle = th.ink2;
-        g.textAlign = 'left';
-        g.textBaseline = 'middle';
-        g.fillText(clip(g, fac.name, head - 8), 0, 0);
-        g.restore();
-        x0 += facW + gap;
-      }
-      tracks.forEach((c, k) => {
-        const tx = x0 + k * (tw + gap);
-        const { dom, log } = scales[k];
-        const sx = makeScale({ type: log ? 'log' : 'linear', domain: dom, nice: false }, tx + 3, tx + tw - 3);
-        const color = catColor(th, k);
-        // frame and grid
-        g.strokeStyle = th.grid;
+        if (!(i === 0 && hasGr)) addTrack(t);
+      });
+      const x1 = x;
+      if (tc) cols.push({ kind: 'tops', x, w: tc });
+      geo = { x0: pad, x1, top, bottom, y };
+
+      // depth grid: majors labelled, minors at a fifth
+      const major = y.ticks;
+      const step = major.length > 1 ? major[1] - major[0] : 0;
+      const minor: number[] = [];
+      if (step > 0) for (let v = Math.ceil(dDom[0] / (step / 5)) * (step / 5); v <= dDom[1]; v += step / 5) minor.push(v);
+      const hline = (xa: number, xb: number, vs: number[], css: string) => {
+        g.strokeStyle = css;
         g.lineWidth = 1;
         g.beginPath();
-        for (const t of y.ticks) {
-          const py = Math.round(y(t)) + 0.5;
+        for (const v of vs) {
+          const py = Math.round(y(v)) + 0.5;
           if (py < top || py > bottom) continue;
-          g.moveTo(tx, py);
-          g.lineTo(tx + tw, py);
-        }
-        const vt = log ? sx.ticks : [0.25, 0.5, 0.75].map((f) => dom[0] + f * (dom[1] - dom[0]));
-        for (const t of vt) {
-          const px = Math.round(sx(t)) + 0.5;
-          g.moveTo(px, top);
-          g.lineTo(px, bottom);
+          g.moveTo(xa, py);
+          g.lineTo(xb, py);
         }
         g.stroke();
+      };
+
+      // well name
+      g.font = FONT_B;
+      g.fillStyle = th.ink;
+      g.textAlign = 'left';
+      g.textBaseline = 'top';
+      g.fillText(clip(g, wellName, w - 2 * pad), pad, 4);
+
+      // per-sample depth bands (gaps in the logging stay gaps)
+      const py = new Float32Array(n), ph = new Float32Array(n);
+      const steps: number[] = [];
+      for (let i = 1; i < n; i += Math.max(1, Math.floor(n / 200))) steps.push(d.data[rows[i]] - d.data[rows[i - 1]]);
+      steps.sort((a, b) => a - b);
+      const med = steps.length ? steps[steps.length >> 1] : 1;
+      for (let i = 0; i < n; i++) {
+        const v = d.data[rows[i]];
+        py[i] = y(v);
+        const nx = i + 1 < n ? d.data[rows[i + 1]] : v + med;
+        ph[i] = Math.max(1, y(nx - v > 5 * med ? v + med : nx) - py[i] + 0.5);
+      }
+      const band = (xa: (i: number) => number, xb: (i: number) => number, color: (i: number) => string | null) => {
+        let last = '';
+        for (let i = 0; i < n; i++) {
+          const a = xa(i), b = xb(i);
+          if (!isNum(a) || !isNum(b) || a === b) continue;
+          const css = color(i);
+          if (!css) continue;
+          if (css !== last) (g.fillStyle = css), (last = css);
+          g.fillRect(Math.min(a, b), py[i], Math.abs(b - a), ph[i]);
+        }
+      };
+
+      for (const col of cols) {
+        const { x: cx, w: cw } = col;
+        // header cell
+        g.fillStyle = th.surface2;
+        g.fillRect(cx, 22, cw, head - 22);
         g.strokeStyle = th.axis;
-        g.strokeRect(Math.round(tx) + 0.5, top + 0.5, Math.round(tw) - 1, bottom - top - 1);
-        // marked intervals
-        for (const [a, b] of runs) {
-          g.fillStyle = withAlpha(th.mark, 0.16);
-          g.fillRect(tx, y(a) - 1, tw, Math.max(2, y(b) - y(a) + 2));
-        }
-        // curve
-        g.save();
-        g.beginPath();
-        g.rect(tx, top, tw, bottom - top);
-        g.clip();
-        const px = new Float32Array(rows.length), py = new Float32Array(rows.length);
-        rows.forEach((r, i) => {
-          const v = c.data[r];
-          px[i] = log && !(v > 0) ? Number.NaN : sx(v);
-          py[i] = y(d.data[r]);
-        });
-        polyline(g, px, py, color, 1.5);
-        g.restore();
-        // header: name, unit, scale ends
-        g.fillStyle = th.ink;
-        g.font = FONT_B;
-        g.textAlign = 'center';
-        g.textBaseline = 'top';
-        g.fillText(clip(g, c.name, tw - 4), tx + tw / 2, 4);
-        g.font = FONT;
-        g.fillStyle = th.ink3;
-        if (c.unit) g.fillText(clip(g, c.unit, tw - 4), tx + tw / 2, 18);
-        g.strokeStyle = color;
-        g.lineWidth = 2;
-        g.beginPath();
-        g.moveTo(tx + 2, head - 2);
-        g.lineTo(tx + tw - 2, head - 2);
-        g.stroke();
-        g.fillStyle = th.ink2;
-        g.textBaseline = 'bottom';
-        const e0 = fnum(dom[0]), e1 = fnum(dom[1]);
-        if (g.measureText(e0).width + g.measureText(e1).width + 8 < tw) {
+        g.lineWidth = 1;
+        g.strokeRect(Math.round(cx) + 0.5, 22.5, Math.round(cw), head - 22);
+        if (col.kind === 'depth') {
+          g.font = FONT_B;
+          g.fillStyle = th.ink;
+          g.textAlign = 'center';
+          g.textBaseline = 'bottom';
+          g.fillText(clip(g, d.name.toUpperCase(), cw - 4), cx + cw / 2, head - 16);
+          g.font = FONT_TICK;
+          g.fillStyle = th.ink3;
+          if (d.unit) g.fillText(clip(g, d.unit, cw - 4), cx + cw / 2, head - 4);
+          // ticks at both edges, labels centred
+          g.strokeStyle = th.ink3;
+          g.beginPath();
+          for (const v of minor) {
+            const p = Math.round(y(v)) + 0.5;
+            if (p < top || p > bottom) continue;
+            g.moveTo(cx, p), g.lineTo(cx + 3, p), g.moveTo(cx + cw - 3, p), g.lineTo(cx + cw, p);
+          }
+          for (const v of major) {
+            const p = Math.round(y(v)) + 0.5;
+            if (p < top || p > bottom) continue;
+            g.moveTo(cx, p), g.lineTo(cx + 6, p), g.moveTo(cx + cw - 6, p), g.lineTo(cx + cw, p);
+          }
+          g.stroke();
+          g.font = FONT_TICK;
+          g.fillStyle = th.ink2;
+          g.textBaseline = 'middle';
+          for (const v of major) {
+            const p = y(v);
+            if (p >= top + 5 && p <= bottom - 5) haloText(g, fnum(v), cx + cw / 2, p, th.ink2, th.surface);
+          }
+        } else if (col.kind === 'facies' && facCol && fac) {
+          for (let i = 0; i < n; i++) {
+            g.fillStyle = facCol.of(rows[i]);
+            g.fillRect(cx, py[i], cw, ph[i]);
+          }
+          g.save();
+          g.translate(cx + cw / 2, head - 4);
+          g.rotate(-Math.PI / 2);
+          g.font = FONT_TICK;
+          g.fillStyle = th.ink2;
           g.textAlign = 'left';
-          g.fillText(e0, tx + 1, head - 5);
-          g.textAlign = 'right';
-          g.fillText(e1, tx + tw - 1, head - 5);
+          g.textBaseline = 'middle';
+          g.fillText(clip(g, fac.name, head - 26), 0, 0);
+          g.restore();
+        } else if (col.kind === 'tops') {
+          g.font = FONT_TICK;
+          g.fillStyle = th.ink2;
+          g.textAlign = 'left';
+          g.textBaseline = 'bottom';
+          g.fillText('Tops', cx + 6, head - 4);
+        } else if (col.kind === 'track') {
+          const t = col.t;
+          const sx = t.curves.map((cv) => makeScale({ type: cv.log ? 'log' : 'linear', domain: cv.dom, nice: false }, cx + 1, cx + cw - 1));
+          // header rows: name and unit, then the scale bar in the curve's colour and dash, ends below
+          t.curves.forEach((cv, k) => {
+            const y0 = 22 + k * rowH;
+            g.font = FONT_B;
+            g.textAlign = 'center';
+            g.textBaseline = 'top';
+            const nm = cv.c.name, un = cv.c.unit ? ` ${cv.c.unit}` : '';
+            const wn = g.measureText(nm).width;
+            g.font = FONT_TICK;
+            const wu = g.measureText(un).width;
+            const both = wn + wu <= cw - 6;
+            const sx0 = cx + cw / 2 - (both ? (wn + wu) / 2 : Math.min(wn, cw - 6) / 2);
+            g.textAlign = 'left';
+            g.font = FONT_B;
+            g.fillStyle = th.ink;
+            g.fillText(clip(g, nm, cw - 6), sx0, y0 + 3);
+            if (both) {
+              g.font = FONT_TICK;
+              g.fillStyle = th.ink3;
+              g.fillText(un, sx0 + wn, y0 + 4);
+            }
+            polyline(g, [cx + 4, cx + cw - 4], [y0 + 17.5, y0 + 17.5], cv.color, 2, cv.dash);
+            g.font = FONT_TICK;
+            g.fillStyle = th.ink3;
+            g.textBaseline = 'top';
+            const e0 = fnum(cv.dom[0]), e1 = fnum(cv.dom[1]);
+            if (g.measureText(e0).width + g.measureText(e1).width + 10 < cw) {
+              g.textAlign = 'left';
+              g.fillText(e0, cx + 3, y0 + 19);
+              g.textAlign = 'right';
+              g.fillText(e1, cx + cw - 3, y0 + 19);
+            }
+          });
+          g.save();
+          g.beginPath();
+          g.rect(cx, top, cw, bottom - top);
+          g.clip();
+          // grid: depth minors and majors; decades on log tracks, quarters on linear ones
+          hline(cx, cx + cw, minor, withAlpha(th.grid, 0.55));
+          hline(cx, cx + cw, major, th.grid);
+          const lead = t.curves[0];
+          const s0 = sx[0];
+          g.beginPath();
+          if (lead.log) {
+            const lo = Math.log10(Math.min(lead.dom[0], lead.dom[1])), hi = Math.log10(Math.max(lead.dom[0], lead.dom[1]));
+            g.strokeStyle = withAlpha(th.grid, 0.6);
+            for (let e = Math.floor(lo); e < Math.ceil(hi); e++)
+              for (let m = 2; m <= 9; m++) {
+                const v = m * Math.pow(10, e);
+                if (v <= Math.pow(10, lo) || v >= Math.pow(10, hi)) continue;
+                const p = Math.round(s0(v)) + 0.5;
+                g.moveTo(p, top), g.lineTo(p, bottom);
+              }
+            g.stroke();
+            g.beginPath();
+            g.strokeStyle = th.grid;
+            for (let e = Math.ceil(lo); e <= Math.floor(hi); e++) {
+              const p = Math.round(s0(Math.pow(10, e))) + 0.5;
+              g.moveTo(p, top), g.lineTo(p, bottom);
+            }
+          } else {
+            g.strokeStyle = th.grid;
+            for (const f of [0.25, 0.5, 0.75]) {
+              const p = Math.round(cx + f * cw) + 0.5;
+              g.moveTo(p, top), g.lineTo(p, bottom);
+            }
+          }
+          g.stroke();
+          // fills
+          const xv = (k: number) => (i: number) => {
+            const v = t.curves[k].c.data[rows[i]];
+            return t.curves[k].log && !(v > 0) ? Number.NaN : sx[k](v);
+          };
+          const ix = (k: number, fam: Fam) => t.curves.findIndex((cv, j) => j >= k && cv.fam === fam);
+          const gi = ix(0, 'gr');
+          if (gi >= 0) {
+            const cv = t.curves[gi];
+            const span = cv.dom[1] - cv.dom[0];
+            band(() => cx, xv(gi), (i) => {
+              const v = cv.c.data[rows[i]];
+              if (!isNum(v)) return null;
+              if (!ramp) return tint(cv.color, 0.16);
+              return ramp[Math.max(0, Math.min(23, Math.round(((v - cv.dom[0]) / span) * 23)))];
+            });
+          }
+          const di = ix(0, 'den'), ni = ix(0, 'neu');
+          if (di >= 0 && ni >= 0) {
+            const xd = xv(di), xn = xv(ni);
+            const cross = tint(sand ?? t.curves[di].color, sand ? 0.6 : 0.18), sh = tint(shale ?? th.other, shale ? 0.3 : 0.14);
+            band(xd, xn, (i) => (xd(i) < xn(i) ? cross : sh));
+          }
+          const vi = ix(0, 'vsh');
+          if (vi >= 0) {
+            const cv = t.curves[vi];
+            const fs = tint(shale ?? cv.color, shale ? 0.5 : 0.16), fd = sand ? tint(sand, 0.3) : '';
+            band(() => sx[vi](0), xv(vi), () => fs);
+            if (sand) band(xv(vi), () => sx[vi](1), () => fd);
+          }
+          const pi = ix(0, 'phi');
+          if (pi >= 0) {
+            const cv = t.curves[pi];
+            const x0v = sx[pi](0);
+            if (swCol && oil && water) {
+              const bvw = (i: number) => {
+                const r = rows[i];
+                const p = cv.c.data[r], s = swCol.data[r];
+                return isNum(p) && isNum(s) ? sx[pi](p * Math.min(1, Math.max(0, s))) : Number.NaN;
+              };
+              const fo = tint(oil, 0.42), fw = tint(water, 0.28);
+              band(xv(pi), bvw, () => fo);
+              band(bvw, () => x0v, () => fw);
+            } else {
+              const fp = tint(cv.color, 0.22);
+              band(xv(pi), () => x0v, () => fp);
+            }
+          }
+          const si = ix(0, 'sw');
+          if (si >= 0) {
+            const cv = t.curves[si];
+            const fo = tint(oil ?? cv.color, oil ? 0.42 : 0.16), fw = water ? tint(water, 0.2) : '';
+            band(() => sx[si](1), xv(si), () => fo);
+            if (water) band(xv(si), () => sx[si](0), () => fw);
+          }
+          // marked intervals
+          for (const [a, b] of runs) {
+            g.fillStyle = withAlpha(th.mark, 0.18);
+            g.fillRect(cx, y(a) - 1, cw, Math.max(2, y(b) - y(a) + 2));
+          }
+          // curves
+          t.curves.forEach((cv, k) => {
+            const f = xv(k);
+            const px = new Float32Array(n);
+            for (let i = 0; i < n; i++) px[i] = f(i);
+            polyline(g, px, py, ctx.marked ? withAlpha(cv.color, 0.7) : cv.color, cv.width, cv.dash);
+          });
+          g.restore();
         }
-      });
-      // tops across every track
-      g.font = FONT;
+        // body border
+        g.strokeStyle = th.axis;
+        g.lineWidth = 1;
+        g.strokeRect(Math.round(cx) + 0.5, top + 0.5, Math.round(cw), bottom - top - 1);
+      }
+
+      // tops: a line across the tracks, the name in the tops column (zones tinted below their top)
+      g.font = FONT_TICK;
       g.textBaseline = 'middle';
-      g.textAlign = 'right';
-      const shown = tops.filter((t) => y(t.depth) >= top && y(t.depth) <= bottom);
-      const ly = spread(shown.map((t) => y(t.depth) - 8), 14, top + 6, bottom - 6);
-      shown.forEach((t, i) => {
-        const py = Math.round(y(t.depth)) + 0.5;
-        g.strokeStyle = topColor(ctx, t, topName);
-        g.lineWidth = 1.5;
-        g.setLineDash([5, 3]);
+      const tcol = cols.find((c) => c.kind === 'tops');
+      if (tcol) {
+        shownTops.forEach((t, i) => {
+          const a = Math.max(top, y(t.depth)), b = i + 1 < shownTops.length ? y(shownTops[i + 1].depth) : bottom;
+          g.fillStyle = withAlpha(topColor(ctx, t, topName), 0.1);
+          g.fillRect(tcol.x + 1, a, tcol.w - 1, Math.max(0, b - a));
+        });
+      }
+      const ly = spread(shownTops.map((t) => y(t.depth)), 13, top + 7, bottom - 7);
+      shownTops.forEach((t, i) => {
+        const p = Math.round(y(t.depth)) + 0.5;
+        const css = topColor(ctx, t, topName);
+        g.strokeStyle = css;
+        g.lineWidth = 1.25;
         g.beginPath();
-        g.moveTo(left, py);
-        g.lineTo(w - 10, py);
+        g.moveTo(pad, p);
+        g.lineTo(tcol ? tcol.x + 5 : x1, p);
+        if (tcol) g.lineTo(tcol.x + 9, ly[i]);
         g.stroke();
-        g.setLineDash([]);
-        haloText(g, t.name, w - 12, ly[i], th.ink, th.surface);
+        if (tcol) {
+          g.textAlign = 'left';
+          haloText(g, clip(g, t.name, tcol.w - 14), tcol.x + 12, ly[i], th.ink, th.surface);
+        } else {
+          g.textAlign = 'right';
+          haloText(g, t.name, x1 - 3, ly[i] - 7, th.ink, th.surface);
+        }
       });
     },
-    hit(px, py) {
-      if (!sy || py < area.top || py > area.bottom || px < area.left) return null;
-      const r = nearestByDepth(rows, d, sy.invert(py));
+    hit(px, pyy) {
+      if (!geo || pyy < geo.top || pyy > geo.bottom || px < geo.x0 || px > geo.x1) return null;
+      const r = nearestByDepth(rows, d, geo.y.invert(pyy));
       if (r < 0) return null;
-      const lines: [string, string][] = tracks.map((c) => [c.name, fval(c, r)]);
+      const lines: [string, string][] = curves.map((cv) => [cv.c.name, fval(cv.c, r)]);
       if (fac) lines.unshift([fac.name, fval(fac, r)]);
       const t = [...tops].reverse().find((tt) => tt.depth <= d.data[r]);
       if (t) lines.push(['Below', t.name]);
-      return { x: px, y: sy(d.data[r]), title: `${wellName} · ${fnum(d.data[r])} ${d.unit ?? ''}`, lines, rows: [r] };
+      return { x: px, y: geo.y(d.data[r]), title: `${wellName} · ${fnum(d.data[r])} ${d.unit ?? ''}`, lines, rows: [r] };
     },
     pick(sel) {
-      if (!sy) return null;
+      if (!geo) return null;
       const ys = sel.kind === 'rect' ? [sel.y0, sel.y1] : sel.pts.map((p) => p[1]);
-      const a = sy.invert(Math.min(...ys)), b = sy.invert(Math.max(...ys));
+      const a = geo.y.invert(Math.min(...ys)), b = geo.y.invert(Math.max(...ys));
       return rows.filter((r) => d.data[r] >= Math.min(a, b) && d.data[r] <= Math.max(a, b));
     },
   };
@@ -877,9 +1170,12 @@ export const PETRO: PlotDef[] = [
       { key: 'well', label: 'Well', kind: 'cat' }, { key: 'facies', label: 'Facies strip', kind: 'cat' },
     ],
     second: TOPS,
-    options: [{ key: 'well', label: 'Well (blank: marked or first)', type: 'text', default: '' }],
+    options: [
+      { key: 'well', label: 'Well (blank: marked or first)', type: 'text', default: '' },
+      { key: 'layout', label: 'Tracks', type: 'select', default: 'composite', options: [['composite', 'Composite (curves grouped by kind)'], ['separate', 'One track per curve']] },
+    ],
     interaction: 'xy',
-    sample: { dataset: 'logs', bind: { depth: 'md', tracks: ['GR', 'RHOB', 'NPHI', 'RT', 'PHIE', 'SW'], well: 'well', facies: 'facies' }, dataset2: 'tops', bind2: { well: 'well', name: 'surface', depth: 'md' } },
+    sample: { dataset: 'logs', bind: { depth: 'md', tracks: ['GR', 'RT', 'RHOB', 'NPHI', 'VSH', 'PHIE', 'SW'], well: 'well', facies: 'facies' }, dataset2: 'tops', bind2: { well: 'well', name: 'surface', depth: 'md' } },
     build: buildLogTrack,
   },
   {
