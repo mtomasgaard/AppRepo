@@ -5,7 +5,7 @@ import { fluidSeriesColors } from '$lib/charts/colors';
 import {
   bar, Boxes, catColor, clip, colorer, dot, extent, extentOf, fdate, fnum, FONT, FONT_B, frame, fval, haloText, label,
   inkOn, lutColor, lutInk, markerFor, placeLabels, seqMap, spread, makeScale, message, need, Points, polyline, positiveExtent, seriesOf, sortRows, validRows, withAlpha,
-  axisType, callout, focusCodes, focusNames, roundRect, type Frame, type LegendItem,
+  axisType, callout, focusCodes, readings, focusNames, roundRect, type Frame, type LegendItem,
 } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef, Selection } from './types';
 
@@ -467,6 +467,9 @@ export interface ScatterOpts {
   reverseY?: boolean;
   xLabel?: string;
   yLabel?: string;
+  /** the fit's reading: where it goes (default top right) and the symbols its equation uses (default x, y) */
+  eqCorner?: 'tl' | 'tr' | 'bl' | 'br';
+  eqNames?: [string, string];
   /** chart furniture drawn under the points (template lines, zones) and over them (labels) */
   under?: (g: CanvasRenderingContext2D, f: Frame) => void;
   over?: (g: CanvasRenderingContext2D, f: Frame) => void;
@@ -506,13 +509,15 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
   const pts = new Points(rows.length);
   const xDom = opts.xDomain ?? (logx ? positiveExtent(x, rows) : extent(x, rows, 0.03));
   const yDom = opts.yDomain ?? (logy ? positiveExtent(y, rows) : extent(y, rows, 0.03));
-  const fits: { name: string; color: string; f: ReturnType<typeof fitLine> }[] = [];
+  const fits: { name: string; color: string; f: ReturnType<typeof fitLine>; lo: number; hi: number }[] = [];
   if (fitKind !== 'none' && rows.length > 2) {
     const groups = cc?.kind === 'cat' ? seriesOf(rows, cc) : [[-1, rows] as [number, Int32Array]];
     for (const [code, rs] of groups.slice(0, 8)) {
       if (rs.length < 3) continue;
       const xs = Array.from(rs, (r) => x.data[r]), ys2 = Array.from(rs, (r) => y.data[r]);
-      fits.push({ name: code >= 0 ? cc!.labels![code] : 'All', color: code >= 0 ? col.of(rs[0]) : th.ink2, f: fitLine(fitKind, xs, ys2, logx, logy) });
+      let lo = Infinity, hi = -Infinity;
+      for (const v of xs) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
+      fits.push({ name: code >= 0 ? cc!.labels![code] : 'All', color: code >= 0 ? col.of(rs[0]) : th.ink2, f: fitLine(fitKind, xs, ys2, logx, logy), lo, hi });
     }
   }
   return {
@@ -552,14 +557,18 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
           dot(g, f.sx(x.data[r]), f.sy(y.data[r]), Math.max(2.5, rad(r)), th.mark, th.surface);
         }
       // fits
+      // one fit spans the plot; a fit per group spans only that group's data, so no line is read where it has none
       for (const ft of fits) {
         const xs: number[] = [], yv: number[] = [];
+        const [d0, d1] = fits.length > 1 ? [Math.max(ft.lo, f.sx.domain[0]), Math.min(ft.hi, f.sx.domain[1])] : f.sx.domain;
         for (let k = 0; k <= 60; k++) {
           const t = k / 60;
-          const xv = logx ? Math.pow(10, Math.log10(f.sx.domain[0]) + t * (Math.log10(f.sx.domain[1]) - Math.log10(f.sx.domain[0]))) : f.sx.domain[0] + t * (f.sx.domain[1] - f.sx.domain[0]);
+          const xv = logx ? Math.pow(10, Math.log10(d0) + t * (Math.log10(d1) - Math.log10(d0))) : d0 + t * (d1 - d0);
           xs.push(f.sx(xv));
           yv.push(f.sy(ft.f.at(xv)));
         }
+        // haloed: a group's fit runs through its own points, in its own colour
+        polyline(g, xs, yv, th.surface, 4.5);
         polyline(g, xs, yv, ft.color, 2, [6, 4]);
       }
       if (lab && (rows.length <= 2000 || isFocus)) {
@@ -569,14 +578,19 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
       }
       opts.over?.(g, f);
       g.restore();
-      if (fits.length === 1) {
-        g.font = FONT;
-        g.textAlign = 'right';
-        g.textBaseline = 'top';
-        fits.slice(0, 4).forEach((ft, i) => {
-          const eq = fitKind === 'linear' ? `y = ${fnum(ft.f.a)} + ${fnum(ft.f.b)}x` : fitKind === 'exp' ? `log y = ${fnum(ft.f.a)} + ${fnum(ft.f.b)}x` : `log y = ${fnum(ft.f.a)} + ${fnum(ft.f.b)} log x`;
-          haloText(g, `${fits.length > 1 ? ft.name + ': ' : ''}${eq}  r² ${fnum(ft.f.r2)}`, f.right - 4, f.top + 4 + i * 14, th.ink2, th.surface);
-        });
+      // the fit said once: one equation in the corner, or one row per group in a readings block
+      if (fits.length) {
+        const [xn, yn] = opts.eqNames ?? ['x', 'y'];
+        const eqOf = (ft: (typeof fits)[number]) => {
+          const a = fnum(ft.f.a), b = `${ft.f.b < 0 ? '−' : '+'} ${fnum(Math.abs(ft.f.b))}`;
+          const eq = fitKind === 'linear' ? `${yn} = ${a} ${b} ${xn}` : fitKind === 'exp' ? `log ${yn} = ${a} ${b} ${xn}` : `log ${yn} = ${a} ${b} log ${xn}`;
+          return `${eq}  r² ${fnum(ft.f.r2)}`;
+        };
+        const corner = opts.eqCorner ?? 'tr';
+        if (fits.length === 1) {
+          const right = corner[1] !== 'l', bottom = corner[0] === 'b';
+          callout(g, th, eqOf(fits[0]), right ? f.right - 6 : f.left + 6, bottom ? f.bottom - 8 : f.top + 6, right ? 'right' : 'left', bottom ? 'alphabetic' : 'top');
+        } else readings(g, th, f, 'Fit', fits.map((ft) => ({ text: `${ft.name}  ${eqOf(ft)}`, color: ft.color, dash: [6, 4] })), corner, 0.45);
       }
     },
     hit(px, py) {

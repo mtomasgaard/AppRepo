@@ -3772,6 +3772,9 @@
      "phi": "PHIE",
      "perm": "PERM",
      "color": "facies"
+    },
+    "opts": {
+     "fit": "exp"
     }
    }
   },

@@ -72,8 +72,12 @@ Standing rules:
      when flattened, TD under each well, top names in a right column (inside the last well that has a top otherwise).
    - `ndx`: DONE (CP-1 lines and p.u. ticks were there): gas and shale direction arrows in the empty lower left.
    - `pickett`: DONE: iso-SW lines were there; a chip with a, m, n, Rw top right.
-   - `poroperm`: Winland R35 pore-throat lines (0.5..20 um) labelled, rock-type colours, the fit with its equation.
-   - `mn`, `buckles`, `ternary`: the mineral points / BVW hyperbolas / Folk QFL fields, drawn and labelled.
+   - `poroperm`: DONE (Winland lines were there): the fit's equation as `log k = a + b φ` with r², lower right; a
+     fit per facies reads as a ranked readings block. In every scatter now (`buildScatter`): a fit per colour group
+     spans only that group's data, fit lines are haloed so they read over their own points, the reading goes in
+     `eqCorner` with the symbols `eqNames`. Sample turns the exponential fit on.
+   - `mn`, `buckles` already drew and named their mineral points / BVW hyperbolas. `ternary`: DONE: the small
+     quartz-rich Folk fields Q, SA, SL named just outside the edges (Ar, LA, FL, Li were inside).
    - `pressuredepth`: DONE: each fluid's zone (contact to contact) tinted, its gradient solid there and dashed
      beyond, labelled with the density it means (g/cc), a hydrostatic line from sea level (sea water 1.025 g/cc;
      option `hydro`, for bar/m, psi/ft, kPa/m, MPa/m only).

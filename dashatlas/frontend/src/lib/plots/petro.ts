@@ -1026,6 +1026,9 @@ function buildPoroPerm(ctx: PlotCtx): Model {
   let names: (() => void) | null = null;
   return buildScatter(remap(ctx, { x: 'phi', y: 'perm' }), {
     logy: true,
+    // log k against porosity climbs to the upper right, so the lower right is free for the fit
+    eqCorner: 'br',
+    eqNames: ['φ', 'k'],
     over: () => names?.(),
     under(g, f) {
       if (!ctx.opt<boolean>('winland')) return;
@@ -1164,6 +1167,15 @@ function buildTernary(ctx: PlotCtx): Model {
             const p = P(...tri(a, b, c));
             g.fillText(t, p[0], p[1]);
           }
+        // the quartz-rich fields are too small to hold a name: named just outside the edges they touch
+        if (side >= 220) {
+          const sa = P(...tri(0.85, 0.15, 0)), sl = P(...tri(0.85, 0, 0.15)), q = P(...tri(0.975, 0.025, 0));
+          g.textAlign = 'right';
+          g.fillText('SA', sa[0] - 7, sa[1]);
+          g.fillText('Q', q[0] - 7, q[1]);
+          g.textAlign = 'left';
+          g.fillText('SL', sl[0] + 7, sl[1]);
+        }
       }
       // triangle
       const [ta, tl, tr] = [P(0.5, H), P(0, 0), P(1, 0)];
@@ -1345,7 +1357,7 @@ export const PETRO: PlotDef[] = [
     id: 'poroperm', name: 'Porosity-permeability', group: 'petro', glyph: 'scatter', blurb: 'Log permeability vs porosity, fits and Winland R35 lines',
     roles: [{ key: 'phi', label: 'Porosity', kind: 'num', required: true }, { key: 'perm', label: 'Permeability', kind: 'num', required: true }, COLOR, LABEL],
     options: [FIT, { key: 'winland', label: 'Winland R35 lines', type: 'bool', default: true }],
-    interaction: 'xy', sample: { dataset: 'logs', bind: { phi: 'PHIE', perm: 'PERM', color: 'facies' } }, build: buildPoroPerm,
+    interaction: 'xy', sample: { dataset: 'logs', bind: { phi: 'PHIE', perm: 'PERM', color: 'facies' }, opts: { fit: 'exp' } }, build: buildPoroPerm,
   },
   {
     id: 'mn', name: 'M-N plot', group: 'petro', glyph: 'lith', blurb: 'Mineralogy from sonic, density and neutron',
