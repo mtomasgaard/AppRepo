@@ -130,3 +130,32 @@ def test_command_line(tmp_path, monkeypatch):
     assert len(doc["pages"][0]["widgets"]) == 2
     out, _ = run("ops")
     assert "find" in out["result"] and out["result"]["find"]["changes"] is False
+
+
+def test_assistant_endpoints_scripted(api, monkeypatch):
+    monkeypatch.setenv("DASHATLAS_AI", "scripted")
+    api.state.pop("ai", None)
+    st = call(api, "ai_status")
+    assert st["enabled"] and st["provider"] == "scripted"
+    doc = {"name": "X", "pages": [{"id": "p1", "name": "A", "widgets": []}], "calc": [], "filters": []}
+    r = call(api, "ai_ask", prompt="heading Field review; oil rate per well over time; theme ember", doc=doc)
+    ws = r["doc"]["pages"][0]["widgets"]
+    assert ws[0]["kind"] == "text" and ws[1]["origin"].startswith("app:simatlas/") and r["doc"]["palette"] == "ember"
+    assert "reused: Well oil rates" in r["reply"] and r["doc"]["sources"][0]["app"] == "simatlas"
+
+
+def test_assistant_off(api, monkeypatch):
+    monkeypatch.setenv("DASHATLAS_AI", "off")
+    api.state.pop("ai", None)
+    assert not call(api, "ai_status")["enabled"]
+    env = json.loads(api.call("ai_ask", json.dumps({"prompt": "hi", "doc": {"name": "X", "pages": []}})))
+    assert not env["ok"] and "not available" in env["error"]["message"]
+
+
+def test_tool_schemas():
+    from dashatlas.ai.tools import catalogue
+
+    tools = catalogue()
+    assert tools["find"].parameters["required"] == ["need"] and not tools["find"].mutates
+    assert tools["add_custom_plot"].parameters["properties"]["x"] == {"type": "integer"}
+    assert tools["align_widgets"].parameters["properties"]["ids"]["type"] == "array"

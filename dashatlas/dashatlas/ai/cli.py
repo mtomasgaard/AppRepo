@@ -29,47 +29,12 @@ from pathlib import Path
 from typing import Any
 
 from .canvas import Canvas, OpError, load_catalog
+from .sources import ApiSources, canvas_for
 
 READ_ONLY = {"list_datasets", "describe_dataset", "list_plots", "describe_plot", "get_dashboard", "summary", "list_app_sources",
              "list_app_visuals", "find", "spec_help", "validate", "check_spec"}
 HIDDEN = {"columns", "check_spec"}
 ROOT = Path(__file__).resolve().parents[2]  # dashatlas/ (the folder with tests/ and frontend/)
-
-
-class ApiSources:
-    """App sources through the engine's API, with each source's listing (dataset metas and visuals)
-    cached on disk so `find` and the checks need not open the projects again."""
-
-    def __init__(self, api, cache: Path):
-        self.api = api
-        self.cache = cache
-        self._apps: list[dict] | None = None
-        from ..api import endpoints_sources
-
-        self._stamp = f"{Path(endpoints_sources.__file__).stat().st_mtime:.0f}"
-
-    def apps(self) -> list[dict]:
-        if self._apps is None:
-            self._apps = self.api.invoke("app_info")["apps"]
-        return self._apps
-
-    def visuals(self, app: str, sample: str | None = None, path: str | None = None) -> dict:
-        key = f"{app}|{sample or ''}|{path or ''}"
-        f = self.cache / (re.sub(r"[^a-zA-Z0-9_.-]+", "_", key) + ".json")
-        stamp = self._stamp + (f"|{Path(path).stat().st_mtime:.0f}" if path and Path(path).exists() else "")
-        if f.exists():
-            try:
-                hit = json.loads(f.read_text(encoding="utf-8"))
-                if hit.get("stamp") == stamp:
-                    return hit
-            except ValueError:
-                pass
-        metas = self.api.invoke("source_open", app=app, sample=sample, path=path)
-        r = self.api.invoke("source_visuals", app=app, sample=sample, path=path)
-        out = {"stamp": stamp, "source": r["source"], "metas": metas, "visuals": r["visuals"]}
-        self.cache.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps(out), encoding="utf-8")
-        return out
 
 
 def pretty(obj: Any, ind: int = 0, width: int = 150) -> str:
@@ -91,20 +56,10 @@ def _blank(name: str) -> dict:
 
 
 def _canvas(file: Path) -> Canvas:
-    from .. import dashboards
     from ..api.core import Api
 
     doc = json.loads(file.read_text(encoding="utf-8")) if file.exists() else _blank(file.stem.replace("_", " ").replace("-", " ").title())
-    api = Api()
-    sources = ApiSources(api, dashboards.home() / "cache" / "sources")
-    metas = {m["id"]: m for m in api.invoke("datasets")}
-    for s in doc.get("sources", []):
-        try:
-            for m in sources.visuals(s.get("app"), s.get("sample"), s.get("path"))["metas"]:
-                metas[m["id"]] = m
-        except Exception as exc:  # noqa: BLE001 - say which source failed, keep going
-            print(json.dumps({"warning": f"source {s} could not be opened: {exc}"}), file=sys.stderr)
-    return Canvas(doc, catalog=load_catalog(), datasets=list(metas.values()), page=doc.get("page", 0), sources=sources)
+    return canvas_for(Api(), doc, doc.get("page", 0), warn=lambda m: print(json.dumps({"warning": m}), file=sys.stderr))
 
 
 def _ops() -> dict[str, Any]:
