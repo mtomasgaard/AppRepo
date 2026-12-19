@@ -14,7 +14,7 @@ import {
 import type { Hit, Model, PlotCtx, PlotDef, Side, View } from './types';
 
 // ------------------------------------------------------------------ grids
-interface Grid {
+export interface Grid {
   nx: number;
   ny: number;
   xs: number[];
@@ -30,7 +30,7 @@ interface Grid {
 }
 
 /** A regular grid read from x, y, value columns (any row order; holes allowed). */
-function gridOf(rows: Int32Array, x: Column, y: Column, val: Column): Grid | null {
+export function gridOf(rows: Int32Array, x: Column, y: Column, val: Column): Grid | null {
   const key = (v: number) => Math.round(v * 1000) / 1000;
   const ux = new Set<number>(), uy = new Set<number>();
   for (const r of rows) {
@@ -364,7 +364,7 @@ function buildMap(ctx: PlotCtx): Model {
   };
 }
 
-function cellAt(gr: Grid, x: number, y: number): number {
+export function cellAt(gr: Grid, x: number, y: number): number {
   const i = Math.round((x - gr.xs[0]) / gr.dx), j = Math.round((y - gr.ys[0]) / gr.dy);
   if (i < 0 || j < 0 || i >= gr.nx || j >= gr.ny) return Number.NaN;
   return gr.v[j * gr.nx + i];
@@ -905,7 +905,7 @@ function buildScatter3D(ctx: PlotCtx): Model {
   return buildScene3D({ ...ctx, second: null as Side | null, opt: <T,>(k: string) => (k === 'normalize' ? (true as T) : ctx.opt<T>(k)) });
 }
 
-const GRID_ROLES = { label: 'Surface (grid)', grid: true, roles: [{ key: 'x', label: 'X', kind: 'num' as const, required: true }, { key: 'y', label: 'Y', kind: 'num' as const, required: true }, { key: 'value', label: 'Value', kind: 'num' as const, required: true }] };
+export const GRID_ROLES = { label: 'Surface (grid)', grid: true, roles: [{ key: 'x', label: 'X', kind: 'num' as const, required: true }, { key: 'y', label: 'Y', kind: 'num' as const, required: true }, { key: 'value', label: 'Value', kind: 'num' as const, required: true }] };
 const MAP_OPTS = [
   { key: 'contours', label: 'Contours', type: 'bool' as const, default: true },
   { key: 'interval', label: 'Contour interval (0: auto)', type: 'number' as const, default: 0, min: 0 },

@@ -182,6 +182,11 @@ def main(argv: list[str]) -> int:
             if file.exists() and not flags.get("force"):
                 raise OpError(f"{file} exists (add --force to start over)")
             name = arg or file.stem.replace("_", " ").replace("-", " ").title()
+            if arg and arg.lstrip().startswith("{"):  # 'new {"name": "..."}' as for the other ops
+                try:
+                    name = str(json.loads(arg).get("name") or file.stem)
+                except (ValueError, AttributeError):
+                    pass
             file.write_text(json.dumps(_blank(name), indent=1), encoding="utf-8")
             return emit(True, {"file": str(file), "name": name})
         if op == "install":

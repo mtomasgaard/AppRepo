@@ -1331,7 +1331,7 @@ const LOGX = { key: 'logx', label: 'Log x', type: 'bool' as const, default: fals
 
 export const BASIC: PlotDef[] = [
   {
-    id: 'bar', name: 'Bar chart', group: 'basic', glyph: 'bar', blurb: 'Compare an aggregated value across categories',
+    id: 'bar', name: 'Bar chart', group: 'basic', glyph: 'bar', blurb: 'Compare or rank an aggregated value across categories (top wells, totals per platform)',
     roles: [{ key: 'category', label: 'Category', kind: 'cat', required: true }, { key: 'value', label: 'Value', kind: 'num' }, { key: 'color', label: 'Split by', kind: 'cat' }],
     options: [AGG_OPT, { key: 'mode', label: 'Segments', type: 'select', default: 'stacked', options: [['stacked', 'Stacked'], ['grouped', 'Side by side']] },
       { key: 'horizontal', label: 'Horizontal', type: 'bool', default: false },
@@ -1340,7 +1340,7 @@ export const BASIC: PlotDef[] = [
     interaction: 'xy', sample: { dataset: 'wells', bind: { category: 'segment', value: 'cum_oil', color: 'platform' } }, build: buildBar,
   },
   {
-    id: 'line', name: 'Line chart', group: 'basic', glyph: 'line', blurb: 'Trends over time or depth; one panel per unit',
+    id: 'line', name: 'Line chart', group: 'basic', glyph: 'line', blurb: 'Rates and other values over time or depth, per well or series; one panel per unit',
     roles: [{ key: 'x', label: 'X', kind: 'numdate', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true, multi: true }, { key: 'series', label: 'Series', kind: 'cat' }],
     options: [{ key: 'agg', label: 'Same x', type: 'select', default: 'sum', options: [['sum', 'Sum'], ['mean', 'Mean'], ['max', 'Max'], ['none', 'Keep all']] }, LOGY, { key: 'markers', label: 'Markers', type: 'bool', default: false }],
     interaction: 'xy', sample: { dataset: 'production', bind: { x: 'date', y: ['oil_rate', 'water_rate'], series: 'platform' } }, build: (c) => buildLine(c),

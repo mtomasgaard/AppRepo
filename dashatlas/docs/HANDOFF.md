@@ -34,6 +34,7 @@ Standing rules:
 | 4c | Plot design review: refreshed visual language in `kit.ts` (axis titles, grid rules, direct labels, marker density, filled cell maps) | dca730f |
 | 4d | Canvas freedom: page layouts free / packed / layered (+ fit to window), sections that carry tiles, headings, live text `{{sum(col)}}`, images, tile frames / title bars / locks, multi-select, align, nudge, copy / paste, right-click menu; `tests/e2e/canvas.mjs` | c94edc7 |
 | 4e | Agent layer: canvas ops for all of the above, `find` (reuse -> template -> new), app visuals, custom plot type (spec of point/line/area/bar/rect/text/rule layers), CLI `python -m dashatlas canvas`, skill, render; assistant providers (Copilot SDK, scripted), service, endpoints | ff91b59, 6d69fa3, 71610f4 |
+| 5c | Plot round 2, ten tier-1 plots: `pareto`, `bullet`, `dumbbell`, `ridgeline`, `cashflow` (`lib/plots/compare.ts`) and `typewell`, `daysdepth`, `vpc`, `shf`, `section` (`lib/plots/subsurface.ts`); sample datasets `plan` and `cashflow`; stacked panels share x through `minLeft` / `yAxisWidth`; `find` tries each plot's own sample dataset with its curated binding, new synonyms, ranking needs favour sorted bars; CLI `new` takes `{"name"}` | (this commit) |
 | 5b | Plot round 2, marks and tile anatomy: stacked areas translucent with a solid top line, thinner bars (64 % of the band, at most 44 px; 28 px each in a group), tile title 13 px / 600 with an optional **subtitle** (props panel; `subtitle` on add / update ops), tabular numerals in tiles, soft card shadow (none in dark), quieter grid; `render --theme dark` | 5cfdf65 |
 | 5a | Plot round 2, colours: palettes v2 (**Basin** default, Jewel, Atlas + re-orders; each with its own warm / cool / neutral tint of page and inks), **domain colours** (gas red, oil green, water blue, injection light blue, condensate orange, neutral grey for unknown / exploration; lithology shades for facies columns) with a dashboard toggle and `set_theme(domain_colors=)`, **auto colour maps** by property (depth, water, gas, oil, porosity, perm / pressure), label ink picked from the fill's luminance, heat-map labels with one shared precision | ceabe17 |
 | 4h | Template sweep fixes (part of run 3): probability plot clipped to its area and reaching the data's tails, category labels on two staggered rows when they do not fit, formation-top labels spaced wider, many-series line legend folds to "Other", `DASHATLAS_INDEX` env for e2e/render against a side bundle | 0be989e |
@@ -48,8 +49,9 @@ Standing rules:
    - Order of work, as approved:
      1. Restyle the existing plots. Done: L1 domain colours, L2 auto colour maps, L8 palettes (row 5a).
         Done: L4 marks, L5 tile anatomy, L6 chrome (row 5b). Left from L5: a compact legend on the header line when it fits.
-     2. Tier-1 new plots: typewell, pareto, section (gun barrel), vpc, daysdepth, shf, bullet, ridgeline, dumbbell, cashflow;
-        trellis for every plot; table in-cell bars / sparklines. Then `npm run catalog`, `find` synonyms, skill, docs.
+     2. Tier-1 new plots. Done: the ten plots (row 5c), catalog, `find`, skill, `plot-library.md`.
+        Next: trellis for every plot (PlotView renders one panel per category of a `trellis` column);
+        table in-cell bars / sparklines.
      3. L3 highlight, L7 annotations, L9 well symbols.
    - Colours stay a user choice: palette per dashboard (Basin / Jewel / Atlas and re-orders) and the domain-colours toggle.
      System font with tabular numerals.

@@ -131,15 +131,27 @@ _SYN = {
     "decline": ["decline", "arps"], "forecast": ["decline", "fan"], "uncertainty": ["fan", "realization", "p10", "p90", "cdf", "tornado", "run", "range", "spread"],
     "range": ["fan", "spread", "p10", "p90"], "spread": ["fan", "range"], "run": ["run", "realization", "ensemble"], "ensemble": ["run", "realization", "fan"],
     "scenario": ["run", "realization"], "log": ["logtrack", "gr", "rhob", "nphi", "track"], "track": ["logtrack", "log"],
-    "distribution": ["histogram", "box", "violin", "cdf"], "histogram": ["distribution"], "compare": ["bar", "box"],
+    "distribution": ["histogram", "box", "violin", "cdf", "ridgeline"], "histogram": ["distribution"], "compare": ["bar", "box"],
     "crossplot": ["scatter", "crossplot"], "scatter": ["crossplot"], "correlation": ["correlation", "corrmatrix", "scatter"],
     "depth": ["depth", "md", "tvdss"], "3d": ["scatter3d"], "gas": ["gas", "fgor", "gor"], "gor": ["fgor", "gas"],
     "kpi": ["kpi"], "zone": ["zone", "zones"], "facies": ["facies"], "net": ["ntg"], "volume": ["stoiip", "grv", "volumetrics"],
-    "volumetric": ["stoiip", "grv"], "economics": ["npv", "waterfall"], "npv": ["waterfall", "economics"], "top": ["tops", "surface"],
+    "volumetric": ["stoiip", "grv"], "economics": ["npv", "waterfall", "cashflow"], "npv": ["waterfall", "economics", "cashflow"], "top": ["tops", "surface", "bar"],
     "well": ["well", "wells"], "field": ["field"], "neutron": ["nphi", "ndx"], "density": ["rhob", "ndx"], "gamma": ["gr"],
     "resistivity": ["rt", "pickett"], "shale": ["vsh", "gr"],
     "rank": ["bar"], "ranked": ["bar"], "ranking": ["bar"], "largest": ["bar"], "biggest": ["bar"], "highest": ["bar"], "best": ["bar"],
-    "lowest": ["bar"], "worst": ["bar"], "contributor": ["bar"], "share": ["bar", "treemap"],
+    "lowest": ["bar"], "worst": ["bar"], "contributor": ["bar", "pareto"], "share": ["bar", "treemap", "pareto"],
+    # plot round 2
+    "pareto": ["pareto"], "80": ["pareto"], "most": ["pareto"], "contribution": ["pareto", "bar"], "cause": ["pareto"], "npt": ["pareto"], "downtime": ["pareto"],
+    "target": ["bullet", "plan"], "plan": ["bullet", "dumbbell", "plan"], "actual": ["bullet", "dumbbell", "actual"],
+    "goal": ["bullet"], "gauge": ["bullet"], "budget": ["bullet"], "before": ["dumbbell"], "after": ["dumbbell"],
+    "change": ["dumbbell", "waterfall"], "delta": ["dumbbell"], "slope": ["dumbbell"], "eur": ["dumbbell", "eur", "decline"],
+    "ridgeline": ["ridgeline"], "joyplot": ["ridgeline"], "shift": ["ridgeline"],
+    "cash": ["cashflow"], "cashflow": ["cashflow"], "payback": ["cashflow"], "breakeven": ["cashflow"], "exposure": ["cashflow"],
+    "typewell": ["typewell"], "typical": ["typewell"], "percentile": ["typewell", "fan"], "p50": ["typewell", "fan"],
+    "drilling": ["daysdepth", "drilling"], "days": ["daysdepth", "day"], "rop": ["daysdepth"], "offset": ["daysdepth"],
+    "benchmark": ["daysdepth", "bullet"], "proportion": ["vpc", "facies"], "vertical": ["vpc"], "vpc": ["vpc"],
+    "capillary": ["shf", "pc"], "height": ["shf"], "fwl": ["shf"], "scal": ["shf", "relperm"], "section": ["section"],
+    "barrel": ["section"], "gun": ["section"], "spacing": ["section"], "profile": ["section", "depthprofile"],
 }
 # words that ask for a sorted ranking (bars sorted high to low), and for a headline number
 _RANK = {"rank", "ranked", "ranking", "largest", "biggest", "highest", "best", "top", "lowest", "worst", "contributor", "leader", "leading"}
@@ -1425,23 +1437,34 @@ class Canvas:
             if p["id"] == "custom":
                 continue
             ps = _score(want, p["name"], f"{p['id']} {p['blurb']} {p['group']}")
-            for ds in dss:
-                ab = self._autobind(p, ds, want)
-                if ab is None:
-                    continue
-                b, quality = ab
+            # the plot's own sample dataset, with its curated binding, is a known-good fit when it is here
+            own = p["sample"]["dataset"]
+            free = not dataset and not (app or sample) and own in self.datasets
+            for ds in dss + ([own] if free and own not in dss else []):
+                if free and ds == own:
+                    b, quality = copy.deepcopy(p["sample"]["bind"]), 1.0
+                else:
+                    ab = self._autobind(p, ds, want)
+                    if ab is None:
+                        continue
+                    b, quality = ab
                 cols = " ".join(x for val in b.values() for x in (val if isinstance(val, list) else [val]))
-                sc = (ps + 0.6 * _score(want, "", cols + " " + ds)) * (0.4 + 0.6 * quality)
+                sc = (ps + 0.6 * _score(want, "", cols + " " + ds)) * (0.4 + 0.6 * quality) + (0.4 if free and ds == own else 0)
                 if ps >= 1 and sc >= 1.5 and quality >= 0.5:
                     args = {"kind": "plot", "plot": p["id"], "dataset": ds, "bind": b}
+                    if free and ds == own:
+                        if p["sample"].get("opts"):
+                            args["options"] = copy.deepcopy(p["sample"]["opts"])
+                        if p["sample"].get("dataset2") and p["sample"]["dataset2"] in self.datasets:
+                            args["dataset2"], args["bind2"] = p["sample"]["dataset2"], copy.deepcopy(p["sample"].get("bind2", {}))
                     agg = next((a for t, a in (("average", "mean"), ("mean", "mean"), ("total", "sum"), ("sum", "sum"), ("count", "count"),
                                                 ("median", "median"), ("max", "max"), ("min", "min")) if t in want), None)
                     if agg and any(o["key"] == "agg" and agg in (o.get("choices") or []) for o in p.get("options", [])):
-                        args["options"] = {"agg": agg}
+                        args["options"] = {**args.get("options", {}), "agg": agg}
                     if want & _RANK and any(o["key"] == "sort" and "desc" in (o.get("choices") or []) for o in p.get("options", [])):
                         args["options"] = {**args.get("options", {}), "sort": "desc",
                                            **({"horizontal": True} if any(o["key"] == "horizontal" for o in p.get("options", [])) else {})}
-                        sc += 1
+                        sc += 2.5  # a ranking need is a sorted bar first
                     template.append({"score": round(sc, 2), "plot": p["id"], "name": p["name"], "blurb": p["blurb"],
                                      "dataset": ds, "bind": b, "call": {"op": "add_widget", "args": args}})
         template.sort(key=lambda c: -c["score"])

@@ -62,7 +62,11 @@ columns, not just its score. Adapt the call when needed: title, size, binding, o
 - `list_app_visuals '{"app": "simatlas", "sample": "synthetic"}'` lists every visual of a project.
   It also opens the project: its datasets (for example `sim_synthetic_wells`) can be bound from
   then on, in later commands too. A tile on one of them records the project in the dashboard.
-- `list_plots` and `describe_plot '{"plot": "decline"}'` describe the library plots;
+- `list_plots` and `describe_plot '{"plot": "decline"}'` describe the library plots. Beyond the usual
+  charts there are domain plots: `pareto` (the few that make most), `bullet` (actual vs plan),
+  `dumbbell` (before vs after), `ridgeline` (a distribution per group), `cashflow` (payback),
+  `typewell` (P10/P50/P90 type curve), `daysdepth` (drilling vs offsets), `vpc` (facies with depth),
+  `shf` (saturation-height) and `section` (gun barrel);
   `describe_plot '{"plot": "kpi"}'` describes a tile kind (kpi, table, crosstab, filter, text, ...).
   `list_datasets` and `describe_dataset '{"dataset": "logs"}'` give each dataset's columns
   (num / cat / date, units, labels; calculated columns too).

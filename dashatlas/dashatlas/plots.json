@@ -176,7 +176,7 @@
    "id": "bar",
    "name": "Bar chart",
    "group": "basic",
-   "blurb": "Compare an aggregated value across categories",
+   "blurb": "Compare or rank an aggregated value across categories (top wells, totals per platform)",
    "interaction": "xy",
    "roles": [
     {
@@ -310,7 +310,7 @@
    "id": "line",
    "name": "Line chart",
    "group": "basic",
-   "blurb": "Trends over time or depth; one panel per unit",
+   "blurb": "Rates and other values over time or depth, per well or series; one panel per unit",
    "interaction": "xy",
    "roles": [
     {
@@ -1798,6 +1798,513 @@
      "end": "end",
      "color": "activity",
      "label": "well"
+    }
+   }
+  },
+  {
+   "id": "pareto",
+   "name": "Pareto",
+   "group": "basic",
+   "blurb": "The few categories that make most of the total",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "category",
+     "label": "Category",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Value (sum)",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "top",
+     "label": "Bars before \"Other\"",
+     "type": "number",
+     "default": 20,
+     "min": 3,
+     "max": 60
+    },
+    {
+     "key": "threshold",
+     "label": "Cut-off (%)",
+     "type": "number",
+     "default": 80,
+     "min": 1,
+     "max": 99
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "wells",
+    "bind": {
+     "category": "well",
+     "value": "cum_oil"
+    }
+   }
+  },
+  {
+   "id": "bullet",
+   "name": "Bullet (actual vs plan)",
+   "group": "basic",
+   "blurb": "Actual against target per item, in its range",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "category",
+     "label": "Category",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Actual",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "target",
+     "label": "Target",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "low",
+     "label": "Range low",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "high",
+     "label": "Range high",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "agg",
+     "label": "Aggregate",
+     "type": "select",
+     "default": "sum",
+     "choices": [
+      "sum",
+      "mean",
+      "count",
+      "min",
+      "max",
+      "median",
+      "p10",
+      "p90",
+      "first",
+      "last"
+     ]
+    },
+    {
+     "key": "sort",
+     "label": "Sort",
+     "type": "select",
+     "default": "none",
+     "choices": [
+      "none",
+      "value",
+      "pct"
+     ]
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "plan",
+    "bind": {
+     "category": "well",
+     "value": "ip_actual",
+     "target": "ip_plan",
+     "low": "ip_low",
+     "high": "ip_high"
+    },
+    "opts": {
+     "sort": "pct"
+    }
+   }
+  },
+  {
+   "id": "dumbbell",
+   "name": "Dumbbell (before vs after)",
+   "group": "basic",
+   "blurb": "Two values per item and the change between them",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "category",
+     "label": "Category",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "from",
+     "label": "From (before, plan)",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "to",
+     "label": "To (after, actual)",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "agg",
+     "label": "Aggregate",
+     "type": "select",
+     "default": "mean",
+     "choices": [
+      "sum",
+      "mean",
+      "count",
+      "min",
+      "max",
+      "median",
+      "p10",
+      "p90",
+      "first",
+      "last"
+     ]
+    },
+    {
+     "key": "sort",
+     "label": "Sort",
+     "type": "select",
+     "default": "change",
+     "choices": [
+      "change",
+      "to",
+      "none"
+     ]
+    },
+    {
+     "key": "zero",
+     "label": "Axis from zero",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "plan",
+    "bind": {
+     "category": "well",
+     "from": "eur_plan",
+     "to": "eur_actual"
+    }
+   }
+  },
+  {
+   "id": "ridgeline",
+   "name": "Ridgeline",
+   "group": "basic",
+   "blurb": "How a distribution shifts across many groups",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "group",
+     "label": "Group",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "overlap",
+     "label": "Overlap",
+     "type": "number",
+     "default": 1.8,
+     "min": 0.5,
+     "max": 4
+    },
+    {
+     "key": "log",
+     "label": "Log scale",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "value": "GR",
+     "group": "zone"
+    }
+   }
+  },
+  {
+   "id": "cashflow",
+   "name": "Cash-flow profile",
+   "group": "uncertainty",
+   "blurb": "Yearly cash flow and the cumulative J-curve, payback marked",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "time",
+     "label": "Year or date",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Cash flow",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "rate",
+     "label": "Discount rate (%)",
+     "type": "number",
+     "default": 0,
+     "min": 0,
+     "max": 30
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "cashflow",
+    "bind": {
+     "time": "year",
+     "value": "cashflow"
     }
    }
   },
@@ -4663,6 +5170,599 @@
      "x": "x",
      "y": "y",
      "value": "porosity"
+    }
+   }
+  },
+  {
+   "id": "typewell",
+   "name": "Type curve (P10/P50/P90)",
+   "group": "production",
+   "blurb": "The typical producer: rate percentiles on months on production",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "time",
+     "label": "Time",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "rate",
+     "label": "Rate",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "well",
+     "label": "Well",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "minwells",
+     "label": "Fewest wells a month",
+     "type": "number",
+     "default": 5,
+     "min": 1,
+     "max": 50
+    },
+    {
+     "key": "wells",
+     "label": "Show the wells",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "logy",
+     "label": "Log rate",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "zeros",
+     "label": "Count shut-in months",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "production",
+    "bind": {
+     "time": "date",
+     "rate": "oil_rate",
+     "well": "well"
+    }
+   }
+  },
+  {
+   "id": "daysdepth",
+   "name": "Days vs depth",
+   "group": "production",
+   "blurb": "Drilling progress of one well against its offsets",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "day",
+     "label": "Days",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "depth",
+     "label": "Depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "well",
+     "label": "Well",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "phase",
+     "label": "Phase / section",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "subject",
+     "label": "Subject well (else marked or last)",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "drilling",
+    "bind": {
+     "day": "day",
+     "depth": "md",
+     "well": "well",
+     "phase": "phase"
+    },
+    "opts": {
+     "subject": "B-14"
+    }
+   }
+  },
+  {
+   "id": "vpc",
+   "name": "Vertical proportion curve",
+   "group": "petro",
+   "blurb": "Facies proportions with depth or position in the zone",
+   "interaction": "none",
+   "roles": [
+    {
+     "key": "depth",
+     "label": "Depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "facies",
+     "label": "Facies",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "zone",
+     "label": "Zone",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "well",
+     "label": "Well",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "bins",
+     "label": "Depth bins",
+     "type": "number",
+     "default": 24,
+     "min": 4,
+     "max": 120
+    },
+    {
+     "key": "relative",
+     "label": "Position in zone (needs zone)",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "depth": "tvdss",
+     "facies": "facies",
+     "zone": "zone",
+     "well": "well"
+    }
+   }
+  },
+  {
+   "id": "shf",
+   "name": "Saturation-height (Pc)",
+   "group": "petro",
+   "blurb": "Capillary pressure or height against Sw per rock type, fitted",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "sw",
+     "label": "Sw",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "pc",
+     "label": "Pc",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "rocktype",
+     "label": "Rock type",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": {
+    "label": "Log Sw (optional)",
+    "grid": false,
+    "roles": [
+     {
+      "key": "sw",
+      "label": "Sw",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "depth",
+      "label": "Depth (TVD)",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     }
+    ]
+   },
+   "options": [
+    {
+     "key": "fit",
+     "label": "Brooks-Corey fit",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "height",
+     "label": "As height above FWL",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "drho",
+     "label": "Density difference (kg/m3)",
+     "type": "number",
+     "default": 250,
+     "min": 1,
+     "max": 1200
+    },
+    {
+     "key": "fwl",
+     "label": "Free-water level, TVD (logs)",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "scal",
+    "bind": {
+     "sw": "sw",
+     "pc": "pc",
+     "rocktype": "rocktype"
+    },
+    "opts": {
+     "height": true,
+     "fwl": 2640
+    },
+    "dataset2": "logs",
+    "bind2": {
+     "sw": "SW",
+     "depth": "tvdss"
+    }
+   }
+  },
+  {
+   "id": "section",
+   "name": "Section (gun barrel)",
+   "group": "spatial",
+   "blurb": "Wells along a line at their depth, the surface beneath",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "depth",
+     "label": "Depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "label",
+     "label": "Label",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": {
+    "label": "Surface (grid)",
+    "grid": true,
+    "roles": [
+     {
+      "key": "x",
+      "label": "X",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "y",
+      "label": "Y",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "value",
+      "label": "Value",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     }
+    ]
+   },
+   "options": [
+    {
+     "key": "azimuth",
+     "label": "Line azimuth (−1: auto)",
+     "type": "number",
+     "default": -1,
+     "min": -1,
+     "max": 180
+    },
+    {
+     "key": "corridor",
+     "label": "Corridor half-width (m, 0: all)",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    },
+    {
+     "key": "legend",
+     "label": "Legend",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "off"
+     ]
+    },
+    {
+     "key": "xtitle",
+     "label": "X axis title",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "ytitle",
+     "label": "Y axis title",
+     "type": "text",
+     "default": ""
+    }
+   ],
+   "sample": {
+    "dataset": "wells",
+    "bind": {
+     "x": "x",
+     "y": "y",
+     "depth": "top_res",
+     "label": "well",
+     "color": "type"
+    },
+    "dataset2": "surfaces",
+    "bind2": {
+     "x": "x",
+     "y": "y",
+     "value": "top_res"
     }
    }
   },

@@ -1,0 +1,53 @@
+{
+ "format": "dashatlas-dataset/1",
+ "id": "cashflow",
+ "name": "Project cash flow",
+ "description": "Undiscounted yearly cash flow of the development, sanction to abandonment (synthetic).",
+ "kind": "table",
+ "rows": 21,
+ "grid": null,
+ "source": "sample",
+ "columns": [
+  {
+   "name": "year",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c000.bin"
+  },
+  {
+   "name": "revenue",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c001.bin",
+   "unit": "MUSD"
+  },
+  {
+   "name": "capex",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c002.bin",
+   "unit": "MUSD"
+  },
+  {
+   "name": "opex",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c003.bin",
+   "unit": "MUSD"
+  },
+  {
+   "name": "tax",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c004.bin",
+   "unit": "MUSD"
+  },
+  {
+   "name": "cashflow",
+   "kind": "num",
+   "dtype": "f4",
+   "file": "c005.bin",
+   "unit": "MUSD"
+  }
+ ]
+}

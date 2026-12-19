@@ -228,6 +228,8 @@ export interface FrameSpec {
   right?: number;
   top?: number;
   xTop?: boolean;
+  /** at least this left margin (stacked panels share one x position: see yAxisWidth) */
+  minLeft?: number;
   /**
    * Gridlines: across value axes only. Default: none along a band (category) axis, none along
    * time on line charts, both ways on crossplots.
@@ -333,6 +335,14 @@ const Y_TITLE = 20;
  * Style: horizontal axis titles (the y title sits over its tick labels, the x title at the end of
  * its axis), gridlines only across value axes, a single baseline, no tick marks or box.
  */
+/** the left margin frame() gives this y axis at this size (stacked panels take the widest as minLeft) */
+export function yAxisWidth(g: CanvasRenderingContext2D, w: number, h: number, y: AxisSpec): number {
+  g.font = FONT_TICK;
+  const yTmp = makeScale(y, 0, Math.max(40, h - 40));
+  const yLabW = y.hidden ? 0 : Math.max(14, ...yTmp.ticks.map((t) => textW(g, yTmp.fmt(t))));
+  return Math.min(w * 0.4, 8 + yLabW + 8);
+}
+
 export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: ChartTheme, spec: FrameSpec): Frame {
   const look = th.look;
   if (look) {
@@ -350,7 +360,7 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
   const xTitle = !!spec.x.label && !spec.x.hidden;
   const top0 = (spec.top ?? 8) + legendH;
   const top = top0 + (spec.xTop ? 18 + (xTitle || yTitle ? Y_TITLE : 0) : yTitle ? Y_TITLE : 2);
-  const left = Math.min(w * 0.4, 8 + yLabW + 8);
+  const left = Math.max(spec.minLeft ?? 0, Math.min(w * 0.4, 8 + yLabW + 8));
   const right = w - 12 - (spec.right ?? 0);
   // category names that do not fit their band go on two staggered rows (each then has two bands of room)
   g.font = FONT_TICK;

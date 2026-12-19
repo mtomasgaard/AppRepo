@@ -6,6 +6,8 @@ import { PETRO } from './petro';
 import { PRODUCTION } from './production';
 import { SPATIAL } from './spatial';
 import { CUSTOM } from './custom';
+import { COMPARE } from './compare';
+import { SUBSURFACE } from './subsurface';
 import { GROUPS, type OptDef, type PlotDef } from './types';
 
 /** Every plot can take another sequential colour map (palette theme and fixed colours are dashboard-wide). */
@@ -35,7 +37,7 @@ export function lookOf(opts: Record<string, unknown>): ChartTheme['look'] | unde
   return look.legend === undefined && look.xTitle === undefined && look.yTitle === undefined ? undefined : look;
 }
 
-export const PLOT_LIST: PlotDef[] = [...BASIC, ...UNCERTAINTY, ...PETRO, ...PRODUCTION, ...SPATIAL, ...CUSTOM].map(withCommon);
+export const PLOT_LIST: PlotDef[] = [...BASIC, ...COMPARE, ...UNCERTAINTY, ...PETRO, ...PRODUCTION, ...SPATIAL, ...SUBSURFACE, ...CUSTOM].map(withCommon);
 
 export const PLOTS: Record<string, PlotDef> = Object.fromEntries(PLOT_LIST.map((p) => [p.id, p]));
 

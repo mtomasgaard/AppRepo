@@ -28,7 +28,7 @@ also has a sample binding, so the Library page and the palette show it with real
 | Details visualization, "limit data using marking" | per-widget *Limit to marked* switch |
 | Text area, KPI chart, cross table | text, KPI, table and cross-table widgets |
 | Pages | dashboard pages (tabs) |
-| Trellis | *Split by* role on line, scatter and histogram (small multiples) |
+| Trellis | *Split by* role on line, scatter and histogram (small multiples); for every plot: planned (plot round 2) |
 
 Spotfire docs: a details visualization shows what is marked in its master; marking has a
 resolution of rows; by default a visualization follows its page's filtering. Sources:
@@ -90,6 +90,11 @@ map draws a gridded surface beneath the wells.
 | `cdf` | Cumulative distribution (S-curve) | value, series | P90, P50 and P10 marked; "exceedance" option (probability ≥ x, the expectation curve) |
 | `probit` | Probability plot | value, series | normal or log-normal probability paper; straight line means a (log)normal population; used for permeability (Dykstra–Parsons) |
 | `timeline` | Timeline (Gantt) | lane (cat), start, end, color | rig schedule, well events |
+| `pareto` | Pareto (round 2) | category, value | sorted bars; cumulative % in its own panel above; the cut-off (80 %) marked and the bars past it lighter; tail folds into "Other" |
+| `bullet` | Bullet, actual vs plan (round 2) | category, value, target, low, high | thin actual bar, target tick, qualitative range behind; % of target at the right; does the gauge's job |
+| `dumbbell` | Dumbbell, before vs after (round 2) | category, from, to | ring = from, dot = to (blue up, orange down), % change at the right; sorted by change |
+| `ridgeline` | Ridgeline (round 2) | value, group | overlapping densities down the page, median tick; GR by zone, porosity by well |
+
 
 ### Uncertainty and decisions
 
@@ -99,10 +104,12 @@ map draws a gridded surface beneath the wells.
 | `tornadomc` | Sensitivity tornado from realisations | response, inputs (multi) | per input: response P50 in its bottom vs top decile, and rank correlation; no extra runs needed |
 | `spider` | Spider plot | input percentile, response, parameter | % change of the response as each input sweeps P10→P90 ([REP help](https://rep-help-docs.pages.dev/pr_sensplots.htm)) |
 | `fan` | Fan chart | x (date), y, realisation | P10–P90 and P25–P75 bands plus P50 line over time (ensemble profiles) |
+| `cashflow` | Cash-flow profile (round 2) | time, value | yearly bars below, cumulative J-curve above (one y-scale per panel); maximum exposure, payback and total / NPV marked; discount rate option |
 
 Caveats noted in the sources: holding the other inputs at P50 understates the sensitivity
 when inputs are correlated, so `tornadomc` (from the realisations themselves) sits beside
 the classic one-at-a-time `tornado`. P50s do not add.
+
 
 ### Petrophysics
 
@@ -117,6 +124,9 @@ the classic one-at-a-time `tornado`. P50s do not add.
 | `ternary` | Ternary plot | a, b, c, color | QFL composition, Vsh–Vsand–porosity |
 | `lorenz` | Lorenz plot | permeability, porosity, thickness, well | cumulative flow capacity vs storage capacity; Lorenz coefficient (0 = homogeneous) ([GeostatsGuy](https://geostatsguy.github.io/GeostatsPyDemos_Book/GeostatsPy_heterogeneity_metrics.html)) |
 | `correlation` | Well correlation panel | well, depth, curve; secondary: tops | wells side by side, one curve each, tops joined well to well; flatten on a top |
+| `vpc` | Vertical proportion curve (round 2) | depth, facies, zone, well | facies share per depth bin, or per position in the zone (top to base, per well) |
+| `shf` | Saturation-height (round 2) | sw, pc, rocktype; logs (sw, depth) | Pc or height above FWL against Sw; Brooks-Corey fit per rock type (Pd, λ, Swirr); log Sw overlaid from a second dataset with the FWL option |
+
 
 ### Production and reservoir engineering
 
@@ -131,6 +141,9 @@ the classic one-at-a-time `tornado`. P50s do not add.
 | `pressuredepth` | Pressure–depth (RFT) | pressure, depth, fluid, well | gradient fit per fluid; contacts where the gradients cross |
 | `relperm` | Relative permeability | Sw, krw, kro, rock type; Pc optional | SCAL curves; log-scale option |
 | `depthprofile` | Depth profile | depth, values (multi) | depth increasing downwards: mud-weight window (pore pressure, mud weight, fracture gradient), temperature, days vs depth ([PetroWiki wellbore stability](https://petrowiki.spe.org/Predicting_wellbore_stability)) |
+| `typewell` | Type curve, P10/P50/P90 (round 2) | time, rate, well | wells on their own clock (months on production); P10–P90 band, P50, mean; shut-in months left out; months with fewer than N wells cut |
+| `daysdepth` | Days vs depth (round 2) | day, depth, well, phase | offsets grey, the subject well coloured by phase; depth down; subject by option, marking or last |
+
 
 ### Maps and 3D
 
@@ -143,6 +156,8 @@ the classic one-at-a-time `tornado`. P50s do not add.
 | `rose` | Rose diagram | azimuth, weight | fracture strike or dip direction, well azimuths; 10° petals, optional bidirectional |
 | `stereonet` | Stereonet | dip direction, dip, color | poles to planes on a lower-hemisphere equal-area net |
 | `variogram` | Experimental variogram | x, y, value | semivariance vs lag distance from sampled pairs, with a spherical model fit |
+| `section` | Section / gun barrel (round 2) | x, y, depth, label, color; surface grid | wells projected on a line (long axis or azimuth), at their depth, with the surface sampled under them; corridor option |
+
 
 ### Widgets (not plots)
 

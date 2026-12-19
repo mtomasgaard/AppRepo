@@ -647,6 +647,33 @@ def _others(rng, traj, names) -> list[Dataset]:
         num("lithics", 100 * l_ / s, "%"),
         num("porosity", np.clip(0.06 + 0.0025 * (100 * q_ / s) + rng.normal(0, 0.02, n), 0.02, 0.32), "v/v"),
     ], "Point-count composition of core plugs (synthetic)."))
+
+    # plan vs actual per producer (bullet, dumbbell)
+    prod = [w for w in names if w[:2] in ("A-", "B-")][:16]
+    ip_plan = rng.uniform(900, 2_600, len(prod)).round(-1)
+    ip_act = ip_plan * rng.normal(0.95, 0.22, len(prod))
+    eur_plan = ip_plan * rng.uniform(1.6, 2.2, len(prod))
+    eur_act = eur_plan * np.clip(ip_act / ip_plan, 0.5, 1.5) ** 0.7 * rng.normal(1.0, 0.06, len(prod))
+    out.append(Dataset("plan", "Plan vs actual", [
+        cat("well", prod, names), cat("platform", ["Alpha" if w.startswith("A") else "Bravo" for w in prod], ["Alpha", "Bravo"]),
+        num("ip_plan", ip_plan, "Sm3/d"), num("ip_actual", ip_act.round(0), "Sm3/d"),
+        num("ip_low", (ip_plan * 0.75).round(0), "Sm3/d"), num("ip_high", (ip_plan * 1.2).round(0), "Sm3/d"),
+        num("eur_plan", eur_plan.round(0), "kSm3"), num("eur_actual", eur_act.round(0), "kSm3"),
+    ], "Initial rate and EUR, sanction plan against the latest estimate, per producer (synthetic)."))
+
+    # project cash flow by year
+    yr = np.arange(2025, 2046)
+    t = yr - 2025
+    capex = np.array([520, 880, 640, 240] + [35.0] * (len(yr) - 5) + [310.0])  # last year: abandonment
+    oil = np.where(t < 3, 0.0, 1.0) * 2_900 * np.exp(-0.14 * np.clip(t - 4, 0, None)) * np.clip((t - 2) / 2, 0, 1)
+    revenue = oil * 0.42
+    opex = np.where(t < 3, 0.0, 95 + 0.12 * revenue)
+    tax = np.clip(revenue - opex - 0.35 * capex, 0, None) * 0.35
+    cf = revenue - opex - capex - tax
+    out.append(Dataset("cashflow", "Project cash flow", [
+        num("year", yr), num("revenue", revenue.round(1), "MUSD"), num("capex", capex, "MUSD"), num("opex", opex.round(1), "MUSD"),
+        num("tax", tax.round(1), "MUSD"), num("cashflow", cf.round(1), "MUSD"),
+    ], "Undiscounted yearly cash flow of the development, sanction to abandonment (synthetic)."))
     return out
 
 
