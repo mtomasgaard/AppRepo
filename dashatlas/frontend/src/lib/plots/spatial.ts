@@ -8,8 +8,8 @@ import { colormap } from '$lib/charts/colors';
 import { isNum } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import {
-  catColor, colorer, dot, drawLegend, extentOf, fnum, FONT, FONT_B, frame, fval, haloText, legendHeight, lutColor, message,
-  focusCodes, need, placeLabels, Points, polyline, seqMap, validRows, wellSymbol, wellSymbols, withAlpha, type Gradient, type LegendItem,
+  callout, catColor, colorer, dot, drawLegend, extentOf, fnum, FONT, FONT_B, frame, fval, haloText, legendHeight, lutColor, message,
+  focusCodes, need, placeLabels, Points, polyline, readings, seqMap, validRows, wellSymbol, wellSymbols, withAlpha, type Gradient, type LegendItem,
 } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef, Side, View } from './types';
 
@@ -706,6 +706,10 @@ function buildRose(ctx: PlotCtx): Model {
   }
   const tot = counts.map((c) => c.reduce((s, a) => s + a.length, 0));
   const max = Math.max(1, ...tot);
+  const total = Math.max(1, tot.reduce((a, b) => a + b, 0));
+  // the peak sector (in 0-180 for strikes, which repeat)
+  let peak = 0;
+  tot.forEach((v, b) => (!bidir || b * (360 / nb) < 180) && v > tot[peak] && (peak = b));
   let geo = { cx: 0, cy: 0, R: 0 };
   return {
     draw(g, w, h) {
@@ -724,10 +728,6 @@ function buildRose(ctx: PlotCtx): Model {
         g.beginPath();
         g.arc(cx, cy, R * Math.sqrt(f), 0, Math.PI * 2);
         g.stroke();
-        g.textAlign = 'left';
-        g.textBaseline = 'middle';
-        const ra = R * Math.sqrt(f), ang = (75 * Math.PI) / 180;
-        g.fillText(fnum(Math.round(max * f)), cx + ra * Math.sin(ang) + 2, cy - ra * Math.cos(ang));
       }
       for (let a = 0; a < 360; a += 30) {
         const t = (a * Math.PI) / 180;
@@ -761,7 +761,21 @@ function buildRose(ctx: PlotCtx): Model {
           void si;
         });
       });
+      // ring values (% of the azimuths counted) along the emptiest sector, on the inner, middle and outer rings
+      let quiet = 0;
+      tot.forEach((v, b) => v < tot[quiet] && (quiet = b));
+      const ang = ((quiet + 0.5) * dA);
+      g.font = FONT;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      for (const f of [0.25, 0.5, 1]) {
+        const ra = R * Math.sqrt(f), pc = (100 * max * f) / total;
+        haloText(g, `${pc < 10 ? pc.toFixed(1) : Math.round(pc)} %`, cx + ra * Math.sin(ang), cy - ra * Math.cos(ang), th.ink3, th.surface);
+      }
       drawLegend(g, w, th, legend, null, 8);
+      const step = 360 / nb, az3 = (v: number) => String(Math.round(v) % 360).padStart(3, '0');
+      callout(g, th, `n ${fnum(rows.length)}`, 8, h - 22, 'left', 'alphabetic');
+      callout(g, th, `Peak ${az3(peak * step)}–${az3((peak + 1) * step)}°${bidir ? ' (strike)' : ''}`, 8, h - 8, 'left', 'alphabetic');
     },
     hit(px, py) {
       const dx = px - geo.cx, dy = py - geo.cy;
@@ -793,6 +807,88 @@ function buildStereonet(ctx: PlotCtx): Model {
     const r = R * Math.SQRT2 * Math.sin(((90 - plunge) * rad) / 2);
     return [r * Math.sin(trend * rad), -r * Math.cos(trend * rad)];
   };
+  // unit vectors (east, north, down) of the poles; a plane's pole trends opposite its dip direction
+  const vec = (trend: number, plunge: number): [number, number, number] => [
+    Math.cos(plunge * rad) * Math.sin(trend * rad), Math.cos(plunge * rad) * Math.cos(trend * rad), Math.sin(plunge * rad),
+  ];
+  const stride = Math.max(1, Math.ceil(rows.length / 4000));
+  const poles = Array.from(rows.filter((_, i) => i % stride === 0), (r) => vec(dd.data[r] + 180, 90 - dip.data[r]));
+  // pole density, exponential Kamb (Vollmer 1995): in σ, where a uniform spread reads 3; contoured from 4σ every 2σ
+  const N = 61;
+  const density = (ctx.opt<boolean>('density') ?? true) && poles.length >= 30 ? new Float64Array(N * N).fill(-1) : null;
+  let dMax = 0;
+  if (density) {
+    const n = poles.length, k = 2 * (1 + n / 9), units = Math.sqrt((n * (k / 2 - 1)) / (k * k));
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        const px = -1 + (2 * i) / (N - 1), py = -1 + (2 * j) / (N - 1), r = Math.hypot(px, py);
+        if (r > 1.02) continue;
+        const theta = 2 * Math.asin(Math.min(1, r) / Math.SQRT2) / rad;
+        const v = vec(Math.atan2(px, -py) / rad, 90 - theta);
+        let c = 0;
+        for (const p of poles) c += Math.exp(k * (Math.abs(v[0] * p[0] + v[1] * p[1] + v[2] * p[2]) - 1));
+        const val = c / units;
+        density[j * N + i] = val;
+        dMax = Math.max(dMax, val);
+      }
+  }
+  let dStep = 2;
+  while (dMax / dStep > 8) dStep *= 2;
+  const dLevels: number[] = [];
+  for (let t = 4; t <= dMax; t += dStep) dLevels.push(t);
+  const dBands = density && dLevels.length ? contours().size([N, N]).thresholds(dLevels)(Array.from(density)) : [];
+  // the mean plane of each set (axial mean of its poles, each flipped toward the running mean)
+  const sets = new Map<number, number[]>();
+  for (const r of rows) {
+    const key = cc?.kind === 'cat' ? cc.data[r] : -1;
+    let a = sets.get(key);
+    if (!a) sets.set(key, (a = []));
+    a.push(r);
+  }
+  const means = [...sets.entries()].sort((a, b) => a[0] - b[0]).slice(0, 8).filter(([, rs]) => rs.length >= 3).map(([key, rs]) => {
+    const vs = rs.map((r) => vec(dd.data[r] + 180, 90 - dip.data[r]));
+    let m = vs[0];
+    for (let it = 0; it < 3; it++) {
+      const s3 = [0, 0, 0];
+      for (const v of vs) {
+        const sg = v[0] * m[0] + v[1] * m[1] + v[2] * m[2] < 0 ? -1 : 1;
+        s3[0] += sg * v[0], s3[1] += sg * v[1], s3[2] += sg * v[2];
+      }
+      const L = Math.hypot(s3[0], s3[1], s3[2]) || 1;
+      m = [s3[0] / L, s3[1] / L, s3[2] / L];
+    }
+    if (m[2] < 0) m = [-m[0], -m[1], -m[2]];
+    // the resultant length (0 spread, 1 parallel): a mean is drawn only for a concentrated set, not for two clusters
+    let rl = 0;
+    for (const v of vs) rl += Math.abs(v[0] * m[0] + v[1] * m[1] + v[2] * m[2]);
+    const plunge = Math.asin(Math.min(1, m[2])) / rad, trend = ((Math.atan2(m[0], m[1]) / rad) + 360) % 360;
+    return { name: key >= 0 ? cc!.labels![key] : 'All', color: col.of(rs[0]), trend, plunge, dip: 90 - plunge, dd: (trend + 180) % 360, rl: rl / vs.length };
+  }).filter((m) => m.rl >= 0.9);
+  // the density maxima (local peaks of at least 6σ and 12 % of the highest, axially 15° apart): the sets as read
+  // off the contours, each named by its plane
+  const maxima: { i: number; j: number; val: number; v: [number, number, number] }[] = [];
+  if (density) {
+    const at = (i: number, j: number) => (i < 0 || j < 0 || i >= N || j >= N ? -1 : density[j * N + i]);
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        const val = at(i, j);
+        if (val < Math.max(6, dMax * 0.12)) continue;
+        let peak = true;
+        for (let dj = -1; dj <= 1 && peak; dj++) for (let di = -1; di <= 1; di++) if ((di || dj) && at(i + di, j + dj) > val) peak = false;
+        if (!peak) continue;
+        const px = -1 + (2 * i) / (N - 1), py = -1 + (2 * j) / (N - 1);
+        const theta = 2 * Math.asin(Math.min(1, Math.hypot(px, py)) / Math.SQRT2) / rad;
+        maxima.push({ i, j, val, v: vec(Math.atan2(px, -py) / rad, 90 - theta) });
+      }
+    maxima.sort((a, b) => b.val - a.val);
+    const cos15 = Math.cos(15 * rad);
+    for (let a = 0; a < maxima.length; a++)
+      for (let b = maxima.length - 1; b > a; b--) {
+        const u = maxima[a].v, w = maxima[b].v;
+        if (Math.abs(u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) > cos15) maxima.splice(b, 1);
+      }
+    maxima.splice(6);
+  }
   return {
     draw(g, w, h) {
       pts.reset();
@@ -840,6 +936,26 @@ function buildStereonet(ctx: PlotCtx): Model {
       g.textAlign = 'center';
       g.textBaseline = 'bottom';
       g.fillText('N', cx, cy - R - 3);
+      // density bands under the poles, in the ink's greys so the sets keep their colours
+      if (dBands.length) {
+        g.save();
+        g.beginPath();
+        g.arc(cx, cy, R, 0, Math.PI * 2);
+        g.clip();
+        const toX = (i: number) => cx + (-1 + (2 * i) / (N - 1)) * R, toY = (j: number) => cy + (-1 + (2 * j) / (N - 1)) * R;
+        // d3-contour puts sample i at x = i + 0.5
+        dBands.forEach((band, li) => {
+          g.beginPath();
+          for (const poly of band.coordinates)
+            for (const ring of poly) ring.forEach(([x, y], k) => (k ? g.lineTo(toX(x - 0.5), toY(y - 0.5)) : g.moveTo(toX(x - 0.5), toY(y - 0.5))));
+          g.fillStyle = withAlpha(th.ink3, (th.mode === 'dark' ? 0.12 : 0.08) + 0.05 * li);
+          g.fill('evenodd');
+          g.strokeStyle = withAlpha(th.ink3, 0.6);
+          g.lineWidth = 0.75;
+          g.stroke();
+        });
+        g.restore();
+      }
       if (planes && rows.length <= 200) {
         for (const r of rows) {
           const a = dd.data[r], d = dip.data[r];
@@ -866,7 +982,54 @@ function buildStereonet(ctx: PlotCtx): Model {
         dot(g, cx + px, cy + py, 3, ctx.marked ? withAlpha(col.of(r), 0.35) : col.of(r), th.surface);
       }
       if (ctx.marked) for (let i = 0; i < pts.n; i++) if (ctx.marked[pts.rows[i]]) dot(g, pts.xs[i], pts.ys[i], 3.5, th.mark, th.surface);
+      // each set's mean plane as a great circle in its colour, its mean pole a square
+      for (const m of means) {
+        const s0 = m.dd - 90;
+        const sv = [Math.sin(s0 * rad), Math.cos(s0 * rad), 0];
+        const dv = [Math.sin(m.dd * rad) * Math.cos(m.dip * rad), Math.cos(m.dd * rad) * Math.cos(m.dip * rad), -Math.sin(m.dip * rad)];
+        const xs: number[] = [], ys: number[] = [];
+        for (let k = 0; k <= 60; k++) {
+          const t = (k / 60) * Math.PI;
+          const v = [0, 1, 2].map((q) => Math.cos(t) * sv[q] + Math.sin(t) * dv[q]);
+          const [px, py] = proj(Math.atan2(v[0], v[1]) / rad, Math.asin(Math.max(-1, Math.min(1, -v[2]))) / rad, R);
+          xs.push(cx + px);
+          ys.push(cy + py);
+        }
+        polyline(g, xs, ys, th.surface, 4);
+        polyline(g, xs, ys, m.color, 2);
+        const [qx, qy] = proj(m.trend, m.plunge, R);
+        g.fillStyle = m.color;
+        g.strokeStyle = th.surface;
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.rect(cx + qx - 4.5, cy + qy - 4.5, 9, 9);
+        g.fill();
+        g.stroke();
+      }
+      // density maxima: a cross and the plane they stand for (dip / dip direction)
+      g.font = FONT;
+      for (const mx of maxima) {
+        const x = cx + (-1 + (2 * mx.i) / (N - 1)) * R, y = cy + (-1 + (2 * mx.j) / (N - 1)) * R;
+        polyline(g, [x - 5, x + 5], [y, y], th.ink, 1.75);
+        polyline(g, [x, x], [y - 5, y + 5], th.ink, 1.75);
+        let v = mx.v;
+        if (v[2] < 0) v = [-v[0], -v[1], -v[2]];
+        const pl = Math.asin(Math.min(1, v[2])) / rad, tr = ((Math.atan2(v[0], v[1]) / rad) + 360) % 360;
+        const right = x < cx;
+        g.textAlign = right ? 'left' : 'right';
+        g.textBaseline = 'middle';
+        haloText(g, `${Math.round(90 - pl)}/${String(Math.round((tr + 180) % 360)).padStart(3, '0')}`, x + (right ? 8 : -8), y - 9, th.ink, th.surface);
+      }
       drawLegend(g, w, th, legend, col.gradient, 8);
+      // the readings in the free corners: mean planes (dip / dip direction) lower left, the density key lower right
+      const az3 = (v: number) => String(Math.round(v) % 360).padStart(3, '0');
+      const box = { left: 0, top, right: w, bottom: h };
+      if (means.length === 1 && cc?.kind !== 'cat') callout(g, th, `Mean plane ${Math.round(means[0].dip)} / ${az3(means[0].dd)}`, 8, h - 8, 'left', 'alphabetic');
+      else if (means.length) readings(g, th, box, 'Mean plane, dip / dip dir.', means.map((m) => ({ text: `${m.name}  ${Math.round(m.dip)} / ${az3(m.dd)}`, color: m.color })), 'bl', 0.4);
+      if (dBands.length) {
+        callout(g, th, `Pole density ${dLevels[0]}–${dLevels[dLevels.length - 1]}σ`, w - 8, h - 22, 'right', 'alphabetic');
+        callout(g, th, `every ${dStep}σ · exp. Kamb · n ${fnum(poles.length)}${maxima.length ? ' · + maxima' : ''}`, w - 8, h - 8, 'right', 'alphabetic');
+      }
     },
     hit(px, py) {
       const i = pts.nearest(px, py, 8);
@@ -938,11 +1101,22 @@ function buildVariogram(ctx: PlotCtx): Model {
       const f = frame(g, w, h, th, {
         x: { domain: [0, maxLag], label: `Lag distance${x.unit ? ` (${x.unit})` : ''}` },
         y: { domain: [0, Math.max(gmax, best.c0 + best.c) * 1.1], label: `Semivariance of ${v.name}` },
-        legend: [{ label: 'Experimental', color: c0 }, { label: `Spherical: range ${fnum(best.a)}, sill ${fnum(best.c0 + best.c)}, nugget ${fnum(best.c0)}`, color: c1, kind: 'line' }],
+        legend: [{ label: 'Experimental (size: pairs)', color: c0 }, { label: 'Spherical model', color: c1, kind: 'line' }],
       });
       const xs = Array.from({ length: 80 }, (_, i) => (maxLag * i) / 79);
+      const sill = best.c0 + best.c, ys = f.sy(sill), xr = f.sx(best.a);
+      // the model's three numbers where they are: the sill line, the range drop, the nugget at the origin
+      polyline(g, [f.sx(0), f.sx(maxLag)], [ys, ys], th.ink3, 1, [4, 4]);
+      if (best.a < maxLag * 0.999) polyline(g, [xr, xr], [ys, f.bottom], th.ink3, 1, [4, 4]);
       polyline(g, xs.map((h2) => f.sx(h2)), xs.map((h2) => f.sy(sph(h2, best.c0, best.c, best.a))), c1, 2);
-      polyline(g, [f.sx(0), f.sx(maxLag)], [f.sy(best.c0 + best.c), f.sy(best.c0 + best.c)], th.ink3, 1, [4, 4]);
+      callout(g, th, `Sill ${fnum(sill)}`, f.left + 6, ys - 9);
+      if (best.a < maxLag * 0.999) callout(g, th, `Range ${fnum(best.a)}`, xr + 5, f.bottom - 9);
+      // still rising at the last lag: the range is beyond the lags (or there is a trend)
+      else callout(g, th, `Range ≥ ${fnum(best.a)}`, f.right - 6, ys + 12, 'right');
+      if (best.c0 > 0) {
+        dot(g, f.sx(0), f.sy(best.c0), 3.5, c1, th.surface);
+        callout(g, th, `Nugget ${fnum(best.c0)}`, f.sx(0) + 8, f.sy(best.c0) + 10);
+      }
       for (const e of exp) {
         const px = f.sx(e.h), py = f.sy(e.g);
         pts.push(px, py, 0);
@@ -1016,7 +1190,10 @@ export const SPATIAL: PlotDef[] = [
   {
     id: 'stereonet', name: 'Stereonet', group: 'spatial', glyph: 'stereonet', blurb: 'Poles to planes, lower hemisphere equal area',
     roles: [{ key: 'azimuth', label: 'Dip direction', kind: 'num', required: true }, { key: 'dip', label: 'Dip', kind: 'num', required: true }, { key: 'color', label: 'Colour', kind: 'any' }],
-    options: [{ key: 'planes', label: 'Great circles (≤ 200)', type: 'bool', default: false }],
+    options: [
+      { key: 'planes', label: 'Great circles (≤ 200)', type: 'bool', default: false },
+      { key: 'density', label: 'Pole density contours (Kamb, 30+ poles)', type: 'bool', default: true },
+    ],
     interaction: 'xy', sample: { dataset: 'fractures', bind: { azimuth: 'dip_azimuth', dip: 'dip', color: 'type' } }, build: buildStereonet,
   },
   {

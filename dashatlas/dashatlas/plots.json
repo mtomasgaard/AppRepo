@@ -5874,6 +5874,12 @@
      "default": false
     },
     {
+     "key": "density",
+     "label": "Pole density contours (Kamb, 30+ poles)",
+     "type": "bool",
+     "default": true
+    },
+    {
      "key": "colormap",
      "label": "Colour map",
      "type": "select",

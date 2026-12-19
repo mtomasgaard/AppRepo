@@ -105,12 +105,18 @@ Standing rules:
      casing schematic right of the plot with shoes where the mud weight steps (option `shoes`: depths, or none).
      `daysdepth`: DONE: the subject's flat time (< 10 m/d) shaded, a shoe and "section · depth" at each phase end,
      a lower-left reading (days to depth, flat time %, offsets' P50 days to that depth, ahead / behind).
-   - `map`, `contour`: north arrow, scale bar, E / N ticks, labelled index contours, faults heavy.
-     `section`: zones filled by formation colour between the wells. `scene3d`: axes box and vertical exaggeration.
    - `contour`: DONE: ink isolines over the bands, index contours (every 5th, or 2nd with few levels) heavier and
-     labelled. `stereonet`: DONE: Schmidt net, 10° great and small circles (30° stronger). Still open: Kamb density
-     contours, the mean plane. `rose`: % rings labelled as such.
-     `variogram`: points sized by pair count; sill, range, nugget marked.
+     labelled. `stereonet`: DONE: Schmidt net, 10° great and small circles (30° stronger); pole density by the
+     exponential Kamb method (Vollmer 1995, as mplstereonet: σ units, uniform reads 3σ), grey bands from 4σ every
+     2σ (wider with dense data; option `density`, 30+ poles); density maxima (≥ 6σ and 12 % of the peak, 15° apart,
+     up to 6) crossed and named by their plane, dip/dip direction; a set's mean plane (great circle and square
+     pole in its colour) only when the set is concentrated (resultant length ≥ 0.9), so two conjugate clusters in
+     one set get no false mean. `rose`: DONE: ring values in % of the azimuths, along the emptiest sector; n and
+     the peak sector lower left. `variogram`: DONE (points were sized by pairs): sill line and range drop named
+     where they are, nugget marked when > 0; a range at the search limit reads "Range ≥" (still rising: a trend
+     or a range beyond the lags).
+   - `map`, `section`, `scene3d` already had north arrow, scale bar, labelled contours, filled section and the
+     vertical exaggeration; no change.
    - `cdf`, `fan`, `tornado`, `tornadomc`, `spider`, `cashflow`: P90 / P50 / P10 drop lines with values; P10-P90
      and P25-P75 bands; a base-case line, low / high input values at bar ends; payback and maximum exposure marked.
    - Basic plots (bar, line, area, scatter, histogram, box, violin, heatmap, waterfall, probit, timeline, pareto,
