@@ -5,7 +5,7 @@
   import { createQuery } from '$lib/api/query.svelte';
   import type { SeriesResponse } from '$lib/api/types';
   import { fmt } from '$lib/charts/fmt';
-  import { runColor } from '$lib/charts/colors';
+  import { vectorColor } from '$lib/charts/colors';
   import LineChart, { type Series } from '$lib/charts/LineChart.svelte';
   import Button from '$lib/ui/Button.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
@@ -34,7 +34,7 @@
     runIds.forEach((rid, n) => {
       const r = d.runs[rid];
       const v = r?.vectors[name];
-      if (v) out.push({ t: r.t, v: v.v, color: runColor(n), label: s!.runs[n].name, width: 1.8 });
+      if (v) out.push({ t: r.t, v: v.v, color: vectorColor(name, n, runIds.length), label: s!.runs[n].name, width: 1.8 });
     });
     const h = d.history[name];
     if (h) out.push({ t: h.t, v: h.v, color: 'var(--ink-2)', label: 'history', dots: true });

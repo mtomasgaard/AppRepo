@@ -128,7 +128,7 @@ Standing rules:
      covers them. One fix in the kit: band names that do not fit even on two staggered rows are set upright (up to
      70 px, at most 30 % of the tile height), so 20 wells read "A-01" ... and not "A-…".
    - The pass is complete. Every reading uses `callout` or `readings` (PORTING.md "Readings").
-3. **Apply the plot design review to LogAtlas and SimAtlas** (`plot-review-proposal.md` steps 1 and 3: Basin palette,
+3. **Apply the plot design review to LogAtlas and SimAtlas (SimAtlas: first pass DONE, see simatlas HANDOFF step 13; LogAtlas: todo)** (`plot-review-proposal.md` steps 1 and 3: Basin palette,
    domain colours for fluids / lithology / well type, lighter marks, tile anatomy, highlight, reference lines, well
    symbols). Each app has its own chart code (`logatlas/frontend`, `simatlas/frontend`); port the ideas, not the
    DashAtlas files, unless the apps move to the shared kit. Check each app's own HANDOFF first.

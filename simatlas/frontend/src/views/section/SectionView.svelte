@@ -9,7 +9,7 @@
   import { app } from '$lib/state/app.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import type { MapRange, SectionGeometry, SectionValues } from '$lib/api/types';
-  import { chartTheme, colormap, defaultColormap, categoricalRgb } from '$lib/charts/colors';
+  import { chartTheme, colormap, defaultColormap, categoricalRgb, wellTypeColor } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import ColorBar from '$lib/charts/ColorBar.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
@@ -140,8 +140,8 @@
   });
 
   // ---- drawing ----------------------------------------------------------------------------
-  function wellColor(type: string, th: ReturnType<typeof chartTheme>) {
-    return type === 'prod' ? th.cat[5] : type === 'winj' ? th.cat[0] : type === 'ginj' ? th.cat[7] : th.other;
+  function wellColor(type: string, _th?: unknown): string {
+    return wellTypeColor(type);
   }
 
   $effect(() => {

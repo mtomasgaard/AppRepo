@@ -17,7 +17,7 @@
   import { app } from '$lib/state/app.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import type { Misfit, SeriesResponse, WellProfile, WellsResponse, ZoneFlow } from '$lib/api/types';
-  import { chartTheme, colormap, runColor } from '$lib/charts/colors';
+  import { chartTheme, colormap, runColor, vectorColor } from '$lib/charts/colors';
   import { setupCanvas } from '$lib/charts/canvas';
   import { fmt } from '$lib/charts/fmt';
   import LineChart, { type Series } from '$lib/charts/LineChart.svelte';
@@ -206,7 +206,7 @@
         const ser: { t: ArrayLike<number>; v: ArrayLike<number>; color: string; dash?: boolean }[] = [];
         runIds.forEach((rid, ri) => {
           const v = sp.runs[rid]?.vectors[vname];
-          if (v) ser.push({ t: v.t ?? sp.runs[rid].t, v: v.v, color: runColor(Math.max(0, s.runs.findIndex((r) => r.id === rid))), dash: ri > 0 });
+          if (v) ser.push({ t: v.t ?? sp.runs[rid].t, v: v.v, color: vectorColor(st.kw, Math.max(0, s.runs.findIndex((r) => r.id === rid)), runIds.length), dash: ri > 0 });
         });
         for (const q of ser) for (let i = 0; i < q.v.length; i++) if (q.v[i] > hi) hi = q.v[i];
         if (h) for (let i = 0; i < h.v.length; i++) if (h.v[i] > hi) hi = h.v[i];
@@ -239,8 +239,8 @@
         }
         const cm = app.dateMs;
         if (cm !== null) {
-          ctx.fillStyle = th.accent;
-          ctx.globalAlpha = 0.5;
+          ctx.fillStyle = th.ink2;
+          ctx.globalAlpha = 0.4;
           ctx.fillRect(Math.round(X(cm)), py0, 1, py1 - py0);
           ctx.globalAlpha = 1;
         }
@@ -268,7 +268,7 @@
     runIds.forEach((rid, n) => {
       const r = d.runs[rid];
       const v = r?.vectors[name];
-      if (v) out.push({ t: r.t, v: v.v, color: runColor(Math.max(0, s.runs.findIndex((x) => x.id === rid))), label: s.runs.find((x) => x.id === rid)?.name ?? rid, dash: n ? [5, 3] : undefined });
+      if (v) out.push({ t: r.t, v: v.v, color: vectorColor(kw, Math.max(0, s.runs.findIndex((x) => x.id === rid)), runIds.length), label: s.runs.find((x) => x.id === rid)?.name ?? rid, dash: n ? [5, 3] : undefined });
     });
     const h = d.history[name];
     if (h) out.push({ t: h.t, v: h.v, color: chartTheme().ink2, label: 'history', dots: true });

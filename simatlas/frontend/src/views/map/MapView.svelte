@@ -7,7 +7,7 @@
   import { app } from '$lib/state/app.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import type { MapGeometry, MapRange, MapValues, WellsResponse, WellInfo } from '$lib/api/types';
-  import { chartTheme, colormap, defaultColormap } from '$lib/charts/colors';
+  import { chartTheme, colormap, defaultColormap, wellTypeColor, vectorFluid } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -128,8 +128,8 @@
     return m;
   });
 
-  function wellColor(w: WellInfo, th: ReturnType<typeof chartTheme>) {
-    return w.type === 'prod' ? th.cat[5] : w.type === 'winj' ? th.cat[0] : w.type === 'ginj' ? th.cat[7] : th.other;
+  function wellColor(w: WellInfo) {
+    return wellTypeColor(w.type);
   }
 
   $effect(() => {
@@ -210,12 +210,14 @@
     // wells
     if (showWells) {
       const bmax = bubQ.data?.max ?? 0;
+      const bf = bubbles === 'none' ? null : vectorFluid(bubbles);
+      const bcol = bf ? th.fluid[bf] : null;
       ctx.font = `11px ${th.fontFamily}`;
       for (const w of wells) {
         const exists = w.exists[app.step] === 1;
         if (!exists && app.step < w.first) continue;
         const open = w.open[app.step] === 1;
-        const col = wellColor(w, th);
+        const col = wellColor(w);
         const sel = app.well === w.name;
         const path = w.path;
         const n = path.length / 3;
@@ -239,11 +241,11 @@
           const rr = bubbles === 'WWCT' ? 4 + 18 * Math.min(1, bv) : 3 + 26 * Math.sqrt(Math.max(0, bv) / bmax);
           ctx.beginPath();
           ctx.arc(hx, hy, rr, 0, Math.PI * 2);
-          ctx.fillStyle = col;
-          ctx.globalAlpha = 0.35;
+          ctx.fillStyle = bcol ?? col;
+          ctx.globalAlpha = 0.3;
           ctx.fill();
           ctx.globalAlpha = 1;
-          ctx.strokeStyle = col;
+          ctx.strokeStyle = bcol ?? col;
           ctx.lineWidth = 1;
           ctx.stroke();
         }

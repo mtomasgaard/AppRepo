@@ -45,8 +45,10 @@
         ctx.fillStyle = v === 1 ? th.cat[5] : th.other;
         ctx.fillRect(L + s * cw, T + k * rh, Math.max(1, cw - 0.5), Math.max(1, rh - 0.5));
       }
-    ctx.fillStyle = th.accent;
-    ctx.fillRect(L + (app.step + 0.5) * cw - 1, T, 2, H - T - 4);
+    ctx.fillStyle = th.ink2;
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(Math.round(L + (app.step + 0.5) * cw), T, 1, H - T - 4);
+    ctx.globalAlpha = 1;
   });
 </script>
 

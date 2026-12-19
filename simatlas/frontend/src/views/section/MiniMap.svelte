@@ -6,7 +6,7 @@
   import { app } from '$lib/state/app.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import type { MapGeometry, MapValues, WellsResponse, WellInfo } from '$lib/api/types';
-  import { chartTheme, colormap, defaultColormap } from '$lib/charts/colors';
+  import { chartTheme, colormap, defaultColormap, wellTypeColor } from '$lib/charts/colors';
   import { valueImage, quadPaths, setAffine, setLocal, toScreen, toLocal, locate, type View } from '../map/mapDraw';
   import { sec } from './sectionState.svelte';
 
@@ -105,7 +105,7 @@
     for (const w of wells) {
       const [x, y] = toScreen(v, ...wellXY(w));
       const on = chain.has(w.name);
-      ctx.fillStyle = w.type === 'prod' ? th.cat[5] : th.cat[0];
+      ctx.fillStyle = wellTypeColor(w.type);
       ctx.strokeStyle = th.page;
       ctx.lineWidth = 1;
       ctx.beginPath();

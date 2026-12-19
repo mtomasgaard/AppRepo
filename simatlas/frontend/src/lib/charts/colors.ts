@@ -5,6 +5,8 @@
  *   const lut = colormap('turbo');   // Uint8Array(256 * 3)
  *   defaultColormap('SWAT', false)   // 'water'
  *   runColor(i)                      // categorical colour of the i-th run
+ *   vectorFluid('FOPR')              // 'oil' (summary keyword -> fluid, null for pressure etc.)
+ *   fluidColor('gas')                // gas red; wellTypeColor('winj') water blue
  */
 import { app } from '$lib/state/app.svelte';
 
@@ -22,6 +24,8 @@ export interface ChartTheme {
   accent: string;
   cat: string[];
   other: string;
+  /** fluid colours by meaning: oil green, water blue, gas red, water injection light blue */
+  fluid: Record<Fluid, string>;
   mark: string;
   divNeg: string;
   divMid: string;
@@ -51,6 +55,7 @@ export function chartTheme(): ChartTheme {
     accent: v('--accent'),
     cat: Array.from({ length: 8 }, (_, i) => v(`--cat-${i + 1}`)),
     other: v('--cat-other'),
+    fluid: { oil: v('--fl-oil'), water: v('--fl-water'), gas: v('--fl-gas'), inj: v('--fl-inj'), liquid: v('--fl-liquid') },
     mark: v('--mark'),
     divNeg: v('--div-neg'),
     divMid: v('--div-mid'),
@@ -69,6 +74,43 @@ export function resetTheme(): void {
 export function runColor(i: number): string {
   const c = chartTheme().cat;
   return c[i % c.length];
+}
+
+export type Fluid = 'oil' | 'water' | 'gas' | 'inj' | 'liquid';
+
+/**
+ * Fluid of an Eclipse summary keyword: the second letter is the phase (FOPR, WWCT, GGOR, FLPR).
+ * Water injection (xWIR, xWIT) is 'inj'; pressures, ratios of other things and unknown names are null.
+ */
+export function vectorFluid(kw: string): Fluid | null {
+  const k = kw.split(':')[0].toUpperCase().replace(/H$/, '');
+  if (k.length < 3 || !'FWGRCBS'.includes(k[0])) return null;
+  const ph = k[1];
+  const rest = k.slice(2);
+  if (ph === 'O') return 'oil';
+  if (ph === 'W') return /^I[RT]/.test(rest) ? 'inj' : 'water';
+  if (ph === 'G') return 'gas';
+  if (ph === 'L') return 'liquid';
+  return null;
+}
+
+export function fluidColor(f: Fluid): string {
+  return chartTheme().fluid[f];
+}
+
+/** Well symbol colour: producer oil green, water injector water blue, gas injector gas red. */
+export function wellTypeColor(type: string): string {
+  const th = chartTheme();
+  return type === 'prod' ? th.fluid.oil : type === 'winj' ? th.fluid.water : type === 'ginj' ? th.fluid.gas : th.other;
+}
+
+/**
+ * Line colour of a summary vector for a run: with one run shown, the vector's fluid colour (an oil
+ * rate is green); when runs are compared, the run's own colour, so each run keeps one colour.
+ */
+export function vectorColor(kw: string, runIndex: number, runsShown: number): string {
+  const f = runsShown === 1 ? vectorFluid(kw) : null;
+  return f ? fluidColor(f) : runColor(runIndex);
 }
 
 // ---------------------------------------------------------------- colour maps

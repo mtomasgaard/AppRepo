@@ -67,7 +67,7 @@
       liq.push({ t: fc.t, v: fc.base.liquid, color: th.ink3, label: 'Injection held', width: 1.6, dash: [6, 4] });
       liq.push({ t: fc.t, v: fc.scenario.liquid, color: th.accent, label: 'Scenario', width: 2 });
       oil.push({ t: fc.t, v: fc.base.oil, color: th.ink3, label: 'Injection held', width: 1.6, dash: [6, 4] });
-      oil.push({ t: fc.t, v: fc.scenario.oil, color: th.cat[5], label: 'Scenario', width: 2 });
+      oil.push({ t: fc.t, v: fc.scenario.oil, color: th.fluid.oil, label: 'Scenario', width: 2 });
     }
     return { liq, oil };
   });
@@ -116,7 +116,7 @@
         if (w < 0.02 * fmax) continue;
         const focus = hoverWell === null || hoverWell === f.injectors[i] || hoverWell === f.producers[j];
         const m = mult[f.injectors[i]] ?? 1;
-        ctx.strokeStyle = m > 1.001 ? th.cat[5] : m < 0.999 ? th.cat[1] : th.cat[0];
+        ctx.strokeStyle = m > 1.001 ? th.fluid.water : m < 0.999 ? th.cat[1] : th.fluid.inj;
         ctx.globalAlpha = (focus ? 0.25 + 0.65 * (w / fmax) : 0.06) * (m === 0 ? 0.3 : 1);
         ctx.lineWidth = 1 + 6 * (w / fmax);
         const [ax, ay] = P(f.injXY[i * 2], f.injXY[i * 2 + 1]);
@@ -132,7 +132,7 @@
     ctx.textBaseline = 'middle';
     for (let j = 0; j < np; j++) {
       const [x, y] = P(f.prodXY[j * 2], f.prodXY[j * 2 + 1]);
-      ctx.fillStyle = th.cat[5];
+      ctx.fillStyle = th.fluid.oil;
       ctx.beginPath();
       ctx.arc(x, y, 4, 0, Math.PI * 2);
       ctx.fill();
@@ -143,7 +143,7 @@
     }
     for (let i = 0; i < ni; i++) {
       const [x, y] = P(f.injXY[i * 2], f.injXY[i * 2 + 1]);
-      ctx.fillStyle = th.cat[0];
+      ctx.fillStyle = th.fluid.water;
       ctx.beginPath();
       ctx.moveTo(x, y - 6);
       ctx.lineTo(x + 5.5, y + 4);

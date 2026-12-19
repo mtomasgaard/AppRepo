@@ -8,7 +8,7 @@
   import { app } from '$lib/state/app.svelte';
   import { createQuery } from '$lib/api/query.svelte';
   import type { MapRange, WellsResponse } from '$lib/api/types';
-  import { chartTheme, colormap, defaultColormap, categoricalRgb } from '$lib/charts/colors';
+  import { chartTheme, colormap, defaultColormap, categoricalRgb, wellTypeColor } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import ColorBar from '$lib/charts/ColorBar.svelte';
   import RangeSlider from '$lib/ui/RangeSlider.svelte';
@@ -200,7 +200,7 @@
       for (const w of ws) {
         const n = w.path.length / 3;
         if (!n) continue;
-        const color = w.type === 'prod' ? th.cat[5] : w.type === 'winj' ? th.cat[0] : w.type === 'ginj' ? th.cat[7] : th.other;
+        const color = wellTypeColor(w.type);
         const pts: [number, number, number][] = [];
         for (let i = 0; i < n; i++) pts.push(project(F, w.path[i * 3], w.path[i * 3 + 1], (zc - w.path[i * 3 + 2]) * v3.vex));
         const head = project(F, w.path[0], w.path[1], ztop);

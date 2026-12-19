@@ -39,11 +39,11 @@
     const th = chartTheme();
     const p = r?.plt;
     if (!p) return [];
-    if (phase === 'gas') return [{ v: Math.max(0, p.grat[i]), color: th.cat[7], label: 'gas' }];
-    if (inj) return [{ v: Math.max(0, -p.wrat[i]), color: th.cat[0], label: 'water injected' }];
+    if (phase === 'gas') return [{ v: Math.max(0, p.grat[i]), color: th.fluid.gas, label: 'gas' }];
+    if (inj) return [{ v: Math.max(0, -p.wrat[i]), color: th.fluid.inj, label: 'water injected' }];
     return [
-      { v: Math.max(0, p.orat[i]), color: th.cat[5], label: 'oil' },
-      { v: Math.max(0, p.wrat[i]), color: th.cat[0], label: 'water' },
+      { v: Math.max(0, p.orat[i]), color: th.fluid.oil, label: 'oil' },
+      { v: Math.max(0, p.wrat[i]), color: th.fluid.water, label: 'water' },
     ];
   }
   const total = (r: typeof A, i: number) => parts(r, i).reduce((a, b) => a + b.v, 0);
@@ -180,8 +180,10 @@
     ctx.fillText('0', M.l - 4, y(0));
     if (app.dateMs != null) {
       const cx = x(app.dateMs);
-      ctx.fillStyle = th.accent;
-      ctx.fillRect(cx - 1, 4, 2, SH - 22);
+      ctx.fillStyle = th.ink2;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(Math.round(cx), 4, 1, SH - 22);
+      ctx.globalAlpha = 1;
     }
   });
 
@@ -192,9 +194,9 @@
     if (i < 0 || i >= n) return void (tip = null);
     const p = A.plt;
     const rows: TipRow[] = [
-      { label: 'oil', value: fmt.num(p.orat[i]), color: chartTheme().cat[5] },
-      { label: 'water', value: fmt.num(p.wrat[i]), color: chartTheme().cat[0] },
-      { label: 'gas', value: fmt.num(p.grat[i]), color: chartTheme().cat[7] },
+      { label: 'oil', value: fmt.num(p.orat[i]), color: chartTheme().fluid.oil },
+      { label: 'water', value: fmt.num(p.wrat[i]), color: chartTheme().fluid.water },
+      { label: 'gas', value: fmt.num(p.grat[i]), color: chartTheme().fluid.gas },
     ];
     const z = A.zone[i];
     if (A.open && !A.open[i]) rows.push({ label: 'status', value: 'shut' });

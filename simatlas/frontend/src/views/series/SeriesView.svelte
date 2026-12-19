@@ -22,7 +22,7 @@
   import { createQuery } from '$lib/api/query.svelte';
   import type { Catalogue, EnsembleSeries, SeriesResponse } from '$lib/api/types';
   import LineChart, { type Series } from '$lib/charts/LineChart.svelte';
-  import { runColor, chartTheme } from '$lib/charts/colors';
+  import { runColor, vectorColor, chartTheme } from '$lib/charts/colors';
   import { pickStep } from '$lib/state/time';
 
   const s = $derived(app.summary!);
@@ -98,7 +98,7 @@
           const r = d.runs[rid];
           const v = r?.vectors[name];
           if (!v) return;
-          const color = multiEnt ? th.cat[ei % 8] : runColor(runIdx(rid));
+          const color = multiEnt ? th.cat[ei % 8] : ed ? runColor(runIdx(rid)) : vectorColor(kw, runIdx(rid), runIds.length);
           series.push({
             t: v.t ?? r.t,
             v: v.v,

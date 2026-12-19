@@ -93,6 +93,8 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 | 12c | Ensembles: runs tagged `ensemble` / `realization` in run.json (`Project.ensembles()`); `api/endpoints_ensemble.py` (`ensemble_series` fans, `ensemble_map` / `ensemble_map_range` mean / P10 / P50 / P90 / spread / std per column, `ensemble_kpis`); Shell ensemble + statistic pickers (`app.ens`, `app.ensStat`); Series fans (band, P50, mean, optional realisations), Compare distribution row (dot per realisation, click = run A) + fan, Map statistic (dynamic properties only); `convert --ensemble/--realization`, `convert-ensemble` (glob, FMU `realization-N`); sample `synthetic-ens` (base + 40 prior realisations, 7 s, 0.7 GB) | done |
 | 12d | WebGL2 fast path for 3D (CPU renderer stays: fallback + context loss) | todo |
 | 12e | Saved views (bookmarks of app state) and report export (PNG per view) | todo |
+| 13 | Design review from DashAtlas (`dashatlas/docs/plot-review-proposal.md`): Basin palette and warm neutrals in `app.css`; fluid colours `--fl-oil/water/gas/inj/liquid` (oil green, water blue, gas red) in `colors.ts` (`vectorFluid`, `fluidColor`, `wellTypeColor`, `vectorColor`); wells on map / section / 3D / mini-map by type; PLT and injection scenario by fluid; one run shown → the line takes the vector's fluid colour, several runs → run colours; `LineChart`: neutral date cursor behind the data, value dots at the cursor (≤ 4 lines), lighter history dots, unit in ink-2, `refs` reference lines (A − B has `A = B`) | done |
+| 13b | Next: tile subtitles, last-value labels, a WCT limit line on water-cut charts, focus + context when many runs | todo |
 
 ## How to verify
 

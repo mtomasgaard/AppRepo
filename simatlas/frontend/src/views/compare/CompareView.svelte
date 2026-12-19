@@ -291,6 +291,7 @@
         xDomain={zoom} onpick={(ms) => pickStep(ms)} onzoom={(z) => (zoom = z)} />
       {#if diffSeries.length}
         <LineChart series={diffSeries} height={diffH} title="A − B" unit={sq.data?.units[vec] ?? ''} cursorMs={app.dateMs} xDomain={zoom}
+          refs={[{ v: 0, label: 'A = B' }]}
           onpick={(ms) => pickStep(ms)} onzoom={(z) => (zoom = z)} />
       {:else if runIds.length > 1}
         <p class="hint">Shift-click a second run in the table to see A − B.</p>

@@ -4,7 +4,7 @@
   import { createQuery } from '$lib/api/query.svelte';
   import type { SeriesResponse } from '$lib/api/types';
   import LineChart, { type Series } from '$lib/charts/LineChart.svelte';
-  import { runColor, chartTheme } from '$lib/charts/colors';
+  import { runColor, vectorColor, chartTheme } from '$lib/charts/colors';
   import IconButton from '$lib/ui/IconButton.svelte';
   import { pickStep } from '$lib/state/time';
 
@@ -51,7 +51,7 @@
     runIds.forEach((rid, n) => {
       const r = d.runs[rid];
       const v = r?.vectors[name];
-      if (v) out.push({ t: r.t, v: v.v, color: runColor(idxOf(rid)), label: runs.find((x) => x.id === rid)?.name ?? rid, width: n ? 1.4 : 1.8, dash: n ? [5, 3] : undefined });
+      if (v) out.push({ t: r.t, v: v.v, color: vectorColor(kw, idxOf(rid), runIds.length), label: runs.find((x) => x.id === rid)?.name ?? rid, width: n ? 1.4 : 1.8, dash: n ? [5, 3] : undefined });
     });
     const h = d.history[name];
     if (h) out.push({ t: h.t, v: h.v, color: chartTheme().ink2, label: 'history', dots: true });
