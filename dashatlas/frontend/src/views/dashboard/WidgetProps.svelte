@@ -130,6 +130,8 @@
             <NumberField label={o.label} value={optVal(o) as number} min={o.min} max={o.max} step={o.step ?? 'any'} onchange={(v) => dash.setOpt(w.id, o.key, v ?? o.default)} />
           {:else if o.type === 'select'}
             <Select label={o.label} value={String(optVal(o))} options={(o.options ?? []).map(([v, l]) => ({ value: v, label: l }))} onchange={(v) => dash.setOpt(w.id, o.key, v)} />
+          {:else if o.type === 'column'}
+            <Select label={o.label} value={String(optVal(o) ?? '')} options={[NONE, ...colsFor(w.dataset, 'cat')]} onchange={(v) => dash.setOpt(w.id, o.key, v || undefined)} />
           {:else if o.type === 'json'}
             <label class="f col"><span>{o.label}</span>
               <textarea class="json" rows="12" spellcheck="false" value={JSON.stringify(optVal(o) ?? {}, null, 1)} onchange={(e) => setJson(o, e.currentTarget.value)}></textarea>

@@ -43,3 +43,31 @@ def test_filters_calc_and_colours(cv):
     assert d["filters"] == [{"col": "platform", "kind": "set", "values": ["A"]}]
     assert d["colors"] == {"platform": {"A": "orange"}}
     assert [c["name"] for c in d["calc"]] == ["hcpv"]
+
+
+def test_round2_options_are_checked(cv):
+    t = cv.add_widget(kind="plot", plot="scatter", dataset="logs", bind={"x": "PHIE", "y": "SW"}, options={"trellis": "zone"},
+                      subtitle="v/v · per zone")
+    assert t["opts"]["trellis"] == "zone" and t["subtitle"] == "v/v · per zone"
+    with pytest.raises(OpError, match="trellis takes a category column of logs"):
+        cv.add_widget(kind="plot", plot="scatter", dataset="logs", bind={"x": "PHIE", "y": "SW"}, options={"trellis": "PHIE"})
+    cv.update_widget(t["id"], subtitle="")
+    assert "subtitle" not in next(w for w in cv.doc["pages"][0]["widgets"] if w["id"] == t["id"])
+    tb = cv.add_widget(kind="table", dataset="wells", bind={"columns": ["well", "cum_oil"]},
+                       options={"bars": ["cum_oil"], "spark": {"dataset": "production", "key": "well", "x": "date", "y": "oil_rate"}})
+    assert tb["opts"]["bars"] == ["cum_oil"]
+    with pytest.raises(OpError, match="numeric columns"):
+        cv.add_widget(kind="table", dataset="wells", options={"bars": ["platform"]})
+    with pytest.raises(OpError, match="not among the table's columns"):
+        cv.add_widget(kind="table", dataset="wells", bind={"columns": ["well"]}, options={"bars": ["cum_oil"]})
+    with pytest.raises(OpError, match="category column of both"):
+        cv.add_widget(kind="table", dataset="wells", options={"spark": {"dataset": "logs", "key": "zone", "x": "md", "y": "GR"}})
+
+
+def test_round2_plots_take_their_samples(cv):
+    for pid in ("pareto", "bullet", "dumbbell", "ridgeline", "cashflow", "typewell", "daysdepth", "vpc", "shf", "section"):
+        p = cv.describe_plot(pid)
+        w = cv.add_widget(kind="plot", plot=pid, dataset=p["sample"]["dataset"])
+        assert w["bind"], pid
+    r = cv.find("drilling days vs depth against the offsets")
+    assert r["2_template"][0]["plot"] == "daysdepth"

@@ -109,6 +109,13 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   (your text; `"none"` hides the title) and `legend: "off"`. Use them instead of technical
   column names: `"options": {"xtitle": "Oil rate, Sm3/d"}`. On `add_custom_plot` pass them in
   `options`; a spec encoding's `title` works as well.
+- **Trellis:** every 2D plot takes `"options": {"trellis": "zone"}` (a category column of its
+  dataset): the plot once per category, small multiples with one shared legend, up to 24 panels.
+  Each panel scales to its own data.
+- **Tables that read at a glance:** a table's `"options": {"bars": ["cum_oil"]}` draws those numeric
+  columns as in-cell bars; `"spark": {"dataset": "production", "key": "well", "x": "date", "y": "oil_rate"}`
+  adds a trend column per row (joined on a category column both datasets have). One table like
+  this often beats a row of KPI tiles.
 - **Subtitle:** `subtitle` on any tile but an image is a short line after the title in lighter ink:
   the measure, unit or filter (`"subtitle": "Sm3/d · producers"`). Keep the title short and put
   that detail here rather than in the title; `update_widget` with `"subtitle": ""` removes it.

@@ -28,7 +28,7 @@ also has a sample binding, so the Library page and the palette show it with real
 | Details visualization, "limit data using marking" | per-widget *Limit to marked* switch |
 | Text area, KPI chart, cross table | text, KPI, table and cross-table widgets |
 | Pages | dashboard pages (tabs) |
-| Trellis | *Split by* role on line, scatter and histogram (small multiples); for every plot: planned (plot round 2) |
+| Trellis | *Split by* role on line, scatter and histogram (small multiples); `options.trellis` on every 2D plot: one panel per category, one shared legend (panels on their own scales) |
 
 Spotfire docs: a details visualization shows what is marked in its master; marking has a
 resolution of rows; by default a visualization follows its page's filtering. Sources:

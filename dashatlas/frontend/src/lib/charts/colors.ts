@@ -33,6 +33,8 @@ export interface ChartTheme {
   semantic?: boolean;
   /** a tile's look options that every plot honours: no legend, own axis titles ('' hides one) */
   look?: { legend?: boolean; xTitle?: string; yTitle?: string };
+  /** trellis panels: frame() hands its category legend here instead of drawing it (one shared legend) */
+  legendSink?: (items: { label: string; color: string; kind?: 'dot' | 'line' | 'box' | 'dash' }[]) => void;
 }
 
 const cache = new Map<string, ChartTheme>();

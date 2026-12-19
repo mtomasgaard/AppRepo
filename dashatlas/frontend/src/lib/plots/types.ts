@@ -25,7 +25,8 @@ export interface RoleDef {
 export interface OptDef {
   key: string;
   label: string;
-  type: 'bool' | 'number' | 'select' | 'text' | 'json';
+  /** column: a category column of the tile's dataset (trellis) */
+  type: 'bool' | 'number' | 'select' | 'text' | 'json' | 'column';
   default: unknown;
   options?: [string, string][];
   min?: number;

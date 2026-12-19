@@ -13,6 +13,7 @@
   import { app } from '$lib/state/app.svelte';
   import type { Binding, Hit, Model, PlotCtx, PlotDef, Selection, Side, View } from './types';
   import { lookOf } from './registry';
+  import { trellis } from './trellis';
 
   interface Props {
     def: PlotDef;
@@ -47,7 +48,8 @@
   // load what the plot reads, what the filters read and what links the marking
   $effect(() => {
     const own = (ds: string) => data.whereFor(ds, where).map((f) => f.col);
-    const jobs: [string, string[]][] = [[dataset, [...names(bind), ...data.filterColumns(dataset), ...own(dataset)]]];
+    const tr = typeof opts.trellis === 'string' && opts.trellis ? [opts.trellis] : [];
+    const jobs: [string, string[]][] = [[dataset, [...names(bind), ...tr, ...data.filterColumns(dataset), ...own(dataset)]]];
     for (const [ds, c] of data.markingNeeds(dataset)) jobs.push([ds, [c]]);
     if (dataset2) {
       jobs.push([dataset2, [...names(bind2), ...data.filterColumns(dataset2), ...own(dataset2)]]);
@@ -97,6 +99,9 @@
     if (missing.length) return { draw() {}, empty: `Bind ${missing.map((r) => r.label.toLowerCase()).join(', ')}` };
     if (names(bind).some((n) => !data.col(dataset, n))) return null; // loading
     if (dataset2 && names(bind2).some((n) => !data.col(dataset2!, n))) return null;
+    const tname = typeof opts.trellis === 'string' ? opts.trellis : '';
+    if (tname && !data.meta(dataset)!.columns.some((c) => c.name === tname)) return { draw() {}, empty: `No column "${tname}" to trellis by` };
+    if (tname && !data.col(dataset, tname)) return null; // loading
     const base = themed(chartTheme(), palette, colors, semantic);
     const look = lookOf(opts);
     const theme = look ? { ...base, look } : base;
@@ -107,7 +112,8 @@
       second: dataset2 && data.meta(dataset2) ? side(dataset2, bind2, false) : null,
       theme,
     };
-    return def.build(ctx);
+    const tcol = tname ? data.col(dataset, tname) : undefined;
+    return tcol?.kind === 'cat' ? trellis(def, ctx, tcol) : def.build(ctx);
   }
 
   // draw

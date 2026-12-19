@@ -350,6 +350,10 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
     if (look.xTitle !== undefined) spec = { ...spec, x: { ...spec.x, label: look.xTitle || undefined } };
     if (look.yTitle !== undefined) spec = { ...spec, y: { ...spec.y, label: look.yTitle || undefined } };
   }
+  if (th.legendSink && spec.legend?.length) {
+    th.legendSink(foldLegend(spec.legend, th) ?? []);
+    spec = { ...spec, legend: undefined };
+  }
   const legend = foldLegend(spec.legend, th);
   g.font = FONT_TICK;
   // y tick labels decide the left margin

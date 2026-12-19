@@ -21,12 +21,16 @@ export const LEGEND_OPT: OptDef = { key: 'legend', label: 'Legend', type: 'selec
 /** Axis titles, for plots with x / y axes: empty is the plot's own (the column), `none` hides it. */
 export const XTITLE_OPT: OptDef = { key: 'xtitle', label: 'X axis title', type: 'text', default: '' };
 export const YTITLE_OPT: OptDef = { key: 'ytitle', label: 'Y axis title', type: 'text', default: '' };
+/** Trellis: the plot once per category of a column (small multiples), for every plot but the 3D ones. */
+export const TRELLIS_OPT: OptDef = { key: 'trellis', label: 'Trellis by', type: 'column', default: '' };
+const NO_TRELLIS = new Set(['scene3d', 'scatter3d']);
 /** plots without plain x / y axes (no axis-title options) */
 const NO_AXES = new Set(['treemap', 'parallel', 'corrmatrix', 'splom', 'ternary', 'map', 'contour', 'scene3d', 'scatter3d', 'rose', 'stereonet', 'logtrack', 'correlation', 'spider', 'tornadomc', 'variogram']);
 
 function withCommon(p: PlotDef): PlotDef {
   const have = new Set((p.options ?? []).map((o) => o.key));
-  const add = [COLORMAP_OPT, LEGEND_OPT, ...(NO_AXES.has(p.id) ? [] : [XTITLE_OPT, YTITLE_OPT])].filter((o) => !have.has(o.key));
+  const add = [COLORMAP_OPT, LEGEND_OPT, ...(NO_AXES.has(p.id) ? [] : [XTITLE_OPT, YTITLE_OPT]), ...(NO_TRELLIS.has(p.id) ? [] : [TRELLIS_OPT])]
+    .filter((o) => !have.has(o.key));
   return add.length ? { ...p, options: [...(p.options ?? []), ...add] } : p;
 }
 

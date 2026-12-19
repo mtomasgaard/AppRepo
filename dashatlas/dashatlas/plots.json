@@ -295,6 +295,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -401,6 +407,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -485,6 +497,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -614,6 +632,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -722,6 +746,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -817,6 +847,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -911,6 +947,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -990,6 +1032,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -1073,6 +1121,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -1173,6 +1227,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -1246,6 +1306,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -1309,6 +1375,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -1371,6 +1443,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -1440,6 +1518,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -1524,6 +1608,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -1611,6 +1701,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -1689,6 +1785,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -1788,6 +1890,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -1880,6 +1988,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -2005,6 +2119,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -2127,6 +2247,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -2216,6 +2342,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -2297,6 +2429,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -2420,6 +2558,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -2497,6 +2641,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -2588,6 +2738,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -2687,6 +2843,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -2800,6 +2962,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -2924,6 +3092,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -3021,6 +3195,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -3136,6 +3316,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -3243,6 +3429,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -3332,6 +3524,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -3414,6 +3612,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -3509,6 +3713,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -3611,6 +3821,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -3735,6 +3951,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -3826,6 +4048,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -3925,6 +4153,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -4014,6 +4248,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -4114,6 +4354,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -4189,6 +4435,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -4291,6 +4543,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -4379,6 +4637,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -4471,6 +4735,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -4609,6 +4879,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -4694,6 +4970,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -5002,6 +5284,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -5077,6 +5365,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -5162,6 +5456,12 @@
       "auto",
       "off"
      ]
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -5270,6 +5570,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -5364,6 +5670,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -5471,6 +5783,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -5600,6 +5918,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],
@@ -5747,6 +6071,12 @@
      "label": "Y axis title",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
+     "default": ""
     }
    ],
    "sample": {
@@ -5828,6 +6158,12 @@
      "key": "ytitle",
      "label": "Y axis title",
      "type": "text",
+     "default": ""
+    },
+    {
+     "key": "trellis",
+     "label": "Trellis by",
+     "type": "column",
      "default": ""
     }
    ],

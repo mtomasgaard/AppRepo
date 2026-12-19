@@ -64,7 +64,11 @@ WIDGET_OPTIONS = {
              {"key": "align", "type": "select", "choices": ["left", "center", "right"], "default": "left"},
              {"key": "valign", "type": "select", "choices": ["top", "middle", "bottom"], "default": "top"}],
     "image": [{"key": "fit", "type": "select", "choices": ["contain", "cover"], "default": "contain"}],
+    "table": [{"key": "bars", "type": "json", "default": []}, {"key": "spark", "type": "json", "default": None}],
 }
+TABLE_HELP = ("bars: numeric columns of the table drawn as in-cell bars (scaled to the largest value in view), e.g. [\"cum_oil\"]; "
+              "spark: a trend column per row from another dataset joined on a category column both have, "
+              "{\"dataset\": \"production\", \"key\": \"well\", \"x\": \"date\", \"y\": \"oil_rate\"}.")
 KPI_HELP = ("value: a number column (sum / mean / ...) or a category column (agg count or distinct: how many wells ...); "
             "x: a date or number column gives a sparkline and, with at last, the latest step; format auto / int / dec1 / dec2 / pct (a fraction "
             "shown as %) / compact; unit and caption replace the column's unit and the 'sum of column' line. With x and at last, a chip shows "
@@ -597,6 +601,8 @@ class Canvas:
             out = {"kind": plot, "roles": WIDGET_ROLES.get(plot, []), "options": WIDGET_OPTIONS.get(plot, []), "size": list(SIZE[plot])}
             if plot == "kpi":
                 out["help"] = KPI_HELP
+            if plot == "table":
+                out["help"] = TABLE_HELP
             if plot == "text":
                 out["help"] = (f"markdown (# heading, **bold**, - lists); live values {{{{fn(column)}}}} with fn in {list(LIVE_FUNCS)} on the "
                                "text's dataset follow the filters; add_heading makes a title tile")
@@ -729,6 +735,8 @@ class Canvas:
             wd["title"] = title or {"kpi": "KPI", "table": "Table", "crosstab": "Cross table", "filter": "Filters"}[kind]
             if kind == "kpi":
                 self._check_kpi(wd)
+            if kind == "table":
+                self._check_table(wd)
         if where:
             if kind in ("image", "section", "filter"):
                 raise OpError(f"a {kind} tile takes no where")
@@ -737,6 +745,7 @@ class Canvas:
             wd["limit"] = True
         self._looks(wd, frame, hide_title, locked, subtitle)
         if kind == "plot":
+            self._check_column_opts(wd)
             wd["origin"] = origin or "library"
         for d in (wd.get("dataset"), wd.get("dataset2")):
             self._use_source(d)
@@ -801,6 +810,38 @@ class Canvas:
                 out.append({"col": col, "kind": "range", "min": lo, "max": hi})
         return out
 
+    def _check_table(self, wd: dict) -> None:
+        o = wd.get("opts") or {}
+        cols = self.columns(wd["dataset"])
+        shown = (wd.get("bind") or {}).get("columns") or []
+        shown = shown if isinstance(shown, list) else [shown]
+        bars = o.get("bars")
+        if bars:
+            if not isinstance(bars, list) or not all(isinstance(b, str) for b in bars):
+                raise OpError("bars takes a list of column names, e.g. [\"cum_oil\"]")
+            nums = [n for n, c in cols.items() if c.get("kind") == "num"]
+            bad = [b for b in bars if b not in nums]
+            if bad:
+                raise OpError(f"bars takes numeric columns of {wd['dataset']}: {bad} are not; numeric: {nums}")
+            hidden = [b for b in bars if shown and b not in shown]
+            if hidden:
+                raise OpError(f"bars {hidden} are not among the table's columns {shown}: add them to bind.columns")
+        sp = o.get("spark")
+        if sp:
+            if not isinstance(sp, dict) or not all(sp.get(k) for k in ("dataset", "key", "x", "y")):
+                raise OpError("spark takes {dataset, key, x, y}: " + TABLE_HELP)
+            other = self.columns(sp["dataset"]) if sp["dataset"] in self.datasets else None
+            if other is None:
+                raise OpError(f"spark: no dataset {sp['dataset']!r}; datasets: {sorted(self.datasets)}")
+            keys = [n for n, c in other.items() if c.get("kind") == "cat" and cols.get(n, {}).get("kind") == "cat"]
+            if sp["key"] not in keys:
+                raise OpError(f"spark key must be a category column of both {wd['dataset']} and {sp['dataset']}: {keys or 'none in common'}")
+            if other.get(sp["x"], {}).get("kind") not in ("num", "date"):
+                raise OpError(f"spark x must be a date or number column of {sp['dataset']}")
+            if other.get(sp["y"], {}).get("kind") != "num":
+                raise OpError(f"spark y must be a numeric column of {sp['dataset']}")
+            self._use_source(sp["dataset"])
+
     def _check_kpi(self, wd: dict) -> None:
         v = (wd.get("bind") or {}).get("value")
         agg = (wd.get("opts") or {}).get("agg", "sum")
@@ -808,6 +849,15 @@ class Canvas:
             raise OpError(f"{v!r} is a category column: a KPI on it counts (options.agg count or distinct), not {agg!r}")
         if agg == "distinct" and not v:
             raise OpError("agg distinct counts the different values of a column: bind value")
+
+    def _check_column_opts(self, wd: dict) -> None:
+        """options that name a column (trellis): a category column of the tile's dataset"""
+        t = (wd.get("opts") or {}).get("trellis")
+        if not t:
+            return
+        cats = [n for n, c in self.columns(wd.get("dataset") or "").items() if c.get("kind") == "cat"]
+        if t not in cats:
+            raise OpError(f"trellis takes a category column of {wd.get('dataset')}: {cats}")
 
     def _looks(self, wd: dict, frame: str | None, hide_title: bool | None, locked: bool | None, subtitle: str | None = None) -> None:
         if subtitle is not None:
@@ -887,6 +937,10 @@ class Canvas:
             out = self._brief(w)
         if w["kind"] == "kpi":
             self._check_kpi(w)
+        if w["kind"] == "table":
+            self._check_table(w)
+        if w["kind"] == "plot":
+            self._check_column_opts(w)
         for d in (w.get("dataset"), w.get("dataset2")):
             self._use_source(d)
         return out
@@ -1308,6 +1362,7 @@ class Canvas:
         if where:
             wd["where"] = self._check_where(wd, where)
         self._looks(wd, frame, hide_title, None, subtitle)
+        self._check_column_opts(wd)
         self._use_source(dataset)
         self._place(pg, wd, x, y)
         self._note("add_custom_plot", dict(dataset=dataset, title=title), f"added custom plot {wd['id']}")
@@ -1654,6 +1709,8 @@ class Canvas:
                         self._check_where(w, w["where"])
                     if w["kind"] == "kpi":
                         self._check_kpi(w)
+                    if w["kind"] == "table" and w.get("dataset"):
+                        self._check_table(w)
                 except OpError as exc:
                     issues.append(f"{where}: {exc}")
                 if w["x"] < 0 or w["x"] + w["w"] > COLS:
