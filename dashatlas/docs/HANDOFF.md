@@ -39,8 +39,10 @@ Standing rules:
    - It holds the validated canvas operations: list/describe datasets and plots, get_dashboard,
      add/update/move/resize/remove widget, arrange, pages, filters, calculated columns, theme,
      category colours.
-   - It still has an `app` widget kind. **Remove it** and add `list_app_visuals` /
-     `add_app_visual` ops that wrap `source_visuals`.
+   - Tested in `tests/test_canvas_ops.py`; the whole-app widget kind has been removed.
+   - Still to add: `list_app_visuals` / `add_app_visual` ops wrapping `source_visuals`. They
+     belong in the service, which has the api; they should add `doc.sources` as
+     `dash.addVisual` does.
    - Still to write:
      - `ai/tools.py`: provider-neutral `ToolSpec(name, description, JSON schema, fn, mutates)`.
      - `ai/providers/`:

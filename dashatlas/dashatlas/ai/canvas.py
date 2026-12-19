@@ -11,6 +11,9 @@ correct itself; the document never holds a binding the UI cannot draw.
     cv.resize_widget(wid["id"], w=12, h=10)
     new_doc = cv.doc
 
+Visuals of LogAtlas / SimAtlas are plot widgets on their datasets (``source_visuals``); the
+service adds them through ``add_widget`` and records the source in ``doc["sources"]``.
+
 The layout rules are the UI's (``model.svelte.ts``): a 24-column grid, rows of 30 px, gravity
 (tiles float up; a moved or resized tile pushes the others down).
 """
@@ -27,15 +30,11 @@ from typing import Any
 
 COLS = 24
 MAX_H = 80
-KINDS = ("plot", "text", "kpi", "table", "crosstab", "filter", "app")
-SIZE = {"plot": (8, 10), "text": (8, 3), "kpi": (4, 4), "table": (12, 9), "crosstab": (8, 8), "filter": (5, 10), "app": (12, 14)}
+KINDS = ("plot", "text", "kpi", "table", "crosstab", "filter")
+SIZE = {"plot": (8, 10), "text": (8, 3), "kpi": (4, 4), "table": (12, 9), "crosstab": (8, 8), "filter": (5, 10)}
 PALETTES = ("atlas", "ember", "forest", "lagoon", "dusk", "bloom")
 HUES = ("blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red")
 AGGS = ("sum", "mean", "max", "min", "count", "median", "last")
-APP_VIEWS = {
-    "simatlas": ("overview", "map", "view3d", "series", "wells", "section", "compare", "scenarios"),
-    "logatlas": ("overview", "map", "logs", "statistics", "spatial", "view3d", "gridqc"),
-}
 # roles of the non-plot widgets (same shape as a plot's roles)
 WIDGET_ROLES = {
     "kpi": [{"key": "value", "kind": "num", "required": False, "multi": False}, {"key": "x", "kind": "numdate", "required": False, "multi": False}],
@@ -106,7 +105,7 @@ def free_spot(widgets: list[dict], w: int, h: int) -> tuple[int, int]:
 
 
 class Canvas:
-    def __init__(self, doc: dict | None, *, catalog: dict, datasets: list[dict], apps: list[dict] | None = None, page: int = 0):
+    def __init__(self, doc: dict | None, *, catalog: dict, datasets: list[dict], page: int = 0):
         d = copy.deepcopy(doc) if doc else {}
         d.setdefault("format", "dashatlas/1")
         d.setdefault("name", "Untitled dashboard")
@@ -118,7 +117,6 @@ class Canvas:
         self.catalog = catalog
         self.plots = {p["id"]: p for p in catalog.get("plots", [])}
         self.datasets = {m["id"]: m for m in datasets}
-        self.apps = {a["id"]: a for a in (apps or [])}
         self.page = max(0, min(int(page or 0), len(d["pages"]) - 1))
         self.log: list[dict] = []
 
@@ -229,28 +227,6 @@ class Canvas:
             out[k] = v
         return out
 
-    def _check_app(self, app: dict | None) -> dict:
-        app = dict(app or {})
-        aid = app.get("id", "simatlas")
-        if self.apps and aid not in self.apps:
-            raise OpError(f"app must be one of {list(self.apps)}")
-        if aid not in APP_VIEWS:
-            raise OpError(f"app must be one of {list(APP_VIEWS)}")
-        info = self.apps.get(aid)
-        if info is not None and not info.get("available", True):
-            raise OpError(f"{aid} is not installed next to this host")
-        samples = [s["id"] for s in (info or {}).get("samples", [])]
-        if app.get("sample") and samples and app["sample"] not in samples:
-            raise OpError(f"{aid} sample must be one of {samples}")
-        if app.get("view") and app["view"] not in APP_VIEWS[aid]:
-            raise OpError(f"{aid} view must be one of {list(APP_VIEWS[aid])}")
-        out = {"id": aid, "view": app.get("view") or "map"}
-        if app.get("sample") or samples:
-            out["sample"] = app.get("sample") or samples[0]
-        if app.get("path"):
-            out["path"] = str(app["path"])
-        return out
-
     def _place(self, page: dict, w: dict, x: int | None, y: int | None) -> None:
         ws = [o for o in page["widgets"] if o is not w]
         if x is None and y is None:
@@ -264,7 +240,7 @@ class Canvas:
 
     @staticmethod
     def _brief(w: dict) -> dict:
-        keys = ("id", "kind", "title", "plot", "dataset", "bind", "dataset2", "bind2", "opts", "limit", "app", "x", "y", "w", "h")
+        keys = ("id", "kind", "title", "plot", "dataset", "bind", "dataset2", "bind2", "opts", "limit", "x", "y", "w", "h")
         out = {k: w[k] for k in keys if w.get(k) not in (None, {}, "", False)}
         if w.get("kind") == "text":
             out["text"] = (w.get("text") or "")[:120]
@@ -338,7 +314,7 @@ class Canvas:
                    options: dict | None = None, title: str | None = None, text: str | None = None,
                    x: int | None = None, y: int | None = None, w: int | None = None, h: int | None = None,
                    page: int | str | None = None, dataset2: str | None = None, bind2: dict | None = None,
-                   app: dict | None = None, limit: bool | None = None) -> dict:
+                   limit: bool | None = None) -> dict:
         args = dict(kind=kind, plot=plot, dataset=dataset, bind=bind, options=options, title=title, x=x, y=y, w=w, h=h, page=page)
         if kind not in KINDS:
             raise OpError(f"kind must be one of {list(KINDS)}")
@@ -377,9 +353,6 @@ class Canvas:
             wd["text"] = text or (f"## {title}" if title else "## Notes")
             if title and text:
                 wd["title"] = title
-        elif kind == "app":
-            wd["app"] = self._check_app(app)
-            wd["title"] = title or {"simatlas": "SimAtlas", "logatlas": "LogAtlas"}[wd["app"]["id"]]
         else:
             if not dataset:
                 raise OpError(f"a {kind} widget needs `dataset` (see list_datasets)")
@@ -396,7 +369,7 @@ class Canvas:
 
     def update_widget(self, id: str, title: str | None = None, plot: str | None = None, dataset: str | None = None,
                       bind: dict | None = None, options: dict | None = None, text: str | None = None, limit: bool | None = None,
-                      dataset2: str | None = None, bind2: dict | None = None, app: dict | None = None) -> dict:
+                      dataset2: str | None = None, bind2: dict | None = None) -> dict:
         args = dict(id=id, title=title, plot=plot, dataset=dataset, bind=bind, options=options, limit=limit)
         _, w = self._find(id)
         kind = w["kind"]
@@ -469,10 +442,6 @@ class Canvas:
             if kind != "text":
                 raise OpError("only text widgets have text")
             w["text"] = text
-        if app is not None:
-            if kind != "app":
-                raise OpError("only app widgets have an app")
-            w["app"] = self._check_app({**(w.get("app") or {}), **app})
         if limit is not None:
             if limit:
                 w["limit"] = True
