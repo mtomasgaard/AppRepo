@@ -84,8 +84,11 @@ Standing rules:
      `labels` for `values`, and names unknown keys (an agent's `{"col", "in": [...]}` was refused misleadingly).
    - `decline`, `ratecum`, `typewell`: history grey, fit in colour, forecast dashed, an EUR and b / Di chip,
      an economic limit line; type well P10/P50/P90 over faint wells.
-   - `pz`: the line to P/Z = 0 with GIIP labelled, an abandonment line. `hall`: slope segments with the
-     plugging / fracturing reading. `wctcum`: the 95 / 98 % water-cut limit and recovery at it.
+   - `hall`: DONE: early vs late slope (first / last 40 %) read as plugging (> 1.15), fracturing (< 0.87) or steady;
+     one well draws both slopes and a callout, several wells a ranked block lower right.
+     `wctcum`: DONE: a "WCT limit 95 %" line unless the tile sets its own refs (95 when the column is in %).
+     `spider`: DONE: up to 8 parameters named at their line ends (`buildLine(ctx, area, nameUpTo)`).
+     `pz` (GIIP line was there): an abandonment line still open.
    - `depthprofile`: the mud window (pore pressure, fracture gradient, overburden) shaded, casing shoes.
      `daysdepth`: plan vs actual, NPT shaded, casing points.
    - `map`, `contour`: north arrow, scale bar, E / N ticks, labelled index contours, faults heavy.

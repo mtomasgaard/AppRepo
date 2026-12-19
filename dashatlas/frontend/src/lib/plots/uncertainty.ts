@@ -302,7 +302,7 @@ export const UNCERTAINTY: PlotDef[] = [
     id: 'spider', name: 'Spider plot', group: 'uncertainty', glyph: 'spider', blurb: 'Output against % change of each input, one line per parameter',
     roles: [{ key: 'x', label: 'Input change', kind: 'num', required: true }, { key: 'y', label: 'Output', kind: 'num', required: true, multi: true }, { key: 'series', label: 'Parameter', kind: 'cat', required: true }],
     options: [{ key: 'agg', label: 'Aggregate', type: 'select', default: 'mean', options: [['mean', 'Mean'], ['sum', 'Sum']] }, { key: 'markers', label: 'Markers', type: 'bool', default: true }],
-    interaction: 'xy', sample: { dataset: 'spider', bind: { x: 'input_pct', y: ['stoiip'], series: 'parameter' } }, build: (c) => buildLine(c),
+    interaction: 'xy', sample: { dataset: 'spider', bind: { x: 'input_pct', y: ['stoiip'], series: 'parameter' } }, build: (c) => buildLine(c, false, 8),
   },
   {
     id: 'fan', name: 'Fan chart (ensemble)', group: 'uncertainty', glyph: 'fan', blurb: 'P90–P10 band and P50 over many realizations',

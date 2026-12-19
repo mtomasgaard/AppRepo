@@ -278,7 +278,8 @@ function wash(g: CanvasRenderingContext2D, px: number[], py: number[], bottom: n
   g.fill();
 }
 
-function buildLine(ctx: PlotCtx, area = false): Model {
+/** nameUpTo: how many series are named at their line ends instead of a legend (spider plots name all their parameters) */
+function buildLine(ctx: PlotCtx, area = false, nameUpTo = 4): Model {
   const x = ctx.col('x');
   const ys = ctx.cols('y');
   if (!x || !ys.length) return need('Bind x and y');
@@ -314,7 +315,7 @@ function buildLine(ctx: PlotCtx, area = false): Model {
   // a few series per panel are named at their line ends (in a gutter), so they need no legend
   const direct = (ss: Series[]) => {
     const n = labelled(ss).length;
-    return !area && n <= (hl ? 6 : 4) && (n > 1 || ((!!by || hl || endValues) && n === 1));
+    return !area && n <= (hl ? Math.max(6, nameUpTo) : nameUpTo) && (n > 1 || ((!!by || hl || endValues) && n === 1));
   };
   const allDirect = panelSeries.every(direct);
   // the values drawn in each panel: stat references (mean, P50) are of these

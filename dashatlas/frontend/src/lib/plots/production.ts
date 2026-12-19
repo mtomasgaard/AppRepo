@@ -338,7 +338,13 @@ function buildHall(ctx: PlotCtx): Model {
       xs.push(wi);
       ys.push(hall);
     });
-    return { name: code >= 0 ? by!.labels![code] : 'All', color: code >= 0 ? col.of(rs[0]) : catColor(th, 0), rows: rs, xs, ys };
+    // the Hall slope early (first 40 %) and late (last 40 %): steeper is plugging / skin, flatter is fracturing
+    const fitOf = (a: number, b: number) => (b - a >= 3 ? linfit(xs.slice(a, b), ys.slice(a, b)) : null);
+    const k = Math.floor(xs.length * 0.4);
+    const early = fitOf(0, k), late = fitOf(xs.length - k, xs.length);
+    const ratio = early && late && early.b > 0 ? late.b / early.b : Number.NaN;
+    const reading = !isNum(ratio) ? '' : ratio > 1.15 ? '↗ plugging' : ratio < 0.87 ? '↘ fracturing' : '→ steady';
+    return { name: code >= 0 ? by!.labels![code] : 'All', color: code >= 0 ? col.of(rs[0]) : catColor(th, 0), rows: rs, xs, ys, early, late, ratio, reading };
   });
   const pts = new Points(rows.length);
   const unit = inj.unit?.split('/')[0] ?? '';
@@ -358,6 +364,35 @@ function buildHall(ctx: PlotCtx): Model {
           pts.push(px[i], py[i], r);
           if (ctx.marked?.[r]) dot(g, px[i], py[i], 3, th.mark, th.surface);
         });
+      }
+      // one well: the early and late slopes drawn over the curve; several: the readings, ranked, top left
+      g.font = FONT;
+      const read = series.filter((s) => s.reading);
+      if (series.length === 1 && read.length) {
+        const s = series[0];
+        for (const [fit, a, b] of [[s.early, 0, Math.floor(s.xs.length * 0.6)], [s.late, Math.floor(s.xs.length * 0.4), s.xs.length - 1]] as const) {
+          if (!fit) continue;
+          const xa = s.xs[a], xb = s.xs[b];
+          polyline(g, [f.sx(xa), f.sx(xb)], [f.sy(fit.a + fit.b * xa), f.sy(fit.a + fit.b * xb)], th.ink2, 1.25, [5, 3]);
+        }
+        callout(g, th, `${s.reading} · late / early slope ${fnum(s.ratio)}`, f.left + 8, f.top + 8);
+      } else if (read.length) {
+        const rank = [...read].sort((a, b) => Math.abs(Math.log(b.ratio)) - Math.abs(Math.log(a.ratio)));
+        const fit = Math.max(0, Math.floor(((f.bottom - f.top) * 0.5) / 15) - 1);
+        const list = rank.slice(0, Math.min(8, fit));
+        // lower right: Hall curves start at the origin and rise, so the space under them is free
+        g.textAlign = 'right';
+        g.textBaseline = 'alphabetic';
+        const xr = f.right - 8;
+        let yy = f.bottom - 8 - list.length * 15;
+        haloText(g, 'Late / early slope', xr, yy, th.ink2, th.surface);
+        for (const s of list) {
+          yy += 15;
+          const txt = `${s.name}  ${fnum(s.ratio)} ${s.reading}`;
+          haloText(g, txt, xr, yy, th.ink2, th.surface);
+          const x1 = xr - g.measureText(txt).width - 5;
+          polyline(g, [x1 - 12, x1], [yy - 4, yy - 4], s.color, 2);
+        }
       }
     },
     hit(x, y) {
@@ -742,7 +777,14 @@ export const PRODUCTION: PlotDef[] = [
     id: 'wctcum', name: 'Water cut vs cumulative', group: 'production', glyph: 'line', blurb: 'Water cut development per well against cumulative oil',
     roles: [{ key: 'x', label: 'Cumulative', kind: 'num', required: true }, { key: 'y', label: 'Water cut', kind: 'num', required: true, multi: true }, { key: 'series', label: 'Per', kind: 'cat' }],
     options: [{ key: 'agg', label: 'Aggregate', type: 'select', default: 'mean', options: [['mean', 'Mean'], ['max', 'Max']] }, { key: 'markers', label: 'Markers', type: 'bool', default: false }],
-    interaction: 'xy', sample: { dataset: 'production', bind: { x: 'oil_cum', y: ['wct'], series: 'well' } }, build: (c) => buildLine(c),
+    interaction: 'xy', sample: { dataset: 'production', bind: { x: 'oil_cum', y: ['wct'], series: 'well' } },
+    // the economic water-cut limit (95 %), unless the tile sets its own reference lines
+    build: (c) => {
+      const y = c.cols('y')[0];
+      const pct = !!y && (/%/.test(y.unit ?? '') || y.max > 1.5);
+      const refs = c.theme.look?.refs ?? [{ y: pct ? 95 : 0.95, label: 'WCT limit 95 %' }];
+      return buildLine({ ...c, theme: { ...c.theme, look: { ...c.theme.look, refs } } });
+    },
   },
   {
     id: 'chan', name: 'Chan diagnostic', group: 'production', glyph: 'chan', blurb: 'WOR and its derivative, log-log: coning vs channelling',
