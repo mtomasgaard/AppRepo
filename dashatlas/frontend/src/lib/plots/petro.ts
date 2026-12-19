@@ -816,10 +816,12 @@ function buildLorenz(ctx: PlotCtx): Model {
     draw(g, w, h) {
       pts.reset();
       if (!rows.length) return message(g, w, h, th, 'No rows');
+      // the ranked coefficient block names every curve when it fits; a legend only when it does not
+      const blockFits = flow && curves.length <= Math.floor(((h - 80) * 0.45) / 15) - 1;
       const f = frame(g, w, h, th, {
         x: { domain: [0, 1], label: 'Cumulative storage capacity (φh)', nice: false },
         y: { domain: [0, 1], label: 'Cumulative flow capacity (kh)', nice: false },
-        legend: curves.length > 1 ? curves.map((c) => ({ label: flow ? `${c.name} · Lc ${c.lc.toFixed(2)}` : c.name, color: c.color, kind: 'line' as const })) : undefined,
+        legend: curves.length > 1 && !blockFits ? curves.map((c) => ({ label: c.name, color: c.color, kind: 'line' as const })) : undefined,
       });
       polyline(g, [f.sx(0), f.sx(1)], [f.sy(0), f.sy(1)], th.ink3, 1, [4, 4]);
       for (const c of curves) {
@@ -831,11 +833,23 @@ function buildLorenz(ctx: PlotCtx): Model {
           if (ctx.marked?.[r]) dot(g, px[i], py[i], 3, th.mark, th.surface);
         });
       }
-      if (curves.length === 1 && flow) {
+      // the Lorenz coefficient, said once: lower right (curves lie above the diagonal), ranked when there are several
+      if (flow) {
         g.font = FONT;
-        g.textAlign = 'left';
-        g.textBaseline = 'top';
-        haloText(g, `Lorenz coefficient ${curves[0].lc.toFixed(2)}`, f.left + 8, f.top + 6, th.ink2, th.surface);
+        g.textAlign = 'right';
+        g.textBaseline = 'alphabetic';
+        const lh = 15, xr = f.right - 8;
+        const fit = Math.max(0, Math.floor(((f.bottom - f.top) * 0.45) / lh) - 1);
+        const list = curves.length > 1 ? [...curves].sort((a, b) => b.lc - a.lc).slice(0, fit) : [];
+        let y = f.bottom - 8 - list.length * lh;
+        haloText(g, list.length ? 'Lorenz coefficient' : `Lorenz coefficient ${curves[0].lc.toFixed(2)}`, xr, y, th.ink2, th.surface);
+        for (const c of list) {
+          y += lh;
+          const s = `${c.name}  ${c.lc.toFixed(2)}`;
+          haloText(g, s, xr, y, th.ink2, th.surface);
+          const x1 = xr - g.measureText(s).width - 5;
+          polyline(g, [x1 - 12, x1], [y - 4, y - 4], c.color, 2);
+        }
       }
     },
     hit(px, py) {

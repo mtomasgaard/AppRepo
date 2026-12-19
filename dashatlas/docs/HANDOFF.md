@@ -48,6 +48,19 @@ Standing rules:
 | 4f | Blind-test run 1 fixes: per-tile `where` filters, KPI formats and distinct, axis titles and legend off on every plot, persistent sources, atomic batch, `describe_widget`, calc kinds and natural labels, bin centres, bar colours, assistant panel | 7945c73 |
 | 4b | Whole-app tiles removed. **Visuals from apps**: `source_visuals(app, sample)` opens a SimAtlas / LogAtlas project once and returns plot specs on its datasets; palette "From apps"; `doc.sources` reopened by `dashboard_load`; example `from-apps` | (DashAtlas 5) |
 
+## Next, asked 2026-12-19 (user's words: "The design review we recently did may be applied to the other apps as well? And there are still some improvements to be made - the log track looks super generic for example")
+
+1. **Log track redesign (DashAtlas `logtrack`, petro.ts), IN PROGRESS.** Composite-log conventions instead of one
+   bare curve per track: curves grouped into standard tracks by mnemonic (GR / SP / CALI; resistivity on a log grid,
+   shallow and deep together; RHOB + NPHI overlaid on compatible scales with a crossover fill; PHIE / SW / VSH with
+   fills), curve-coloured scale bars in the header, a depth track with major / minor ticks, a lithology strip in
+   domain colours, tops across all tracks with decluttered names in their own column. Keep `layout: separate` (the
+   old one curve per track) as an option. Then the same look for `correlation`.
+2. **Apply the plot design review to LogAtlas and SimAtlas** (`plot-review-proposal.md` steps 1 and 3: Basin palette,
+   domain colours for fluids / lithology / well type, lighter marks, tile anatomy, highlight, reference lines, well
+   symbols). Each app has its own chart code (`logatlas/frontend`, `simatlas/frontend`); port the ideas, not the
+   DashAtlas files, unless the apps move to the shared kit. Check each app's own HANDOFF first.
+
 ## In progress / next, in order
 
 0. **Plot round 2: APPROVED, DONE (steps 1-3)** (user, 2026-12-19: "Go with your recommendation. Colors could also be an option?").
@@ -177,7 +190,9 @@ The heat map needs a calculated column plus a custom `rect` spec, so all three s
 - 10: `correlation` takes its depth range from the logs (tops only when no logs) and leaves out tops outside it;
   `logtrack` and `correlation` size the depth gutter to the widest tick label (`depthGutter` in petro.ts), so the
   rotated title no longer collides.
-**Next: item 11.**
+- 11: Lorenz: the coefficient is said once, in a ranked block lower right (the curves lie above the diagonal), with
+  swatches; the legend is left out when that block names every curve.
+**Run 3 fixes all done.** Next: the user's two asks below ("Next, asked 2026-12-19").
 
 Task: a two-page "Subsurface technical review" (petrophysics; production and pressure) that has to use many
 library templates. Result: validated, about 80 commands, the order reuse -> template -> custom was followed,
