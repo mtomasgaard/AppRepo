@@ -55,6 +55,10 @@ dataset, bind, opts, dataset2, bind2, where, limit, text, image, frame, hideTitl
 origin}` on a 24-column grid, with rows of 30 px. This JSON is the unit the agent edits, so treat
 its shape as an API.
 
+**Axis domains.** Plots pad their data range with kit `padRange` (never across 0, fractions stay
+in 0..1), and the linear scale rounds it with d3 `nice`. A host that draws its own axes next to
+DashAtlas plots should follow the same rule so the two look alike.
+
 **Plot definition** (`lib/plots/types.ts` `PlotDef`): `{id, name, group, glyph, blurb, roles,
 second?, options?, interaction?, sample, build(ctx) -> Model}`. `Model` is
 `{draw(g, w, h, view), hit?(x, y), pick?(selection), empty?}`. A plot never fetches data. It gets

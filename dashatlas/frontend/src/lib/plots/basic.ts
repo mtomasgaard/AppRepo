@@ -526,7 +526,8 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
       });
       g.save();
       g.beginPath();
-      g.rect(f.left, f.top, f.right - f.left, f.bottom - f.top);
+      // a marker's width past the plot edge: points on a domain limit (0, or 1 for fractions) draw whole
+      g.rect(f.left - 5, f.top - 5, f.right - f.left + 10, f.bottom - f.top + 10);
       g.clip();
       opts.under?.(g, f);
       let order = sc ? sortRows(rows, sc).reverse() : rows; // big bubbles first

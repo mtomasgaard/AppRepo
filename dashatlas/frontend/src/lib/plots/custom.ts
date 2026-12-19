@@ -19,7 +19,7 @@ import { aggregate, AGGS, isNum, values, type Agg } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import {
   bar, Boxes, dot, fdate, fmonth, fnum, FONT, frame, haloText, labelColor, lutColor, markerFor, message, need, Points,
-  polyline, roundRect, seqMap, validRows, withAlpha, type AxisSpec, type Frame, type Gradient, type LegendItem,
+  padRange, polyline, roundRect, seqMap, validRows, withAlpha, type AxisSpec, type Frame, type Gradient, type LegendItem,
 } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef } from './types';
 
@@ -319,12 +319,11 @@ export function buildCustom(ctx: PlotCtx): Model {
     const [lo, hi] = dom(ch);
     const binned = ps.find((p) => (ch === 'x' ? p.xBins : p.yBins) && (p.layer.mark === 'bar' || p.layer.mark === 'rect'));
     const pad = e.scale === 'log' || binned ? 1 : 0;
-    const span = (hi - lo) * 0.04;
     // bins of a set width: ticks on their edges (while they stay readable)
     const be = binned && binSpec(binned.layer[ch]?.bin)?.step ? (ch === 'x' ? binned.xBins : binned.yBins) : null;
     return {
       type: k === 'time' ? 'time' : e.scale === 'log' ? 'log' : 'linear',
-      domain: pad ? [lo, hi] : [lo === 0 ? 0 : lo - span, hi === 0 ? 0 : hi + span],
+      domain: pad ? [lo, hi] : padRange(lo, hi, 0.04),
       label: titleOf(ch, e),
       fmt: k === 'time' ? fmonth : undefined,
       ...(be && be.length <= 16 && k !== 'time' && e.scale !== 'log' ? { at: be } : {}),

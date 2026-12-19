@@ -171,7 +171,10 @@ The heat map needs a calculated column plus a custom `rect` spec, so all three s
   not flag the tile), PlotView sets `canvas[data-msg]`; Tile / Crosstab placeholders carry `data-msg` too; `shot.mjs`
   prints `EMPTY id<TAB>title<TAB>msg` lines on stdout and `cli._render` parses them. Test `test_render_lists_empty_tiles`
   (skipped without node).
-**Next: items 9-11.**
+- 9: kit `padRange(lo, hi, pad)` (used by `extent`, `extentOf` and custom-spec axes): padding never crosses 0, and
+  data inside 0..1 stays inside 0..1 (SW no longer runs to 1.5). The scatter clip reaches a marker past the plot edge,
+  so points on those limits draw whole.
+**Next: items 10-11.**
 
 Task: a two-page "Subsurface technical review" (petrophysics; production and pressure) that has to use many
 library templates. Result: validated, about 80 commands, the order reuse -> template -> custom was followed,

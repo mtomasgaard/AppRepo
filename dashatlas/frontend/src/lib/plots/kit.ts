@@ -164,6 +164,19 @@ function timeFmt(ticks: number[]): (v: number) => string {
   };
 }
 
+/**
+ * lo..hi widened by a fraction of the span on each side. Padding never crosses 0 (data from 0
+ * starts at 0), and data inside 0..1 (fractions: SW, NTG, WCT) stays inside 0..1.
+ */
+export function padRange(lo: number, hi: number, pad: number): [number, number] {
+  const p = (hi - lo) * pad;
+  let a = lo - p, b = hi + p;
+  if (lo >= 0 && a < 0) a = 0;
+  if (hi <= 0 && b > 0) b = 0;
+  if (lo >= 0 && hi <= 1 && b > 1) b = 1;
+  return [a, b];
+}
+
 /** min / max of a column over rows (finite values; with optional padding fraction) */
 export function extent(c: Column | undefined, rows: ArrayLike<number>, pad = 0): [number, number] {
   let lo = Infinity, hi = -Infinity;
@@ -176,8 +189,7 @@ export function extent(c: Column | undefined, rows: ArrayLike<number>, pad = 0):
     }
   }
   if (!(lo <= hi)) return [0, 1];
-  const p = (hi - lo) * pad;
-  return [lo - p, hi + p];
+  return padRange(lo, hi, pad);
 }
 
 export function extentOf(vals: Iterable<number>, pad = 0): [number, number] {
@@ -188,8 +200,7 @@ export function extentOf(vals: Iterable<number>, pad = 0): [number, number] {
     if (v > hi) hi = v;
   }
   if (!(lo <= hi)) return [0, 1];
-  const p = (hi - lo) * pad;
-  return [lo - p, hi + p];
+  return padRange(lo, hi, pad);
 }
 
 export function positiveExtent(c: Column | undefined, rows: ArrayLike<number>): [number, number] {
