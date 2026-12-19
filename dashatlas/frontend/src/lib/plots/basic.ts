@@ -271,7 +271,9 @@ function buildLine(ctx: PlotCtx, area = false): Model {
   // a few series per panel are named at their line ends (in a gutter), so they need no legend
   const direct = (ss: Series[]) => !area && ss.length <= 4 && (ss.length > 1 || (!!by && ss.length === 1));
   const allDirect = panelSeries.every(direct);
-  const legend: LegendItem[] = allDirect ? [] : series.length <= 24 ? series.map((s) => ({ label: s.name, color: s.color, kind: area ? 'box' : 'line' })) : [];
+  // many series: the coloured ones are named and the grey rest fold into one "Other" (frame's foldLegend)
+  const coloured = series.filter((s) => s.color !== th.other).length;
+  const legend: LegendItem[] = allDirect ? [] : series.length <= 24 || coloured <= 12 ? series.map((s) => ({ label: s.name, color: s.color, kind: area ? 'box' : 'line' })) : [];
   return {
     draw(g, w, h) {
       pts.reset();
@@ -1165,7 +1167,9 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
     return { name: code >= 0 ? by!.labels![code] : v.name, color: code >= 0 ? col.of(rs[0]) : th.cat[0], rows: srt, vals: Array.from(srt, (r) => v.data[r]) };
   });
   const pts = new Points(rows.length);
-  const PROBS = [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99];
+  // probability paper reaches the data's own tails (the plotting positions of the largest series), up to 0.01% / 99.99%
+  const pEnd = Math.max(1e-4, Math.min(0.005, 0.5 / Math.max(1, ...curves.map((c) => c.vals.length))));
+  const PROBS = [0.0001, 0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99, 0.999, 0.9999].filter((p) => p >= pEnd * 0.999 && p <= 1 - pEnd * 0.999);
   return {
     draw(g, w, h) {
       pts.reset();
@@ -1173,7 +1177,7 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
       const f = frame(g, w, h, th, {
         x: { type: logx ? 'log' : 'linear', domain: xDom, label: label(v) },
         y: prob
-          ? { domain: [probit(0.005), probit(0.995)], nice: false, label: 'Cumulative probability', fmt: () => '' }
+          ? { domain: [probit(pEnd), probit(1 - pEnd)], nice: false, label: 'Cumulative probability', fmt: () => '' }
           : { domain: [0, 1], nice: false, label: exceed ? 'Probability of exceeding' : 'Cumulative probability', fmt: (p) => `${Math.round(p * 100)}%` },
         legend: curves.length > 1 ? curves.map((c) => ({ label: c.name, color: c.color, kind: 'line' })) : undefined,
       });
@@ -1183,14 +1187,21 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
         g.textAlign = 'right';
         g.textBaseline = 'middle';
         g.strokeStyle = th.grid;
+        let lastY = Infinity;
         for (const p of PROBS) {
           const y = Math.round(f.sy(probit(p))) + 0.5;
           g.beginPath();
           g.moveTo(f.left, y);
           g.lineTo(f.right, y);
           g.stroke();
-          g.fillText(`${p * 100}%`, f.left - 6, y);
+          if (Math.abs(lastY - y) < 11 && p !== 0.5) continue; // no colliding labels on a short tile
+          g.fillText(`${+(p * 100).toPrecision(3)}%`, f.left - 6, y);
+          lastY = y;
         }
+        g.save();
+        g.beginPath();
+        g.rect(f.left - 3, f.top - 3, f.right - f.left + 6, f.bottom - f.top + 6);
+        g.clip();
       }
       for (const c of curves) {
         const n = c.vals.length;
@@ -1234,6 +1245,7 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
           }
         }
       }
+      if (prob) g.restore();
     },
     hit(px, py) {
       const i = pts.nearest(px, py, 8);

@@ -34,7 +34,8 @@ Standing rules:
 | 4c | Plot design review: refreshed visual language in `kit.ts` (axis titles, grid rules, direct labels, marker density, filled cell maps) | dca730f |
 | 4d | Canvas freedom: page layouts free / packed / layered (+ fit to window), sections that carry tiles, headings, live text `{{sum(col)}}`, images, tile frames / title bars / locks, multi-select, align, nudge, copy / paste, right-click menu; `tests/e2e/canvas.mjs` | c94edc7 |
 | 4e | Agent layer: canvas ops for all of the above, `find` (reuse -> template -> new), app visuals, custom plot type (spec of point/line/area/bar/rect/text/rule layers), CLI `python -m dashatlas canvas`, skill, render; assistant providers (Copilot SDK, scripted), service, endpoints | ff91b59, 6d69fa3, 71610f4 |
-| 4g | Blind-test run 2 fixes: `peek`, bins by width / anchor, bare-word args, KPI change chip, filter marker, producer / injector type, assistant opens sources | (this commit) |
+| 4h | Template sweep fixes (part of run 3): probability plot clipped to its area and reaching the data's tails, category labels on two staggered rows when they do not fit, formation-top labels spaced wider, many-series line legend folds to "Other", `DASHATLAS_INDEX` env for e2e/render against a side bundle | (this commit) |
+| 4g | Blind-test run 2 fixes: `peek`, bins by width / anchor, bare-word args, KPI change chip, filter marker, producer / injector type, assistant opens sources | 1f1db8e |
 | 4f | Blind-test run 1 fixes: per-tile `where` filters, KPI formats and distinct, axis titles and legend off on every plot, persistent sources, atomic batch, `describe_widget`, calc kinds and natural labels, bin centres, bar colours, assistant panel | 7945c73 |
 | 4b | Whole-app tiles removed. **Visuals from apps**: `source_visuals(app, sample)` opens a SimAtlas / LogAtlas project once and returns plot specs on its datasets; palette "From apps"; `doc.sources` reopened by `dashboard_load`; example `from-apps` | (DashAtlas 5) |
 
@@ -123,6 +124,36 @@ The heat map needs a calculated column plus a custom `rect` spec, so all three s
   Also found while checking: the in-app assistant's app visuals said `No dataset ...` (the
   agent knows sources from cached listings): `ai_ask` now opens the doc's sources in the engine
   and the panel refreshes the dataset list; the e2e test checks the tile draws.
+
+### Run 3 (smaller model, templates): open fixes, do these next
+
+Task: a two-page "Subsurface technical review" (petrophysics; production and pressure) that has to use many
+library templates. Result: validated, about 80 commands, the order reuse -> template -> custom was followed,
+and the renders are good overall. Its dashboard and renders are in the session scratchpad (`blind-sonnet2/`); the
+task prompt is the run 2 prompt with that task. Only the plot fixes in row 4h are done. **Still open, in order:**
+
+1. `find`:
+   - datasets are ranked by the need words alone, so "lorenz flow capacity heterogeneity" finds no dataset that binds. Also try each plot whose name matches (score >= 2) on its sample dataset and every pool dataset;
+   - `_SYN` needs domain words: injector / injectivity / injection -> hall, inj; coning / channelling -> chan, wor; fracture / orientation / strike -> rose, stereonet; lithology -> ndx, mn; composition / thin section -> ternary; relative -> relperm; contact / rft / gradient -> pressuredepth; giip / material -> pz; schedule / rig / gantt -> timeline; window / mud -> depthprofile; sensitivity -> tornado, spider; bridge -> waterfall; archie -> pickett; heterogeneity -> lorenz;
+   - boost datasets and sources the dashboard already uses, and mark reuse candidates from another source (Volve logs next to synthetic engine KPIs mixed two fields with no warning); `validate` could note a page that mixes sources.
+2. `decline` "field" need: propose `options.scope: "all"` when the need says field / total, and title the tile with the well when the scope is one well (the agent's "field" tile showed well A-03).
+3. `chan` shows one well: support several wells (small multiples, or the top N by water) so "do any wells show coning" can be answered.
+4. `bar`, colour by a per-category property (platform of a well): colour whole bars, not grouped slots with gaps. A rank need should propose `top: 15`, horizontal, sort desc.
+5. CLI:
+   - `help OP` (the args and doc of one op; for plots, point to `describe_plot`);
+   - catch `BrokenPipeError` (piping to `head`).
+6. Live text:
+   - number formats (`{{mean(PHIE) | pct}}`; the same names as the KPI `format`);
+   - the skill should say that `where` applies to text tiles too.
+7. KPI: the caption plus date is clipped (wrap it to 2 lines); the "= 0" chip on a count reads oddly (show "=" only).
+8. `render` problems: report tiles that draw a message ("No rows", "Bind ...", "No dataset") so agents see empty tiles.
+   Idea: `message()` / `need()` in kit set `data-msg` on the canvas, and shot.mjs lists them.
+9. Custom point plot axes pad too far (-500..3,500 for 0..3,000; 0..1.2 for 0..1): do not pad below 0 for data that starts at 0.
+   The generic scatter shows SW 0..1.5 too.
+10. LogAtlas visuals:
+    - `correlation` spends its depth range on shallow tops (0..2,500 m with logs at 2,700..3,000): use the log depth range and leave out tops outside it;
+    - the `logtrack` y title "md (m)" collides with the tick labels.
+11. Lorenz legend "Lc 0.70": say "Lorenz coefficient" once.
 
 ## Layout
 

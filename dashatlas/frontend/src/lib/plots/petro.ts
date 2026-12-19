@@ -266,7 +266,7 @@ function buildLogTrack(ctx: PlotCtx): Model {
       g.textBaseline = 'middle';
       g.textAlign = 'right';
       const shown = tops.filter((t) => y(t.depth) >= top && y(t.depth) <= bottom);
-      const ly = spread(shown.map((t) => y(t.depth) - 8), 12, top + 6, bottom - 6);
+      const ly = spread(shown.map((t) => y(t.depth) - 8), 14, top + 6, bottom - 6);
       shown.forEach((t, i) => {
         const py = Math.round(y(t.depth)) + 0.5;
         g.strokeStyle = topColor(ctx, t, topName);
@@ -439,7 +439,7 @@ function buildCorrelation(ctx: PlotCtx): Model {
       for (let i = wells.length - 1; i >= 0; i--)
         for (const t of wells[i].tops) if (!named.has(t.name)) named.set(t.name, { x: left + i * (cw + gap) + cw - 3, y: y(sd(i, t.depth)) - 8 });
       const ents = [...named.entries()];
-      const ly = spread(ents.map(([, p]) => p.y), 12, top + 6, bottom - 6);
+      const ly = spread(ents.map(([, p]) => p.y), 14, top + 6, bottom - 6);
       ents.forEach(([name, p], i) => haloText(g, name, p.x, ly[i], th.ink, th.surface));
     },
     hit(px, py) {

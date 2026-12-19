@@ -351,8 +351,13 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
   const top0 = (spec.top ?? 8) + legendH;
   const top = top0 + (spec.xTop ? 18 + (xTitle || yTitle ? Y_TITLE : 0) : yTitle ? Y_TITLE : 2);
   const left = Math.min(w * 0.4, 8 + yLabW + 8);
-  const bottom = h - (spec.xTop ? 8 : spec.x.hidden ? 6 : 6 + 16 + (xTitle ? 15 : 0));
   const right = w - 12 - (spec.right ?? 0);
+  // category names that do not fit their band go on two staggered rows (each then has two bands of room)
+  g.font = FONT_TICK;
+  const nb = spec.x.bands?.length ?? 0;
+  const bandW = nb ? (right - left) / nb : 0;
+  const stagger = nb > 1 && !spec.x.hidden && !spec.xTop && Math.max(...spec.x.bands!.map((b) => textW(g, b))) > bandW - 10;
+  const bottom = h - (spec.xTop ? 8 : spec.x.hidden ? 6 : 6 + 16 + (stagger ? 13 : 0) + (xTitle ? 15 : 0));
   const sx = makeScale(spec.x, left, right);
   const sy = makeScale(spec.y, bottom, top);
   const mode = spec.grid ?? (spec.y.bands ? 'x' : spec.x.bands || spec.x.type === 'time' ? 'y' : 'xy');
@@ -405,22 +410,23 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
   }
   if (!spec.x.hidden) {
     g.textBaseline = spec.xTop ? 'bottom' : 'top';
-    let lastEnd = -Infinity;
+    const lastEnd = [-Infinity, -Infinity];
     const ty = spec.xTop ? top - 5 : bottom + 6;
     for (const t of sx.ticks) {
       const x = sx(t);
       if (x < left - 1 || x > right + 1) continue;
-      // category names shorten to their band rather than vanish
-      const s = spec.x.bands ? clip(g, sx.fmt(t), Math.max(14, Math.abs(sx(1) - sx(0)) - 6)) : sx.fmt(t);
+      // category names shorten to their room rather than vanish
+      const row = stagger ? Math.round(t) % 2 : 0;
+      const s = spec.x.bands ? clip(g, sx.fmt(t), Math.max(14, bandW * (stagger ? 2 : 1) - 10)) : sx.fmt(t);
       const tw = textW(g, s);
       // keep the end labels inside the tile rather than clipped by it
       let x0 = x - tw / 2;
       if (x0 + tw > w - 3) x0 = w - 3 - tw;
       if (x0 < 2) x0 = 2;
-      if (x0 < lastEnd + 8) continue; // no collisions
+      if (x0 < lastEnd[row] + 8) continue; // no collisions
       g.textAlign = 'left';
-      g.fillText(s, x0, ty);
-      lastEnd = x0 + tw;
+      g.fillText(s, x0, ty + row * 13);
+      lastEnd[row] = x0 + tw;
     }
   }
   // axis titles, horizontal: y over its tick labels, x at the end of its axis

@@ -19,7 +19,8 @@ import { createInterface } from 'node:readline';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(HERE, '../..'); // dashatlas/
-export const INDEX = resolve(ROOT, 'dashatlas/web/index.html');
+// DASHATLAS_INDEX points at another bundle (e.g. a build being checked before it replaces web/index.html)
+export const INDEX = process.env.DASHATLAS_INDEX ? resolve(process.env.DASHATLAS_INDEX) : resolve(ROOT, 'dashatlas/web/index.html');
 const PYTHON = process.env.DASHATLAS_PYTHON || resolve(ROOT, '../.venv/bin/python');
 const DOTNET = process.env.DASHATLAS_DOTNET || (existsSync('/root/.dotnet/dotnet') ? '/root/.dotnet/dotnet' : 'dotnet');
 const STDIO_DLL = resolve(ROOT, 'csharp/DashAtlas.Stdio/bin/Release/net8.0/DashAtlas.Stdio.dll');
