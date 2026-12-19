@@ -72,6 +72,12 @@
     <span>Title</span>
     <input type="text" bind:value={title} onchange={() => dash.update(w.id, { title: title || undefined })} />
   </label>
+  {#if w.kind !== 'image'}
+    <label class="f">
+      <span>Subtitle</span>
+      <input type="text" value={w.subtitle ?? ''} placeholder="measure · unit · filter" onchange={(e) => dash.update(w.id, { subtitle: e.currentTarget.value || undefined })} />
+    </label>
+  {/if}
 
   <fieldset class="grid4">
     <legend>Size and position</legend>

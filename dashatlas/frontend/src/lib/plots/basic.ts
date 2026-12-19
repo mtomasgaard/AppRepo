@@ -99,8 +99,10 @@ function buildBar(ctx: PlotCtx): Model {
         const c = cells.find((cc) => cc[j].rows.length);
         return c ? col.of(c[j].rows[0]) : th.other;
       });
-      const bw = Math.max(2, band * 0.72);
+      // thin bars: 64 % of the band, and no wider than 44 px a bar (28 px each in a group)
+      const nSub = stack ? 1 : segs.length;
       const gap = 2;
+      const bw = Math.max(2, Math.min(band * 0.64, nSub > 1 ? nSub * 28 + gap * (nSub - 1) : 44));
       cells.forEach((c, i) => {
         let pos = 0, neg = 0;
         const n = stack ? 1 : c.length;
@@ -301,6 +303,7 @@ function buildLine(ctx: PlotCtx, area = false): Model {
         });
         frames.push({ ...f, top: f.top + pi * ph, bottom: f.bottom + pi * ph, inside: (px, py) => f.inside(px, py - pi * ph) });
         if (area) {
+          // translucent layers, then a solid top line on each (lines last, so no fill covers one)
           series.forEach((s, si) => {
             const topM = stackTop[si];
             const botM = si ? stackTop[si - 1] : null;
@@ -309,11 +312,13 @@ function buildLine(ctx: PlotCtx, area = false): Model {
             xs.forEach((xv, i) => (i ? g.lineTo(f.sx(xv), f.sy(topM.get(xv)!)) : g.moveTo(f.sx(xv), f.sy(topM.get(xv)!))));
             for (let i = xs.length - 1; i >= 0; i--) g.lineTo(f.sx(xs[i]), f.sy(botM ? botM.get(xs[i])! : 0));
             g.closePath();
-            g.fillStyle = dimIf(ctx, withAlpha(s.color, 0.85));
+            g.fillStyle = dimIf(ctx, withAlpha(s.color, 0.42));
             g.fill();
-            g.strokeStyle = th.surface;
-            g.lineWidth = 1;
-            g.stroke();
+          });
+          series.forEach((s, si) => {
+            const topM = stackTop[si];
+            const xs = [...topM.keys()];
+            polyline(g, xs.map((xv) => f.sx(xv)), xs.map((xv) => f.sy(topM.get(xv)!)), dimIf(ctx, s.color), 1.75);
           });
         } else {
           for (const s of ss) {

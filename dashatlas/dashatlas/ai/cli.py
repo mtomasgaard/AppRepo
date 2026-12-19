@@ -8,7 +8,7 @@ Any agent (or script) that can run commands can build dashboards with this and t
     python -m dashatlas canvas work.json find '{"need": "oil rate per well over time"}'
     python -m dashatlas canvas work.json add_app_visual '{"app": "simatlas", "sample": "synthetic", "visual": "well_wopr"}'
     python -m dashatlas canvas work.json batch '[{"op": "add_heading", "args": {"text": "Field"}}, ...]'
-    python -m dashatlas canvas work.json render out.png [--page N] [--width 1560]
+    python -m dashatlas canvas work.json render out.png [--page N] [--width 1560] [--theme light|dark]
     python -m dashatlas canvas work.json install                    # save into the app's dashboards
 
 FILE is the working dashboard (JSON); it is created on the first change. Output is JSON:
@@ -104,7 +104,7 @@ def _args_for(op: str, arg: str | None, load: Any) -> Any:
 def _flags(rest: list[str]) -> tuple[str | None, dict[str, str | bool]]:
     """the JSON argument (the first word that is not a flag or a flag's value) and the --flags"""
     arg, flags, i = None, {}, 0
-    valued = {"--page", "--width"}
+    valued = {"--page", "--width", "--theme"}
     while i < len(rest):
         r = rest[i]
         if r in valued and i + 1 < len(rest):
@@ -119,7 +119,7 @@ def _flags(rest: list[str]) -> tuple[str | None, dict[str, str | bool]]:
     return arg, flags
 
 
-def _render(file: Path, out: Path, page: int | None, width: int) -> dict:
+def _render(file: Path, out: Path, page: int | None, width: int, theme: str = "light") -> dict:
     """Screenshot the dashboard in the real UI (headless Chromium over the stdio bridge; no port)."""
     doc = json.loads(file.read_text(encoding="utf-8"))
     pages = doc.get("pages") or [{}]
@@ -137,7 +137,10 @@ def _render(file: Path, out: Path, page: int | None, width: int) -> dict:
         doc_id = "render-" + re.sub(r"[^a-z0-9]+", "-", file.stem.lower()).strip("-")[:40]
         (Path(home) / "dashboards" / f"{doc_id}.json").write_text(json.dumps({**doc, "id": doc_id}), encoding="utf-8")
         env = {**os.environ, "DASHATLAS_HOME": home}
-        cmd = [node, str(shot), "--view", "dashboard", "--dashboard", doc_id, "--size", f"{width}x{height}", "--wait", "600", "--out", str(out)]
+        if theme not in ("light", "dark"):
+            raise OpError("--theme must be light or dark")
+        cmd = [node, str(shot), "--view", "dashboard", "--dashboard", doc_id, "--size", f"{width}x{height}", "--wait", "600",
+               "--theme", theme, "--out", str(out)]
         if pi:
             cmd += ["--page", str(pi)]
         p = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
@@ -174,7 +177,7 @@ def main(argv: list[str]) -> int:
             if not file.exists():
                 raise OpError(f"{file} does not exist yet")
             out = Path(arg) if arg else file.with_suffix(".png")
-            return emit(True, _render(file, out.resolve(), int(flags["page"]) if "page" in flags else None, int(flags.get("width", 1560))))
+            return emit(True, _render(file, out.resolve(), int(flags["page"]) if "page" in flags else None, int(flags.get("width", 1560)), flags.get("theme", "light")))
         if op == "new":
             if file.exists() and not flags.get("force"):
                 raise OpError(f"{file} exists (add --force to start over)")

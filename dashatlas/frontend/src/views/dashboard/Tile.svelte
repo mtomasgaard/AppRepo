@@ -57,7 +57,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="tile f-{frame}" class:floating class:section class:limited={w.limit} class:locked={w.locked} onpointerdowncapture={pick}>
   <div class="bar" onpointerdown={down} class:movable={!!onmovestart && dash.edit}>
-    <span class="title" title={w.title}>{w.title ?? ''}{#if w.limit}<em> · marked rows</em>{/if}{#if w.where?.length}<span class="own" title={'This tile only: ' + whereText} data-where-chip><Icon name="filter" size={11} /></span>{/if}</span>
+    <span class="title" title={w.subtitle ? `${w.title ?? ''} · ${w.subtitle}` : w.title}>{w.title ?? ''}{#if w.subtitle}<span class="sub">{w.subtitle}</span>{/if}{#if w.limit}<em> · marked rows</em>{/if}{#if w.where?.length}<span class="own" title={'This tile only: ' + whereText} data-where-chip><Icon name="filter" size={11} /></span>{/if}</span>
     <span class="acts">
       {#if w.locked && dash.edit}<span class="lock" title="Locked in place"><Icon name="lock" size={13} /></span>{/if}
       {#if canLimit}
@@ -112,6 +112,7 @@
   .f-card {
     background: var(--surface);
     border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
   }
   .f-flat {
     background: var(--surface);
@@ -135,9 +136,9 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
+    height: 32px;
     flex: none;
-    padding: 0 4px 0 10px;
+    padding: 0 4px 0 12px;
   }
   .section .bar {
     height: 34px;
@@ -152,8 +153,9 @@
   .title {
     flex: 1;
     min-width: 0;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-title);
     font-weight: 600;
+    letter-spacing: -0.003em;
     color: var(--ink);
     white-space: nowrap;
     overflow: hidden;
@@ -169,6 +171,13 @@
     vertical-align: -1px;
     color: var(--ink-3);
     margin-left: 5px;
+  }
+  .sub {
+    margin-left: 8px;
+    font-size: var(--fs-sm);
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--ink-2);
   }
   .title em {
     font-style: normal;
@@ -215,6 +224,7 @@
     flex: 1;
     min-height: 0;
     position: relative;
+    font-variant-numeric: tabular-nums;
   }
   .note {
     padding: 0 12px;

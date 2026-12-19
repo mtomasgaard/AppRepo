@@ -54,6 +54,8 @@ export interface Widget {
   image?: string;
   /** chrome of the tile (default card; sections default flat) */
   frame?: TileFrame;
+  /** a short line after the title in lighter ink (measure · unit · filter) */
+  subtitle?: string;
   /** no title bar (it appears on hover in edit mode, to move the tile) */
   hideTitle?: boolean;
   /** locked tiles do not move or resize, and other tiles flow around them */

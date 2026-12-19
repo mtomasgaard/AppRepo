@@ -526,7 +526,7 @@ class Canvas:
 
     @staticmethod
     def _brief(w: dict) -> dict:
-        keys = ("id", "kind", "title", "plot", "dataset", "bind", "dataset2", "bind2", "opts", "where", "limit", "x", "y", "w", "h",
+        keys = ("id", "kind", "title", "subtitle", "plot", "dataset", "bind", "dataset2", "bind2", "opts", "where", "limit", "x", "y", "w", "h",
                 "frame", "hideTitle", "locked", "z", "origin")
         out = {k: w[k] for k in keys if k in ("x", "y", "w", "h") or w.get(k) not in (None, {}, [], "", False)}
         if w.get("kind") in ("text", "section") and w.get("text"):
@@ -638,8 +638,8 @@ class Canvas:
                    x: int | None = None, y: int | None = None, w: int | None = None, h: int | None = None,
                    page: int | str | None = None, dataset2: str | None = None, bind2: dict | None = None,
                    limit: bool | None = None, frame: str | None = None, hide_title: bool | None = None, locked: bool | None = None,
-                   image: str | None = None, origin: str | None = None, where: Any = None) -> dict:
-        """Add a tile. kind plot (a library plot: plot, dataset, bind role -> column(s), options), text (markdown; live values {{sum(col)}} with dataset), kpi, table, crosstab, filter (dataset, bind), image (image: data URI, URL or file path) or section. Placed at x, y (grid cells, 24 columns) or in the first free spot; w, h in cells. frame card / flat / none, hide_title, locked. where: the tile's own filters, e.g. {"run": "base"} (on top of the shared filters)."""
+                   image: str | None = None, origin: str | None = None, where: Any = None, subtitle: str | None = None) -> dict:
+        """Add a tile. kind plot (a library plot: plot, dataset, bind role -> column(s), options), text (markdown; live values {{sum(col)}} with dataset), kpi, table, crosstab, filter (dataset, bind), image (image: data URI, URL or file path) or section. Placed at x, y (grid cells, 24 columns) or in the first free spot; w, h in cells. frame card / flat / none, hide_title, locked. subtitle: a short line after the title in lighter ink (measure · unit · filter, e.g. "Sm3/d · producers"). where: the tile's own filters, e.g. {"run": "base"} (on top of the shared filters)."""
         args = dict(kind=kind, plot=plot, dataset=dataset, bind=bind, options=options, title=title, x=x, y=y, w=w, h=h, page=page)
         if kind not in KINDS:
             raise OpError(f"kind must be one of {list(KINDS)}")
@@ -648,7 +648,7 @@ class Canvas:
             if spec is None:
                 raise OpError("a custom plot needs options.spec (or use add_custom_plot)")
             return self.add_custom_plot(dataset=dataset or "", spec=spec, title=title, x=x, y=y, w=w, h=h, page=page,
-                                        frame=frame, hide_title=hide_title, limit=limit, where=where)
+                                        frame=frame, hide_title=hide_title, limit=limit, where=where, subtitle=subtitle)
         pg = self._page(page)
         dw, dh = SIZE[kind]
         wd: dict[str, Any] = {"id": _uid(), "kind": kind, "x": 0, "y": 0,
@@ -723,7 +723,7 @@ class Canvas:
             wd["where"] = self._check_where(wd, where)
         if limit:
             wd["limit"] = True
-        self._looks(wd, frame, hide_title, locked)
+        self._looks(wd, frame, hide_title, locked, subtitle)
         if kind == "plot":
             wd["origin"] = origin or "library"
         for d in (wd.get("dataset"), wd.get("dataset2")):
@@ -797,7 +797,14 @@ class Canvas:
         if agg == "distinct" and not v:
             raise OpError("agg distinct counts the different values of a column: bind value")
 
-    def _looks(self, wd: dict, frame: str | None, hide_title: bool | None, locked: bool | None) -> None:
+    def _looks(self, wd: dict, frame: str | None, hide_title: bool | None, locked: bool | None, subtitle: str | None = None) -> None:
+        if subtitle is not None:
+            if wd.get("kind") in ("image",) and subtitle:
+                raise OpError("an image tile has no subtitle")
+            if subtitle:
+                wd["subtitle"] = str(subtitle)[:120]
+            else:
+                wd.pop("subtitle", None)
         if frame is not None:
             if frame not in FRAMES:
                 raise OpError(f"frame must be one of {list(FRAMES)}")
@@ -851,10 +858,13 @@ class Canvas:
     def update_widget(self, id: str, title: str | None = None, plot: str | None = None, dataset: str | None = None,
                       bind: dict | None = None, options: dict | None = None, text: str | None = None, limit: bool | None = None,
                       dataset2: str | None = None, bind2: dict | None = None, frame: str | None = None, hide_title: bool | None = None,
-                      locked: bool | None = None, image: str | None = None, where: Any = None) -> dict:
-        """Change a tile: title, plot type, dataset, bind (merged; a role set to null is removed), options (merged; an option set to null goes back to its default), text, limit to marked rows, frame, hide_title, locked, image, where (the tile's own filters; replaces them, {} removes them)."""
+                      locked: bool | None = None, image: str | None = None, where: Any = None, subtitle: str | None = None) -> dict:
+        """Change a tile: title, subtitle ("" removes it), plot type, dataset, bind (merged; a role set to null is removed), options (merged; an option set to null goes back to its default), text, limit to marked rows, frame, hide_title, locked, image, where (the tile's own filters; replaces them, {} removes them)."""
         out = self._update(id, title, plot, dataset, bind, options, text, limit, dataset2, bind2, frame, hide_title, locked, image)
         _, w = self._find(id)
+        if subtitle is not None:
+            self._looks(w, None, None, None, subtitle)
+            out = self._brief(w)
         if where is not None:
             if where in ({}, [], ""):
                 w.pop("where", None)
@@ -1268,7 +1278,8 @@ class Canvas:
 
     def add_custom_plot(self, dataset: str, spec: Any, title: str | None = None, x: int | None = None, y: int | None = None,
                         w: int | None = None, h: int | None = None, page: int | str | None = None, frame: str | None = None,
-                        hide_title: bool | None = None, limit: bool | None = None, where: Any = None, options: dict | None = None) -> dict:
+                        hide_title: bool | None = None, limit: bool | None = None, where: Any = None, options: dict | None = None,
+                        subtitle: str | None = None) -> dict:
         """A new plot from a spec (step 3 of reuse -> template -> new). See spec_help. options: the common plot options (legend, xtitle, ytitle, colormap); where: the tile's own filters."""
         self._dataset(dataset)
         sp, fields = self.check_spec(dataset, spec)
@@ -1284,7 +1295,7 @@ class Canvas:
             wd["limit"] = True
         if where:
             wd["where"] = self._check_where(wd, where)
-        self._looks(wd, frame, hide_title, None)
+        self._looks(wd, frame, hide_title, None, subtitle)
         self._use_source(dataset)
         self._place(pg, wd, x, y)
         self._note("add_custom_plot", dict(dataset=dataset, title=title), f"added custom plot {wd['id']}")
@@ -1342,7 +1353,8 @@ class Canvas:
 
     def add_app_visual(self, app: str, visual: str, sample: str | None = None, path: str | None = None, title: str | None = None,
                        x: int | None = None, y: int | None = None, w: int | None = None, h: int | None = None, page: int | str | None = None,
-                       options: dict | None = None, frame: str | None = None, hide_title: bool | None = None, where: Any = None) -> dict:
+                       options: dict | None = None, frame: str | None = None, hide_title: bool | None = None, where: Any = None,
+                       subtitle: str | None = None) -> dict:
         """Add an app's ready-made visual as a tile (step 1 of reuse -> template -> new). The dashboard records the source. where: the tile's own filters (a visual may bring one, e.g. the first run of a multi-run source; {} drops it)."""
         r = self._open_source(app, sample, path)
         v = next((v for v in r["visuals"] if v["id"] == visual), None)
@@ -1351,7 +1363,7 @@ class Canvas:
         out = self.add_widget(kind="plot", plot=v["plot"], dataset=v["dataset"], bind=v["bind"],
                               options={**(v.get("opts") or {}), **(options or {})}, title=title or v["name"],
                               dataset2=v.get("dataset2"), bind2=v.get("bind2"), x=x, y=y, w=w or v.get("w"), h=h or v.get("h"), page=page,
-                              frame=frame, hide_title=hide_title, origin=f"app:{app}/{sample or path}/{visual}",
+                              frame=frame, hide_title=hide_title, subtitle=subtitle, origin=f"app:{app}/{sample or path}/{visual}",
                               where=v.get("where") if where is None else (where or None))
         self._use_source(v["dataset"])
         return out

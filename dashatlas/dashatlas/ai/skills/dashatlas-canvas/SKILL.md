@@ -105,6 +105,9 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   (your text; `"none"` hides the title) and `legend: "off"`. Use them instead of technical
   column names: `"options": {"xtitle": "Oil rate, Sm3/d"}`. On `add_custom_plot` pass them in
   `options`; a spec encoding's `title` works as well.
+- **Subtitle:** `subtitle` on any tile but an image is a short line after the title in lighter ink:
+  the measure, unit or filter (`"subtitle": "Sm3/d · producers"`). Keep the title short and put
+  that detail here rather than in the title; `update_widget` with `"subtitle": ""` removes it.
 
 ## Tiles and layout
 
