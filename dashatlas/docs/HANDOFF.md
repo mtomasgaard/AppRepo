@@ -82,13 +82,18 @@ Standing rules:
    - DONE on the way: `probit` y labels no longer clipped (`minLeft`); `chan` small multiples put the verdict
      after the panel title (new `Model.badge`, printed by trellis); `where` accepts `in` / `value` / `eq` /
      `labels` for `values`, and names unknown keys (an agent's `{"col", "in": [...]}` was refused misleadingly).
-   - `decline`, `ratecum`, `typewell`: history grey, fit in colour, forecast dashed, an EUR and b / Di chip,
-     an economic limit line; type well P10/P50/P90 over faint wells.
+   - `decline`: DONE: EUR = Np (history, trapezoids) + remaining (the fit from the last month to the limit or the
+     horizon; before, it integrated the fit from the peak), a bold EUR reading top right with Np, remaining and the
+     Arps type (exponential b < 0.05, harmonic b > 0.95), a History | Forecast divide, the economic limit line and
+     the abandonment date where the forecast meets it (sample: limit 10). `ratecum`: DONE: the rate limit line, an
+     EUR point where each extrapolation meets it, a top-right EUR reading for one well, a ranked EUR block for
+     several. `typewell` already had P10/P50/P90 over faint wells. `pz`: DONE: an `abandon` option (Abandonment
+     P/Z, sample 60) with the recoverable gas and RF, Pi/Zi at the intercept, produced so far as % of GIIP.
+     New kit helper `readings()` (the ranked block); Lorenz, relperm and Hall now use it.
    - `hall`: DONE: early vs late slope (first / last 40 %) read as plugging (> 1.15), fracturing (< 0.87) or steady;
      one well draws both slopes and a callout, several wells a ranked block lower right.
      `wctcum`: DONE: a "WCT limit 95 %" line unless the tile sets its own refs (95 when the column is in %).
      `spider`: DONE: up to 8 parameters named at their line ends (`buildLine(ctx, area, nameUpTo)`).
-     `pz` (GIIP line was there): an abandonment line still open.
    - `depthprofile`: the mud window (pore pressure, fracture gradient, overburden) shaded, casing shoes.
      `daysdepth`: plan vs actual, NPT shaded, casing points.
    - `map`, `contour`: north arrow, scale bar, E / N ticks, labelled index contours, faults heavy.

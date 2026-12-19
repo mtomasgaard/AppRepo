@@ -8,8 +8,8 @@ import type { Column } from '$lib/data/types';
 import { buildLine } from './basic';
 import { trellis } from './trellis';
 import {
-  axisType, callout, catColor, colorer, dot, extentOf, fdate, fnum, FONT, frame, fval, haloText, label, labelColor, message, need,
-  placeLabels, Points, polyline, spread, validRows, withAlpha, type Frame, type LegendItem,
+  axisType, callout, catColor, colorer, dot, extentOf, fdate, fnum, FONT, FONT_B, frame, fval, haloText, label, labelColor, message, need,
+  placeLabels, Points, polyline, readings, spread, validRows, withAlpha, type Frame, type LegendItem,
 } from './kit';
 import type { Model, PlotCtx, PlotDef } from './types';
 import { fluidColor } from '$lib/charts/colors';
@@ -67,23 +67,34 @@ function buildDecline(ctx: PlotCtx): Model {
   const fq = s.ys.slice(from);
   const fit = arpsFit(ft, fq);
   const c0 = catColor(th, 0), c1 = catColor(th, 1);
-  // forecast to the horizon or the economic limit; EUR by integrating the curve
+  // the fit drawn from the peak to the horizon or the economic limit
+  const perDay = t.kind === 'date' ? 365.25 : 1;
   const fc: { x: number[]; y: number[] } = { x: [], y: [] };
-  let eur = 0;
+  let abandon = Number.NaN;
+  // EUR = produced (the history, trapezoids) + remaining (the fit from the last month to the limit or the horizon)
+  let np = 0, remaining = 0;
+  for (let i = 1; i < s.xs.length; i++) np += ((s.ys[i - 1] + s.ys[i]) / 2) * ((s.xs[i] - s.xs[i - 1]) / unit) * perDay;
   if (fit) {
-    const tEnd = ft[ft.length - 1] + years;
-    const steps = 200;
-    let prev = arpsRate(fit, 0);
+    const tH = ft[ft.length - 1], tEnd = tH + years, steps = 200;
     for (let k = 0; k <= steps; k++) {
-      const tt = (tEnd * k) / steps;
-      const v = arpsRate(fit, tt);
-      if (limit > 0 && v < limit) break;
+      const tt = (tEnd * k) / steps, v = arpsRate(fit, tt);
+      if (limit > 0 && v < limit) {
+        abandon = s.xs[from] + tt * unit;
+        break;
+      }
       fc.x.push(s.xs[from] + tt * unit);
       fc.y.push(v);
-      if (k) eur += ((prev + v) / 2) * (tEnd / steps) * (t.kind === 'date' ? 365.25 : 1);
+    }
+    let prev = arpsRate(fit, tH);
+    for (let k = 1; k <= steps && !(limit > 0 && prev < limit); k++) {
+      const v = arpsRate(fit, tH + (years * k) / steps);
+      if (limit > 0 && v < limit) break;
+      remaining += ((prev + v) / 2) * (years / steps) * perDay;
       prev = v;
     }
   }
+  const eur = np + remaining;
+  const kind = !fit ? '' : fit.b < 0.05 ? 'Exponential' : fit.b > 0.95 ? 'Harmonic' : 'Hyperbolic';
   const histEnd = s.xs[s.xs.length - 1];
   const pts = new Points(s.xs.length);
   let fr: Frame | null = null;
@@ -91,7 +102,7 @@ function buildDecline(ctx: PlotCtx): Model {
     draw(g, w, h) {
       pts.reset();
       if (!s.xs.length) return message(g, w, h, th, 'No production');
-      const ally = [...s.ys, ...fc.y].filter((v) => v > 0);
+      const ally = [...s.ys, ...fc.y, ...(limit > 0 ? [limit * 0.8] : [])].filter((v) => v > 0);
       fr = frame(g, w, h, th, {
         x: { type: axisType(t), domain: extentOf([...s.xs, ...fc.x]), label: label(t) },
         y: { type: logy ? 'log' : 'linear', domain: logy ? extentOf(ally) : [0, Math.max(...ally) * 1.05], label: label(q) },
@@ -122,12 +133,34 @@ function buildDecline(ctx: PlotCtx): Model {
       polyline(g, hx, hy, c1, 2);
       polyline(g, px, py, c1, 2, [6, 4]);
       g.restore();
+      // history | forecast, named under the reading: rates have fallen by the end of history, so the divide's top is empty
+      const xh = f.sx(histEnd);
+      if (fc.x.length && xh < f.right - 30) {
+        polyline(g, [xh, xh], [f.top + 66, f.bottom], th.ink3, 1, [2, 3]);
+        callout(g, th, 'History', xh - 5, f.top + 58, 'right');
+        callout(g, th, 'Forecast', xh + 5, f.top + 58, 'left');
+      }
+      // the economic limit, and where the forecast reaches it
+      if (limit > 0) {
+        const yl = f.sy(limit);
+        polyline(g, [f.left, f.right], [yl, yl], th.ink2, 1.25, [6, 3]);
+        callout(g, th, `Economic limit ${fnum(limit)}${q.unit ? ` ${q.unit}` : ''}`, f.left + 6, yl - 8);
+        if (isNum(abandon)) {
+          const xa = f.sx(abandon);
+          dot(g, xa, yl, 4, c1, th.surface);
+          callout(g, th, `Abandon ${t.kind === 'date' ? fdate(abandon) : fnum(abandon)}`, xa, yl + 12, xa > f.right - 60 ? 'right' : 'center');
+        }
+      }
+      // the reading, top right: EUR first, then what made it
       if (fit) {
-        g.font = FONT;
+        const vu = q.unit ? ` ${q.unit.split('/')[0]}` : '';
         g.textAlign = 'right';
         g.textBaseline = 'top';
-        const lines = [`b ${fit.b.toFixed(2)} · Di ${(fit.di * 100).toFixed(0)}%/yr`, `EUR ${fnum(eur)}${q.unit ? ` ${q.unit.split('/')[0]}` : ''}`];
-        lines.forEach((l, i) => haloText(g, l, f.right - 4, f.top + 4 + i * 14, th.ink2, th.surface));
+        g.font = FONT_B;
+        haloText(g, `EUR ${fnum(eur)}${vu}`, f.right - 6, f.top + 6, th.ink, th.surface);
+        g.font = FONT;
+        haloText(g, `Np ${fnum(np)} · remaining ${fnum(remaining)}`, f.right - 6, f.top + 21, th.ink2, th.surface);
+        haloText(g, `${kind} · b ${fit.b.toFixed(2)} · Di ${(fit.di * 100).toFixed(0)} %/yr`, f.right - 6, f.top + 35, th.ink2, th.surface);
       }
     },
     hit(x, y) {
@@ -205,14 +238,27 @@ function buildRateCum(ctx: PlotCtx): Model {
         if (s.fit && isNum(s.eur) && !s.other && series.length <= 8) {
           const last = s.rows[s.rows.length - 1];
           polyline(g, [f.sx(cum.data[last]), f.sx(s.eur)], [f.sy(s.fit.a + s.fit.b * cum.data[last]), f.sy(limit)], s.color, 1.5, [5, 4]);
+          dot(g, f.sx(s.eur), f.sy(limit), 3.5, th.surface, s.color);
         }
       }
       g.restore();
-      if (series.length === 1 && isNum(series[0].eur)) {
-        g.font = FONT;
+      // the limit the lines run to, and the EUR where each meets it: said at the point for one, ranked for several
+      if (limit > 0) {
+        const yl = f.sy(limit);
+        polyline(g, [f.left, f.right], [yl, yl], th.ink2, 1.25, [6, 3]);
+        callout(g, th, `Rate limit ${fnum(limit)}${rate.unit ? ` ${rate.unit}` : ''}`, f.left + 6, yl - 8);
+      }
+      const cu = cum.unit ? ` ${cum.unit}` : '';
+      const withEur = series.filter((x) => isNum(x.eur) && !x.other);
+      if (series.length === 1 && withEur.length) {
+        g.font = FONT_B;
         g.textAlign = 'right';
         g.textBaseline = 'top';
-        haloText(g, `EUR ${fnum(series[0].eur)}${cum.unit ? ` ${cum.unit}` : ''}`, f.right - 4, f.top + 4, th.ink2, th.surface);
+        haloText(g, `EUR ${fnum(withEur[0].eur)}${cu}`, f.right - 6, f.top + 6, th.ink, th.surface);
+        callout(g, th, 'straight line to the limit', f.right - 6, f.top + 21, 'right', 'top');
+      } else if (withEur.length > 1 && series.length <= 8) {
+        const rank = [...withEur].sort((a, b) => b.eur - a.eur);
+        readings(g, th, f, `EUR${cu ? ` (${cu.trim()})` : ''}, straight line`, rank.map((x) => ({ text: `${x.name}  ${fnum(x.eur)}`, color: x.color })), 'tr');
       }
     },
     hit(x, y) {
@@ -377,22 +423,9 @@ function buildHall(ctx: PlotCtx): Model {
         }
         callout(g, th, `${s.reading} · late / early slope ${fnum(s.ratio)}`, f.left + 8, f.top + 8);
       } else if (read.length) {
-        const rank = [...read].sort((a, b) => Math.abs(Math.log(b.ratio)) - Math.abs(Math.log(a.ratio)));
-        const fit = Math.max(0, Math.floor(((f.bottom - f.top) * 0.5) / 15) - 1);
-        const list = rank.slice(0, Math.min(8, fit));
         // lower right: Hall curves start at the origin and rise, so the space under them is free
-        g.textAlign = 'right';
-        g.textBaseline = 'alphabetic';
-        const xr = f.right - 8;
-        let yy = f.bottom - 8 - list.length * 15;
-        haloText(g, 'Late / early slope', xr, yy, th.ink2, th.surface);
-        for (const s of list) {
-          yy += 15;
-          const txt = `${s.name}  ${fnum(s.ratio)} ${s.reading}`;
-          haloText(g, txt, xr, yy, th.ink2, th.surface);
-          const x1 = xr - g.measureText(txt).width - 5;
-          polyline(g, [x1 - 12, x1], [yy - 4, yy - 4], s.color, 2);
-        }
+        const rank = [...read].sort((a, b) => Math.abs(Math.log(b.ratio)) - Math.abs(Math.log(a.ratio)));
+        readings(g, th, f, 'Late / early slope', rank.map((s) => ({ text: `${s.name}  ${fnum(s.ratio)} ${s.reading}`, color: s.color })), 'br');
       }
     },
     hit(x, y) {
@@ -416,6 +449,9 @@ function buildPZ(ctx: PlotCtx): Model {
   const rows = validRows(ctx.rows, gp, pz);
   const fit = rows.length >= 2 ? linfit(Array.from(rows, (r) => gp.data[r]), Array.from(rows, (r) => pz.data[r])) : null;
   const giip = fit && fit.b < 0 ? -fit.a / fit.b : Number.NaN;
+  const abandon = ctx.opt<number>('abandon') ?? 0;
+  let gpNow = 0;
+  for (const r of rows) gpNow = Math.max(gpNow, gp.data[r]);
   const c0 = catColor(th, 0), c1 = catColor(th, 1);
   const pts = new Points(rows.length);
   return {
@@ -428,19 +464,34 @@ function buildPZ(ctx: PlotCtx): Model {
         y: { domain: [0, Math.max(...rows.map((r) => pz.data[r]), fit ? fit.a : 0) * 1.05], label: label(pz) },
         legend: [{ label: 'Measured', color: c0 }, { label: 'Material balance line', color: c1, kind: 'dash' }],
       });
+      const gu = gp.unit ? ` ${gp.unit}` : '';
       if (fit && isNum(giip)) {
         polyline(g, [f.sx(0), f.sx(giip)], [f.sy(fit.a), f.sy(0)], c1, 2, [6, 4]);
         dot(g, f.sx(giip), f.sy(0), 4, c1, th.surface);
-        g.font = FONT;
+        g.font = FONT_B;
         g.textAlign = 'right';
         g.textBaseline = 'bottom';
-        haloText(g, `GIIP ${fnum(giip)}${gp.unit ? ` ${gp.unit}` : ''}`, f.sx(giip) - 4, f.sy(0) - 6, th.ink, th.surface);
+        // left of the point by as much as keeps the text under the falling line
+        const slope = (f.sy(0) - f.sy(fit.a)) / Math.max(1, f.sx(giip) - f.sx(0));
+        haloText(g, `GIIP ${fnum(giip)}${gu}`, f.sx(giip) - Math.min(120, Math.max(6, 18 / Math.max(slope, 0.01))), f.sy(0) - 4, th.ink, th.surface);
+        callout(g, th, `Pi/Zi ${fnum(fit.a)}`, f.sx(0) + 8, f.sy(fit.a) - 10);
+        // abandonment: the P/Z the field is given up at, and the recoverable gas where the line meets it
+        if (abandon > 0 && abandon < fit.a) {
+          const gr = (abandon - fit.a) / fit.b, ya = f.sy(abandon), xa = f.sx(gr);
+          polyline(g, [f.left, f.right], [ya, ya], th.ink2, 1.25, [6, 3]);
+          polyline(g, [xa, xa], [ya, f.bottom], th.ink3, 1, [2, 3]);
+          dot(g, xa, ya, 4, c1, th.surface);
+          callout(g, th, `Abandonment P/Z ${fnum(abandon)}`, f.left + 6, ya - 8);
+          callout(g, th, `Recoverable ${fnum(gr)}${gu} · RF ${((gr / giip) * 100).toFixed(0)} %`, f.right - 8, f.top + 25, 'right');
+        }
       }
       for (const r of rows) {
         const px = f.sx(gp.data[r]), py = f.sy(pz.data[r]);
         pts.push(px, py, r);
         dot(g, px, py, 3.5, ctx.marked?.[r] ? th.mark : c0, th.surface);
       }
+      // produced so far, as a share of GIIP: top right (the line falls away from it)
+      if (isNum(giip)) callout(g, th, `Produced ${fnum(gpNow)}${gu} · ${((gpNow / giip) * 100).toFixed(0)} % of GIIP`, f.right - 8, f.top + 10, 'right');
     },
     hit(x, y) {
       const i = pts.nearest(x, y, 10);
@@ -663,20 +714,7 @@ function buildRelperm(ctx: PlotCtx): Model {
         const wet = (x: number) => (x > 0.5 ? 'water-wet' : 'oil-wet');
         const cx = (f.left + f.right) / 2;
         if (crossed.length === 1) callout(g, th, `Crossover Sw ${fnum(crossed[0].cross)} · ${wet(crossed[0].cross)}`, cx, f.top + (one ? 24 : 8), 'center');
-        else {
-          g.textAlign = 'left';
-          g.textBaseline = 'alphabetic';
-          const lines = crossed.map((r) => `${r.name}  ${fnum(r.cross)} · ${wet(r.cross)}`);
-          const bw = Math.max(g.measureText('Crossover Sw').width, ...lines.map((l) => g.measureText(l).width)) + 18;
-          let yy = f.top + 12;
-          const x0 = cx - bw / 2;
-          haloText(g, 'Crossover Sw', x0 + 16, yy, th.ink2, th.surface);
-          crossed.forEach((r, k) => {
-            yy += 15;
-            polyline(g, [x0, x0 + 12], [yy - 4, yy - 4], r.color, 2);
-            haloText(g, lines[k], x0 + 16, yy, th.ink2, th.surface);
-          });
-        }
+        else readings(g, th, f, 'Crossover Sw', crossed.map((r) => ({ text: `${r.name}  ${fnum(r.cross)} · ${wet(r.cross)}`, color: r.color })), 'tc');
       }
     },
     hit(x, y) {
@@ -765,7 +803,7 @@ export const PRODUCTION: PlotDef[] = [
       { key: 'well', label: 'Well', type: 'text', default: '' }, { key: 'forecast', label: 'Forecast (years)', type: 'number', default: 10, min: 0, max: 50, step: 1 },
       { key: 'limit', label: 'Economic limit rate', type: 'number', default: 0, min: 0, step: 1 }, { key: 'logy', label: 'Log rate', type: 'bool', default: true },
     ],
-    interaction: 'xy', sample: { dataset: 'production', bind: { time: 'date', rate: 'oil_rate', well: 'well' }, opts: { well: 'A-03' } }, build: buildDecline,
+    interaction: 'xy', sample: { dataset: 'production', bind: { time: 'date', rate: 'oil_rate', well: 'well' }, opts: { well: 'A-03', limit: 10 } }, build: buildDecline,
   },
   {
     id: 'ratecum', name: 'Rate vs cumulative', group: 'production', glyph: 'decline', blurb: 'Rate against cumulative with straight-line EUR',
@@ -801,7 +839,8 @@ export const PRODUCTION: PlotDef[] = [
   {
     id: 'pz', name: 'P/Z vs cumulative gas', group: 'production', glyph: 'pz', blurb: 'Gas material balance: straight line to GIIP',
     roles: [{ key: 'gp', label: 'Cumulative gas', kind: 'num', required: true }, { key: 'pz', label: 'P/Z', kind: 'num', required: true }],
-    interaction: 'xy', sample: { dataset: 'gasfield', bind: { gp: 'gp', pz: 'p_over_z' } }, build: buildPZ,
+    options: [{ key: 'abandon', label: 'Abandonment P/Z', type: 'number', default: 0, min: 0, step: 1 }],
+    interaction: 'xy', sample: { dataset: 'gasfield', bind: { gp: 'gp', pz: 'p_over_z' }, opts: { abandon: 60 } }, build: buildPZ,
   },
   {
     id: 'pressuredepth', name: 'Pressure vs depth', group: 'production', glyph: 'pressure', blurb: 'Formation pressures, fluid gradients and contacts',

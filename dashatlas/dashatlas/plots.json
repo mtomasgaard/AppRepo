@@ -4350,7 +4350,8 @@
      "well": "well"
     },
     "opts": {
-     "well": "A-03"
+     "well": "A-03",
+     "limit": 10
     }
    }
   },
@@ -4833,6 +4834,13 @@
    "second": null,
    "options": [
     {
+     "key": "abandon",
+     "label": "Abandonment P/Z",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
      "key": "colormap",
      "label": "Colour map",
      "type": "select",
@@ -4891,6 +4899,9 @@
     "bind": {
      "gp": "gp",
      "pz": "p_over_z"
+    },
+    "opts": {
+     "abandon": 60
     }
    }
   },

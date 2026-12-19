@@ -41,7 +41,7 @@ For every visual the dashboard needs, take the first of these that shows it:
 
 1. **Reuse** a ready-made visual of an app (LogAtlas, SimAtlas). These are the apps' own views of
    their data, already bound and titled: `add_app_visual`.
-2. **Template**: a plot of the library (48 types: bar, line, scatter, map, decline curve, log
+2. **Template**: a plot of the library (58 types: bar, line, scatter, map, decline curve, log
    tracks, S-curve, tornado, ...) bound to the columns you choose: `add_widget` with `kind: "plot"`.
 3. **New**: a custom plot from a spec, only when neither of the above shows what is needed:
    `add_custom_plot`.

@@ -1026,6 +1026,35 @@ export function haloText(g: CanvasRenderingContext2D, s: string, x: number, y: n
   g.fillText(s, x, y);
 }
 
+export type Reading = { text: string; color: string; dash?: number[] };
+
+/**
+ * The readings block: a title over one row per series (a line swatch in the series colour and its reading), haloed,
+ * in a corner of the plot box the caller knows to be empty ('tl', 'tr', 'bl', 'br' or 'tc'). Rows are given ranked;
+ * at most 8, and only as many as fit in `share` of the box height. Returns how many rows it drew.
+ */
+export function readings(
+  g: CanvasRenderingContext2D, th: ChartTheme, box: { left: number; top: number; right: number; bottom: number },
+  title: string, rows: Reading[], corner: 'tl' | 'tr' | 'bl' | 'br' | 'tc', share = 0.5,
+): number {
+  const lh = 15;
+  const fit = Math.max(0, Math.floor(((box.bottom - box.top) * share) / lh) - 1);
+  const list = rows.slice(0, Math.min(8, fit));
+  g.font = FONT;
+  g.textAlign = 'left';
+  g.textBaseline = 'alphabetic';
+  const w = Math.max(g.measureText(title).width, ...list.map((r) => g.measureText(r.text).width)) + 17;
+  const x0 = corner === 'tc' ? (box.left + box.right - w) / 2 : corner[1] === 'l' ? box.left + 8 : box.right - 8 - w;
+  let y = corner[0] === 'b' ? box.bottom - 8 - list.length * lh : box.top + 14;
+  haloText(g, title, x0 + 17, y, th.ink2, th.surface);
+  for (const r of list) {
+    y += lh;
+    polyline(g, [x0, x0 + 12], [y - 4, y - 4], r.color, 2, r.dash ?? []);
+    haloText(g, r.text, x0 + 17, y, th.ink2, th.surface);
+  }
+  return list.length;
+}
+
 /** rounded top bar (data end rounded 4px, baseline square) */
 export function bar(g: CanvasRenderingContext2D, x: number, y0: number, w: number, y1: number, fill: string, horizontal = false) {
   g.fillStyle = fill;

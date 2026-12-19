@@ -7,7 +7,7 @@ import type { Column } from '$lib/data/types';
 import { buildScatter } from './basic';
 import {
   callout, catColor, clip, colorer, dot, drawLegend, legendHeight, extent, extentOf, fnum, FONT, FONT_B, frame, fval, haloText, labelColor, makeScale, message,
-  need, placeLabels, Points, polyline, sortRows, spread, validRows, withAlpha, FONT_TICK, type Scale,
+  need, placeLabels, Points, polyline, readings, sortRows, spread, validRows, withAlpha, FONT_TICK, type Scale,
 } from './kit';
 import { curveColor, fluidColor, lithoColor } from '$lib/charts/colors';
 import type { Hit, Model, PlotCtx, PlotDef } from './types';
@@ -1281,21 +1281,8 @@ function buildLorenz(ctx: PlotCtx): Model {
       }
       // the Lorenz coefficient, said once: lower right (curves lie above the diagonal), ranked when there are several
       if (flow) {
-        g.font = FONT;
-        g.textAlign = 'right';
-        g.textBaseline = 'alphabetic';
-        const lh = 15, xr = f.right - 8;
-        const fit = Math.max(0, Math.floor(((f.bottom - f.top) * 0.45) / lh) - 1);
-        const list = curves.length > 1 ? [...curves].sort((a, b) => b.lc - a.lc).slice(0, fit) : [];
-        let y = f.bottom - 8 - list.length * lh;
-        haloText(g, list.length ? 'Lorenz coefficient' : `Lorenz coefficient ${curves[0].lc.toFixed(2)}`, xr, y, th.ink2, th.surface);
-        for (const c of list) {
-          y += lh;
-          const s = `${c.name}  ${c.lc.toFixed(2)}`;
-          haloText(g, s, xr, y, th.ink2, th.surface);
-          const x1 = xr - g.measureText(s).width - 5;
-          polyline(g, [x1 - 12, x1], [y - 4, y - 4], c.color, 2);
-        }
+        if (curves.length > 1) readings(g, th, f, 'Lorenz coefficient', [...curves].sort((a, b) => b.lc - a.lc).map((c) => ({ text: `${c.name}  ${c.lc.toFixed(2)}`, color: c.color })), 'br', 0.45);
+        else callout(g, th, `Lorenz coefficient ${curves[0].lc.toFixed(2)}`, f.right - 8, f.bottom - 8, 'right', 'alphabetic');
       }
     },
     hit(px, py) {

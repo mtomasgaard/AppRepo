@@ -96,6 +96,11 @@ hand.
   mnemonic table (`FAMS`, `LOG_TRACKS` in petro.ts), curve colours (`curveColor`), lithology and fluid
   colours (`lithoColor`, `fluidColor`, `domainColors` in colors.ts). A host with its own mnemonics or
   colour standards changes these tables, not the plots.
+- **Readings.** A plot says its result once, in its empty corner, in one of two kit forms: `callout` for a
+  single line (Pickett's a · m · n · Rw, Hall's one-well reading) and `readings(g, th, box, title, rows, corner)`
+  for a ranked list with line swatches (Lorenz coefficient, crossover Sw, Hall late / early slope, rate-cum EUR).
+  The caller ranks the rows and picks the corner its curves leave free. A host restyling the readings changes
+  these two functions.
 - **App state.** `lib/state/app.svelte.ts` holds the theme mode, tint and view. The host can
   drive these.
 - **Transport.** Swap or extend `client.ts` only. Nothing else calls the bridge directly.
