@@ -1,0 +1,324 @@
+/*
+ * DashAtlas design tokens (shared with LogAtlas) + base styles.
+ *
+ * Colour values are the data-viz reference palette (palette.md). Light is the
+ * default; dark applies when the OS prefers it (unless the user stamped
+ * data-theme="light") or when <html data-theme="dark">. Everything else in the
+ * app - components, charts, canvases - reads these custom properties (charts via
+ * $lib/charts/colors.ts, which resolves them for the current theme).
+ */
+:root {
+  color-scheme: light;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* surfaces + ink */
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --surface-2: #f4f4f4; /* inset wells: table header, segmented track, inputs */
+  --surface-hover: rgba(11, 11, 11, 0.04);
+  --surface-active: rgba(11, 11, 11, 0.07);
+  --ink: #191919;
+  --ink-2: #666666;
+  --ink-3: #8a8a8a; /* placeholders and disabled only - never for content */
+  --border: rgba(11, 11, 11, 0.1);
+  --border-strong: rgba(11, 11, 11, 0.2);
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --accent: #257de0; /* UI accent: selection, focus, active nav */
+  --accent-ink: #1b64be; /* accent used as text (links, active labels) */
+  --accent-wash: rgba(37, 125, 224, 0.1);
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+  --success-ink: #006c10;
+  --on-fill: #ffffff; /* label inside a categorical/status fill */
+  --on-fill-dark: #0b0b0b;
+  --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --veil: rgba(249, 249, 249, 0.6);
+
+  /* categorical slots - fixed order, never more than 8 */
+  --cat-1: #257de0; /* blue */
+  --cat-2: #f47230; /* orange */
+  --cat-3: #00b894; /* aqua */
+  --cat-4: #f2a600; /* yellow */
+  --cat-5: #ee7fac; /* magenta */
+  --cat-6: #008a17; /* green */
+  --cat-7: #6a4ce2; /* violet */
+  --cat-8: #ec4647; /* red */
+  --cat-other: #a3a3a3; /* neutral "other" (folded tail, non-focus zones) */
+
+  /*
+   * marking (linked views): the "marker pen" for brush shapes, casings, bands and flags -
+   * never a data colour. Hue 340 stepped outside the categorical lightness band, so it clears
+   * every categorical slot in both themes (OKLab dE >= 18 normal vision, >= 12 simulated CVD).
+   */
+  --mark: #901674;
+  --mark-wash: rgba(144, 22, 116, 0.12);
+
+  /* sequential blue ramp (100 = near zero) */
+  --seq-100: #cce3fd; --seq-150: #b6d5f8; --seq-200: #9dc8f7; --seq-250: #84b9f3;
+  --seq-300: #6aabf1; --seq-350: #519ced; --seq-400: #338ced; --seq-450: #257de0;
+  --seq-500: #2370cd; --seq-550: #1b64be; --seq-600: #1757ac; --seq-650: #0f4a96;
+  --seq-700: #0e3d7e;
+
+  /* diverging blue <-> red, neutral gray midpoint */
+  --div-neg: #1757ac;
+  --div-mid: #efefef;
+  --div-pos: #c62f30;
+
+  /* status - fixed, never themed; always paired with icon + label */
+  --status-good: #0aac23;
+  --status-warning: #fbb315;
+  --status-serious: #f18a59;
+  --status-critical: #dc3c3d;
+
+  /* geometry */
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-xs: 4px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --control-h: 28px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-hero: 26px;
+  --sidebar-w: 208px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme='light'])) {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --surface-2: #212121;
+    --surface-hover: rgba(255, 255, 255, 0.05);
+    --surface-active: rgba(255, 255, 255, 0.09);
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --ink-3: #6f6f6f;
+    --border: rgba(255, 255, 255, 0.1);
+    --border-strong: rgba(255, 255, 255, 0.2);
+    --grid: #303030;
+    --axis: #474747;
+    --accent: #338ced;
+    --accent-ink: #6aabf1;
+    --accent-wash: rgba(51, 140, 237, 0.16);
+    --success-ink: #53c556;
+    --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --veil: rgba(11, 11, 11, 0.55);
+    --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
+    --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
+    --cat-other: #5c5c5c;
+    --mark: #ffa3e2;
+    --mark-wash: rgba(255, 163, 226, 0.16);
+    --div-neg: #6aabf1;
+    --div-mid: #383838;
+    --div-pos: #f07777;
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface: #191919;
+  --surface-2: #212121;
+  --surface-hover: rgba(255, 255, 255, 0.05);
+  --surface-active: rgba(255, 255, 255, 0.09);
+  --ink: #efefef;
+  --ink-2: #9c9c9c;
+  --ink-3: #6f6f6f;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --grid: #303030;
+  --axis: #474747;
+  --accent: #338ced;
+  --accent-ink: #6aabf1;
+  --accent-wash: rgba(51, 140, 237, 0.16);
+  --success-ink: #53c556;
+  --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --veil: rgba(11, 11, 11, 0.55);
+  --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
+  --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
+  --cat-other: #5c5c5c;
+  --mark: #ffa3e2;
+  --mark-wash: rgba(255, 163, 226, 0.16);
+  --div-neg: #6aabf1;
+  --div-mid: #383838;
+  --div-pos: #f07777;
+}
+
+/* ------------------------------------------------------------------ base */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden; /* the shell scrolls its own panes */
+}
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+#app {
+  height: 100%;
+}
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+h1 { font-size: var(--fs-xl); }
+h2 { font-size: var(--fs-lg); }
+h3 { font-size: var(--fs-md); }
+h4 { font-size: var(--fs); }
+p { margin: 0; }
+a {
+  color: var(--accent-ink);
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-xs);
+}
+::selection {
+  background: var(--accent-wash);
+}
+/* hairline scrollbars that respect the theme */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--axis) transparent;
+}
+
+/* ---------------------------------------------------------- utilities */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--ink-2);
+}
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* Standard view page: a scrolling column of cards. Views may use it or not. */
+.view-page {
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.view-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.span-3 { grid-column: span 3; }
+.span-4 { grid-column: span 4; }
+.span-5 { grid-column: span 5; }
+.span-6 { grid-column: span 6; }
+.span-7 { grid-column: span 7; }
+.span-8 { grid-column: span 8; }
+.span-12 { grid-column: span 12; }
+/* breakpoints follow the width of the view area (the shell's `main.content` is the container
+   `view`), not the window: the assistant panel beside a view narrows it like a smaller window.
+   1072 px of view = a 1280 px window without the panel. */
+@container view (max-width: 1072px) {
+  .view-grid > .span-3 { grid-column: span 6; }
+  .view-grid > .span-4,
+  .view-grid > .span-5,
+  .view-grid > .span-6,
+  .view-grid > .span-7,
+  .view-grid > .span-8 { grid-column: span 12; }
+}
+
+/* Observable Plot house style (PlotFigure adds the class `la-plot`) */
+.la-plot {
+  display: block;
+  overflow: visible;
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  background: transparent;
+}
+.la-plot [aria-label$='tick'] text,
+.la-plot [aria-label$='axis'] text,
+.la-plot g[aria-label='x-axis tick label'] text,
+.la-plot g[aria-label='y-axis tick label'] text {
+  font-variant-numeric: tabular-nums;
+}
+.la-plot text {
+  fill: var(--ink-2);
+}
+.la-plot {
+  --plot-background: var(--surface);
+}
+/* hairline solid gridlines, one step off the surface */
+.la-plot g[aria-label$='grid'] line,
+.la-plot g[aria-label$='grid'] path {
+  stroke: var(--grid);
+  stroke-opacity: 1;
+}
+/* axis ticks / rules */
+.la-plot g[aria-label$='axis tick'] path,
+.la-plot g[aria-label$='axis tick'] line {
+  stroke: var(--axis);
+}
+.la-plot g[aria-label$='axis label'] text {
+  fill: var(--ink-2);
+}
+/* Plot tip: surface card, hairline border, ink text */
+.la-plot g[aria-label='tip'] path {
+  stroke: var(--border-strong);
+  fill: var(--surface);
+}
+.la-plot g[aria-label='tip'] text {
+  fill: var(--ink);
+  font-size: 12px;
+}
+.la-plot g[aria-label='tip'] tspan:not([font-weight]) {
+  fill: var(--ink-2);
+}
+.la-plot g[aria-label='crosshair'] line,
+.la-plot g[aria-label='rule'] line.crosshair {
+  stroke: var(--axis);
+}

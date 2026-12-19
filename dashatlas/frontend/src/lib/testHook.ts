@@ -1,0 +1,39 @@
+/** window.__dashatlas: lets the e2e harness drive the app and wait for it to settle. */
+import { pendingCalls, whenIdle, failedCallCount } from '$lib/api/client';
+import { app, type ViewId } from '$lib/state/app.svelte';
+import { data } from '$lib/data/store.svelte';
+import { dash } from '$lib/dash/model.svelte';
+import { PLOT_LIST } from '$lib/plots/registry';
+
+declare global {
+  interface Window {
+    __dashatlas?: Record<string, unknown> & { ready?: boolean };
+  }
+}
+
+export function installTestHook(): void {
+  window.__dashatlas = {
+    ready: false,
+    setView: (v: ViewId) => (app.view = v),
+    setTheme: (t: 'light' | 'dark') => app.setTheme(t),
+    load: (id: string) => dash.load(id),
+    newBlank: () => dash.newBlank(),
+    addPlot: (id: string) => dash.addPlot(id)?.id,
+    addKind: (k: Parameters<typeof dash.addKind>[0]) => dash.addKind(k)?.id,
+    setEdit: (on: boolean) => (dash.edit = on),
+    page: (i: number) => (dash.page = i),
+    mark: (ds: string, rows: number[]) => data.mark(ds, rows),
+    clearMarking: () => data.clearMarking(),
+    filter: (f: Parameters<typeof data.setFilter>[0], col?: string) => data.setFilter(f, col),
+    plots: () => PLOT_LIST.map((p) => ({ id: p.id, group: p.group, dataset: p.sample.dataset })),
+    state: () => ({
+      view: app.view, backend: app.info?.backend, dashboard: dash.doc.name, page: dash.page, pages: dash.doc.pages.length,
+      widgets: dash.cur.widgets.map((w) => ({ id: w.id, kind: w.kind, plot: w.plot, x: w.x, y: w.y, w: w.w, h: w.h })),
+      marking: data.marking ? { ds: data.marking.ds, count: data.marking.count } : null, filters: data.filters.length,
+      datasets: data.metas.length, edit: dash.edit,
+    }),
+    pending: () => pendingCalls(),
+    failed: () => failedCallCount(),
+    idle: (ms?: number) => whenIdle(ms),
+  };
+}
