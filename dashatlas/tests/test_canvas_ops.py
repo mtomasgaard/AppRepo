@@ -112,3 +112,13 @@ def test_live_text_formats(cv):
     assert "pct" in t["text"]
     with pytest.raises(OpError, match="live value format 'percent' is not one of"):
         cv.add_widget(kind="text", dataset="logs", text="{{mean(PHIE) | percent}}")
+
+
+def test_where_takes_the_common_spellings(cv):
+    for where in ({"col": "well", "in": ["A-03"]}, [{"col": "well", "values": "A-03"}], {"well": {"in": ["A-03"]}}, {"well": "A-03"}):
+        w = cv.add_widget(kind="plot", plot="bar", dataset="production", bind={"category": "well", "value": "oil_rate"},
+                          where=where if isinstance(where, (list, dict)) and "col" not in where else [where])
+        assert w["where"] == [{"col": "well", "kind": "set", "values": ["A-03"]}]
+    with pytest.raises(OpError, match="unknown key"):
+        cv.add_widget(kind="plot", plot="bar", dataset="production", bind={"category": "well", "value": "oil_rate"},
+                      where=[{"col": "well", "only": ["A-03"]}])

@@ -1248,7 +1248,11 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
     draw(g, w, h) {
       pts.reset();
       const xDom = logx ? positiveExtent(v, rows) : extent(v, rows);
+      g.font = FONT;
+      // probability paper labels its own y ticks: make room for the widest ("99.99%")
+      const minLeft = prob ? Math.ceil(Math.max(...PROBS.map((p) => g.measureText(`${+(p * 100).toPrecision(3)}%`).width))) + 16 : undefined;
       const f = frame(g, w, h, th, {
+        minLeft,
         x: { type: logx ? 'log' : 'linear', domain: xDom, label: label(v) },
         y: prob
           ? { domain: [probit(pEnd), probit(1 - pEnd)], nice: false, label: 'Cumulative probability', fmt: () => '' }

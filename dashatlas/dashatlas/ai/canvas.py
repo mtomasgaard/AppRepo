@@ -813,7 +813,11 @@ class Canvas:
             if not cs:
                 raise OpError(f"where: no column {col!r} in {dss}; columns: {list(self.columns(dss[0]))[:40]}")
             c = cs[0]
-            vals = f.get("values")
+            # the names agents reach for: values, in, value, eq, labels
+            vals = next((f[k] for k in ("values", "in", "value", "eq", "labels") if f.get(k) not in (None, "", [])), None)
+            unknown = sorted(set(f) - {"col", "column", "kind", "values", "in", "value", "eq", "labels", "min", "max"})
+            if unknown:
+                raise OpError(f"where: unknown key(s) {unknown} in the filter on {col!r}; use values (labels to keep) or min / max")
             if c.get("kind") == "cat":
                 vals = vals if isinstance(vals, list) else [vals] if vals not in (None, "") else []
                 if not vals:

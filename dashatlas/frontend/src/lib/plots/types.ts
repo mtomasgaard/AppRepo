@@ -97,6 +97,8 @@ export interface Model {
   pick?(sel: Selection): ArrayLike<number> | null;
   /** nothing to draw: say why */
   empty?: string;
+  /** a short reading of the panel (trellis prints it after the panel title, e.g. a Chan verdict) */
+  badge?: string;
 }
 
 export interface PlotDef {

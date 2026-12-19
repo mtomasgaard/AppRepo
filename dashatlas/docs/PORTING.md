@@ -61,7 +61,8 @@ DashAtlas plots should follow the same rule so the two look alike.
 
 **Plot definition** (`lib/plots/types.ts` `PlotDef`): `{id, name, group, glyph, blurb, roles,
 second?, options?, interaction?, sample, build(ctx) -> Model}`. `Model` is
-`{draw(g, w, h, view), hit?(x, y), pick?(selection), empty?}`. A plot never fetches data. It gets
+`{draw(g, w, h, view), hit?(x, y), pick?(selection), empty?, badge?}` (`badge`: a short reading that trellis
+prints after a panel's title). A plot never fetches data. It gets
 `ctx.col(role)`, `ctx.rows` (filtered rows) and `ctx.marked`.
 
 **App sources** (`INTEGRATION.md`): a subapp offers `{datasets, visuals}`, where each visual is

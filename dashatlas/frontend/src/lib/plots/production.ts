@@ -12,6 +12,7 @@ import {
   placeLabels, Points, polyline, spread, validRows, withAlpha, type Frame, type LegendItem,
 } from './kit';
 import type { Model, PlotCtx, PlotDef } from './types';
+import { fluidColor } from '$lib/charts/colors';
 
 const YEAR = 365.25 * 864e5;
 const DAY = 864e5;
@@ -274,7 +275,10 @@ function chanOne(ctx: PlotCtx, panel: boolean): Model {
   const late = dw.map((v, i) => [days[i], v] as const).filter(([d, v], i) => v > 0 && d > 0 && i >= dw.length * 0.4);
   const fit = late.length >= 4 ? linfit(late.map(([d]) => Math.log10(d)), late.map(([, v]) => Math.log10(v))) : null;
   const verdict = !fit || !isNum(fit.b) ? '' : fit.b > 0.15 ? '↗ WOR′ rising: channelling' : fit.b < -0.15 ? '↘ WOR′ falling: coning' : 'WOR′ flat';
+  // in small multiples the reading goes next to the panel title, off the data
+  const short = !fit || !isNum(fit.b) ? undefined : fit.b > 0.15 ? '↗ channelling' : fit.b < -0.15 ? '↘ coning' : '→ flat';
   return {
+    badge: panel ? short : undefined,
     draw(g, W, H) {
       pts.reset();
       if (rs.length < 3) return message(g, W, H, th, 'Too few points with water production');
@@ -284,7 +288,7 @@ function chanOne(ctx: PlotCtx, panel: boolean): Model {
         y: { type: 'log', domain: extentOf(ys.filter((v) => v > 0)), label: panel ? 'WOR, WOR′' : 'WOR and WOR′ (1/d)' },
         legend: [{ label: 'WOR', color: c0 }, { label: 'WOR′', color: c1 }],
       });
-      if (verdict) callout(g, th, verdict, f.left + 6, f.top + 8);
+      if (verdict && !panel) callout(g, th, verdict, f.left + 6, f.top + 8);
       rs.forEach((r, i) => {
         const px = f.sx(days[i]);
         const m = ctx.marked?.[r];
@@ -541,28 +545,103 @@ function buildRelperm(ctx: PlotCtx): Model {
   }
   const dashes = [[], [6, 4], [2, 3], [8, 3, 2, 3]];
   const pts = new Points(rows.length * curves.length);
+  // which curve is which phase (krw water, kro oil, krg gas)
+  const phase = (c: Column) => (/krw|water|(^|_)w$/i.test(c.name) ? 'water' : /kro|oil|(^|_)o$/i.test(c.name) ? 'oil' : /krg|gas|(^|_)g$/i.test(c.name) ? 'gas' : null);
+  const phases = curves.map(phase);
+  const grouped = by?.kind === 'cat' && groups.size > 1;
+  const wi = phases.indexOf('water'), oi = phases.indexOf('oil');
+  // per group: connate water (last Sw with krw ~ 0), 1 - Sor (first Sw with kro ~ 0) and the krw = kro crossover
+  const reads = [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([k, rs]) => {
+    rs.sort((a, b) => sw.data[a] - sw.data[b]);
+    let swc = Number.NaN, sor1 = Number.NaN, cross = Number.NaN;
+    if (wi >= 0 && oi >= 0) {
+      const kw = curves[wi].data, ko = curves[oi].data;
+      for (const r of rs) if (kw[r] <= 1e-6) swc = sw.data[r];
+      for (let i = rs.length - 1; i >= 0; i--) if (ko[rs[i]] <= 1e-6) sor1 = sw.data[rs[i]];
+      for (let i = 1; i < rs.length; i++) {
+        const a = rs[i - 1], b = rs[i];
+        const d0 = kw[a] - ko[a], d1 = kw[b] - ko[b];
+        if (isNum(d0) && isNum(d1) && d0 <= 0 && d1 > 0) {
+          cross = sw.data[a] + ((sw.data[b] - sw.data[a]) * -d0) / (d1 - d0 || 1);
+          break;
+        }
+      }
+    }
+    return { name: k >= 0 && by ? by.labels![k] : '', color: grouped ? col.of(rs[0]) : th.ink2, swc, sor1, cross };
+  });
   return {
     draw(g, w, h) {
       pts.reset();
       if (!rows.length) return message(g, w, h, th, 'No rows');
       const ys = curves.flatMap((c) => Array.from(rows, (r) => c.data[r])).filter((v) => isNum(v) && (!logy || v > 0));
+      // one rock type: curves in their phase colours; several: rock-type colours, phase by dash
+      const phaseCss = (ci: number) => (!grouped && phases[ci] && th.semantic ? fluidColor(th, phases[ci]!) : null);
       const legend: LegendItem[] = [
-        ...col.legend.map((l) => ({ ...l, kind: 'line' as const })),
-        ...curves.map((c, i) => ({ label: c.name, color: th.ink2, kind: (i ? 'dash' : 'line') as LegendItem['kind'] })),
+        ...(grouped ? col.legend.map((l) => ({ ...l, kind: 'line' as const })) : []),
+        ...curves.map((c, i) => ({ label: c.name, color: phaseCss(i) ?? th.ink2, kind: (grouped && i ? 'dash' : 'line') as LegendItem['kind'] })),
       ];
       const f = frame(g, w, h, th, {
         x: { domain: [0, 1], label: label(sw), nice: false },
         y: { type: logy ? 'log' : 'linear', domain: logy ? extentOf(ys) : [0, Math.max(1, ...ys)], label: curves.length === 1 ? label(curves[0]) : 'Relative permeability' },
         legend,
       });
+      const one = reads.length === 1 ? reads[0] : null;
+      // the mobile range Swc .. 1 - Sor (one rock type), shaded under the curves
+      if (one && isNum(one.swc) && isNum(one.sor1) && one.sor1 > one.swc) {
+        g.fillStyle = withAlpha(th.ink3, th.mode === 'dark' ? 0.1 : 0.06);
+        g.fillRect(f.sx(one.swc), f.top, f.sx(one.sor1) - f.sx(one.swc), f.bottom - f.top);
+      }
       for (const [, rs] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
-        rs.sort((a, b) => sw.data[a] - sw.data[b]);
-        const color = by?.kind === 'cat' ? col.of(rs[0]) : catColor(th, 0);
+        const color = grouped ? col.of(rs[0]) : catColor(th, 0);
         curves.forEach((c, ci) => {
           const px = rs.map((r) => f.sx(sw.data[r])), py = rs.map((r) => (logy && !(c.data[r] > 0) ? Number.NaN : f.sy(c.data[r])));
-          polyline(g, px, py, color, 2, dashes[ci % dashes.length]);
+          polyline(g, px, py, phaseCss(ci) ?? color, 2, grouped ? dashes[ci % dashes.length] : []);
           rs.forEach((r, i) => isNum(py[i]) && pts.push(px[i], py[i], r));
         });
+      }
+      // endpoints and crossover
+      g.font = FONT;
+      if (one) {
+        for (const [v, s] of [[one.swc, `Swc ${fnum(one.swc)}`], [one.sor1, `1−Sor ${fnum(one.sor1)}`]] as [number, string][]) {
+          if (!isNum(v)) continue;
+          const px = Math.round(f.sx(v)) + 0.5;
+          polyline(g, [px, px], [f.top, f.bottom], th.ink3, 1, [3, 3]);
+          callout(g, th, s, px + (v < 0.5 ? 4 : -4), f.top + 8, v < 0.5 ? 'left' : 'right');
+        }
+      }
+      const crossed = reads.filter((r) => isNum(r.cross));
+      for (const r of crossed) {
+        const kw = curves[wi];
+        // the kr value at the crossover, on the water curve
+        const rs = groups.get(by && r.name ? by.labels!.indexOf(r.name) : -1) ?? [];
+        let kv = Number.NaN;
+        for (let i = 1; i < rs.length; i++)
+          if (sw.data[rs[i]] >= r.cross) {
+            const a = rs[i - 1], b = rs[i], t = (r.cross - sw.data[a]) / (sw.data[b] - sw.data[a] || 1);
+            kv = kw.data[a] + t * (kw.data[b] - kw.data[a]);
+            break;
+          }
+        if (isNum(kv) && (!logy || kv > 0)) dot(g, f.sx(r.cross), f.sy(kv), 3.5, r.color === th.ink2 ? th.ink : r.color, th.surface);
+      }
+      // the reading: crossover Sw (above 0.5 suggests water-wet, Craig's rule), ranked when there are several rock types
+      if (crossed.length) {
+        const wet = (x: number) => (x > 0.5 ? 'water-wet' : 'oil-wet');
+        const cx = (f.left + f.right) / 2;
+        if (crossed.length === 1) callout(g, th, `Crossover Sw ${fnum(crossed[0].cross)} · ${wet(crossed[0].cross)}`, cx, f.top + (one ? 24 : 8), 'center');
+        else {
+          g.textAlign = 'left';
+          g.textBaseline = 'alphabetic';
+          const lines = crossed.map((r) => `${r.name}  ${fnum(r.cross)} · ${wet(r.cross)}`);
+          const bw = Math.max(g.measureText('Crossover Sw').width, ...lines.map((l) => g.measureText(l).width)) + 18;
+          let yy = f.top + 12;
+          const x0 = cx - bw / 2;
+          haloText(g, 'Crossover Sw', x0 + 16, yy, th.ink2, th.surface);
+          crossed.forEach((r, k) => {
+            yy += 15;
+            polyline(g, [x0, x0 + 12], [yy - 4, yy - 4], r.color, 2);
+            haloText(g, lines[k], x0 + 16, yy, th.ink2, th.surface);
+          });
+        }
       }
     },
     hit(x, y) {

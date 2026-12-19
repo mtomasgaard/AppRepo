@@ -86,7 +86,14 @@ export function trellis(def: PlotDef, ctx: PlotCtx, by: Column): Model {
         g.fillStyle = th.ink;
         g.textAlign = 'left';
         g.textBaseline = 'middle';
-        g.fillText(clip(g, p.name, p.w - 8), p.x + 4, p.y - TITLE_H / 2 + 1);
+        const nm = clip(g, p.name, p.w - 8);
+        g.fillText(nm, p.x + 4, p.y - TITLE_H / 2 + 1);
+        if (p.model.badge) {
+          const x = p.x + 4 + g.measureText(nm).width;
+          g.font = FONT;
+          g.fillStyle = th.ink2;
+          g.fillText(clip(g, ` · ${p.model.badge}`, p.x + p.w - 4 - x), x, p.y - TITLE_H / 2 + 1);
+        }
         g.save();
         g.translate(p.x, p.y);
         g.beginPath();

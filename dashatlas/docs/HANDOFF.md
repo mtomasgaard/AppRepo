@@ -77,7 +77,12 @@ Standing rules:
    - `mn`, `buckles`, `ternary`: the mineral points / BVW hyperbolas / Folk QFL fields, drawn and labelled.
    - `pressuredepth`: depth down, fitted gradients per fluid (gas red, oil green, water blue), contacts labelled
      at the intersections, a hydrostatic reference.
-   - `relperm`: krw blue, kro green, krg red; Swc, Sor and the crossover marked.
+   - `relperm`: DONE. One rock type: curves in phase colours (krw water, kro oil, krg gas), Swc and 1-Sor lines,
+     the mobile range shaded, the crossover marked with a wettability reading (Craig: Sw > 0.5 water-wet). Several
+     rock types: rock-type colours, phase by dash, crossover dots and a ranked "Crossover Sw" block.
+   - DONE on the way: `probit` y labels no longer clipped (`minLeft`); `chan` small multiples put the verdict
+     after the panel title (new `Model.badge`, printed by trellis); `where` accepts `in` / `value` / `eq` /
+     `labels` for `values`, and names unknown keys (an agent's `{"col", "in": [...]}` was refused misleadingly).
    - `decline`, `ratecum`, `typewell`: history grey, fit in colour, forecast dashed, an EUR and b / Di chip,
      an economic limit line; type well P10/P50/P90 over faint wells.
    - `pz`: the line to P/Z = 0 with GIIP labelled, an abandonment line. `hall`: slope segments with the
