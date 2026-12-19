@@ -87,6 +87,10 @@
      "dec2",
      "pct",
      "compact"
+    ],
+    "delta": [
+     "auto",
+     "off"
     ]
    },
    "fields": [

@@ -32,7 +32,7 @@ from .canvas import Canvas, OpError, load_catalog
 from .sources import ApiSources, canvas_for
 
 READ_ONLY = {"list_datasets", "describe_dataset", "list_plots", "describe_plot", "describe_widget", "get_dashboard", "summary",
-             "list_app_sources", "list_app_visuals", "find", "spec_help", "validate", "check_spec"}
+             "list_app_sources", "list_app_visuals", "find", "spec_help", "validate", "check_spec", "peek"}
 HIDDEN = {"columns", "know_source", "calc_kind"}
 ROOT = Path(__file__).resolve().parents[2]  # dashatlas/ (the folder with tests/ and frontend/)
 
@@ -89,6 +89,16 @@ def _run(cv: Canvas, op: str, args: dict) -> Any:
     if op == "check_spec":
         r = {"spec": r[0], "fields": r[1]}
     return r
+
+
+def _args_for(op: str, arg: str | None, load: Any) -> Any:
+    """the op's arguments: JSON, @file, - (stdin), or a bare word for an op's first required argument
+    (`describe_plot kpi`, `describe_dataset logs`, `find 'oil rate per well'`)"""
+    if arg and not arg.lstrip().startswith(("{", "[", "@", '"')) and arg != "-" and hasattr(Canvas, op):
+        req = [p for p in list(inspect.signature(getattr(Canvas, op)).parameters.values())[1:] if p.default is inspect.Parameter.empty]
+        if req:
+            return {req[0].name: arg}
+    return load(arg)
 
 
 def _flags(rest: list[str]) -> tuple[str | None, dict[str, str | bool]]:
@@ -202,7 +212,7 @@ def main(argv: list[str]) -> int:
                 return 1
             result: Any = results
         else:
-            result = _run(cv, op, load_args(arg))
+            result = _run(cv, op, _args_for(op, arg, load_args))
         cv.doc["page"] = cv.page
         if json.dumps(cv.doc, sort_keys=True) != before:
             file.parent.mkdir(parents=True, exist_ok=True)

@@ -5,6 +5,7 @@
   ONE undo step (Ctrl+Z takes the whole answer back). Each answer lists the operations it ran.
 -->
 <script lang="ts">
+  import { data } from '$lib/data/store.svelte';
   import { call } from '$lib/api/client';
   import { dash, type DashDoc } from '$lib/dash/model.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
@@ -44,6 +45,8 @@
       const r = await call<{ doc: DashDoc; ops: Op[]; reply: string; page: number }>('ai_ask', { prompt: q, doc: dash.snapshot(), page: dash.page });
       const changes = r.ops.filter((o) => !READS.has(o.op));
       if (changes.length) {
+        // sources the answer uses were opened by the engine: load their dataset list before the tiles draw
+        if ((r.doc.sources?.length ?? 0) > (dash.doc.sources?.length ?? 0) || r.doc.sources?.some((s) => !dash.doc.sources?.some((o) => o.app === s.app && o.sample === s.sample && o.path === s.path))) await data.refresh();
         dash.replace(r.doc);
         if (r.page !== dash.page && r.page < dash.doc.pages.length) dash.page = r.page;
         dash.dirty = true;

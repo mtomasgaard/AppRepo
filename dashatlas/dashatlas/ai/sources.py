@@ -80,7 +80,15 @@ def canvas_for(api, doc: dict | None, page: int = 0, warn: Callable[[str], None]
         except Exception as exc:  # noqa: BLE001 - say which source failed, keep going
             if warn:
                 warn(f"source {s} could not be opened: {exc}")
-    cv = Canvas(doc, catalog=load_catalog(), datasets=list(metas.values()), page=page, sources=sources)
+    def data(ds_id: str):
+        """a dataset with its values; a source's dataset opens its project in the engine first"""
+        if ds_id not in api.catalog:
+            src = cv.ds_source.get(ds_id)
+            if src:
+                api.invoke("source_open", app=src.get("app"), sample=src.get("sample"), path=src.get("path"))
+        return api.catalog.get(ds_id)
+
+    cv = Canvas(doc, catalog=load_catalog(), datasets=list(metas.values()), page=page, sources=sources, data=data)
     for src, ms in known:
         cv.know_source(src, ms)
     return cv

@@ -43,8 +43,10 @@
     const last = series.at(-1);
     const prev = series.at(-2);
     const value = at === 'last' && last ? last[1] : aggregate(vc, rows, agg);
-    const delta = at === 'last' && last && prev && prev[1] ? (last[1] - prev[1]) / Math.abs(prev[1]) : null;
-    return { value, unit: vc?.unit ?? null, series, when: at === 'last' && last ? last[0] : null, xDate: xc?.kind === 'date', delta, n: rows.length };
+    // change from the previous step: a share, or for counts the difference
+    const counted = agg === 'count' || agg === 'distinct';
+    const delta = at === 'last' && last && prev && (counted || prev[1]) ? (counted ? last[1] - prev[1] : (last[1] - prev[1]) / Math.abs(prev[1])) : null;
+    return { value, unit: vc?.unit ?? null, series, when: at === 'last' && last ? last[0] : null, prevWhen: prev?.[0] ?? null, xDate: xc?.kind === 'date', delta, counted, n: rows.length };
   });
 
   const color = $derived((void app.theme, themed(chartTheme(), dash.doc.palette).cat[0]));
@@ -88,8 +90,10 @@
       {#if unit}<span class="u">{unit}</span>{/if}
     </div>
     <div class="sub">
-      {#if stat.delta !== null && Number.isFinite(stat.delta)}
-        <span class="d">{stat.delta >= 0 ? '▲' : '▼'} {fmt.pct(Math.abs(stat.delta))}</span>
+      {#if stat.delta !== null && Number.isFinite(stat.delta) && w.opts?.delta !== 'off'}
+        <span class="d" title={`Change from the previous step${stat.prevWhen !== null ? ` (${stat.xDate ? fdate(stat.prevWhen) : fnum(stat.prevWhen)})` : ''}`}>
+          {stat.delta > 0 ? '▲' : stat.delta < 0 ? '▼' : '='} {stat.counted ? fnum(Math.abs(stat.delta)) : fmt.pct(Math.abs(stat.delta))}
+        </span>
       {/if}
       {#if caption}
         <span>{caption}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ''}</span>

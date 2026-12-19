@@ -33,7 +33,8 @@ try {
   const doc = await app.run(() => window.__dashatlas.doc());
   ok('the source is recorded', doc.sources?.[0]?.app === 'simatlas' && doc.palette === 'ember');
   await app.page.waitForTimeout(400);
-  ok('the app visual draws', (await app.page.locator('[data-widget] canvas').count()) >= 1);
+  const tileText = await app.page.locator('[data-widget]').allInnerTexts();
+  ok('the app visual draws (its dataset is known)', (await app.page.locator('[data-widget] canvas').count()) >= 1 && !tileText.some((t) => /No dataset/.test(t)), tileText.join(' | ').slice(0, 160));
   await app.run(() => window.__dashatlas.undo());
   ok('one undo takes the whole answer back', (await app.state()).widgets.length === 0);
   await app.shot(new URL('./out/assistant.png', import.meta.url).pathname);

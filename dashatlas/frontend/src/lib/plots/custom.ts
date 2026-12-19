@@ -32,7 +32,8 @@ export interface Enc {
   field?: string;
   value?: string | number;
   agg?: Agg;
-  bin?: number | boolean;
+  /** true (20 bins), a bin count, or { step } (bins of that width, edges on its multiples) / { count } */
+  bin?: number | boolean | { step?: number; count?: number; anchor?: number };
   scale?: 'linear' | 'log';
   title?: string;
   sort?: 'asc' | 'desc';
@@ -109,7 +110,8 @@ const AGG_NAME = Object.fromEntries(AGGS);
 /** point ids: layer * ID + item */
 const ID = 1_000_000;
 
-function edges(c: Column, rows: ArrayLike<number>, n: number): number[] {
+/** bin edges: n equal bins over the data, or bins of width `step` with edges at anchor + k * step (the last bin is closed) */
+function edges(c: Column, rows: ArrayLike<number>, b: { count: number; step: number; anchor: number }): number[] {
   let lo = Infinity, hi = -Infinity;
   for (let i = 0; i < rows.length; i++) {
     const v = c.data[rows[i]];
@@ -118,13 +120,29 @@ function edges(c: Column, rows: ArrayLike<number>, n: number): number[] {
       if (v > hi) hi = v;
     }
   }
-  if (!(hi > lo)) hi = lo + 1;
+  if (!isNum(lo)) [lo, hi] = [0, 1];
   const out: number[] = [];
-  for (let i = 0; i <= n; i++) out.push(lo + ((hi - lo) * i) / n);
+  if (b.step > 0) {
+    const a = b.anchor + Math.floor((lo - b.anchor) / b.step + 1e-9) * b.step;
+    const n = Math.min(500, Math.max(1, Math.ceil((hi - a) / b.step - 1e-9)));
+    for (let i = 0; i <= n; i++) out.push(+(a + i * b.step).toPrecision(12));
+    return out;
+  }
+  if (!(hi > lo)) hi = lo + 1;
+  for (let i = 0; i <= b.count; i++) out.push(lo + ((hi - lo) * i) / b.count);
   return out;
 }
 const binOf = (e: number[], v: number) => Math.max(0, Math.min(e.length - 2, Math.floor(((v - e[0]) / (e[e.length - 1] - e[0])) * (e.length - 1))));
-const nBins = (b: number | boolean | undefined) => (b === true ? 20 : typeof b === 'number' ? Math.max(2, Math.min(200, Math.round(b))) : 0);
+/** a bin setting as { count, step } (null: not binned) */
+function binSpec(b: Enc['bin']): { count: number; step: number; anchor: number } | null {
+  if (b === true) return { count: 20, step: 0, anchor: 0 };
+  if (typeof b === 'number') return { count: Math.max(2, Math.min(200, Math.round(b))), step: 0, anchor: 0 };
+  if (b && typeof b === 'object') {
+    if (typeof b.step === 'number' && b.step > 0) return { count: 0, step: b.step, anchor: typeof b.anchor === 'number' ? b.anchor : 0 };
+    if (typeof b.count === 'number' && b.count > 0) return { count: Math.max(2, Math.min(200, Math.round(b.count))), step: 0, anchor: 0 };
+  }
+  return null;
+}
 
 function prepare(ctx: PlotCtx, layer: Layer, byName: Map<string, Column>): Prepared | string {
   const cols: Partial<Record<Channel, Column>> = {};
@@ -136,8 +154,8 @@ function prepare(ctx: PlotCtx, layer: Layer, byName: Map<string, Column>): Prepa
     cols[ch] = c;
   }
   const rows = validRows(ctx.rows, ...Object.values(cols));
-  const xb = cols.x && cols.x.kind !== 'cat' ? nBins(layer.x?.bin) : 0;
-  const yb = cols.y && cols.y.kind !== 'cat' ? nBins(layer.y?.bin) : 0;
+  const xb = cols.x && cols.x.kind !== 'cat' ? binSpec(layer.x?.bin) : null;
+  const yb = cols.y && cols.y.kind !== 'cat' ? binSpec(layer.y?.bin) : null;
   const xBins = xb ? edges(cols.x!, rows, xb) : null;
   const yBins = yb ? edges(cols.y!, rows, yb) : null;
   const aggOf = (ch: Channel) => layer[ch]?.agg;
@@ -299,14 +317,17 @@ export function buildCustom(ctx: PlotCtx): Model {
     const e = ch === 'x' ? ex : ey;
     if (k === 'band') return { domain: [0, 0], bands: b!.names, label: titleOf(ch, e), reverse: ch === 'y' };
     const [lo, hi] = dom(ch);
-    const binned = ps.some((p) => (ch === 'x' ? p.xBins : p.yBins) && (p.layer.mark === 'bar' || p.layer.mark === 'rect'));
+    const binned = ps.find((p) => (ch === 'x' ? p.xBins : p.yBins) && (p.layer.mark === 'bar' || p.layer.mark === 'rect'));
     const pad = e.scale === 'log' || binned ? 1 : 0;
     const span = (hi - lo) * 0.04;
+    // bins of a set width: ticks on their edges (while they stay readable)
+    const be = binned && binSpec(binned.layer[ch]?.bin)?.step ? (ch === 'x' ? binned.xBins : binned.yBins) : null;
     return {
       type: k === 'time' ? 'time' : e.scale === 'log' ? 'log' : 'linear',
       domain: pad ? [lo, hi] : [lo === 0 ? 0 : lo - span, hi === 0 ? 0 : hi + span],
       label: titleOf(ch, e),
       fmt: k === 'time' ? fmonth : undefined,
+      ...(be && be.length <= 16 && k !== 'time' && e.scale !== 'log' ? { at: be } : {}),
     };
   };
 

@@ -169,6 +169,34 @@ def test_sources_persist_and_find_extras(api):
     assert {c["dataset"] for c in f["2_template"]} <= {"app_wells"}
 
 
+def test_peek_bins_and_pages(api):
+    from dashatlas.ai.sources import canvas_for
+
+    cv = canvas_for(api, None)
+    r = cv.peek("production", value="well", agg="distinct")
+    import numpy as np
+
+    assert r["value"] == np.unique(api.catalog.get("production").column("well").data).size == 31  # wells with rows
+    last = cv.peek("production", value="oil_cum", agg="sum", x="date", where={"well": "A-01"})
+    assert last["rows"] == 1 and last["at"] and last["value"] > 0
+    by = cv.peek("production", value="oil_cum", agg="max", by="well")["by"]
+    assert list(by.values()) == sorted(by.values(), reverse=True)
+    cv.add_calculated_column("production", "boe", "[oil_rate] + [gas_rate] / 6")
+    with pytest.raises(OpError, match="calculated"):
+        cv.peek("production", value="boe")
+    # open-ended ranges stay open
+    t = cv.add_widget(kind="kpi", dataset="production", bind={"value": "oil_rate"}, where={"oil_rate": {"min": 1}})
+    assert t["where"][0]["max"] >= 1e299
+    # bins by width
+    spec, _ = cv.check_spec("logs", {"mark": "rect", "x": {"field": "PHIE", "bin": {"step": 0.05}}, "y": {"field": "SW", "bin": {"count": 8}},
+                                     "color": {"field": "PERM", "agg": "mean"}})
+    assert spec["x"]["bin"] == {"step": 0.05}
+    with pytest.raises(OpError, match="step"):
+        cv.check_spec("logs", {"mark": "bar", "x": {"field": "PHIE", "bin": {"width": 1}}})
+    # rename the current page without naming it
+    assert cv.rename_page(name="Field")["name"] == "Field" and cv.doc["pages"][0]["name"] == "Field"
+
+
 def test_command_line(tmp_path, monkeypatch):
     monkeypatch.setenv("DASHATLAS_HOME", str(tmp_path / "home"))
     f = tmp_path / "work.json"
@@ -192,7 +220,9 @@ def test_command_line(tmp_path, monkeypatch):
     doc = json.loads(f.read_text())
     assert len(doc["pages"][0]["widgets"]) == 2
     out, _ = run("ops")
-    assert "find" in out["result"] and out["result"]["find"]["changes"] is False
+    assert "find" in out["result"] and out["result"]["find"]["changes"] is False and out["result"]["peek"]["changes"] is False
+    out, code = run("describe_plot", "kpi")  # a bare word for the first argument
+    assert code == 0 and out["result"]["kind"] == "kpi"
 
 
 def test_assistant_endpoints_scripted(api, monkeypatch):

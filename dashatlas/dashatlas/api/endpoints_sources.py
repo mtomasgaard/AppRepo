@@ -137,8 +137,11 @@ def _sim_visuals(metas: list[dict]) -> list[dict]:
         c = _cols(wells)
         # per-well visuals of a multi-run store show one run (the tile's own filter); summing runs would mix them
         runs = (c.get("run") or {}).get("labels") or []
-        one = {"where": [{"col": "run", "kind": "set", "values": [runs[0]]}]} if len(runs) > 1 else {}
-        tag = f" · {runs[0]}" if one else ""
+        run1 = [{"col": "run", "kind": "set", "values": [runs[0]]}] if len(runs) > 1 else []
+        # oil views: producers only (injectors would take colour slots with flat zero lines)
+        prod = [{"col": "type", "kind": "set", "values": ["producer"]}] if "injector" in ((c.get("type") or {}).get("labels") or []) else []
+        one = {"where": run1 + prod} if run1 or prod else {}
+        tag = f" · {runs[0]}" if run1 else ""
         if "WOPR" in c:
             out.append(_V("well_wopr", "Well oil rates" + tag, "line", wells["id"], {"x": "date", "y": ["WOPR"], "series": "well"}, w=12, h=9, **one))
             out.append(_V("well_decline", "Well decline" + tag, "decline", wells["id"], {"time": "date", "rate": "WOPR", "well": "well"}, {"scope": "all"}, **one))
@@ -147,7 +150,8 @@ def _sim_visuals(metas: list[dict]) -> list[dict]:
         if "WOPT" in c and "WWCT" in c:
             out.append(_V("well_wctcum", "Water cut vs cumulative" + tag, "wctcum", wells["id"], {"x": "WOPT", "y": ["WWCT"], "series": "well"}, **one))
         if "WBHP" in c:
-            out.append(_V("well_bhp", "Bottom-hole pressure" + tag, "line", wells["id"], {"x": "date", "y": ["WBHP"], "series": "well"}, w=12, h=8, **one))
+            out.append(_V("well_bhp", "Bottom-hole pressure" + tag, "line", wells["id"], {"x": "date", "y": ["WBHP"], "series": "well"}, w=12, h=8,
+                          **({"where": run1} if run1 else {})))
     return out
 
 
@@ -245,10 +249,21 @@ def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:
     if wells["date"]:
         nrow = sum(len(a) for a in wells["date"])
         cols = [cat("run", wells["run"], run_ids), cat("well", wells["well"]), date("date", np.concatenate(wells["date"]))]
+        full = {}
         for k, parts in wvec.items():
             v = np.concatenate(parts)
             if v.size == nrow:
                 cols.append(num(k, v, units.get(k)))
+                full[k] = v
+        # producer / injector per well (over every run): oil-rate views leave the injectors out
+        names = np.asarray(wells["well"])
+        kind = {}
+        for w in dict.fromkeys(wells["well"]):
+            m = names == w
+            prod = any(np.nanmax(full[k][m], initial=0) > 0 for k in ("WOPR", "WGPR", "WLPR", "WWPR") if k in full)
+            inj = any(np.nanmax(full[k][m], initial=0) > 0 for k in ("WWIR", "WGIR") if k in full)
+            kind[w] = "producer" if prod or not inj else "injector"
+        cols.insert(2, cat("type", [kind[w] for w in wells["well"]], ["producer", "injector"]))
         out.append(Dataset(f"{tag}_wells", f"{label}: well vectors", cols, f"Well summary vectors of every run in {p}",
                            source="simatlas"))
     g = pr.grid

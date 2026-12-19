@@ -75,6 +75,8 @@ export interface AxisSpec {
   hidden?: boolean;
   /** category names at integer positions 0..n-1 (band axis) */
   bands?: string[];
+  /** tick values of a linear axis, as given (bin edges); the domain is kept as given too */
+  at?: number[];
 }
 
 export interface Scale {
@@ -128,10 +130,10 @@ export function makeScale(ax: AxisSpec, r0: number, r1: number): Scale {
     return s;
   }
   const sc = scaleLinear().domain([a, b]).range(range);
-  if (ax.nice !== false) sc.nice(n);
+  if (ax.nice !== false && !ax.at) sc.nice(n);
   const s = ((v: number) => sc(v)) as Scale;
   s.invert = (px) => sc.invert(px);
-  s.ticks = sc.ticks(n);
+  s.ticks = ax.at ? ax.at.filter((t) => t >= Math.min(a, b) - 1e-9 && t <= Math.max(a, b) + 1e-9) : sc.ticks(n);
   const tf = sc.tickFormat(n, '~s');
   const span = Math.abs(sc.domain()[1] - sc.domain()[0]);
   s.fmt = ax.fmt ?? ((v) => (span >= 1e4 ? tf(v).replace('G', 'B') : fnum(v)));

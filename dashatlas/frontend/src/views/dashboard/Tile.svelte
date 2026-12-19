@@ -32,7 +32,13 @@
   const section = $derived(w.kind === 'section');
   /** the tile's own filters as short text: run = base, PHIE 0.1–0.3 */
   const whereText = $derived(
-    (w.where ?? []).map((f) => (f.kind === 'set' ? `${f.col} = ${f.values.length > 2 ? `${f.values.length} values` : f.values.join(', ')}` : `${f.col} ${fnum(f.min)}–${fnum(f.max)}`)).join('; '),
+    (w.where ?? [])
+      .map((f) =>
+        f.kind === 'set'
+          ? `${f.col} = ${f.values.length > 3 ? `${f.values.length} values` : f.values.join(', ')}`
+          : f.max >= 1e299 ? `${f.col} ≥ ${fnum(f.min)}` : f.min <= -1e299 ? `${f.col} ≤ ${fnum(f.max)}` : `${f.col} ${fnum(f.min)}–${fnum(f.max)}`,
+      )
+      .join('; '),
   );
   const frame = $derived(w.frame ?? (section ? 'flat' : 'card'));
   const floating = $derived(!section && (w.hideTitle || (w.kind === 'text' && !w.title)));
@@ -51,7 +57,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="tile f-{frame}" class:floating class:section class:limited={w.limit} class:locked={w.locked} onpointerdowncapture={pick}>
   <div class="bar" onpointerdown={down} class:movable={!!onmovestart && dash.edit}>
-    <span class="title" title={w.title}>{w.title ?? ''}{#if w.limit}<em> · marked rows</em>{/if}{#if w.where?.length}<em class="own" title={'This tile only: ' + whereText}> · {whereText}</em>{/if}</span>
+    <span class="title" title={w.title}>{w.title ?? ''}{#if w.limit}<em> · marked rows</em>{/if}{#if w.where?.length}<span class="own" title={'This tile only: ' + whereText} data-where-chip><Icon name="filter" size={11} /></span>{/if}</span>
     <span class="acts">
       {#if w.locked && dash.edit}<span class="lock" title="Locked in place"><Icon name="lock" size={13} /></span>{/if}
       {#if canLimit}
@@ -157,6 +163,12 @@
     font-size: var(--fs-md);
     font-weight: 650;
     letter-spacing: -0.005em;
+  }
+  .own {
+    display: inline-flex;
+    vertical-align: -1px;
+    color: var(--ink-3);
+    margin-left: 5px;
   }
   .title em {
     font-style: normal;

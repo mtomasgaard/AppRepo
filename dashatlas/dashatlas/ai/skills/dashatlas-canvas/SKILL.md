@@ -30,8 +30,10 @@ package. FILE is your working dashboard; it is created on the first change. Ever
 | `new "Name"` | start a blank dashboard file |
 | `install` | save the dashboard into the app's dashboard list |
 
-Arguments can be read from a file (`@args.json`) or stdin (`-`). Ops that take `page` act on
-the current page when you leave it out: the last page added or shown.
+Arguments can be read from a file (`@args.json`) or stdin (`-`). An op's first required
+argument can also be given as a bare word: `describe_plot kpi`, `describe_dataset logs`,
+`find "oil rate per well"`. Ops that take `page` act on the current page when you leave it out:
+the last page added or shown (`rename_page '{"name": "Field"}'` renames it).
 
 ## The rule: reuse, then template, then new
 
@@ -85,7 +87,9 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   size).
 - **Aggregation and binning:**
   - aggregates: `sum mean count min max median p10 p90 first last`;
-  - `bin: 20` groups a numeric x or y into bins (histograms, binned trends);
+  - `bin: 20` groups a numeric x or y into 20 bins (histograms, binned trends);
+    `bin: {"step": 15}` makes bins 15 wide with edges on multiples of 15 and the axis ticks on
+    the edges; add `"anchor": 1` for blocks of a 1-based cell index (1-15, 16-30, ...);
   - rows group by the plain fields whenever an encoding aggregates or bins.
 - **Layers:** `layers: [...]` overlays several marks; each layer inherits the top-level
   encodings.
@@ -110,12 +114,17 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
 - **Tile kinds** (`add_widget kind`):
   - `plot`;
   - `text`: markdown. Live values such as `{{sum(cum_oil)}}`, `{{count()}}`, `{{last(date)}}` or
-    `{{mean(PHIE)}}` need `dataset`. Options `size` (s / m / l / xl), `align`, `valign`;
+    `{{mean(PHIE)}}` need `dataset`. Options `size` (s / m / l / xl), `align`, `valign`.
+    A live value aggregates every row in view: `sum` of a cumulative column adds up all its
+    time steps (and all runs). Use `last(...)` for "to date" values, with `where` on one run;
+    check the number with `peek`;
   - `kpi`: a hero number. `bind: {value, x}`. Options:
     - `agg`: sum, mean, max, min, count, `distinct` (on a category column: how many wells), median, last;
     - `at`: `last` (latest step of x) or `all`;
     - `format`: auto, int, dec1, dec2, `pct` (a fraction shown as %), compact;
     - `unit` and `caption` replace the column's unit and the "sum of column" line;
+    - with `x` and `at: last`, a chip shows the change from the previous step (a percentage;
+      for count / distinct the difference); `delta: "off"` hides it;
   - `table`, `crosstab`;
   - `filter`: checklists and sliders, shared by column name across datasets;
   - `image`: a data URI, URL or file path;
@@ -131,6 +140,12 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   `update_widget '{"id": "...", "where": {}}'` removes it.
 - **Reading a tile back:** `describe_widget '{"id": "..."}'` shows one tile in full (a custom
   spec included) with what it can bind and set. An option set to `null` goes back to its default.
+- **Many series:** a line or bar coloured by a column with more than 8 labels colours the first 8
+  and draws the rest grey as "Other". Narrow the tile with `where` (one run, the producers, a
+  few wells), or colour the wells that matter with `set_category_color` (the others fall back).
+- **Checking a number:** `peek` computes what a KPI or a live value shows, over the dashboard's
+  filters and a `where`: `peek '{"dataset": "...", "value": "well", "agg": "distinct", "x": "date",
+  "where": {"run": "base"}}'`; with `by` a category, one number per label (largest first).
 - **Page layout:** `set_page_layout`. Its `layout` is one of:
   - `free` (default): tiles stay where you put them; gaps stay; tiles in the way move down;
   - `packed`: tiles float up;
@@ -150,14 +165,17 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
 
 - Visuals carry the message: little text, short titles, one heading per page, and a live
   sentence where a number matters.
-- Put the most important view top-left. Put KPIs in a band under the heading.
+- Put the most important view top-left. Put KPIs in a band under the heading, and a live
+  sentence right under the KPIs or the heading, not at the bottom.
+- A page meant for one screen: `set_page_layout '{"fit": true}'` scales it to the window, so
+  size the tiles to fill about 30 rows and leave no empty band at the bottom.
 - Use equal heights within a row and fill all 24 columns.
 - Give every tile a title that says what it shows, not the plot type.
 
 ## Finish
 
 1. Run `validate`: it lists bad bindings, broken specs, live text on missing columns, bad tile
-   filters and overlapping tiles.
+   filters and overlapping tiles. Check the headline numbers with `peek`.
 2. Run `render out.png` and look at the picture: empty tiles, unreadable plots, wrong sizes.
 3. Fix what you see, then render again.
 4. Run `get_dashboard` to review the whole document.

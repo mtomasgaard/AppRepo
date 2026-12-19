@@ -143,6 +143,9 @@
       <Select label="Aggregate" value={String(w.opts?.agg ?? 'sum')} options={AGGS} onchange={(v) => dash.setOpt(w.id, 'agg', v)} />
       <Select label="Number format" value={String(w.opts?.format ?? 'auto')} options={KPI_FORMATS} onchange={(v) => dash.setOpt(w.id, 'format', v === 'auto' ? undefined : v)} />
       <label class="f"><span>Unit (blank: the column's)</span><input value={String(w.opts?.unit ?? '')} onchange={(e) => dash.setOpt(w.id, 'unit', e.currentTarget.value || undefined)} /></label>
+      {#if w.bind?.x}
+        <Toggle label="Change from the previous step" checked={w.opts?.delta !== 'off'} onchange={(v) => dash.setOpt(w.id, 'delta', v ? undefined : 'off')} />
+      {/if}
       <label class="f"><span>Caption (blank: aggregate of column)</span><input value={String(w.opts?.caption ?? '')} onchange={(e) => dash.setOpt(w.id, 'caption', e.currentTarget.value || undefined)} /></label>
       {#if w.bind?.x}
         <Segmented label="Show" hideLabel={false} value={String(w.opts?.at ?? 'last')} options={[{ value: 'last', label: 'Latest step' }, { value: 'all', label: 'All rows' }]} onchange={(v) => dash.setOpt(w.id, 'at', v)} />
@@ -230,8 +233,8 @@
             <MultiSelect label={f.col} noun="values" width="100%" items={(meta?.labels ?? f.values).map((l) => ({ value: l, label: l }))} value={f.values} onchange={(v) => setWhere(i, v.length ? { ...f, values: v } : null)} />
           {:else}
             <span class="wc">{f.col}</span>
-            <NumberField label="From" value={f.min} onchange={(v) => setWhere(i, { ...f, min: v ?? -1e300 })} />
-            <NumberField label="To" value={f.max} onchange={(v) => setWhere(i, { ...f, max: v ?? 1e300 })} />
+            <NumberField label="From" value={f.min <= -1e299 ? null : f.min} onchange={(v) => setWhere(i, { ...f, min: v ?? -1e300 })} />
+            <NumberField label="To" value={f.max >= 1e299 ? null : f.max} onchange={(v) => setWhere(i, { ...f, max: v ?? 1e300 })} />
           {/if}
           <button class="btn icon" title="Remove this filter" onclick={() => setWhere(i, null)}>✕</button>
         </div>

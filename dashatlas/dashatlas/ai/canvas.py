@@ -57,7 +57,8 @@ WIDGET_ROLES = {
 WIDGET_OPTIONS = {
     "kpi": [{"key": "agg", "type": "select", "choices": list(AGGS), "default": "sum"}, {"key": "at", "type": "select", "choices": ["last", "all"], "default": "last"},
             {"key": "format", "type": "select", "choices": ["auto", "int", "dec1", "dec2", "pct", "compact"], "default": "auto"},
-            {"key": "unit", "type": "text", "default": ""}, {"key": "caption", "type": "text", "default": ""}],
+            {"key": "unit", "type": "text", "default": ""}, {"key": "caption", "type": "text", "default": ""},
+            {"key": "delta", "type": "select", "choices": ["auto", "off"], "default": "auto"}],
     "crosstab": [{"key": "agg", "type": "select", "choices": list(AGGS), "default": "sum"}],
     "text": [{"key": "size", "type": "select", "choices": ["s", "m", "l", "xl"], "default": "m"},
              {"key": "align", "type": "select", "choices": ["left", "center", "right"], "default": "left"},
@@ -66,7 +67,8 @@ WIDGET_OPTIONS = {
 }
 KPI_HELP = ("value: a number column (sum / mean / ...) or a category column (agg count or distinct: how many wells ...); "
             "x: a date or number column gives a sparkline and, with at last, the latest step; format auto / int / dec1 / dec2 / pct (a fraction "
-            "shown as %) / compact; unit and caption replace the column's unit and the 'sum of column' line.")
+            "shown as %) / compact; unit and caption replace the column's unit and the 'sum of column' line. With x and at last, a chip shows "
+            "the change from the previous step (a percentage; for count / distinct the difference); delta off hides it. peek computes the same number.")
 EXPR_WORDS = {"abs", "sqrt", "exp", "ln", "log10", "log", "pow", "min", "max", "clamp", "round", "floor", "ceil", "if", "isnan",
               "coalesce", "year", "month", "day", "and", "or", "not", "nan", "pi", "e", "true", "false"}
 
@@ -92,7 +94,7 @@ SPEC_HELP = {
     "encoding": {
         "field": "column name",
         "agg": list(SPEC_AGGS),
-        "bin": "true or a bin count (x / y, numeric): groups rows into bins (histograms, binned medians)",
+        "bin": "x / y, numeric: true (20 bins), a bin count (12), or {\"step\": 15} for bins of that width with edges on its multiples (the last bin includes its upper edge; the axis ticks sit on the edges); {\"step\": 15, \"anchor\": 1} puts the edges at 1, 16, 31 ... (blocks of 15 cells of a 1-based index: 1-15, 16-30 ...). Groups rows into bins (histograms, binned medians, heat-map blocks)",
         "scale": "linear | log (x / y)",
         "sort": "asc | desc: order a category axis by the other axis's value",
         "zero": "include zero in the axis (default for bars and areas)",
@@ -366,7 +368,8 @@ def free_spot(widgets: list[dict], w: int, h: int, *, layered: bool = False, sec
 
 
 class Canvas:
-    def __init__(self, doc: dict | None, *, catalog: dict, datasets: list[dict], page: int = 0, sources: Any = None):
+    def __init__(self, doc: dict | None, *, catalog: dict, datasets: list[dict], page: int = 0, sources: Any = None,
+                 data: Any = None):
         d = copy.deepcopy(doc) if doc else {}
         d.setdefault("format", "dashatlas/1")
         d.setdefault("name", "Untitled dashboard")
@@ -384,6 +387,8 @@ class Canvas:
         self.sources = sources
         # dataset id -> the source it comes from (opened in this or an earlier call): a tile on it records the source
         self.ds_source: dict[str, dict] = {}
+        # data(dataset_id) -> the dataset with its values (store.Dataset), for peek; None: values not reachable
+        self.data = data
 
     # ================================================================ helpers
     def _note(self, op: str, args: dict, summary: str) -> None:
@@ -776,9 +781,9 @@ class Canvas:
                     lo, hi = vals
                 if lo is None and hi is None:
                     raise OpError(f"where: {col!r} is {c.get('kind')}: give min and / or max")
-                try:
-                    lo = float(lo) if lo is not None else float(c["min"]) if c.get("min") is not None else -1e300
-                    hi = float(hi) if hi is not None else float(c["max"]) if c.get("max") is not None else 1e300
+                try:  # an end left out stays open
+                    lo = float(lo) if lo is not None else -1e300
+                    hi = float(hi) if hi is not None else 1e300
                 except (TypeError, ValueError) as exc:
                     raise OpError(f"where: min / max of {col!r} must be numbers") from exc
                 out.append({"col": col, "kind": "range", "min": lo, "max": hi})
@@ -1182,8 +1187,17 @@ class Canvas:
                     b = e["bin"]
                     if ch not in ("x", "y"):
                         raise OpError(f"{where}.{ch}: only x and y can bin")
-                    if not (b is True or (isinstance(b, int) and 2 <= b <= 200)):
-                        raise OpError(f"{where}.{ch}.bin must be true or a bin count 2..200")
+                    ok = b is True or (isinstance(b, int) and not isinstance(b, bool) and 2 <= b <= 200)
+                    if isinstance(b, dict):
+                        st, cn = b.get("step"), b.get("count")
+                        an = b.get("anchor", 0)
+                        ok = (set(b) in ({"step"}, {"step", "anchor"}, {"count"}) and isinstance(an, (int, float)) and not isinstance(an, bool) and (
+                            (isinstance(st, (int, float)) and not isinstance(st, bool) and st > 0) or (isinstance(cn, int) and 2 <= cn <= 200)))
+                        rng = (cols.get(f) or {}) if f else {}
+                        if ok and st and rng.get("min") is not None and rng.get("max") is not None and (rng["max"] - rng["min"]) / st > 500:
+                            raise OpError(f"{where}.{ch}.bin step {st} makes over 500 bins on {f!r} ({rng['min']}..{rng['max']})")
+                    if not ok:
+                        raise OpError(f'{where}.{ch}.bin must be true, a bin count 2..200, {{"count": n}} or {{"step": width}} (bins of that width, edges on its multiples; "anchor": 1 moves the edges to 1 + k * width)')
                     if not f or kind_of(e) == "cat":
                         raise OpError(f"{where}.{ch}: bin needs a numeric field")
                 if e.get("scale") not in (None, "linear", "log"):
@@ -1502,6 +1516,87 @@ class Canvas:
         return out, (good / total if total else 1.0)
 
     # ================================================================ checks
+    def peek(self, dataset: str, value: str | None = None, agg: str = "sum", x: str | None = None, at: str | None = None,
+             where: Any = None, by: str | None = None) -> dict:
+        """Compute a number the way a KPI or a live value would, to check it: agg (sum, mean, max, min, count, distinct, median, last) of
+        value over the rows that pass the dashboard's filters and `where`; with x (a date) and at last, at the latest step of x only;
+        by a category column: the number per label (largest first). Reads stored columns, not calculated ones."""
+        import numpy as np
+
+        self._dataset(dataset)
+        if self.data is None:
+            raise OpError("values are not reachable in this session")
+        if agg not in AGGS:
+            raise OpError(f"agg must be one of {list(AGGS)}")
+        ds = self.data(dataset)
+        cols = self.columns(dataset)
+        for n in (value, x, by):
+            if n and n not in cols:
+                raise OpError(f"no column {n!r} in {dataset!r}; columns: {list(cols)[:40]}")
+            if n and cols[n].get("calculated"):
+                raise OpError(f"{n!r} is a calculated column: the app computes it; peek reads stored columns ({cols[n]['expr']})")
+        n_rows = ds.rows
+        keep = np.ones(n_rows, dtype=bool)
+        own = self._check_where({"dataset": dataset}, where) if where else []
+        shared = [f for f in self.doc.get("filters", []) if f["col"] in cols and not cols[f["col"]].get("calculated")]
+        for f in shared + own:
+            c = ds.column(f["col"])
+            if f["kind"] == "set":
+                ok = np.zeros(len(c.labels or []) + 1, dtype=bool)
+                for k, lab in enumerate(c.labels or []):
+                    ok[k] = lab in f["values"]
+                codes = np.asarray(c.data, dtype=np.int64)
+                keep &= (codes >= 0) & (codes < len(c.labels or [])) & ok[np.clip(codes, 0, len(ok) - 1)]
+            else:
+                v = np.asarray(c.data, dtype=np.float64)
+                keep &= (v >= f["min"]) & (v <= f["max"])
+        rows = np.flatnonzero(keep)
+        when = None
+        if x and (at or "last") == "last":
+            xv = np.asarray(ds.column(x).data, dtype=np.float64)[rows]
+            if xv.size and np.isfinite(xv).any():
+                last = np.nanmax(xv)
+                rows = rows[xv == last]
+                when = float(last)
+
+        def one(rs) -> float | None:
+            if agg == "count" or not value:
+                return int(rs.size)
+            c = ds.column(value)
+            if c.kind == "cat":
+                codes = np.asarray(c.data, dtype=np.int64)[rs]
+                codes = codes[(codes >= 0) & (codes < len(c.labels or []))]
+                if agg == "distinct":
+                    return int(np.unique(codes).size)
+                raise OpError(f"{value!r} is a category: agg count or distinct")
+            v = np.asarray(c.data, dtype=np.float64)[rs]
+            v = v[np.isfinite(v)]
+            if agg == "distinct":
+                return int(np.unique(v).size)
+            if not v.size:
+                return None
+            return float({"sum": np.sum, "mean": np.mean, "max": np.max, "min": np.min, "median": np.median}.get(agg, lambda a: a[-1])(v))
+
+        out: dict[str, Any] = {"value": one(rows), "rows": int(rows.size), "agg": agg, "column": value}
+        if when is not None:
+            import datetime as _dt
+
+            out["at"] = _dt.datetime.fromtimestamp(when / 1000, _dt.timezone.utc).date().isoformat() if cols[x].get("kind") == "date" else when
+        if shared:
+            out["shared_filters"] = [f["col"] for f in shared]
+        if by:
+            c = ds.column(by)
+            if c.kind != "cat":
+                raise OpError(f"by takes a category column; {by!r} is {c.kind}")
+            codes = np.asarray(c.data, dtype=np.int64)[rows]
+            per = {}
+            for k, lab in enumerate(c.labels or []):
+                rs = rows[codes == k]
+                if rs.size:
+                    per[lab] = one(rs)
+            out["by"] = dict(sorted(per.items(), key=lambda kv: -(kv[1] if kv[1] is not None else -1e300))[:30])
+        return out
+
     def validate(self) -> dict:
         """Problems the app would show: bad bindings, broken specs, live text on missing columns, overlapping tiles."""
         issues = []
@@ -1544,8 +1639,8 @@ class Canvas:
         self._note("add_page", dict(name=name), f"added page {name!r}")
         return {"index": self.page, "name": self.doc["pages"][-1]["name"]}
 
-    def rename_page(self, page: int | str, name: str) -> dict:
-        """Rename a page."""
+    def rename_page(self, name: str, page: int | str | None = None) -> dict:
+        """Rename a page (the current one when page is left out)."""
         p = self._page(page)
         p["name"] = name
         self._note("rename_page", dict(page=page, name=name), f"renamed page to {name!r}")

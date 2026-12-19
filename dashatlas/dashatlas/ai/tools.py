@@ -17,7 +17,7 @@ from typing import Any, Callable
 from .canvas import Canvas, OpError
 
 READ_ONLY = {"list_datasets", "describe_dataset", "list_plots", "describe_plot", "describe_widget", "get_dashboard", "summary",
-             "list_app_sources", "list_app_visuals", "find", "spec_help", "validate"}
+             "list_app_sources", "list_app_visuals", "find", "spec_help", "validate", "peek"}
 SKIP = {"columns", "check_spec", "know_source"}
 
 

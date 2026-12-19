@@ -34,7 +34,8 @@ Standing rules:
 | 4c | Plot design review: refreshed visual language in `kit.ts` (axis titles, grid rules, direct labels, marker density, filled cell maps) | dca730f |
 | 4d | Canvas freedom: page layouts free / packed / layered (+ fit to window), sections that carry tiles, headings, live text `{{sum(col)}}`, images, tile frames / title bars / locks, multi-select, align, nudge, copy / paste, right-click menu; `tests/e2e/canvas.mjs` | c94edc7 |
 | 4e | Agent layer: canvas ops for all of the above, `find` (reuse -> template -> new), app visuals, custom plot type (spec of point/line/area/bar/rect/text/rule layers), CLI `python -m dashatlas canvas`, skill, render; assistant providers (Copilot SDK, scripted), service, endpoints | ff91b59, 6d69fa3, 71610f4 |
-| 4f | Blind-test run 1 fixes: per-tile `where` filters, KPI formats and distinct, axis titles and legend off on every plot, persistent sources, atomic batch, `describe_widget`, calc kinds and natural labels, bin centres, bar colours, assistant panel | (this commit) |
+| 4g | Blind-test run 2 fixes: `peek`, bins by width / anchor, bare-word args, KPI change chip, filter marker, producer / injector type, assistant opens sources | (this commit) |
+| 4f | Blind-test run 1 fixes: per-tile `where` filters, KPI formats and distinct, axis titles and legend off on every plot, persistent sources, atomic batch, `describe_widget`, calc kinds and natural labels, bin centres, bar colours, assistant panel | 7945c73 |
 | 4b | Whole-app tiles removed. **Visuals from apps**: `source_visuals(app, sample)` opens a SimAtlas / LogAtlas project once and returns plot specs on its datasets; palette "From apps"; `doc.sources` reopened by `dashboard_load`; example `from-apps` | (DashAtlas 5) |
 
 ## In progress / next, in order
@@ -102,7 +103,26 @@ The heat map needs a calculated column plus a custom `rect` spec, so all three s
   | `describe_widget` missing; `get_dashboard` dropped x = 0 and the page layout | `describe_widget` added; positions always shown; pages carry layout, fit, rows, and the dashboard its sources |
   | heading subtitle cut at 24x2 | the skill says: 2 rows, 3 with a subtitle |
 
-- Run 2 (smaller model): next, same task, after the fixes above.
+- **Run 2 (smaller model): passed, in about 15 commands** (run 1 took about 80): the fixes above
+  removed most of the friction. Reuse for the field-by-run lines, the SOIL map and both well
+  plots; templates for the three KPIs (`distinct` wells, `where run = base`) and the sorted bar
+  ranking; new for the binned `rect` heat map on a calculated column. Gaps it reported, and fixes:
+
+  | Gap | Fix |
+  |---|---|
+  | `describe_plot kpi` (no JSON) refused | a bare word fills an op's first required argument |
+  | `rename_page` needed `page` | `rename_page(name, page=None)`: the current page |
+  | `bin` is a count only, so "blocks of 15 cells" had to be computed | `bin: {"step": 15}` (edges on multiples, last bin closed) and `"anchor": 1` for 1-based indices; ticks on the edges |
+  | KPI chip "▲ 0.0%" unexplained | tooltip "change from the previous step (date)"; the difference for count / distinct; option `delta: off` |
+  | filter text in tile titles noisy ("WOPR 0.001–11,252") | a small filter marker with the filters in its tooltip; open range ends stay open (≥ / ≤) |
+  | live `sum()` of a cumulative column adds every step | the skill explains `last()` with `where`; `peek` computes a KPI's or live value's number to check it |
+  | injectors take the colour slots in well oil plots | SimAtlas well data has a `type` column (producer / injector); oil visuals keep producers |
+  | no way to verify a KPI | `peek(dataset, value, agg, x, at, where, by)` on the engine's data |
+  | page 1 not filled, live sentence at the bottom | the skill: `fit: true` for one-screen pages, the sentence under the KPIs |
+
+  Also found while checking: the in-app assistant's app visuals said `No dataset ...` (the
+  agent knows sources from cached listings): `ai_ask` now opens the doc's sources in the engine
+  and the panel refreshes the dataset list; the e2e test checks the tile draws.
 
 ## Layout
 
