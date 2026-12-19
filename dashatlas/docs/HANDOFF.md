@@ -91,7 +91,9 @@ Standing rules:
      `daysdepth`: plan vs actual, NPT shaded, casing points.
    - `map`, `contour`: north arrow, scale bar, E / N ticks, labelled index contours, faults heavy.
      `section`: zones filled by formation colour between the wells. `scene3d`: axes box and vertical exaggeration.
-   - `rose`, `stereonet`: N / E / S / W, % rings; a Schmidt net grid, poles, Kamb contours, the mean plane.
+   - `contour`: DONE: ink isolines over the bands, index contours (every 5th, or 2nd with few levels) heavier and
+     labelled. `stereonet`: DONE: Schmidt net, 10° great and small circles (30° stronger). Still open: Kamb density
+     contours, the mean plane. `rose`: % rings labelled as such.
      `variogram`: points sized by pair count; sill, range, nugget marked.
    - `cdf`, `fan`, `tornado`, `tornadomc`, `spider`, `cashflow`: P90 / P50 / P10 drop lines with values; P10-P90
      and P25-P75 bands; a base-case line, low / high input values at bar ends; payback and maximum exposure marked.

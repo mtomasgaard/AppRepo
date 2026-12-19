@@ -422,10 +422,30 @@ function buildContour(ctx: PlotCtx): Model {
         for (const poly of b.coordinates) for (const ring of poly) ring.forEach(([i, j], k) => (k ? g.lineTo(toX(i), toY(j)) : g.moveTo(toX(i), toY(j))));
         g.fillStyle = bandColor(b.value);
         g.fill('evenodd');
-        g.strokeStyle = withAlpha(th.surface, 0.7);
-        g.lineWidth = 0.8;
-        g.stroke();
       }
+      // isolines over the bands: index contours (every 5th, or every 2nd with few levels) heavier and labelled
+      const every = bands.length > 12 ? 5 : 2;
+      const labels: { x: number; y: number; text: string; r: number }[] = [];
+      bands.forEach((b) => {
+        const k = Math.round(b.value / step);
+        const index = k % every === 0;
+        g.strokeStyle = withAlpha(th.ink, index ? 0.55 : 0.22);
+        g.lineWidth = index ? 1.2 : 0.7;
+        g.beginPath();
+        let best: number[][] | null = null;
+        for (const poly of b.coordinates)
+          for (const ring of poly) {
+            ring.forEach(([i, j], q) => (q ? g.lineTo(toX(i), toY(j)) : g.moveTo(toX(i), toY(j))));
+            if (!best || ring.length > best.length) best = ring;
+          }
+        g.stroke();
+        // the lowest level traces the grid's edge: no label there
+        if (index && best && best.length > 16 && b.value > grid.lo + step * 0.01) {
+          const [i, j] = best[Math.floor(best.length / 3)];
+          labels.push({ x: toX(i), y: toY(j), text: fnum(b.value), r: 0 });
+        }
+      });
+      placeLabels(g, labels, th, { left: 0, top, right: w, bottom: h }, 30);
       // marked cells
       if (ctx.marked) {
         g.fillStyle = withAlpha(th.mark, 0.55);
@@ -781,14 +801,30 @@ function buildStereonet(ctx: PlotCtx): Model {
       const top = (th.look?.legend === false ? 0 : legendHeight(g, w, legend, col.gradient)) + 8;
       const R = Math.max(20, Math.min(w, h - top) / 2 - 20);
       const cx = w / 2, cy = top + (h - top) / 2;
+      // Schmidt net, 10° grid: great circles striking N-S (dips 10..80° east and west) and small circles about
+      // the N-S axis; every 30° a touch stronger
+      const trace = (vec: (t: number) => [number, number, number]) => {
+        g.beginPath();
+        for (let k = 0; k <= 48; k++) {
+          const [vx, vy, vz] = vec((k / 48) * Math.PI);
+          const plunge = Math.asin(Math.max(-1, Math.min(1, -vz))) / rad;
+          const [px, py] = proj(Math.atan2(vx, vy) / rad, plunge, R);
+          if (k) g.lineTo(cx + px, cy + py);
+          else g.moveTo(cx + px, cy + py);
+        }
+        g.stroke();
+      };
+      g.lineWidth = 0.7;
+      for (let a = 10; a < 90; a += 10) {
+        g.strokeStyle = withAlpha(th.grid, a % 30 ? 0.7 : 1);
+        const c = Math.cos(a * rad), sn = Math.sin(a * rad);
+        // great circles: planes through the N-S line dipping a° east / west
+        for (const e of [1, -1]) trace((t) => [e * Math.sin(t) * c, Math.cos(t), -Math.sin(t) * sn]);
+        // small circles: cones of half-angle a about the north and the south end of the axis
+        for (const n of [1, -1]) trace((t) => [sn * Math.cos(t), n * c, -sn * Math.sin(t)]);
+      }
       g.strokeStyle = th.grid;
       g.lineWidth = 1;
-      for (const pl of [30, 60]) {
-        const [, ry] = proj(0, pl, R);
-        g.beginPath();
-        g.arc(cx, cy, Math.abs(ry), 0, Math.PI * 2);
-        g.stroke();
-      }
       g.beginPath();
       g.moveTo(cx - R, cy);
       g.lineTo(cx + R, cy);
