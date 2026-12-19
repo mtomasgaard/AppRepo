@@ -117,11 +117,14 @@ Standing rules:
      or a range beyond the lags).
    - `map`, `section`, `scene3d` already had north arrow, scale bar, labelled contours, filled section and the
      vertical exaggeration; no change.
-   - `cdf`, `fan`, `tornado`, `tornadomc`, `spider`, `cashflow`: P90 / P50 / P10 drop lines with values; P10-P90
-     and P25-P75 bands; a base-case line, low / high input values at bar ends; payback and maximum exposure marked.
-   - Basic plots (bar, line, area, scatter, histogram, box, violin, heatmap, waterfall, probit, timeline, pareto,
-     bullet, dumbbell, ridgeline, parallel, corrmatrix, splom, treemap): the dataviz rules plus their domain uses
-     (probit on log-probability paper with P90/P50/P10; timeline with a today line and milestone diamonds).
+   - `cdf`: DONE (P90 / P50 / P10 drop lines were there): the mean as a ▲ on the axis and a "Mean · P10/P90" reading
+     in the free top corner (right for exceedance, left for cumulative). `fan`, `tornado`, `tornadomc`, `cashflow`,
+     `waterfall` already had their bands, end labels, base line, payback and maximum exposure; no change.
+   - `probit`: DONE: dashed P90 / P50 / P10 lines (at 10 / 50 / 90 % cumulative) named at the right; one series reads
+     its three values lower right, several a ranked P50 block there. `timeline`: DONE: zero-length activities are
+     milestone diamonds named to their right; a "Today" line when today is in range (option `today`: a date, or none).
+   - Basic plots still open (bar, line, area, histogram, box, violin, heatmap, pareto, bullet, dumbbell, ridgeline,
+     parallel, corrmatrix, splom, treemap): the dataviz rules plus their domain uses.
 3. **Apply the plot design review to LogAtlas and SimAtlas** (`plot-review-proposal.md` steps 1 and 3: Basin palette,
    domain colours for fluids / lithology / well type, lighter marks, tile anatomy, highlight, reference lines, well
    symbols). Each app has its own chart code (`logatlas/frontend`, `simatlas/frontend`); port the ideas, not the

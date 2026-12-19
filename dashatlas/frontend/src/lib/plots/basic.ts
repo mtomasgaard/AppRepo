@@ -1308,6 +1308,13 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
           pts.push(px, py, c.rows[i]);
         });
         if (prob) {
+          // the petroleum percentiles on the paper: P90 at 10 % (exceeded nine times in ten), P50, P10 at 90 %
+          if (c === curves[0])
+            for (const [nm, q] of [['P90', 0.1], ['P50', 0.5], ['P10', 0.9]] as [string, number][]) {
+              const y = Math.round(f.sy(probit(q))) + 0.5;
+              polyline(g, [f.left, f.right], [y, y], th.ink3, 1, [4, 3]);
+              callout(g, th, nm, f.right - 4, y - 7, 'right');
+            }
           for (let i = 0; i < xs.length; i += Math.max(1, Math.floor(xs.length / 1500))) {
             const m = ctx.marked?.[c.rows[i]];
             dot(g, xs[i], ys[i], m ? 3 : 2.2, m ? th.mark : dimIf(ctx, c.color));
@@ -1339,6 +1346,30 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
         }
       }
       if (prob) g.restore();
+      // the reading: the mean and the spread (P10 / P90) for one curve; on probability paper P90 / P50 / P10 for one
+      // series, the P50 per series (lower right: the points climb from lower left to upper right)
+      const pct = (c: (typeof curves)[number], q: number) => qSorted(Float64Array.from(c.vals), q);
+      if (!prob && curves.length === 1 && curves[0].vals.length > 1) {
+        const c = curves[0], mean = c.vals.reduce((a, b) => a + b, 0) / c.vals.length;
+        const p90 = pct(c, 0.1), p10 = pct(c, 0.9);
+        const mx = f.sx(mean);
+        g.fillStyle = th.ink;
+        g.beginPath();
+        g.moveTo(mx, f.bottom - 1);
+        g.lineTo(mx - 4.5, f.bottom + 6);
+        g.lineTo(mx + 4.5, f.bottom + 6);
+        g.closePath();
+        g.fill();
+        // an exceedance curve falls to the right (top right free), a cumulative one rises (top left free)
+        const right = !!exceed;
+        callout(g, th, `Mean ${fnum(mean)} ▲${p90 > 0 ? ` · P10/P90 ${(p10 / p90).toFixed(2)}` : ''}`, right ? f.right - 6 : f.left + 8, f.top + 8, right ? 'right' : 'left');
+      } else if (prob && curves.length > 1) {
+        const rows2 = curves.map((c) => ({ c, p50: pct(c, 0.5) })).sort((a, b) => b.p50 - a.p50);
+        readings(g, th, f, 'P50', rows2.map(({ c, p50 }) => ({ text: `${c.name}  ${fnum(p50)}`, color: c.color })), 'br', 0.42);
+      } else if (prob && curves.length === 1) {
+        const c = curves[0];
+        callout(g, th, `P90 ${fnum(pct(c, 0.1))} · P50 ${fnum(pct(c, 0.5))} · P10 ${fnum(pct(c, 0.9))}`, f.right - 6, f.bottom - 8, 'right', 'alphabetic');
+      }
     },
     hit(px, py) {
       const i = pts.nearest(px, py, 8);
@@ -1379,11 +1410,32 @@ function buildTimeline(ctx: PlotCtx): Model {
       g.font = FONT;
       g.textBaseline = 'middle';
       g.textAlign = 'left';
+      const span = dom[1] - dom[0] || 1;
       for (const r of rows) {
         const li = lanes.indexOf(lane.data[r]);
         const x0 = f.sx(s.data[r]), x1 = f.sx(e.data[r]);
         const y = f.sy(li) - bh / 2;
         const color = ctx.marked?.[r] ? th.mark : dimIf(ctx, col.of(r));
+        // no duration: a milestone, a diamond named to its right
+        if (e.data[r] - s.data[r] <= span * 0.002) {
+          const d = Math.max(5, Math.min(8, bh / 2)), cy2 = y + bh / 2;
+          g.fillStyle = color;
+          g.strokeStyle = th.surface;
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.moveTo(x0, cy2 - d);
+          g.lineTo(x0 + d, cy2);
+          g.lineTo(x0, cy2 + d);
+          g.lineTo(x0 - d, cy2);
+          g.closePath();
+          g.fill();
+          g.stroke();
+          if (lab) haloText(g, fval(lab, r), x0 + d + 4, cy2, th.ink2, th.surface);
+          boxes.add(x0 - d, cy2 - d, 2 * d, 2 * d, [r], () => ({
+            x: x0, y: cy2 - d, title: lab ? fval(lab, r) : lane.labels![lane.data[r]], color: col.of(r), lines: [['Date', fval(s, r)], ...(cc ? ([[cc.name, fval(cc, r)]] as [string, string][]) : [])],
+          }));
+          continue;
+        }
         g.fillStyle = color;
         g.beginPath();
         g.roundRect(x0 + 1, y, Math.max(2, x1 - x0 - 2), bh, 3);
@@ -1396,6 +1448,17 @@ function buildTimeline(ctx: PlotCtx): Model {
           x: (x0 + x1) / 2, y, title: lab ? fval(lab, r) : lane.labels![lane.data[r]], color: col.of(r),
           lines: [['Start', fval(s, r)], ['End', fval(e, r)], ...(cc ? ([[cc.name, fval(cc, r)]] as [string, string][]) : []), ...(s.kind === 'date' ? ([['Days', fnum((e.data[r] - s.data[r]) / 864e5)]] as [string, string][]) : [])],
         }));
+      }
+      // today (or the date the tile names), over the bars
+      const tOpt = String(ctx.opt<string>('today') ?? '').trim();
+      const tv = tOpt.toLowerCase() === 'none' ? Number.NaN : s.kind !== 'date' ? Number(tOpt || Number.NaN) : tOpt ? Date.parse(tOpt) : Date.now();
+      if (isNum(tv) && tv >= dom[0] && tv <= dom[1]) {
+        const x = Math.round(f.sx(tv)) + 0.5;
+        polyline(g, [x, x], [f.top, f.bottom], th.ink, 1.25, [4, 3]);
+        g.font = FONT_B;
+        g.textAlign = x > f.right - 60 ? 'right' : 'left';
+        g.textBaseline = 'top';
+        haloText(g, tOpt ? (s.kind === 'date' ? fdate(tv) : fnum(tv)) : 'Today', x + (x > f.right - 60 ? -4 : 4), f.top + 2, th.ink, th.surface);
       }
     },
     hit(px, py) {
@@ -1510,6 +1573,7 @@ export const BASIC: PlotDef[] = [
   {
     id: 'timeline', name: 'Timeline (Gantt)', group: 'basic', glyph: 'gantt', blurb: 'Activities over time by lane',
     roles: [{ key: 'lane', label: 'Lane', kind: 'cat', required: true }, { key: 'start', label: 'Start', kind: 'numdate', required: true }, { key: 'end', label: 'End', kind: 'numdate', required: true }, { key: 'color', label: 'Colour', kind: 'cat' }, { key: 'label', label: 'Label', kind: 'cat' }],
+    options: [{ key: 'today', label: 'Today line (blank: today; a date; none: off)', type: 'text', default: '' }],
     interaction: 'xy', sample: { dataset: 'schedule', bind: { lane: 'rig', start: 'start', end: 'end', color: 'activity', label: 'well' } }, build: buildTimeline,
   },
 ];

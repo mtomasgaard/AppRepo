@@ -2025,6 +2025,12 @@
    "second": null,
    "options": [
     {
+     "key": "today",
+     "label": "Today line (blank: today; a date; none: off)",
+     "type": "text",
+     "default": ""
+    },
+    {
      "key": "colormap",
      "label": "Colour map",
      "type": "select",
