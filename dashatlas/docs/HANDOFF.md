@@ -41,6 +41,17 @@ Standing rules:
 
 ## In progress / next, in order
 
+0. **Plot round 2: WAITING FOR THE USER'S GO-AHEAD** (user, 2026-12-19: research new plot types first, then a deep review of the
+   plot look and colours that covers the new types; "wait for my go ahead").
+   - The research and the proposal are in `docs/plot-review-proposal.md`:
+     - tier 1–3 new plots;
+     - the look review (why the plots feel generic);
+     - the L1–L9 changes and the open choices (palette, font).
+   - Look test:
+     - the same 12 plots rendered in the current look, "Basin" and "Jewel", using a bundle copy with CSS overrides and `DASHATLAS_INDEX`;
+     - a palette swap alone changes little: domain colours, restraint, marks and tile anatomy matter more.
+   - Build nothing from it until the user approves.
+
 1. **AI / agent layer (task 14): ACTIVE again** (user, 2026-12-19: "its key that all this is exposed to the agent").
    The user wants agents to follow the order **reuse an app's visual -> use a library plot as a template -> make a new custom plot**.
    - `ai/canvas.py`: every op, validated; errors list the valid choices.
