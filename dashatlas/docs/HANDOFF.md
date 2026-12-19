@@ -64,7 +64,7 @@ Standing rules:
    - Option `layout: separate` gives one curve per track.
    The user then said (their words): "Nice! This type of plot-specific design should probably be done for all of
    them!" -> the plot-by-plot pass below.
-2. **Plot-by-plot domain design pass (all 58 plots), NEXT.** Each plot drawn the way its domain draws it, with the
+2. **Plot-by-plot domain design pass (all 58 plots): DONE.** Each plot drawn the way its domain draws it, with the
    log track as the bar. In order (domain plots first; one commit per plot or small group; render light and dark;
    update `describe_plot` help and the skill when options change):
    - `correlation`: DONE. Header cell per well (name, curve, scale bar), GR lithology ramp fill, depth minor and
@@ -123,8 +123,11 @@ Standing rules:
    - `probit`: DONE: dashed P90 / P50 / P10 lines (at 10 / 50 / 90 % cumulative) named at the right; one series reads
      its three values lower right, several a ranked P50 block there. `timeline`: DONE: zero-length activities are
      milestone diamonds named to their right; a "Today" line when today is in range (option `today`: a date, or none).
-   - Basic plots still open (bar, line, area, histogram, box, violin, heatmap, pareto, bullet, dumbbell, ridgeline,
-     parallel, corrmatrix, splom, treemap): the dataviz rules plus their domain uses.
+   - Basic plots: DONE, reviewed on a board of all 15 from their samples (bar, line, area, histogram, box, violin,
+     heatmap, pareto, bullet, dumbbell, ridgeline, parallel, corrmatrix, splom, treemap); the marks pass already
+     covers them. One fix in the kit: band names that do not fit even on two staggered rows are set upright (up to
+     70 px, at most 30 % of the tile height), so 20 wells read "A-01" ... and not "A-…".
+   - The pass is complete. Every reading uses `callout` or `readings` (PORTING.md "Readings").
 3. **Apply the plot design review to LogAtlas and SimAtlas** (`plot-review-proposal.md` steps 1 and 3: Basin palette,
    domain colours for fluids / lithology / well type, lighter marks, tile anatomy, highlight, reference lines, well
    symbols). Each app has its own chart code (`logatlas/frontend`, `simatlas/frontend`); port the ideas, not the

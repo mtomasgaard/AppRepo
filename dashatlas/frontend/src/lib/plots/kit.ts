@@ -613,8 +613,11 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
   g.font = FONT_TICK;
   const nb = spec.x.bands?.length ?? 0;
   const bandW = nb ? (right - left) / nb : 0;
-  const stagger = nb > 1 && !spec.x.hidden && !spec.xTop && Math.max(...spec.x.bands!.map((b) => textW(g, b))) > bandW - 10;
-  const bottom = h - (spec.xTop ? 8 : spec.x.hidden ? 6 : 6 + 16 + (stagger ? 13 : 0) + (xTitle ? 15 : 0));
+  const maxBandW = nb ? Math.max(...spec.x.bands!.map((b) => textW(g, b))) : 0;
+  // many short names (wells): set upright when even two rows would cut them, so each is whole
+  const rotH = nb > 1 && !spec.x.hidden && !spec.xTop && maxBandW > 2 * bandW - 10 && bandW >= 10 ? Math.min(maxBandW, 70, h * 0.3) : 0;
+  const stagger = !rotH && nb > 1 && !spec.x.hidden && !spec.xTop && maxBandW > bandW - 10;
+  const bottom = h - (spec.xTop ? 8 : spec.x.hidden ? 6 : rotH ? 6 + rotH + 8 + (xTitle ? 15 : 0) : 6 + 16 + (stagger ? 13 : 0) + (xTitle ? 15 : 0));
   const sx = makeScale(spec.x, left, right);
   const sy = makeScale(spec.y, bottom, top);
   const mode = spec.grid ?? (spec.y.bands ? 'x' : spec.x.bands || spec.x.type === 'time' ? 'y' : 'xy');
@@ -674,6 +677,16 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
     for (const t of sx.ticks) {
       const x = sx(t);
       if (x < left - 1 || x > right + 1) continue;
+      if (rotH) {
+        g.save();
+        g.translate(Math.round(x), ty);
+        g.rotate(-Math.PI / 2);
+        g.textAlign = 'right';
+        g.textBaseline = 'middle';
+        g.fillText(clip(g, sx.fmt(t), rotH), 0, 0);
+        g.restore();
+        continue;
+      }
       // category names shorten to their room rather than vanish
       const row = stagger ? Math.round(t) % 2 : 0;
       const s = spec.x.bands ? clip(g, sx.fmt(t), Math.max(14, bandW * (stagger ? 2 : 1) - 10)) : sx.fmt(t);
