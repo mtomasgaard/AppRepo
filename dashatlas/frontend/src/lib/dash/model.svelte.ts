@@ -62,6 +62,8 @@ export interface Widget {
   z?: number;
   /** where the tile came from: app:<app>/<visual>, library or custom (set by the agent) */
   origin?: string;
+  /** the tile's own filters, on top of the shared ones (e.g. one run of a multi-run source) */
+  where?: Filter[];
 }
 
 /** a LogAtlas / SimAtlas project whose data the dashboard uses */
@@ -83,6 +85,8 @@ export interface Visual {
   bind2?: Binding;
   w: number;
   h: number;
+  /** the tile's own filters (e.g. one run of a multi-run store) */
+  where?: Filter[];
 }
 
 export interface Page {
@@ -472,6 +476,7 @@ class Dash {
     const w = this.add({
       kind: 'plot', plot: v.plot, title: v.name, dataset: v.dataset, bind: structuredClone(v.bind), opts: structuredClone(v.opts ?? {}),
       dataset2: v.dataset2, bind2: structuredClone(v.bind2 ?? {}), w: v.w, h: v.h,
+      ...(v.where?.length ? { where: structuredClone(v.where) } : {}), origin: `app:${source.app}/${source.sample ?? source.path ?? ''}/${v.id}`,
     });
     const srcs = this.doc.sources ?? [];
     if (!srcs.some((s) => key(s) === key(source))) this.doc.sources = [...srcs, source];
@@ -597,7 +602,9 @@ class Dash {
     const wd = this.widget(id);
     if (!wd) return;
     this.snap();
-    wd.opts = { ...(wd.opts ?? {}), [key]: value };
+    const o: Record<string, unknown> = { ...(wd.opts ?? {}), [key]: value };
+    if (value === undefined) delete o[key];
+    wd.opts = o;
   }
 
   /** a custom plot's spec; the columns it reads become its `fields` binding (one undo step) */

@@ -10,6 +10,7 @@
   import { data } from '$lib/data/store.svelte';
   import { PLOTS } from '$lib/plots/registry';
   import PlotView from '$lib/plots/PlotView.svelte';
+  import { fnum } from '$lib/plots/kit';
   import IconButton from '$lib/ui/IconButton.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import TextWidget from '$lib/widgets/TextWidget.svelte';
@@ -29,6 +30,10 @@
   const def = $derived(w.kind === 'plot' && w.plot ? PLOTS[w.plot] : undefined);
   const canLimit = $derived(w.kind === 'plot' || w.kind === 'table' || w.kind === 'kpi' || w.kind === 'crosstab');
   const section = $derived(w.kind === 'section');
+  /** the tile's own filters as short text: run = base, PHIE 0.1–0.3 */
+  const whereText = $derived(
+    (w.where ?? []).map((f) => (f.kind === 'set' ? `${f.col} = ${f.values.length > 2 ? `${f.values.length} values` : f.values.join(', ')}` : `${f.col} ${fnum(f.min)}–${fnum(f.max)}`)).join('; '),
+  );
   const frame = $derived(w.frame ?? (section ? 'flat' : 'card'));
   const floating = $derived(!section && (w.hideTitle || (w.kind === 'text' && !w.title)));
 
@@ -46,7 +51,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="tile f-{frame}" class:floating class:section class:limited={w.limit} class:locked={w.locked} onpointerdowncapture={pick}>
   <div class="bar" onpointerdown={down} class:movable={!!onmovestart && dash.edit}>
-    <span class="title" title={w.title}>{w.title ?? ''}{#if w.limit}<em> · marked rows</em>{/if}</span>
+    <span class="title" title={w.title}>{w.title ?? ''}{#if w.limit}<em> · marked rows</em>{/if}{#if w.where?.length}<em class="own" title={'This tile only: ' + whereText}> · {whereText}</em>{/if}</span>
     <span class="acts">
       {#if w.locked && dash.edit}<span class="lock" title="Locked in place"><Icon name="lock" size={13} /></span>{/if}
       {#if canLimit}
@@ -64,7 +69,7 @@
   <div class="body">
     {#if w.kind === 'plot'}
       {#if def && w.dataset}
-        <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} palette={dash.doc.palette} colors={dash.doc.colors} />
+        <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} palette={dash.doc.palette} colors={dash.doc.colors} where={w.where} />
       {:else}
         <div class="msg">{w.plot ? `Unknown plot “${w.plot}”` : 'Choose a plot type'}</div>
       {/if}

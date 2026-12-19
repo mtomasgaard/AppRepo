@@ -19,7 +19,7 @@
   const agg = $derived((w.opts?.agg as Agg) ?? 'sum');
   const at = $derived((w.opts?.at as string) ?? (xName ? 'last' : 'all'));
 
-  $effect(() => ensureFor(ds, [vName, xName]));
+  $effect(() => ensureFor(ds, [vName, xName], w.where));
 
   const stat = $derived.by(() => {
     void data.version;
@@ -27,7 +27,7 @@
     const xc = data.col(ds, xName);
     if (!data.meta(ds)) return null;
     if (vName && !vc) return null;
-    const rows = rowsOf(ds, !!w.limit);
+    const rows = rowsOf(ds, !!w.limit, w.where);
     let series: [number, number][] = [];
     if (xc) {
       const groups = new Map<number, number[]>();
@@ -64,7 +64,19 @@
     return pts.map(([x, v]) => `${(((x - x0) / (x1 - x0 || 1)) * 100).toFixed(2)},${(36 - ((v - lo) / (hi - lo)) * 32 - 2).toFixed(2)}`).join(' ');
   });
 
-  const big = (v: number) => (Math.abs(v) >= 10_000 ? fmt.compact(v) : fnum(v));
+  const format = $derived(String(w.opts?.format ?? 'auto'));
+  /** the number as the `format` option says (pct: a fraction shown as a percentage) */
+  function big(v: number): string {
+    if (!Number.isFinite(v)) return '–';
+    if (format === 'int') return Math.round(v).toLocaleString('en-US');
+    if (format === 'dec1') return v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    if (format === 'dec2') return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (format === 'pct') return fmt.pct(v);
+    if (format === 'compact') return fmt.compact(v);
+    return Math.abs(v) >= 10_000 ? fmt.compact(v) : fnum(v);
+  }
+  const unit = $derived(typeof w.opts?.unit === 'string' ? w.opts.unit : format === 'pct' || agg === 'count' || agg === 'distinct' ? null : stat?.unit);
+  const caption = $derived(typeof w.opts?.caption === 'string' && w.opts.caption ? w.opts.caption : null);
 </script>
 
 <div class="kpi" data-kpi>
@@ -73,13 +85,17 @@
   {:else}
     <div class="main">
       <span class="v">{big(stat.value)}</span>
-      {#if stat.unit && agg !== 'count'}<span class="u">{stat.unit}</span>{/if}
+      {#if unit}<span class="u">{unit}</span>{/if}
     </div>
     <div class="sub">
       {#if stat.delta !== null && Number.isFinite(stat.delta)}
         <span class="d">{stat.delta >= 0 ? '▲' : '▼'} {fmt.pct(Math.abs(stat.delta))}</span>
       {/if}
-      <span>{agg}{vName ? ` of ${vName}` : ''}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ` · ${fmt.plural(stat.n, 'row')}`}</span>
+      {#if caption}
+        <span>{caption}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ''}</span>
+      {:else}
+        <span>{agg}{vName ? ` of ${vName}` : ''}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ` · ${fmt.plural(stat.n, 'row')}`}</span>
+      {/if}
     </div>
     {#if spark}
       <svg class="spark" viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden="true">

@@ -29,6 +29,8 @@ export interface ChartTheme {
   fontFamily: string;
   /** fixed colours per category: column name -> label -> css (dashboard-wide, colour follows the entity) */
   fixed?: Record<string, Record<string, string>>;
+  /** a tile's look options that every plot honours: no legend, own axis titles ('' hides one) */
+  look?: { legend?: boolean; xTitle?: string; yTitle?: string };
 }
 
 const cache = new Map<string, ChartTheme>();

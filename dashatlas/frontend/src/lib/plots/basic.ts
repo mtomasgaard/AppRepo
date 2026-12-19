@@ -40,7 +40,10 @@ function buildBar(ctx: PlotCtx): Model {
   const sort = ctx.opt<string>('sort');
   const topN = ctx.opt<number>('top') || 0;
   const th = ctx.theme;
-  const rows = validRows(ctx.rows, cat, val, by?.kind === 'cat' ? by : undefined);
+  // colour = the category itself (or fixed colours on it): one bar per category in its own colour, not a split
+  const perCat = (!!by && by.name === cat.name) || (!by && !!th.fixed?.[cat.name]);
+  const split = by && by.kind === 'cat' && !perCat ? by : undefined;
+  const rows = validRows(ctx.rows, cat, val, split);
   const byCat = rowsBy(rows, cat);
   let codes = codesOf(cat, rows);
   const total = (rs: ArrayLike<number>) => aggregate(val ? values(val, rs) : new Float64Array(rs.length), agg);
@@ -48,12 +51,13 @@ function buildBar(ctx: PlotCtx): Model {
   if (sort === 'desc') codes.sort((a, b) => totals.get(b)! - totals.get(a)!);
   if (sort === 'asc') codes.sort((a, b) => totals.get(a)! - totals.get(b)!);
   if (topN > 0) codes = codes.slice(0, topN);
-  const col = colorer(ctx, by && by.kind === 'cat' ? by : undefined);
-  const segs = by && by.kind === 'cat' ? codesOf(by, rows) : [-1];
+  const col = colorer(ctx, split);
+  const catCol = perCat ? colorer(ctx, cat) : null;
+  const segs = split ? codesOf(split, rows) : [-1];
   // values per [category][segment]
   const cells = codes.map((k) => {
     const rs = byCat.get(k) ?? [];
-    const parts = rowsBy(rs, by && by.kind === 'cat' ? by : undefined);
+    const parts = rowsBy(rs, split);
     return segs.map((s) => {
       const r = s < 0 ? rs : (parts.get(s) ?? []);
       return { rows: r, v: r.length ? total(r) : Number.NaN };
@@ -85,9 +89,15 @@ function buildBar(ctx: PlotCtx): Model {
       const f = frame(g, w, h, th, {
         x: horiz ? { domain: [lo, hi * 1.04], label: vLabel } : { domain: [0, 0], bands: names },
         y: horiz ? { domain: [0, 0], bands: names, reverse: true } : { domain: [lo, hi * 1.04], label: vLabel },
-        legend: by ? col.legend : undefined,
+        legend: split ? col.legend : undefined,
       });
       const band = Math.abs((horiz ? f.sy(1) - f.sy(0) : f.sx(1) - f.sx(0)));
+      // one colour per segment, as the colourer gives it (fixed colours, slot order)
+      const segColor = segs.map((sg, j) => {
+        if (sg < 0) return th.cat[0];
+        const c = cells.find((cc) => cc[j].rows.length);
+        return c ? col.of(c[j].rows[0]) : th.other;
+      });
       const bw = Math.max(2, band * 0.72);
       const gap = 2;
       cells.forEach((c, i) => {
@@ -99,7 +109,7 @@ function buildBar(ctx: PlotCtx): Model {
           const base = stack ? (s.v >= 0 ? pos : neg) : 0;
           const end = base + s.v;
           if (stack) s.v >= 0 ? (pos = end) : (neg = end);
-          const color = segs[j] < 0 ? th.cat[0] : catColor(th, j < 8 ? j : -1);
+          const color = catCol && s.rows.length ? catCol.of(s.rows[0]) : segColor[j];
           const c0 = (horiz ? f.sy(i) : f.sx(i)) - bw / 2 + (stack ? 0 : j * (sub + gap));
           const width = stack ? bw : sub;
           const a = horiz ? f.sx(base) : f.sy(base);
@@ -118,7 +128,7 @@ function buildBar(ctx: PlotCtx): Model {
               else bar(g, c0, a, width, mb, markColor(ctx));
             }
           }
-          const label2 = segs[j] >= 0 ? by!.labels![segs[j]] : '';
+          const label2 = segs[j] >= 0 ? split!.labels![segs[j]] : '';
           if (horiz) boxes.add(Math.min(a, b), c0, Math.abs(b - a), width, s.rows, () => ({ x: b, y: c0, title: names[i], lines: [[label2 || vLabel, fnum(s.v)], ['Rows', String(s.rows.length)]], color }));
           else boxes.add(c0, Math.min(a, b), width, Math.abs(b - a), s.rows, () => ({ x: c0 + width / 2, y: b, title: names[i], lines: [[label2 || vLabel, fnum(s.v)], ['Rows', String(s.rows.length)]], color }));
         });

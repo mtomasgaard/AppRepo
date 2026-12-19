@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { COLS, dash, roleFits, type Widget } from '$lib/dash/model.svelte';
-  import { data } from '$lib/data/store.svelte';
+  import { data, type Filter } from '$lib/data/store.svelte';
   import { PLOT_LIST, PLOTS } from '$lib/plots/registry';
   import { GROUPS, type OptDef, type RoleDef } from '$lib/plots/types';
   import Select from '$lib/ui/Select.svelte';
@@ -23,6 +23,7 @@
   );
   const dsOptions = $derived(data.metas.map((m) => ({ value: m.id, label: m.name })));
   const NONE = { value: '', label: '—' };
+  const KPI_FORMATS = [{ value: 'auto', label: 'Automatic' }, { value: 'int', label: '1,234' }, { value: 'dec1', label: '1,234.5' }, { value: 'dec2', label: '1,234.56' }, { value: 'pct', label: 'Percent (of a fraction)' }, { value: 'compact', label: '12.3K' }];
 
   function colsFor(ds: string | undefined, kind: RoleDef['kind']) {
     return data.columns(ds).filter((c) => roleFits(kind, c.kind)).map((c) => ({ value: c.name, label: c.unit ? `${c.name} (${c.unit})` : c.name }));
@@ -50,6 +51,20 @@
     else dash.setOpt(w.id, o.key, v);
   }
   let file = $state<HTMLInputElement>();
+
+  /** the tile's own filters: replace one (null removes it) */
+  function setWhere(i: number, f: Filter | null) {
+    const ws = [...(w.where ?? [])];
+    if (f) ws[i] = f;
+    else ws.splice(i, 1);
+    dash.update(w.id, { where: ws.length ? ws : undefined });
+  }
+  function addWhere(col: string) {
+    const meta = data.columns(w.dataset).find((c) => c.name === col);
+    if (!meta) return;
+    const f: Filter = meta.kind === 'cat' ? { col, kind: 'set', values: (meta.labels ?? []).slice(0, 1) } : { col, kind: 'range', min: meta.min ?? 0, max: meta.max ?? 0 };
+    dash.update(w.id, { where: [...(w.where ?? []), f] });
+  }
 </script>
 
 <div class="wp" data-props={w.id}>
@@ -115,7 +130,7 @@
             </label>
             {#if jsonErr}<p class="err">{jsonErr}</p>{/if}
           {:else}
-            <label class="f"><span>{o.label}</span><input type="text" value={String(optVal(o) ?? '')} onchange={(e) => dash.setOpt(w.id, o.key, e.currentTarget.value)} /></label>
+            <label class="f"><span>{o.label}</span><input type="text" value={String(optVal(o) ?? '')} placeholder={o.key.endsWith('title') ? 'automatic · none hides it' : ''} onchange={(e) => dash.setOpt(w.id, o.key, e.currentTarget.value || undefined)} /></label>
           {/if}
         {/each}
       </fieldset>
@@ -123,9 +138,12 @@
   {:else if w.kind === 'kpi'}
     <fieldset>
       <legend>Data</legend>
-      <Select label="Value" value={one(w.bind?.value)} options={[{ value: '', label: 'Row count' }, ...colsFor(w.dataset, 'num')]} onchange={(v) => dash.bindRole(w.id, 'value', v || null)} />
+      <Select label="Value" value={one(w.bind?.value)} options={[{ value: '', label: 'Row count' }, ...colsFor(w.dataset, 'any')]} onchange={(v) => dash.bindRole(w.id, 'value', v || null)} />
       <Select label="Over (optional)" value={one(w.bind?.x)} options={[NONE, ...colsFor(w.dataset, 'numdate')]} onchange={(v) => dash.bindRole(w.id, 'x', v || null)} />
       <Select label="Aggregate" value={String(w.opts?.agg ?? 'sum')} options={AGGS} onchange={(v) => dash.setOpt(w.id, 'agg', v)} />
+      <Select label="Number format" value={String(w.opts?.format ?? 'auto')} options={KPI_FORMATS} onchange={(v) => dash.setOpt(w.id, 'format', v === 'auto' ? undefined : v)} />
+      <label class="f"><span>Unit (blank: the column's)</span><input value={String(w.opts?.unit ?? '')} onchange={(e) => dash.setOpt(w.id, 'unit', e.currentTarget.value || undefined)} /></label>
+      <label class="f"><span>Caption (blank: aggregate of column)</span><input value={String(w.opts?.caption ?? '')} onchange={(e) => dash.setOpt(w.id, 'caption', e.currentTarget.value || undefined)} /></label>
       {#if w.bind?.x}
         <Segmented label="Show" hideLabel={false} value={String(w.opts?.at ?? 'last')} options={[{ value: 'last', label: 'Latest step' }, { value: 'all', label: 'All rows' }]} onchange={(v) => dash.setOpt(w.id, 'at', v)} />
       {/if}
@@ -201,12 +219,43 @@
     {/if}
   </fieldset>
 
+  {#if w.dataset && (w.kind === 'plot' || w.kind === 'table' || w.kind === 'kpi' || w.kind === 'crosstab' || w.kind === 'text')}
+    <fieldset data-where>
+      <legend>This tile only</legend>
+      {#each w.where ?? [] as f, i (f.col)}
+        {@const meta = data.columns(w.dataset).find((c) => c.name === f.col)}
+        <div class="where">
+          {#if f.kind === 'set'}
+            <span class="wc">{f.col}</span>
+            <MultiSelect label={f.col} noun="values" width="100%" items={(meta?.labels ?? f.values).map((l) => ({ value: l, label: l }))} value={f.values} onchange={(v) => setWhere(i, v.length ? { ...f, values: v } : null)} />
+          {:else}
+            <span class="wc">{f.col}</span>
+            <NumberField label="From" value={f.min} onchange={(v) => setWhere(i, { ...f, min: v ?? -1e300 })} />
+            <NumberField label="To" value={f.max} onchange={(v) => setWhere(i, { ...f, max: v ?? 1e300 })} />
+          {/if}
+          <button class="btn icon" title="Remove this filter" onclick={() => setWhere(i, null)}>✕</button>
+        </div>
+      {/each}
+      <Select label="Add a filter on" value="" options={[{ value: '', label: 'Filter this tile on…' }, ...colsFor(w.dataset, 'any').filter((c) => !(w.where ?? []).some((f) => f.col === c.value))]} onchange={(v) => v && addWhere(v)} />
+    </fieldset>
+  {/if}
   {#if w.kind === 'plot' || w.kind === 'table' || w.kind === 'kpi' || w.kind === 'crosstab'}
     <Toggle label="Only marked rows" checked={!!w.limit} onchange={(v) => dash.update(w.id, { limit: v })} />
   {/if}
 </div>
 
 <style>
+  .where {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 6px;
+    align-items: center;
+  }
+  .where .wc {
+    grid-column: 1 / -1;
+    font-size: var(--fs-xs);
+    color: var(--ink-2);
+  }
   .wp {
     display: flex;
     flex-direction: column;

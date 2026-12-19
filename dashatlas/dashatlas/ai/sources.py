@@ -48,6 +48,21 @@ class ApiSources:
         f.write_text(json.dumps(out), encoding="utf-8")
         return out
 
+    def opened(self) -> list[dict]:
+        """every source listed before with the current visual definitions (cached listings): their datasets
+        stay bindable from one command to the next without opening the projects again"""
+        out = []
+        if not self.cache.is_dir():
+            return out
+        for f in sorted(self.cache.glob("*.json")):
+            try:
+                hit = json.loads(f.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            if str(hit.get("stamp", "")).split("|")[0] == self._stamp and hit.get("source"):
+                out.append(hit)
+        return out
+
 
 
 def canvas_for(api, doc: dict | None, page: int = 0, warn: Callable[[str], None] | None = None) -> Canvas:
@@ -57,11 +72,15 @@ def canvas_for(api, doc: dict | None, page: int = 0, warn: Callable[[str], None]
     if sources is None:
         sources = api.state["ai_sources"] = ApiSources(api, dashboards.home() / "cache" / "sources")
     metas = {m["id"]: m for m in api.invoke("datasets")}
+    known: list[tuple[dict, list[dict]]] = [(hit["source"], hit["metas"]) for hit in sources.opened()]
     for s in (doc or {}).get("sources", []):
         try:
-            for m in sources.visuals(s.get("app"), s.get("sample"), s.get("path"))["metas"]:
-                metas[m["id"]] = m
+            r = sources.visuals(s.get("app"), s.get("sample"), s.get("path"))
+            known.append((r["source"], r["metas"]))
         except Exception as exc:  # noqa: BLE001 - say which source failed, keep going
             if warn:
                 warn(f"source {s} could not be opened: {exc}")
-    return Canvas(doc, catalog=load_catalog(), datasets=list(metas.values()), page=page, sources=sources)
+    cv = Canvas(doc, catalog=load_catalog(), datasets=list(metas.values()), page=page, sources=sources)
+    for src, ms in known:
+        cv.know_source(src, ms)
+    return cv

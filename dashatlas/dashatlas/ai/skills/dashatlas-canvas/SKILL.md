@@ -12,18 +12,20 @@ message, correct the call, try again.
 ## The command
 
 ```
-python -m dashatlas canvas FILE OP 'JSON-ARGS'
+dashatlas canvas FILE OP 'JSON-ARGS'
 ```
 
-Use the Python environment where DashAtlas is installed (in this repository: `.venv/bin/python`).
-FILE is your working dashboard; it is created on the first change. Every call prints
+`dashatlas` is the command of the Python environment where DashAtlas is installed (in this
+repository: `.venv/bin/dashatlas`; it works from any folder). `python -m dashatlas canvas ...`
+does the same, but not from the repository root, where the `dashatlas/` folder hides the
+package. FILE is your working dashboard; it is created on the first change. Every call prints
 `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}` (exit code 1).
 
 | Command | What it does |
 |---|---|
 | `ops` | every operation with its arguments |
 | `OP '{...}'` | run one operation |
-| `batch '[{"op": ..., "args": {...}}, ...]'` | several operations in one call; stops at the first failure (`--keep-going` to continue) |
+| `batch '[{"op": ..., "args": {...}}, ...]'` | several operations in one call, all or nothing: at the first failure nothing is saved and the error names the step. `--keep-going` saves the steps that work |
 | `render out.png [--page N]` | screenshot the dashboard as the app draws it. Look at it. |
 | `new "Name"` | start a blank dashboard file |
 | `install` | save the dashboard into the app's dashboard list |
@@ -56,11 +58,14 @@ columns, not just its score. Adapt the call when needed: title, size, binding, o
   templates to that dataset.
 - `list_app_sources` lists the apps and their projects (samples).
 - `list_app_visuals '{"app": "simatlas", "sample": "synthetic"}'` lists every visual of a project.
-  It also opens the project, which adds its datasets (for example `sim_synthetic_wells`) to the
-  ones you can bind.
-- `list_plots` and `describe_plot '{"plot": "decline"}'` describe the library plots.
+  It also opens the project: its datasets (for example `sim_synthetic_wells`) can be bound from
+  then on, in later commands too. A tile on one of them records the project in the dashboard.
+- `list_plots` and `describe_plot '{"plot": "decline"}'` describe the library plots;
+  `describe_plot '{"plot": "kpi"}'` describes a tile kind (kpi, table, crosstab, filter, text, ...).
   `list_datasets` and `describe_dataset '{"dataset": "logs"}'` give each dataset's columns
-  (num / cat / date, units, labels).
+  (num / cat / date, units, labels; calculated columns too).
+- `find` also proposes KPI tiles for headline needs ("total oil", "how many wells") and sorts
+  bars high to low for rankings ("largest producers").
 
 ## Custom plots (step 3)
 
@@ -90,6 +95,12 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   a spec without adding it.
 - **Derived values:** to plot one, first add a calculated column:
   `add_calculated_column '{"dataset": "...", "name": "dsoil", "expression": "[SOIL_first] - [SOIL_last]"}'`.
+  An expression that yields text (`if([PHIE] > 0.1, 'pay', 'non-pay')`) makes a category column;
+  its labels are in natural order (P2 before P10).
+- **Axis titles and legend:** every plot, custom ones too, takes the options `xtitle` / `ytitle`
+  (your text; `"none"` hides the title) and `legend: "off"`. Use them instead of technical
+  column names: `"options": {"xtitle": "Oil rate, Sm3/d"}`. On `add_custom_plot` pass them in
+  `options`; a spec encoding's `title` works as well.
 
 ## Tiles and layout
 
@@ -100,13 +111,26 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   - `plot`;
   - `text`: markdown. Live values such as `{{sum(cum_oil)}}`, `{{count()}}`, `{{last(date)}}` or
     `{{mean(PHIE)}}` need `dataset`. Options `size` (s / m / l / xl), `align`, `valign`;
-  - `kpi`: a hero number. `bind: {value, x}`, options `agg`, and `at`: `last` (latest step) or `all`;
+  - `kpi`: a hero number. `bind: {value, x}`. Options:
+    - `agg`: sum, mean, max, min, count, `distinct` (on a category column: how many wells), median, last;
+    - `at`: `last` (latest step of x) or `all`;
+    - `format`: auto, int, dec1, dec2, `pct` (a fraction shown as %), compact;
+    - `unit` and `caption` replace the column's unit and the "sum of column" line;
   - `table`, `crosstab`;
   - `filter`: checklists and sliders, shared by column name across datasets;
   - `image`: a data URI, URL or file path;
   - `section`: a background panel grouping the tiles on it.
-- **Shortcuts:** `add_heading` (big text, no card) and `add_section`.
+- **Shortcuts:** `add_heading` (big text, no card; 2 rows high, 3 with a subtitle: keep it so,
+  or the subtitle is cut) and `add_section`.
 - **Look:** `frame` is card, flat or none; also `hide_title` and `locked`.
+- **A tile's own filter:** `where` on `add_widget`, `add_app_visual`, `add_custom_plot` and
+  `update_widget` keeps only some rows in that tile, on top of the shared filters:
+  `{"run": "base"}`, `{"well": ["A-01", "A-02"]}`, `{"PHIE": {"min": 0.1}}`. Use it for one run of
+  a multi-run simulation, one well, or a cut-off. The visuals of a multi-run project already
+  show its first run this way; pass `"where": {"run": "..."}` for another, or `{}` for all runs.
+  `update_widget '{"id": "...", "where": {}}'` removes it.
+- **Reading a tile back:** `describe_widget '{"id": "..."}'` shows one tile in full (a custom
+  spec included) with what it can bind and set. An option set to `null` goes back to its default.
 - **Page layout:** `set_page_layout`. Its `layout` is one of:
   - `free` (default): tiles stay where you put them; gaps stay; tiles in the way move down;
   - `packed`: tiles float up;
@@ -132,8 +156,8 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
 
 ## Finish
 
-1. Run `validate`: it lists bad bindings, broken specs, live text on missing columns and
-   overlapping tiles.
+1. Run `validate`: it lists bad bindings, broken specs, live text on missing columns, bad tile
+   filters and overlapping tiles.
 2. Run `render out.png` and look at the picture: empty tiles, unreadable plots, wrong sizes.
 3. Fix what you see, then render again.
 4. Run `get_dashboard` to review the whole document.

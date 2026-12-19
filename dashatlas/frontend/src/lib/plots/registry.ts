@@ -1,5 +1,5 @@
 /** Every plot type of the library, by id and by group. */
-import { COLORMAPS } from '$lib/charts/colors';
+import { COLORMAPS, type ChartTheme } from '$lib/charts/colors';
 import { BASIC } from './basic';
 import { UNCERTAINTY } from './uncertainty';
 import { PETRO } from './petro';
@@ -14,7 +14,26 @@ export const COLORMAP_OPT: OptDef = {
   options: [['auto', 'Plot default'], ...COLORMAPS.map((m) => [m, m[0].toUpperCase() + m.slice(1)] as [string, string])],
 };
 
-const withCommon = (p: PlotDef): PlotDef => (p.options?.some((o) => o.key === 'colormap') ? p : { ...p, options: [...(p.options ?? []), COLORMAP_OPT] });
+/** Legend on or off, for every plot. */
+export const LEGEND_OPT: OptDef = { key: 'legend', label: 'Legend', type: 'select', default: 'auto', options: [['auto', 'Automatic'], ['off', 'Hidden']] };
+/** Axis titles, for plots with x / y axes: empty is the plot's own (the column), `none` hides it. */
+export const XTITLE_OPT: OptDef = { key: 'xtitle', label: 'X axis title', type: 'text', default: '' };
+export const YTITLE_OPT: OptDef = { key: 'ytitle', label: 'Y axis title', type: 'text', default: '' };
+/** plots without plain x / y axes (no axis-title options) */
+const NO_AXES = new Set(['treemap', 'parallel', 'corrmatrix', 'splom', 'ternary', 'map', 'contour', 'scene3d', 'scatter3d', 'rose', 'stereonet', 'logtrack', 'correlation', 'spider', 'tornadomc', 'variogram']);
+
+function withCommon(p: PlotDef): PlotDef {
+  const have = new Set((p.options ?? []).map((o) => o.key));
+  const add = [COLORMAP_OPT, LEGEND_OPT, ...(NO_AXES.has(p.id) ? [] : [XTITLE_OPT, YTITLE_OPT])].filter((o) => !have.has(o.key));
+  return add.length ? { ...p, options: [...(p.options ?? []), ...add] } : p;
+}
+
+/** a tile's look options as the theme carries them (see ChartTheme.look) */
+export function lookOf(opts: Record<string, unknown>): ChartTheme['look'] | undefined {
+  const t = (v: unknown) => (typeof v === 'string' && v.trim() ? (v.trim().toLowerCase() === 'none' ? '' : v.trim()) : undefined);
+  const look = { legend: opts.legend === 'off' ? false : undefined, xTitle: t(opts.xtitle), yTitle: t(opts.ytitle) };
+  return look.legend === undefined && look.xTitle === undefined && look.yTitle === undefined ? undefined : look;
+}
 
 export const PLOT_LIST: PlotDef[] = [...BASIC, ...UNCERTAINTY, ...PETRO, ...PRODUCTION, ...SPATIAL, ...CUSTOM].map(withCommon);
 

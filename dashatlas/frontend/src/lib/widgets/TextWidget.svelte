@@ -14,13 +14,13 @@
   const src = $derived(w.text ?? '');
   const cols = $derived(liveColumns(src));
   $effect(() => {
-    if (src.includes('{{')) ensureFor(w.dataset, cols);
+    if (src.includes('{{')) ensureFor(w.dataset, cols, w.where);
   });
   const html = $derived.by(() => {
     void data.version;
     void data.filters;
     void data.marking;
-    return md(fillLive(src, w.dataset, !!w.limit));
+    return md(fillLive(src, w.dataset, !!w.limit, w.where));
   });
   const size = $derived((w.opts?.size as string) ?? 'm');
   const align = $derived((w.opts?.align as string) ?? 'left');

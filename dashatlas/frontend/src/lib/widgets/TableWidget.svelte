@@ -16,7 +16,7 @@
     const all = data.columns(ds).map((c) => c.name);
     return want.length ? want.filter((n) => all.includes(n)) : all.slice(0, 14);
   });
-  $effect(() => ensureFor(ds, cols));
+  $effect(() => ensureFor(ds, cols, w.where));
 
   let sort = $state<{ col: string; dir: 1 | -1 } | null>(null);
   let top = $state(0);
@@ -24,7 +24,7 @@
 
   const rows = $derived.by(() => {
     void data.version;
-    const r = rowsOf(ds, !!w.limit);
+    const r = rowsOf(ds, !!w.limit, w.where);
     const s = sort;
     const c = s ? data.col(ds, s.col) : undefined;
     if (!s || !c) return r;

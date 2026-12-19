@@ -9,9 +9,10 @@
   import { untrack } from 'svelte';
   import { setupCanvas } from '$lib/charts/canvas';
   import { chartTheme, themed } from '$lib/charts/colors';
-  import { data, markMode } from '$lib/data/store.svelte';
+  import { data, markMode, type Filter } from '$lib/data/store.svelte';
   import { app } from '$lib/state/app.svelte';
   import type { Binding, Hit, Model, PlotCtx, PlotDef, Selection, Side, View } from './types';
+  import { lookOf } from './registry';
 
   interface Props {
     def: PlotDef;
@@ -27,8 +28,10 @@
     /** the dashboard's palette theme and fixed category colours */
     palette?: string | null;
     colors?: Record<string, Record<string, string>> | null;
+    /** the tile's own filters, on top of the shared ones */
+    where?: Filter[];
   }
-  let { def, dataset, bind, opts = {}, dataset2, bind2 = {}, limit = false, still = false, palette = null, colors = null }: Props = $props();
+  let { def, dataset, bind, opts = {}, dataset2, bind2 = {}, limit = false, still = false, palette = null, colors = null, where = undefined }: Props = $props();
 
   let canvas = $state<HTMLCanvasElement>();
   let w = $state(0);
@@ -41,10 +44,11 @@
 
   // load what the plot reads, what the filters read and what links the marking
   $effect(() => {
-    const jobs: [string, string[]][] = [[dataset, [...names(bind), ...data.filterColumns(dataset)]]];
+    const own = (ds: string) => data.whereFor(ds, where).map((f) => f.col);
+    const jobs: [string, string[]][] = [[dataset, [...names(bind), ...data.filterColumns(dataset), ...own(dataset)]]];
     for (const [ds, c] of data.markingNeeds(dataset)) jobs.push([ds, [c]]);
     if (dataset2) {
-      jobs.push([dataset2, [...names(bind2), ...data.filterColumns(dataset2)]]);
+      jobs.push([dataset2, [...names(bind2), ...data.filterColumns(dataset2), ...own(dataset2)]]);
       for (const [ds, c] of data.markingNeeds(dataset2)) jobs.push([ds, [c]]);
     }
     untrack(() => jobs.forEach(([ds, n]) => data.ensure(ds, n)));
@@ -52,7 +56,7 @@
 
   function side(ds: string, b: Binding, lim: boolean): Side {
     const marked = data.markedMask(ds);
-    let rows = data.rows(ds);
+    let rows = data.rowsWhere(ds, where);
     if (lim) rows = marked ? rows.filter((r) => marked[r] === 1) : new Int32Array(0);
     return {
       ds,
@@ -91,7 +95,9 @@
     if (missing.length) return { draw() {}, empty: `Bind ${missing.map((r) => r.label.toLowerCase()).join(', ')}` };
     if (names(bind).some((n) => !data.col(dataset, n))) return null; // loading
     if (dataset2 && names(bind2).some((n) => !data.col(dataset2!, n))) return null;
-    const theme = themed(chartTheme(), palette, colors);
+    const base = themed(chartTheme(), palette, colors);
+    const look = lookOf(opts);
+    const theme = look ? { ...base, look } : base;
     const defaults = Object.fromEntries((def.options ?? []).map((o) => [o.key, o.default]));
     const ctx: PlotCtx = {
       ...side(dataset, bind, limit),

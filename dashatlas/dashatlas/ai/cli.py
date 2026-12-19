@@ -31,9 +31,9 @@ from typing import Any
 from .canvas import Canvas, OpError, load_catalog
 from .sources import ApiSources, canvas_for
 
-READ_ONLY = {"list_datasets", "describe_dataset", "list_plots", "describe_plot", "get_dashboard", "summary", "list_app_sources",
-             "list_app_visuals", "find", "spec_help", "validate", "check_spec"}
-HIDDEN = {"columns", "check_spec"}
+READ_ONLY = {"list_datasets", "describe_dataset", "list_plots", "describe_plot", "describe_widget", "get_dashboard", "summary",
+             "list_app_sources", "list_app_visuals", "find", "spec_help", "validate", "check_spec"}
+HIDDEN = {"columns", "know_source", "calc_kind"}
 ROOT = Path(__file__).resolve().parents[2]  # dashatlas/ (the folder with tests/ and frontend/)
 
 
@@ -91,6 +91,24 @@ def _run(cv: Canvas, op: str, args: dict) -> Any:
     return r
 
 
+def _flags(rest: list[str]) -> tuple[str | None, dict[str, str | bool]]:
+    """the JSON argument (the first word that is not a flag or a flag's value) and the --flags"""
+    arg, flags, i = None, {}, 0
+    valued = {"--page", "--width"}
+    while i < len(rest):
+        r = rest[i]
+        if r in valued and i + 1 < len(rest):
+            flags[r[2:]] = rest[i + 1]
+            i += 2
+            continue
+        if r.startswith("--") and len(r) > 2:
+            flags[r[2:]] = True
+        elif arg is None:
+            arg = r
+        i += 1
+    return arg, flags
+
+
 def _render(file: Path, out: Path, page: int | None, width: int) -> dict:
     """Screenshot the dashboard in the real UI (headless Chromium over the stdio bridge; no port)."""
     doc = json.loads(file.read_text(encoding="utf-8"))
@@ -139,18 +157,18 @@ def main(argv: list[str]) -> int:
         return json.loads(s)
 
     try:
+        arg, flags = _flags(rest)
         if op == "ops":
             return emit(True, _ops())
         if op == "render":
             if not file.exists():
                 raise OpError(f"{file} does not exist yet")
-            out = Path(rest[0]) if rest and not rest[0].startswith("--") else file.with_suffix(".png")
-            opt = {rest[i][2:]: rest[i + 1] for i in range(len(rest) - 1) if rest[i].startswith("--")}
-            return emit(True, _render(file, out.resolve(), int(opt["page"]) if "page" in opt else None, int(opt.get("width", 1560))))
+            out = Path(arg) if arg else file.with_suffix(".png")
+            return emit(True, _render(file, out.resolve(), int(flags["page"]) if "page" in flags else None, int(flags.get("width", 1560))))
         if op == "new":
-            if file.exists() and "--force" not in rest:
+            if file.exists() and not flags.get("force"):
                 raise OpError(f"{file} exists (add --force to start over)")
-            name = next((r for r in rest if not r.startswith("--")), None) or file.stem.replace("_", " ").replace("-", " ").title()
+            name = arg or file.stem.replace("_", " ").replace("-", " ").title()
             file.write_text(json.dumps(_blank(name), indent=1), encoding="utf-8")
             return emit(True, {"file": str(file), "name": name})
         if op == "install":
@@ -162,21 +180,29 @@ def main(argv: list[str]) -> int:
         cv = _canvas(file)
         before = json.dumps(cv.doc, sort_keys=True)
         if op == "batch":
-            steps = load_args(rest[0] if rest else "-")
+            steps = load_args(arg or "-")
             if not isinstance(steps, list):
                 raise OpError('batch takes a JSON list: [{"op": "...", "args": {...}}, ...]')
-            results = []
+            results, failed = [], None
             for i, st in enumerate(steps):
                 try:
+                    if not isinstance(st, dict) or "op" not in st:
+                        raise OpError('each step is {"op": "...", "args": {...}}')
                     results.append({"op": st["op"], "ok": True, "result": _run(cv, st["op"], st.get("args") or {})})
-                except (OpError, KeyError, TypeError) as exc:
-                    results.append({"op": st.get("op"), "ok": False, "error": str(exc)})
-                    if "--keep-going" not in rest:
-                        results.append({"stopped": f"step {i} failed; later steps were not run"})
+                except (OpError, KeyError, TypeError, ValueError) as exc:
+                    results.append({"op": st.get("op") if isinstance(st, dict) else None, "ok": False, "error": str(exc)})
+                    if failed is None:
+                        failed = i
+                    if not flags.get("keep-going"):
                         break
+            if failed is not None and not flags.get("keep-going"):
+                # all or nothing: the file is left as it was
+                print(pretty({"ok": False, "error": f"step {failed} ({results[-1]['op']}) failed: {results[-1]['error']}. Nothing was saved: "
+                              "fix that step and send the whole batch again (--keep-going saves the steps that work).", "steps": results}))
+                return 1
             result: Any = results
         else:
-            result = _run(cv, op, load_args(rest[0] if rest else None))
+            result = _run(cv, op, load_args(arg))
         cv.doc["page"] = cv.page
         if json.dumps(cv.doc, sort_keys=True) != before:
             file.parent.mkdir(parents=True, exist_ok=True)

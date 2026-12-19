@@ -10,7 +10,11 @@
  * Functions: abs sqrt exp ln log10 log(x, base) pow min max clamp round floor ceil if isnan
  * coalesce year month day. Column names are bare identifiers or [in brackets].
  */
+
 import type { Column } from './types';
+
+/** natural label order: P2 before P10 */
+const NATURAL = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 type Val = number | string;
 type Fn = (i: number) => Val;
@@ -282,7 +286,13 @@ export function compile(src: string): Compiled {
           }
           codes[i] = k;
         }
-        return { name, kind: 'cat', unit: null, data: codes, labels, min: 0, max: labels.length - 1 };
+        // labels in natural order (P2 before P10, 'high' / 'low' alphabetically), not in order of appearance
+        const order = labels.map((_, k) => k).sort((a, b) => NATURAL.compare(labels[a], labels[b]));
+        const remap = new Int32Array(labels.length);
+        order.forEach((k, i) => (remap[k] = i));
+        for (let i = 0; i < n; i++) if (codes[i] >= 0) codes[i] = remap[codes[i]];
+        const sorted = order.map((k) => labels[k]);
+        return { name, kind: 'cat', unit: null, data: codes, labels: sorted, min: 0, max: sorted.length - 1 };
       }
       const data = new Float64Array(n);
       let lo = Infinity, hi = -Infinity;

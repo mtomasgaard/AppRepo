@@ -666,7 +666,7 @@ function buildTernary(ctx: PlotCtx): Model {
       pts.reset();
       if (!rows.length) return message(g, w, h, th, 'No rows with all three components');
       g.font = FONT;
-      const legH = legendHeight(g, w, col.legend.length ? col.legend : undefined, col.gradient);
+      const legH = th.look?.legend === false ? 0 : legendHeight(g, w, col.legend.length ? col.legend : undefined, col.gradient);
       const side = Math.max(40, Math.min(w - 60, (h - legH - 44) / H));
       const ox = (w - side) / 2, oy = h - 22;
       const P = (x: number, y: number): [number, number] => [ox + x * side, oy - y * side];

@@ -98,10 +98,12 @@ def _pick(cols: dict, *names: str) -> str | None:
     return None
 
 
-def _V(id, name, plot, dataset, bind, opts=None, dataset2=None, bind2=None, w=8, h=10):
+def _V(id, name, plot, dataset, bind, opts=None, dataset2=None, bind2=None, w=8, h=10, where=None):
     v = {"id": id, "name": name, "plot": plot, "dataset": dataset, "bind": {k: x for k, x in bind.items() if x}, "w": w, "h": h}
     if opts:
         v["opts"] = opts
+    if where:
+        v["where"] = where
     if dataset2:
         v["dataset2"], v["bind2"] = dataset2, bind2 or {}
     return v
@@ -133,15 +135,19 @@ def _sim_visuals(metas: list[dict]) -> list[dict]:
             out.append(_V("fopt_spread", "Cumulative oil range over runs", "fan", field["id"], {"x": "date", "y": "FOPT", "realization": "run"}, w=12, h=9))
     if wells:
         c = _cols(wells)
+        # per-well visuals of a multi-run store show one run (the tile's own filter); summing runs would mix them
+        runs = (c.get("run") or {}).get("labels") or []
+        one = {"where": [{"col": "run", "kind": "set", "values": [runs[0]]}]} if len(runs) > 1 else {}
+        tag = f" · {runs[0]}" if one else ""
         if "WOPR" in c:
-            out.append(_V("well_wopr", "Well oil rates", "line", wells["id"], {"x": "date", "y": ["WOPR"], "series": "well"}, w=12, h=9))
-            out.append(_V("well_decline", "Well decline", "decline", wells["id"], {"time": "date", "rate": "WOPR", "well": "well"}, {"scope": "all"}))
+            out.append(_V("well_wopr", "Well oil rates" + tag, "line", wells["id"], {"x": "date", "y": ["WOPR"], "series": "well"}, w=12, h=9, **one))
+            out.append(_V("well_decline", "Well decline" + tag, "decline", wells["id"], {"time": "date", "rate": "WOPR", "well": "well"}, {"scope": "all"}, **one))
         if "WOPT" in c and "WOPR" in c:
-            out.append(_V("well_ratecum", "Rate vs cumulative", "ratecum", wells["id"], {"cum": "WOPT", "rate": "WOPR", "series": "well"}))
+            out.append(_V("well_ratecum", "Rate vs cumulative" + tag, "ratecum", wells["id"], {"cum": "WOPT", "rate": "WOPR", "series": "well"}, **one))
         if "WOPT" in c and "WWCT" in c:
-            out.append(_V("well_wctcum", "Water cut vs cumulative", "wctcum", wells["id"], {"x": "WOPT", "y": ["WWCT"], "series": "well"}))
+            out.append(_V("well_wctcum", "Water cut vs cumulative" + tag, "wctcum", wells["id"], {"x": "WOPT", "y": ["WWCT"], "series": "well"}, **one))
         if "WBHP" in c:
-            out.append(_V("well_bhp", "Bottom-hole pressure", "line", wells["id"], {"x": "date", "y": ["WBHP"], "series": "well"}, w=12, h=8))
+            out.append(_V("well_bhp", "Bottom-hole pressure" + tag, "line", wells["id"], {"x": "date", "y": ["WBHP"], "series": "well"}, w=12, h=8, **one))
     return out
 
 

@@ -249,7 +249,7 @@ function buildMap(ctx: PlotCtx): Model {
     draw(g, w, h, view) {
       pts.reset();
       const legend: LegendItem[] = col.legend.length ? col.legend : [];
-      const top = legendHeight(g, w, legend.length ? legend : undefined, grad) + 8;
+      const top = (th.look?.legend === false ? 0 : legendHeight(g, w, legend.length ? legend : undefined, grad)) + 8;
       const t = mapTransform([x0, x1, y0, y1], w, h, top, view);
       tf = t;
       g.save();
@@ -390,7 +390,7 @@ function buildContour(ctx: PlotCtx): Model {
   const grad: Gradient = { title: `${v.name}${v.unit ? ` (${v.unit})` : ''}`, lo: grid.lo, hi: grid.hi, map };
   return {
     draw(g, w, h, view) {
-      const top = legendHeight(g, w, undefined, grad) + 8;
+      const top = (th.look?.legend === false ? 0 : legendHeight(g, w, undefined, grad)) + 8;
       const t = mapTransform([x0, x1, y0, y1], w, h, top, view);
       tf = t;
       const toX = (i: number) => t.sx(grid.xs[0] + (i - 0.5) * grid.dx), toY = (j: number) => t.sy(grid.ys[0] + (j - 0.5) * grid.dy);
@@ -549,7 +549,7 @@ function buildScene3D(ctx: PlotCtx): Model {
     draw(g, w, h, view) {
       pts.reset();
       const legend = col.legend.length ? col.legend : undefined;
-      const top = legendHeight(g, w, legend, grad) + 8;
+      const top = (th.look?.legend === false ? 0 : legendHeight(g, w, legend, grad)) + 8;
       const cam = camera(b, w, h, top, view, vex);
       box3d(g, cam, b, th, [x?.name ?? gx!.name, y?.name ?? gy!.name, z?.name ?? gz!.name]);
       // primitives sorted far to near (painter's algorithm)
@@ -669,7 +669,7 @@ function buildRose(ctx: PlotCtx): Model {
     draw(g, w, h) {
       if (!rows.length) return message(g, w, h, th, 'No azimuths');
       const legend = col.legend.length ? col.legend : undefined;
-      const top = legendHeight(g, w, legend, null) + 8;
+      const top = (th.look?.legend === false ? 0 : legendHeight(g, w, legend, null)) + 8;
       const R = Math.max(20, Math.min(w, h - top) / 2 - 22);
       const cx = w / 2, cy = top + (h - top) / 2;
       geo = { cx, cy, R };
@@ -756,7 +756,7 @@ function buildStereonet(ctx: PlotCtx): Model {
       pts.reset();
       if (!rows.length) return message(g, w, h, th, 'No orientations');
       const legend = col.legend.length ? col.legend : undefined;
-      const top = legendHeight(g, w, legend, col.gradient) + 8;
+      const top = (th.look?.legend === false ? 0 : legendHeight(g, w, legend, col.gradient)) + 8;
       const R = Math.max(20, Math.min(w, h - top) / 2 - 20);
       const cx = w / 2, cy = top + (h - top) / 2;
       g.strokeStyle = th.grid;

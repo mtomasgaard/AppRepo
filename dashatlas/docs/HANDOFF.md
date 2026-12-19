@@ -31,72 +31,33 @@ Standing rules:
 | 2 | Frontend shell, data engine (filters, marking via link columns, calculated columns), plot kit, basic and uncertainty plots, e2e harness | 48f7c9e |
 | 3 | Petrophysics, production, spatial and 3D plots (47 in all); 6 validated palette themes, per-plot colour map, fixed category colours | f23ae61 |
 | 4 | Canvas editor: 24-column grid, drag to move, edge and corner resize with live reflow, palette (click or drag), properties panel, dashboard settings, pages, undo/redo, save; widgets; example dashboards; `plots.json`; smoke test | (DashAtlas 4) |
+| 4c | Plot design review: refreshed visual language in `kit.ts` (axis titles, grid rules, direct labels, marker density, filled cell maps) | dca730f |
+| 4d | Canvas freedom: page layouts free / packed / layered (+ fit to window), sections that carry tiles, headings, live text `{{sum(col)}}`, images, tile frames / title bars / locks, multi-select, align, nudge, copy / paste, right-click menu; `tests/e2e/canvas.mjs` | c94edc7 |
+| 4e | Agent layer: canvas ops for all of the above, `find` (reuse -> template -> new), app visuals, custom plot type (spec of point/line/area/bar/rect/text/rule layers), CLI `python -m dashatlas canvas`, skill, render; assistant providers (Copilot SDK, scripted), service, endpoints | ff91b59, 6d69fa3, 71610f4 |
+| 4f | Blind-test run 1 fixes: per-tile `where` filters, KPI formats and distinct, axis titles and legend off on every plot, persistent sources, atomic batch, `describe_widget`, calc kinds and natural labels, bin centres, bar colours, assistant panel | (this commit) |
 | 4b | Whole-app tiles removed. **Visuals from apps**: `source_visuals(app, sample)` opens a SimAtlas / LogAtlas project once and returns plot specs on its datasets; palette "From apps"; `doc.sources` reopened by `dashboard_load`; example `from-apps` | (DashAtlas 5) |
 
 ## In progress / next, in order
 
-1. **AI layer (task 14): PARKED.** On 2026-12-19 the user said "Just leave the ai stuff for now". Do not work on it until they ask again. What exists:
-   - `dashatlas/ai/canvas.py`: validated canvas ops, tested, not wired to anything.
-   - `views/dashboard/AiPanel.svelte`: a stub behind the Assistant button.
-
-   The notes below are for when it resumes.
-   - It holds the validated canvas operations: list/describe datasets and plots, get_dashboard,
-     add/update/move/resize/remove widget, arrange, pages, filters, calculated columns, theme,
-     category colours.
-   - Tested in `tests/test_canvas_ops.py`; the whole-app widget kind has been removed.
-   - Still to add: `list_app_visuals` / `add_app_visual` ops wrapping `source_visuals`. They
-     belong in the service, which has the api; they should add `doc.sources` as
-     `dash.addVisual` does.
-   - Still to write:
-     - `ai/tools.py`: provider-neutral `ToolSpec(name, description, JSON schema, fn, mutates)`.
-     - `ai/providers/`:
-       - `AiProvider` base and registry.
-       - `copilot.py`, the ONLY module importing `copilot`. Package `github-copilot-sdk` 1.0.35
-         is installed in `/home/user/AppRepo/.venv` for reference:
-         - Connection: `CopilotClient(mode="empty", connection=RuntimeConnection.for_stdio(path=...))`.
-           Stdio, never TCP.
-         - Session: `create_session(on_permission_request=PermissionHandler.approve_all, tools=[Tool(name, description, handler, parameters, skip_permission)], system_message={"mode": "append", "content": ...}, skill_directories=[...], available_tools=["custom:*", "builtin:skill"], model=..., provider=ProviderConfig BYOK)`.
-         - Sending: `await session.send_and_wait(prompt, timeout=...)` returns an event whose
-           `.data.content` is the reply.
-         - Tool handler: `handler(inv: ToolInvocation) -> ToolResult(text_result_for_llm, result_type)`.
-         - Run its asyncio loop in a background thread.
-         - Set `COPILOT_SKIP_CLI_DOWNLOAD=1` unless allowed; the runtime path comes from
-           `DASHATLAS_COPILOT_CLI` or `COPILOT_CLI_PATH`.
-         - Reference: LogAtlas's `logatlas/assistant/backends/copilot_sdk.py` (written for a
-           newer SDK API).
-       - `scripted.py`: offline keyword provider for tests and demos.
-     - `ai/config.py`: env `DASHATLAS_AI` = off|auto|copilot|scripted, `DASHATLAS_AI_MODEL`, and
-       BYOK settings. Keys are given by env-var name only; no secrets in files.
-     - `ai/service.py`: `ask(prompt, doc, page)` returns `{doc, ops, reply}`; prepend
-       `Canvas.summary()` to each turn.
-     - Skill `ai/skills/dashatlas-canvas/SKILL.md`: how to build dashboards, the tools, layout
-       conventions, and the CLI.
-     - `api/endpoints_ai.py`: `ai_status`, `ai_ask`, `ai_reset` (with `lock=False`).
-     - CLI `python -m dashatlas canvas <file.json> <op> '<json args>'`, so any external agent
-       can edit dashboards using the skill.
-     - Frontend `views/dashboard/AiPanel.svelte` (currently a stub): chat, op chips, suggestion
-       chips, and `dash.replace(doc)` (one undo step).
-     - Tests.
-2. **Design review of all plots (task 16).** The user said the plots feel generic and asked for
-   a more modern, professional look.
-   - Screenshot the library (`node tests/e2e/shot.mjs --view library --size 1560x6400 --out tests/e2e/out/lib-all.png`).
-   - Define a refreshed visual language in `lib/plots/kit.ts`: typography scale, axis and grid
-     treatment, tick density, mark styling, legends, tooltips, tile chrome, empty states. Apply
-     it across all 47 plots.
-   - Keep the dataviz-skill rules: one y scale, categorical hues in fixed order, a sequential
-     ramp for magnitude, a diverging ramp for polarity, the reserved `--mark` colour, a legend
-     plus direct labels for ≤4 series, and no label collisions.
-   - Findings so far (from `tests/e2e/out/dash-from-apps.png` and the example dashboards):
-     - Simulation grid-cell maps draw as dense dots. They should be filled cells (a raster or
-       polygons from `gridOf`) when the points form a grid.
-     - A line plot with many series (well oil rates, 26 wells) lists every well in the legend.
-       Fold to 8 and "Other" as `ratecum` does.
-     - Line end labels stack at the right edge (base / hm2 / lowaq, A / B). Give the labels a
-       reserved right gutter.
-     - The mud-weight window's top axis title overlaps its tick labels.
-     - The look is generic overall: consider lighter frames, fewer gridlines, a title and
-       subtitle hierarchy, rounded marks, and an emphasised current value.
-3. **C# version (task 11).** `dashatlas/csharp`:
+1. **AI / agent layer (task 14): ACTIVE again** (user, 2026-12-19: "its key that all this is exposed to the agent").
+   The user wants agents to follow the order **reuse an app's visual -> use a library plot as a template -> make a new custom plot**.
+   - `ai/canvas.py`: every op, validated; errors list the valid choices.
+     - `find(need)` returns `1_reuse`, `2_template` and `3_new`, each candidate with the exact call.
+     - Matching is by terms, synonyms (`_SYN`) and role meaning (`_ROLE_SYN`, `_role_terms`).
+     - `add_app_visual` records `doc.sources`; `origin` on a tile is `app:<app>/<sample>/<visual>`, `library` or `custom`.
+     - `check_spec` / `add_custom_plot` mirror `lib/plots/custom.ts`. Keep the two in step.
+   - `ai/cli.py`: `dashatlas canvas FILE OP 'json'` (the venv's console script; `python -m` works except from the repo root), plus `ops`, `batch` (all or nothing), `render out.png [--page N]`
+     (runs `tests/e2e/shot.mjs` with a temp `DASHATLAS_HOME`), `new` and `install`. The current page is kept in `doc.page`.
+   - `ai/sources.py`: a disk cache of each source's listing (`<home>/cache/sources`).
+   - The skill is `ai/skills/dashatlas-canvas/SKILL.md`, the only guide the blind-test agents get.
+   - In-app assistant:
+     - `ai/tools.py` (op -> tool schema).
+     - `ai/providers/copilot.py` (untested here: no runtime on this machine) and `scripted.py`.
+     - `ai/service.py`, `api/endpoints_ai.py`, and `views/dashboard/AiPanel.svelte` (chat, op chips, one undo step).
+     - Env: `DASHATLAS_AI=off|auto|copilot|scripted`, `DASHATLAS_AI_MODEL`, `DASHATLAS_COPILOT_CLI`, BYOK `DASHATLAS_AI_BYOK_*`.
+   - Blind tests: an agent gets only the skill and a task, builds a dashboard, and reports. Two runs on two different models, one at a time.
+     Work dirs: `/tmp/claude-0/s/658808543028/scratchpad/blind-*` (temporary). Findings and fixes are in "Blind tests" below.
+2. **C# version (task 11).** `dashatlas/csharp`:
    - `DashAtlas.Core`: the same API and envelopes. `IDashSource` implemented by Folder,
      JsonApi and a StdioProcess subapp. Dashboards, CSV and nd encoding.
    - `DashAtlas.Stdio`: the harness already expects `csharp/DashAtlas.Stdio/bin/Release/net8.0/DashAtlas.Stdio.dll`.
@@ -104,12 +65,44 @@ Standing rules:
    - xunit tests.
    - An `IAiProvider` mirroring the Python one (NuGet `GitHub.Copilot.SDK`).
    - .NET 8 SDK is at `/root/.dotnet`.
-4. **Integration docs and wiring.**
+3. **Integration docs and wiring.**
    - `docs/INTEGRATION.md`: the subapp contract is `dash_manifest` returning
      `{datasets, visuals: [plot specs]}` plus `dash_columns`. No subapp UI is loaded.
    - Matching endpoints in simatlas and logatlas.
    - A SimAtlas Dashboard view hosting DashAtlas in-process.
-5. README, root README app table, final screenshots.
+4. README, root README app table, final screenshots.
+
+## Blind tests (agent builds a dashboard from the skill alone)
+
+Task given to each agent: "Synthetic field – history review", built from the SimAtlas sample `synthetic`.
+- Page Field: a heading, KPIs, field oil rate and water cut by run, a SOIL map and a live sentence.
+- Page Wells: rates per well, water cut vs cumulative, wells ranked by cumulative oil, and a binned i/j heat map of the oil-saturation drop.
+
+The heat map needs a calculated column plus a custom `rect` spec, so all three steps get exercised.
+
+- **Run 1 (larger model): passed.** About 80 commands. It followed the order:
+  - reuse: field rate and water cut by run, the SOIL map, well rates, water cut vs cumulative;
+  - template: a sorted horizontal bar ranking;
+  - new: a custom rect + text heat map (the template heat map could not sort the calculated categories).
+
+  Both pages fit one screen and read well. Gaps it reported, and their fixes:
+
+  | Gap | Fix |
+  |---|---|
+  | `python -m dashatlas` fails from the repo root (the folder hides the package) | the skill uses the console script `.venv/bin/dashatlas canvas`, which works anywhere |
+  | datasets opened by `list_app_visuals` unknown in the next command | `ApiSources.opened()`: cached listings are loaded by `canvas_for`; a tile on a source dataset records the source |
+  | `batch --keep-going @file` took the flag as the JSON; batch not atomic | `_flags()`: the JSON is the first non-flag word; a failing batch saves nothing and names the step |
+  | well visuals of a multi-run store mix the runs; no per-tile filter | `Widget.where` (a tile's own filters, on top of the shared ones): store `rowsWhere`, PlotView / widgets, the tile header chip, the "This tile only" editor; `where` on every add / update op; multi-run well visuals bring `run = <first>` |
+  | calc column with `if(..., 'a', 'b')` typed wrongly; no labels | `calc_kind()` follows the evaluator; literal labels listed; the app orders calculated labels naturally |
+  | axes show technical names; legends cannot be hidden | common options `xtitle`, `ytitle` (`none` hides) and `legend: off` on every plot, through `ChartTheme.look` in `frame()` |
+  | KPI: no format, no count of wells, no describe op | KPI `format` (int / dec1 / dec2 / pct / compact), `unit`, `caption`, agg `distinct` on category columns; `describe_plot` takes a tile kind |
+  | `find` ignores app/sample for templates; no ranking; no KPIs | templates bound to that app's datasets; ranking words sort bars desc (horizontal); headline needs propose KPI tiles |
+  | binned text / points drawn at the bin's lower edge | bin centres; value labels sit above bars (right of horizontal ones); `{agg: count}` text needs no field |
+  | library bar coloured by its own category draws hairlines, ignores fixed colours | one bar per category in its colour (colourer slots, fixed colours) |
+  | `describe_widget` missing; `get_dashboard` dropped x = 0 and the page layout | `describe_widget` added; positions always shown; pages carry layout, fit, rows, and the dashboard its sources |
+  | heading subtitle cut at 24x2 | the skill says: 2 rows, 3 with a subtitle |
+
+- Run 2 (smaller model): next, same task, after the fixes above.
 
 ## Layout
 
@@ -117,18 +110,20 @@ Standing rules:
 dashatlas/
   dashatlas/            Python package
     api/                core.py (endpoint registry), endpoints_data.py, endpoints_sources.py
-    ai/canvas.py        validated canvas ops (AI layer, in progress)
+    ai/                 canvas.py (validated ops, find, custom specs), cli.py (dashatlas canvas), sources.py,
+                        tools.py, config.py, service.py, providers/ (copilot.py, scripted.py), skills/dashatlas-canvas/SKILL.md
+    api/endpoints_ai.py ai_status, ai_ask, ai_reset
     store.py synth.py dashboards.py encoding.py bridge_stdio.py app.py __main__.py
     plots.json          GENERATED from the TS registry: cd frontend && npm run catalog
     samples/datasets/   19 synthetic datasets (column store)
     samples/dashboards/ example dashboards (field-overview, petrophysics, uncertainty, subsurface, from-apps)
     web/index.html      GENERATED single-file UI: cd frontend && npm run build
   frontend/src/
-    lib/plots/          kit.ts (shared drawing), basic/uncertainty/petro/production/spatial.ts, registry.ts, PlotView.svelte
+    lib/plots/          kit.ts (shared drawing), basic/uncertainty/petro/production/spatial.ts, custom.ts (spec plot), registry.ts, PlotView.svelte
     lib/dash/model.svelte.ts   dashboard document + editing ops (grid, settle, preview, undo)
     lib/data/store.svelte.ts   datasets, filters, marking, calculated columns (expr.ts)
     lib/widgets/        Text, Kpi, Table, Crosstab, Filter widgets + common.ts
-    views/dashboard/    DashboardView, Canvas (drag/resize), Tile, Palette, WidgetProps, DashProps, AiPanel (stub)
+    views/dashboard/    DashboardView, Canvas (drag/resize), Tile, Palette, WidgetProps, DashProps, GroupProps, AiPanel
   tests/                pytest (python API); e2e/ harness.mjs, smoke.mjs, shot.mjs
   docs/                 plot-library.md (research), HANDOFF.md (this)
 ```
@@ -144,24 +139,24 @@ cd dashatlas/frontend && npm run check && npm run build     # svelte-check --fai
 cd dashatlas/frontend && npm run catalog                     # regenerate dashatlas/plots.json after plot changes
 cd /tmp && /home/user/AppRepo/.venv/bin/python -m pytest -q /home/user/AppRepo/dashatlas/tests
 cd dashatlas && node tests/e2e/smoke.mjs                     # examples render, drag/resize, palette, undo, marking
+cd dashatlas && node tests/e2e/canvas.mjs                    # layouts, multi-select, align, copy/paste, sections, live text, images
+.venv/bin/dashatlas canvas /tmp/w.json find '{"need": "oil rate per well"}'   # agent CLI (see the skill); works from any folder
+.venv/bin/dashatlas canvas /tmp/w.json render /tmp/w.png
 cd dashatlas && node tests/e2e/shot.mjs --dashboard field-overview --size 1600x1000 --out tests/e2e/out/x.png
                  # --view library|data  --page n  --eval js  --theme dark  --backend dotnet --bridge webview2
 ```
 
 Test hook `window.__dashatlas`: `load`, `newBlank`, `addPlot`, `addKind`, `setEdit`, `page`,
-`mark`, `filter`, `undo`, `resize`, `move`, `replace`, `doc`, `cell`, `state`, `idle`.
+`mark`, `filter`, `undo`, `resize`, `move`, `replace`, `doc`, `cell`, `state`, `idle`, `selectMany`, `setPage`,
+`align`, `copy`, `paste`, `order`, `update`, `addHeading`, `addDynamicText`, `tidy`, `tile`.
 
 ## Conventions
 
 - Commit and push often to **both** `main` and `claude/wizardly-cori-3mkmwk`.
-- Commit trailer:
-  ```
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_011HrgAA777jc1fbDrboPe2G
-  ```
+- Commit trailer: the attribution lines the session gives (Co-Authored-By and Claude-Session).
 - No model names in repo files.
 - No PRs unless asked.
-- Subagents only when the user asks.
+- Subagents only when the user asks, one at a time. The user asked for the two blind-test agents (two models).
 - Gotchas:
   - In Svelte, never assign `$state` inside `$derived`.
   - Wrap `data.ensure` calls in `untrack`.

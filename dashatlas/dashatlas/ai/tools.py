@@ -16,9 +16,9 @@ from typing import Any, Callable
 
 from .canvas import Canvas, OpError
 
-READ_ONLY = {"list_datasets", "describe_dataset", "list_plots", "describe_plot", "get_dashboard", "summary", "list_app_sources",
-             "list_app_visuals", "find", "spec_help", "validate"}
-SKIP = {"columns", "check_spec"}
+READ_ONLY = {"list_datasets", "describe_dataset", "list_plots", "describe_plot", "describe_widget", "get_dashboard", "summary",
+             "list_app_sources", "list_app_visuals", "find", "spec_help", "validate"}
+SKIP = {"columns", "check_spec", "know_source"}
 
 
 @dataclass
@@ -30,7 +30,11 @@ class ToolSpec:
     run: Callable[[Canvas, dict], Any]
 
 
-def _schema(ann: Any) -> dict:
+def _schema(ann: Any, name: str = "") -> dict:
+    if name == "where":  # a tile's own filters: {"run": "base"} or a list of filters
+        return {"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}]}
+    if name == "spec":
+        return {"type": "object"}
     if ann is inspect.Parameter.empty or ann is Any:
         return {}
     if isinstance(ann, str):
@@ -63,7 +67,7 @@ def catalogue() -> dict[str, ToolSpec]:
             hints_cache = {}
         props, required = {}, []
         for p in list(inspect.signature(fn).parameters.values())[1:]:
-            s = _schema(hints_cache.get(p.name, p.annotation))
+            s = _schema(hints_cache.get(p.name, p.annotation), p.name)
             props[p.name] = s
             if p.default is inspect.Parameter.empty:
                 required.append(p.name)

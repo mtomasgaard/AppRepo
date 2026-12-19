@@ -7,16 +7,17 @@ import sys
 
 import pytest
 
-from dashatlas.ai.canvas import Canvas, OpError, arrange_list, load_catalog
+from dashatlas.ai.canvas import Canvas, OpError, arrange_list, calc_kind, load_catalog
 
 from .conftest import call
 
 
 class FakeSources:
-    """one app with one sample: a wells dataset and a ready-made rate plot"""
+    """one app with one sample: a wells dataset (two runs) and a ready-made rate plot"""
 
     meta = {"id": "app_wells", "name": "App wells", "rows": 10, "kind": "table", "columns": [
-        {"name": "date", "kind": "date"}, {"name": "well", "kind": "cat", "labels": ["W1", "W2"]}, {"name": "WOPR", "kind": "num"}]}
+        {"name": "date", "kind": "date"}, {"name": "well", "kind": "cat", "labels": ["W1", "W2"]}, {"name": "run", "kind": "cat", "labels": ["base", "hi"]},
+        {"name": "WOPR", "kind": "num"}]}
 
     def apps(self):
         return [{"id": "simatlas", "name": "SimAtlas", "available": True, "samples": [{"id": "demo", "name": "Demo"}]}]
@@ -24,7 +25,8 @@ class FakeSources:
     def visuals(self, app, sample=None, path=None):
         return {"source": {"app": app, "sample": sample}, "metas": [self.meta],
                 "visuals": [{"id": "well_wopr", "name": "Well oil rates", "plot": "line", "dataset": "app_wells",
-                             "bind": {"x": "date", "y": ["WOPR"], "series": "well"}, "w": 12, "h": 9}]}
+                             "bind": {"x": "date", "y": ["WOPR"], "series": "well"}, "w": 12, "h": 9,
+                             "where": [{"col": "run", "kind": "set", "values": ["base"]}]}]}
 
 
 @pytest.fixture()
@@ -111,6 +113,62 @@ def test_reuse_template_new(cv):
     assert cv.add_widget(kind="plot", plot="scatter", dataset="logs", bind={"x": "PHIE", "y": "SW"})["origin"] == "library"
 
 
+def test_where_kpi_calc_and_describe(cv):
+    # a tile's own filters: short form, checked against the columns and labels
+    t = cv.add_widget(kind="plot", plot="line", dataset="production", bind={"x": "date", "y": ["oil_rate"], "series": "well"},
+                      where={"well": "A-01"}, x=0, y=0)
+    assert t["where"] == [{"col": "well", "kind": "set", "values": ["A-01"]}] and t["x"] == 0 and t["y"] == 0
+    with pytest.raises(OpError, match="no label"):
+        cv.update_widget(t["id"], where={"well": "nope"})
+    with pytest.raises(OpError, match="no column"):
+        cv.update_widget(t["id"], where={"zzz": 1})
+    r = cv.update_widget(t["id"], where={"oil_rate": [10, 500]})
+    assert r["where"] == [{"col": "oil_rate", "kind": "range", "min": 10.0, "max": 500.0}]
+    assert "where" not in cv.update_widget(t["id"], where={})
+    # options back to their default with null; the common look options exist on every plot
+    cv.update_widget(t["id"], options={"legend": "off", "xtitle": "Date", "ytitle": "none"})
+    assert cv.update_widget(t["id"], options={"legend": None})["opts"] == {"xtitle": "Date", "ytitle": "none"}
+    # KPI: distinct on a category; sums on a category are refused
+    k = cv.add_widget(kind="kpi", dataset="production", bind={"value": "well"}, options={"agg": "distinct", "format": "int", "caption": "wells"})
+    assert k["opts"]["agg"] == "distinct"
+    with pytest.raises(OpError, match="category"):
+        cv.add_widget(kind="kpi", dataset="production", bind={"value": "well"})
+    assert cv.describe_plot("kpi")["kind"] == "kpi"
+    d = cv.describe_widget(k["id"])
+    assert d["kind_options"] and d["page"] == 0
+    # calculated columns: text results are categories, with their labels in natural order
+    assert calc_kind("if([PHIE] > 0.2, 'P10', if([PHIE] > 0.1, 'P2', 'P1'))", {}) == ("cat", ["P1", "P2", "P10"])
+    assert calc_kind("if([zone] == 'A', 1, 0)", {"zone": {"kind": "cat"}})[0] == "num"
+    cv.add_calculated_column("logs", "pay", "if([PHIE] > 0.1, 'pay', 'non-pay')")
+    assert cv.columns("logs")["pay"]["labels"] == ["non-pay", "pay"]
+    dash = cv.get_dashboard()
+    assert dash["pages"][0]["layout"] == "free" and "fit" in dash["pages"][0]
+
+
+def test_sources_persist_and_find_extras(api):
+    src = FakeSources()
+    cv1 = Canvas(None, catalog=load_catalog(), datasets=call(api, "datasets"), sources=src)
+    cv1.list_app_visuals("simatlas", "demo")
+    # a later command knows the dataset (canvas_for passes the cached listings) and a tile on it records the source
+    cv2 = Canvas(cv1.doc, catalog=load_catalog(), datasets=call(api, "datasets"), sources=src)
+    cv2.know_source({"app": "simatlas", "sample": "demo"}, [FakeSources.meta])
+    cv2.add_widget(kind="plot", plot="bar", dataset="app_wells", bind={"category": "well", "value": "WOPR"})
+    assert cv2.doc["sources"] == [{"app": "simatlas", "sample": "demo"}]
+    # an app visual brings its own filter (one run); where={} drops it
+    v = cv2.add_app_visual("simatlas", "well_wopr", "demo")
+    assert v["where"] == [{"col": "run", "kind": "set", "values": ["base"]}]
+    assert "where" not in cv2.add_app_visual("simatlas", "well_wopr", "demo", where={})
+    # rankings sort, headline numbers propose a KPI
+    f = cv2.find("largest oil producers ranked", dataset="production")
+    bar = next(c for c in f["2_template"] if c["plot"] == "bar")
+    assert bar["call"]["args"]["options"]["sort"] == "desc"
+    f = cv2.find("how many wells", dataset="production")
+    assert f["2_template"][0]["plot"] == "kpi" and f["2_template"][0]["call"]["args"]["options"]["agg"] == "distinct"
+    # with an app named, templates are bound to that app's datasets only
+    f = cv2.find("oil rate per well", app="simatlas")
+    assert {c["dataset"] for c in f["2_template"]} <= {"app_wells"}
+
+
 def test_command_line(tmp_path, monkeypatch):
     monkeypatch.setenv("DASHATLAS_HOME", str(tmp_path / "home"))
     f = tmp_path / "work.json"
@@ -121,9 +179,14 @@ def test_command_line(tmp_path, monkeypatch):
 
     out, code = run("add_heading", '{"text": "Hello"}')
     assert code == 0 and out["ok"] and f.exists()
-    out, code = run("batch", json.dumps([{"op": "add_widget", "args": {"kind": "kpi", "dataset": "production", "bind": {"value": "oil_rate"}}},
-                                         {"op": "add_custom_plot", "args": {"dataset": "logs", "spec": {"mark": "pie"}}}]))
-    assert out["result"][0]["ok"] and not out["result"][1]["ok"] and "stopped" in out["result"][2]
+    steps = json.dumps([{"op": "add_widget", "args": {"kind": "kpi", "dataset": "production", "bind": {"value": "oil_rate"}}},
+                        {"op": "add_custom_plot", "args": {"dataset": "logs", "spec": {"mark": "pie"}}}])
+    out, code = run("batch", steps)
+    # all or nothing: the failing step is named, nothing was saved
+    assert code == 1 and not out["ok"] and "step 1" in out["error"] and out["steps"][0]["ok"] and not out["steps"][1]["ok"]
+    assert len(json.loads(f.read_text())["pages"][0]["widgets"]) == 1
+    out, code = run("batch", "--keep-going", steps)  # flags before or after the JSON
+    assert code == 0 and out["result"][0]["ok"] and not out["result"][1]["ok"]
     out, code = run("move_widget", '{"id": "nope", "x": 1, "y": 1}')
     assert code == 1 and "no widget" in out["error"]
     doc = json.loads(f.read_text())

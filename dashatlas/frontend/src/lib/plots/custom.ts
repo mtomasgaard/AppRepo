@@ -172,7 +172,9 @@ function prepare(ctx: PlotCtx, layer: Layer, byName: Map<string, Column>): Prepa
     if (cols.color || layer.color?.agg) it.c = cols.color?.kind === 'cat' && !layer.color?.agg ? cols.color.data[r0] : val('color');
     if (cols.size || layer.size?.agg) it.s = val('size');
     const tc = cols.text;
-    if (tc) it.t = layer.text?.agg ? fnum(val('text')) : tc.kind === 'cat' ? (tc.labels![tc.data[r0]] ?? '') : tc.kind === 'date' ? fdate(tc.data[r0]) : fnum(tc.data[r0]);
+    if (layer.text?.agg) it.t = fnum(val('text')); // {agg: count} needs no field
+    else if (tc) it.t = tc.kind === 'cat' ? (tc.labels![tc.data[r0]] ?? '') : tc.kind === 'date' ? fdate(tc.data[r0]) : fnum(tc.data[r0]);
+    else if (layer.text?.value !== undefined) it.t = String(layer.text.value);
     const sc = cols.series ?? (cols.color?.kind === 'cat' && !layer.color?.agg ? cols.color : undefined);
     it.key = sc ? sc.data[r0] : 0;
     return it;
@@ -403,6 +405,9 @@ export function buildCustom(ctx: PlotCtx): Model {
       const f: Frame = frame(g, w, h, th, { x: axis('x', xk, bx), y: axis('y', yk, by), legend, gradient, grid: xk === 'band' ? 'y' : yk === 'band' ? 'x' : undefined });
       const X = (it: Item) => f.sx(px(it));
       const Y = (it: Item) => f.sy(py(it));
+      // points and labels sit at the middle of a bin
+      const CX = (it: Item) => (it.x1 !== undefined ? f.sx((it.x + it.x1) / 2) : X(it));
+      const CY = (it: Item) => (it.y1 !== undefined ? f.sy((it.y + it.y1) / 2) : Y(it));
       const bandW = (ch: 'x' | 'y') => Math.abs(ch === 'x' ? f.sx(1) - f.sx(0) : f.sy(1) - f.sy(0));
       g.save();
       g.beginPath();
@@ -419,11 +424,11 @@ export function buildCustom(ctx: PlotCtx): Model {
           const m = markerFor(n);
           g.globalAlpha = alpha * m.alpha;
           for (const it of p.items) {
-            const x = X(it), y = Y(it);
+            const x = CX(it), y = CY(it);
             if (!isFinite(x) || !isFinite(y)) continue;
             dot(g, x, y, sizeOf(p, it, m.r), dim(colorOf(p, it), it), m.ring ? th.surface : undefined, m.ring);
           }
-          p.items.forEach((it, ii) => points.push(X(it), Y(it), id(ii)));
+          p.items.forEach((it, ii) => points.push(CX(it), CY(it), id(ii)));
         } else if (L.mark === 'line' || L.mark === 'area') {
           const groups = new Map<number, Item[]>();
           for (const it of p.items) {
@@ -494,10 +499,14 @@ export function buildCustom(ctx: PlotCtx): Model {
           }
         } else if (L.mark === 'text') {
           g.font = FONT;
-          g.textAlign = 'center';
-          g.textBaseline = 'middle';
+          // with bars on the plot, value labels sit just past the bar's end (above it, or right of a horizontal one)
+          const onBars = ps.some((q) => q.layer.mark === 'bar');
+          const sideways = onBars && !!L.x?.agg;
+          const upward = onBars && !sideways && !!L.y?.agg;
+          g.textAlign = sideways ? 'left' : 'center';
+          g.textBaseline = upward ? 'bottom' : 'middle';
           p.items.slice(0, 2000).forEach((it, ii) => {
-            const x = X(it), y = Y(it);
+            const x = CX(it) + (sideways ? 4 : 0), y = CY(it) - (upward ? 3 : 0);
             if (!isFinite(x) || !isFinite(y)) return;
             haloText(g, it.t, x, y, th.ink, th.surface);
             points.push(x, y, id(ii));

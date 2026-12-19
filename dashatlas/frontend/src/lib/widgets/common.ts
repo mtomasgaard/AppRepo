@@ -1,16 +1,25 @@
 /** Helpers shared by the non-plot widgets: aggregation, value formatting, light markdown. */
 import { untrack } from 'svelte';
-import { data } from '$lib/data/store.svelte';
+import { data, type Filter } from '$lib/data/store.svelte';
 import type { Column } from '$lib/data/types';
 import { fdate, fnum } from '$lib/plots/kit';
 
-export const AGGS = ['sum', 'mean', 'max', 'min', 'count', 'median', 'last'] as const;
+export const AGGS = ['sum', 'mean', 'max', 'min', 'count', 'distinct', 'median', 'last'] as const;
 export type Agg = (typeof AGGS)[number];
 
 /** aggregate `c` over `rows` (count works without a column) */
 export function aggregate(c: Column | undefined, rows: ArrayLike<number>, agg: Agg | string): number {
   if (agg === 'count' || !c) return rows.length;
   const d = c.data;
+  if (agg === 'distinct') {
+    const seen = new Set<number>();
+    for (let k = 0; k < rows.length; k++) {
+      const v = d[rows[k]];
+      if (Number.isFinite(v) && (c.kind !== 'cat' || v >= 0)) seen.add(v);
+    }
+    return seen.size;
+  }
+  if (c.kind === 'cat') return Number.NaN; // only count and distinct mean something on categories
   let n = 0, s = 0, mx = -Infinity, mn = Infinity, last = Number.NaN;
   const vals: number[] = agg === 'median' ? [] : (null as unknown as number[]);
   for (let k = 0; k < rows.length; k++) {
@@ -87,17 +96,17 @@ export function md(src: string): string {
 export const names = (v: string | string[] | undefined): string[] => (Array.isArray(v) ? v : v ? [v] : []);
 
 
-/** load `cols` of `ds` plus what its filters and the marking link need (call inside an $effect) */
-export function ensureFor(ds: string | undefined, cols: string[]) {
+/** load `cols` of `ds` plus what its filters (shared and the tile's own `where`) and the marking link need (call inside an $effect) */
+export function ensureFor(ds: string | undefined, cols: string[], where?: Filter[]) {
   if (!ds || !data.meta(ds)) return;
-  const jobs: [string, string[]][] = [[ds, [...cols, ...data.filterColumns(ds)]]];
+  const jobs: [string, string[]][] = [[ds, [...cols, ...data.filterColumns(ds), ...data.whereFor(ds, where).map((f) => f.col)]]];
   for (const [d, c] of data.markingNeeds(ds)) jobs.push([d, [c]]);
   untrack(() => jobs.forEach(([d, n]) => void data.ensure(d, n.filter((x) => !!x))));
 }
 
-/** filtered rows of `ds`, optionally only the marked ones */
-export function rowsOf(ds: string, limit = false): Int32Array {
-  let rows = data.rows(ds);
+/** filtered rows of `ds` (shared filters and the tile's own `where`), optionally only the marked ones */
+export function rowsOf(ds: string, limit = false, where?: Filter[]): Int32Array {
+  let rows = data.rowsWhere(ds, where);
   if (limit) {
     const m = data.markedMask(ds);
     rows = m ? rows.filter((r) => m[r] === 1) : new Int32Array(0);
@@ -128,7 +137,7 @@ export function liveColumns(src: string): string[] {
 }
 
 /** `src` with its live values filled in from the filtered rows of `ds` (marked only with `limit`) */
-export function fillLive(src: string, ds: string | undefined, limit = false): string {
+export function fillLive(src: string, ds: string | undefined, limit = false, where?: Filter[]): string {
   if (!src.includes('{{')) return src;
   return src.replace(LIVE, (_all, fn: string, name: string) => {
     const f = fn.toLowerCase();
@@ -140,7 +149,7 @@ export function fillLive(src: string, ds: string | undefined, limit = false): st
       if (m) for (let i = 0; i < m.length; i++) n += m[i];
       return fnum(n);
     }
-    const rows = rowsOf(ds, limit);
+    const rows = rowsOf(ds, limit, where);
     if (f === 'count' && !name) return fnum(rows.length);
     const c = data.col(ds, name);
     if (!c) return data.columnMeta(ds, name) ? '…' : `⚠ ${name}`;

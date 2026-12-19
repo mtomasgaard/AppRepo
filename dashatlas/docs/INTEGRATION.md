@@ -1,0 +1,76 @@
+# Integrating apps with DashAtlas
+
+DashAtlas never runs another app's interface. An app contributes **data** (datasets) and
+**visuals** (ready-made plot specs on those datasets). DashAtlas draws the visuals with its own
+plot library, so they:
+
+- link: marking and filters;
+- follow the dashboard's theme;
+- resize like any tile;
+- can be found and placed by an agent. Reusing an app's visual is step 1 of the agent's order
+  reuse → template → new.
+
+## The contract
+
+A source (a LogAtlas project, a SimAtlas run, a sub-app of the Windows host) answers two
+questions.
+
+**1. Which datasets do you have?** A list of dataset metas, each with its columns:
+
+```json
+{"id": "sim_synthetic_wells", "name": "Synthetic · wells", "rows": 2400, "kind": "table",
+ "columns": [{"name": "date", "kind": "date"}, {"name": "well", "kind": "cat", "labels": ["P001", "P002"]},
+             {"name": "WOPR", "kind": "num", "unit": "Sm3/d", "min": 0, "max": 31000}]}
+```
+
+- Column kinds are `num`, `cat` (with `labels`) and `date` (epoch ms).
+- Values are served column by column (`dash_columns` below). Nothing is copied into the dashboard
+  file.
+
+**2. Which visuals do you offer?** A list of plot specs:
+
+```json
+{"id": "well_wopr", "name": "Well oil rates", "plot": "line", "dataset": "sim_synthetic_wells",
+ "bind": {"x": "date", "y": ["WOPR"], "series": "well"}, "opts": {}, "w": 12, "h": 9}
+```
+
+- `plot` is a library plot id (`dashatlas/plots.json` lists them with their roles), or `custom`
+  with `opts.spec`.
+- `bind` maps each role to column names.
+- `dataset2` / `bind2` give a second dataset, for example formation tops under log tracks.
+- `w` / `h` are the suggested size in grid cells (24 columns; a row is 30 px).
+- Name visuals the way the app's users would say them ("Well oil rates", "Oil saturation map").
+  The agent's `find` matches on the name first.
+
+## Where the contract lives today
+
+| Host | Datasets | Visuals |
+|---|---|---|
+| Python, in process (LogAtlas, SimAtlas) | `endpoints_sources._simatlas` / `_logatlas` build `Dataset` objects | `_sim_visuals` / `_log_visuals` |
+| Engine API | `source_open(app, sample \| path)` returns the metas | `source_visuals(app, sample \| path)` returns `{source, datasets, visuals}` |
+| Agent (CLI and assistant) | `list_app_sources`, `list_app_visuals` | `find`, `add_app_visual` |
+| Windows host (planned, C#) | sub-app endpoint `dash_manifest` returns `{datasets, visuals}` | `dash_columns(dataset, columns)` returns the values |
+
+A dashboard records the sources it uses in `doc.sources`, for example
+`[{"app": "simatlas", "sample": "synthetic"}]`.
+
+- The engine reopens them on `dashboard_load`.
+- A source that fails to open is listed in `missingSources`. Its tiles show why instead of
+  breaking the dashboard.
+
+## Adding a new app (Python)
+
+1. Write a function that returns `Dataset` objects for a project path. Use `store.num`, `cat`
+   and `date` columns.
+2. Write a function that returns visual specs for those datasets. Use `_V(id, name, plot,
+   dataset, bind, ...)`.
+3. Register the app in `endpoints_data.SOURCE_APPS` (module, name, description). List its
+   samples or projects in `_app_samples`.
+4. Check the visuals with the agent CLI:
+
+   ```
+   .venv/bin/dashatlas canvas /tmp/w.json list_app_visuals '{"app": "<app>", "sample": "<id>"}'
+   .venv/bin/dashatlas canvas /tmp/w.json find '{"need": "<what a user would ask for>"}'
+   ```
+
+   Every visual must bind, and `find` should rank it first for the need it answers.

@@ -18,7 +18,7 @@
   const cName = $derived(typeof w.bind?.cols === 'string' ? w.bind.cols : '');
   const vName = $derived(typeof w.bind?.value === 'string' ? w.bind.value : '');
   const agg = $derived((w.opts?.agg as Agg) ?? (vName ? 'sum' : 'count'));
-  $effect(() => ensureFor(ds, [rName, cName, vName]));
+  $effect(() => ensureFor(ds, [rName, cName, vName], w.where));
 
   const table = $derived.by(() => {
     void data.version;
@@ -26,7 +26,7 @@
     const cc = cName ? data.col(ds, cName) : undefined;
     const vc = vName ? data.col(ds, vName) : undefined;
     if (!rc || rc.kind !== 'cat' || (cName && !cc) || (vName && !vc)) return null;
-    const rows = rowsOf(ds, !!w.limit);
+    const rows = rowsOf(ds, !!w.limit, w.where);
     const nc = cc?.labels?.length ?? 1;
     const cells = new Map<number, number[]>();
     for (let k = 0; k < rows.length; k++) {

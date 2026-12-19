@@ -332,6 +332,12 @@ const Y_TITLE = 20;
  * its axis), gridlines only across value axes, a single baseline, no tick marks or box.
  */
 export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: ChartTheme, spec: FrameSpec): Frame {
+  const look = th.look;
+  if (look) {
+    if (look.legend === false) spec = { ...spec, legend: undefined, gradient: null };
+    if (look.xTitle !== undefined) spec = { ...spec, x: { ...spec.x, label: look.xTitle || undefined } };
+    if (look.yTitle !== undefined) spec = { ...spec, y: { ...spec.y, label: look.yTitle || undefined } };
+  }
   const legend = foldLegend(spec.legend, th);
   g.font = FONT_TICK;
   // y tick labels decide the left margin
@@ -472,6 +478,7 @@ export function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: 
 }
 
 export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartTheme, items?: LegendItem[], grad?: Gradient | null, top = 8) {
+  if (th.look?.legend === false) return;
   g.font = FONT;
   g.textBaseline = 'middle';
   g.textAlign = 'left';

@@ -59,6 +59,7 @@ class DataStore {
   private inflight = new Map<string, Promise<void>>();
   private calcErr = new Map<string, string>();
   private maskCache = new Map<string, { key: string; rows: Int32Array }>();
+  private whereCache = new Map<string, Int32Array>();
   private markCache = new Map<string, { mk: object; v: number; mask: Uint8Array | null }>();
 
   async refresh(): Promise<void> {
@@ -189,12 +190,41 @@ class DataStore {
   /** rows of `id` that pass every applicable filter (all rows when none apply) */
   rows(id: string): Int32Array {
     void this.version;
-    const m = this.meta(id);
-    if (!m) return new Int32Array(0);
     const fs = this.filtersFor(id);
     const key = JSON.stringify(fs) + '|' + this.version;
     const hit = this.maskCache.get(id);
     if (hit && hit.key === key) return hit.rows;
+    const rows = this.pass(id, fs);
+    this.maskCache.set(id, { key, rows });
+    return rows;
+  }
+
+  /** a tile's own filters (`where`) that apply to dataset `id`: those on a column it has */
+  whereFor(id: string, where: Filter[] | undefined): Filter[] {
+    if (!where?.length) return [];
+    const cols = this.meta(id)?.columns ?? [];
+    return where.filter((f) => cols.some((c) => c.name === f.col) || this.calc.some((d) => d.dataset === id && d.name === f.col));
+  }
+
+  /** rows of `id` that pass the shared filters and a tile's own filters (`where`) */
+  rowsWhere(id: string, where: Filter[] | undefined): Int32Array {
+    const own = this.whereFor(id, where);
+    if (!own.length) return this.rows(id);
+    void this.version;
+    const fs = [...this.filtersFor(id), ...own];
+    const key = id + '|' + JSON.stringify(fs) + '|' + this.version;
+    const hit = this.whereCache.get(key);
+    if (hit) return hit;
+    const rows = this.pass(id, fs);
+    if (this.whereCache.size > 64) this.whereCache.clear();
+    this.whereCache.set(key, rows);
+    return rows;
+  }
+
+  /** rows of `id` passing filters `fs` */
+  private pass(id: string, fs: Filter[]): Int32Array {
+    const m = this.meta(id);
+    if (!m) return new Int32Array(0);
     const n = m.rows;
     const keep = new Uint8Array(n).fill(1);
     for (const f of fs) {
@@ -217,7 +247,6 @@ class DataStore {
     for (let i = 0; i < n; i++) cnt += keep[i];
     const rows = new Int32Array(cnt);
     for (let i = 0, k = 0; i < n; i++) if (keep[i]) rows[k++] = i;
-    this.maskCache.set(id, { key, rows });
     return rows;
   }
 

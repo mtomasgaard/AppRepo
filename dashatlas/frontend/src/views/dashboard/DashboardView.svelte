@@ -17,8 +17,8 @@
   import DashProps from './DashProps.svelte';
   import AiPanel from './AiPanel.svelte';
 
-  /** the assistant is parked (user decision); flip to show the button and panel again */
-  const AI_ENABLED = false;
+  /** the Assistant button; the panel says how to switch a provider on when none is configured (DASHATLAS_AI) */
+  const AI_ENABLED = true;
   let ai = $state(false);
   let renaming = $state<number | null>(null);
   let openMenu = $state(false);
