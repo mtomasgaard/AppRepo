@@ -1,0 +1,3781 @@
+{
+ "format": "dashatlas-plots/1",
+ "groups": [
+  {
+   "id": "basic",
+   "name": "Basic & statistical"
+  },
+  {
+   "id": "uncertainty",
+   "name": "Uncertainty"
+  },
+  {
+   "id": "petro",
+   "name": "Petrophysics & geology"
+  },
+  {
+   "id": "production",
+   "name": "Production & reservoir"
+  },
+  {
+   "id": "spatial",
+   "name": "Maps & 3D"
+  }
+ ],
+ "widgets": [
+  {
+   "kind": "plot",
+   "blurb": "Any plot of the library, bound to a dataset"
+  },
+  {
+   "kind": "text",
+   "blurb": "Markdown text: # heading, **bold**, - bullets",
+   "fields": [
+    "text"
+   ]
+  },
+  {
+   "kind": "kpi",
+   "blurb": "Hero number with sparkline",
+   "roles": [
+    {
+     "key": "value",
+     "kind": "num"
+    },
+    {
+     "key": "x",
+     "kind": "numdate"
+    }
+   ],
+   "options": {
+    "agg": [
+     "sum",
+     "mean",
+     "max",
+     "min",
+     "count",
+     "median",
+     "last"
+    ],
+    "at": [
+     "last",
+     "all"
+    ]
+   }
+  },
+  {
+   "kind": "table",
+   "blurb": "Sortable table; click rows to mark",
+   "roles": [
+    {
+     "key": "columns",
+     "kind": "any",
+     "multi": true
+    }
+   ]
+  },
+  {
+   "kind": "crosstab",
+   "blurb": "Category x category heat table",
+   "roles": [
+    {
+     "key": "rows",
+     "kind": "cat"
+    },
+    {
+     "key": "cols",
+     "kind": "cat"
+    },
+    {
+     "key": "value",
+     "kind": "num"
+    }
+   ],
+   "options": {
+    "agg": [
+     "sum",
+     "mean",
+     "max",
+     "min",
+     "count",
+     "median",
+     "last"
+    ]
+   }
+  },
+  {
+   "kind": "filter",
+   "blurb": "Checklists and range sliders; filters are shared by column name",
+   "roles": [
+    {
+     "key": "columns",
+     "kind": "any",
+     "multi": true
+    }
+   ]
+  },
+  {
+   "kind": "app",
+   "blurb": "A live LogAtlas or SimAtlas view",
+   "fields": [
+    "app.id",
+    "app.sample",
+    "app.view"
+   ]
+  }
+ ],
+ "plots": [
+  {
+   "id": "bar",
+   "name": "Bar chart",
+   "group": "basic",
+   "blurb": "Compare an aggregated value across categories",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "category",
+     "label": "Category",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Split by",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "agg",
+     "label": "Aggregate",
+     "type": "select",
+     "default": "sum",
+     "choices": [
+      "sum",
+      "mean",
+      "count",
+      "min",
+      "max",
+      "median",
+      "p10",
+      "p90",
+      "first",
+      "last"
+     ]
+    },
+    {
+     "key": "mode",
+     "label": "Segments",
+     "type": "select",
+     "default": "stacked",
+     "choices": [
+      "stacked",
+      "grouped"
+     ]
+    },
+    {
+     "key": "horizontal",
+     "label": "Horizontal",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "sort",
+     "label": "Sort",
+     "type": "select",
+     "default": "none",
+     "choices": [
+      "none",
+      "desc",
+      "asc"
+     ]
+    },
+    {
+     "key": "top",
+     "label": "Top N (0 = all)",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "wells",
+    "bind": {
+     "category": "segment",
+     "value": "cum_oil",
+     "color": "platform"
+    }
+   }
+  },
+  {
+   "id": "line",
+   "name": "Line chart",
+   "group": "basic",
+   "blurb": "Trends over time or depth; one panel per unit",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    },
+    {
+     "key": "series",
+     "label": "Series",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "agg",
+     "label": "Same x",
+     "type": "select",
+     "default": "sum",
+     "choices": [
+      "sum",
+      "mean",
+      "max",
+      "none"
+     ]
+    },
+    {
+     "key": "logy",
+     "label": "Log y",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "markers",
+     "label": "Markers",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "production",
+    "bind": {
+     "x": "date",
+     "y": [
+      "oil_rate",
+      "water_rate"
+     ],
+     "series": "platform"
+    }
+   }
+  },
+  {
+   "id": "area",
+   "name": "Stacked area",
+   "group": "basic",
+   "blurb": "Contributions to a total over time",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "series",
+     "label": "Stack by",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "production",
+    "bind": {
+     "x": "date",
+     "y": "oil_rate",
+     "series": "platform"
+    }
+   }
+  },
+  {
+   "id": "scatter",
+   "name": "Scatter / crossplot",
+   "group": "basic",
+   "blurb": "Two measures per row; colour, size, fits",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "size",
+     "label": "Size",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "label",
+     "label": "Label",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "logx",
+     "label": "Log x",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "logy",
+     "label": "Log y",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "fit",
+     "label": "Fit",
+     "type": "select",
+     "default": "none",
+     "choices": [
+      "none",
+      "linear",
+      "exp",
+      "power"
+     ]
+    },
+    {
+     "key": "size",
+     "label": "Marker size",
+     "type": "number",
+     "default": 3.5,
+     "min": 1,
+     "max": 10
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "x": "PHIE",
+     "y": "SW",
+     "color": "zone"
+    }
+   }
+  },
+  {
+   "id": "bubble",
+   "name": "Bubble chart",
+   "group": "basic",
+   "blurb": "Scatter with a third measure as bubble area",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "size",
+     "label": "Size",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "label",
+     "label": "Label",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "logx",
+     "label": "Log x",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "logy",
+     "label": "Log y",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "wells",
+    "bind": {
+     "x": "phi_avg",
+     "y": "perm_avg",
+     "size": "cum_oil",
+     "color": "segment",
+     "label": "well"
+    },
+    "opts": {
+     "logy": true
+    }
+   }
+  },
+  {
+   "id": "hexbin",
+   "name": "Density crossplot",
+   "group": "basic",
+   "blurb": "2D histogram for big crossplots (count or mean)",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Mean of",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "bins",
+     "label": "Bins",
+     "type": "number",
+     "default": 40,
+     "min": 5,
+     "max": 200
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "x": "NPHI",
+     "y": "RHOB"
+    }
+   }
+  },
+  {
+   "id": "histogram",
+   "name": "Histogram",
+   "group": "basic",
+   "blurb": "Distribution of a measure, stacked by category",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Stack by",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "bins",
+     "label": "Bins",
+     "type": "number",
+     "default": 30,
+     "min": 3,
+     "max": 200
+    },
+    {
+     "key": "logx",
+     "label": "Log x",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "cumulative",
+     "label": "Cumulative line",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "value": "PHIE",
+     "color": "facies"
+    }
+   }
+  },
+  {
+   "id": "box",
+   "name": "Box plot",
+   "group": "basic",
+   "blurb": "Median, quartiles and outliers per category",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "category",
+     "label": "Category",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "logy",
+     "label": "Log y",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "value": "PERM",
+     "category": "facies"
+    },
+    "opts": {
+     "logy": true
+    }
+   }
+  },
+  {
+   "id": "violin",
+   "name": "Violin plot",
+   "group": "basic",
+   "blurb": "Distribution shape per category",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "category",
+     "label": "Category",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "logy",
+     "label": "Log y",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "value": "PHIE",
+     "category": "zone"
+    }
+   }
+  },
+  {
+   "id": "heatmap",
+   "name": "Heat map",
+   "group": "basic",
+   "blurb": "A value across two categories",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "Columns",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Rows",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "agg",
+     "label": "Aggregate",
+     "type": "select",
+     "default": "mean",
+     "choices": [
+      "sum",
+      "mean",
+      "count",
+      "min",
+      "max",
+      "median",
+      "p10",
+      "p90",
+      "first",
+      "last"
+     ]
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "x": "zone",
+     "y": "well",
+     "value": "PHIE"
+    },
+    "opts": {
+     "agg": "mean"
+    }
+   }
+  },
+  {
+   "id": "treemap",
+   "name": "Treemap",
+   "group": "basic",
+   "blurb": "Part-to-whole across a hierarchy",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "group",
+     "label": "Group",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "subgroup",
+     "label": "Subgroup",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "size",
+     "label": "Size",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "wells",
+    "bind": {
+     "group": "segment",
+     "subgroup": "well",
+     "size": "cum_oil"
+    }
+   }
+  },
+  {
+   "id": "parallel",
+   "name": "Parallel coordinates",
+   "group": "basic",
+   "blurb": "Screen many measures at once; drag on an axis to mark",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "axes",
+     "label": "Axes",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "volumetrics",
+    "bind": {
+     "axes": [
+      "grv",
+      "ntg",
+      "phi",
+      "sw",
+      "bo",
+      "stoiip"
+     ],
+     "color": "stoiip"
+    }
+   }
+  },
+  {
+   "id": "corrmatrix",
+   "name": "Correlation matrix",
+   "group": "basic",
+   "blurb": "Pairwise Pearson r",
+   "interaction": "none",
+   "roles": [
+    {
+     "key": "columns",
+     "label": "Columns",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "columns": [
+      "GR",
+      "RHOB",
+      "NPHI",
+      "DT",
+      "PHIE",
+      "SW",
+      "VSH"
+     ]
+    }
+   }
+  },
+  {
+   "id": "splom",
+   "name": "Scatter matrix",
+   "group": "basic",
+   "blurb": "Every pair of up to five measures",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "columns",
+     "label": "Columns",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "columns": [
+      "GR",
+      "RHOB",
+      "NPHI",
+      "PHIE"
+     ],
+     "color": "facies"
+    }
+   }
+  },
+  {
+   "id": "waterfall",
+   "name": "Waterfall",
+   "group": "basic",
+   "blurb": "How items build up to a total (NPV bridge)",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "step",
+     "label": "Step",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "total",
+     "label": "Total label",
+     "type": "text",
+     "default": "NPV"
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "npv",
+    "bind": {
+     "step": "step",
+     "value": "value"
+    }
+   }
+  },
+  {
+   "id": "cdf",
+   "name": "S-curve (cumulative)",
+   "group": "uncertainty",
+   "blurb": "Cumulative or exceedance probability with P90/P50/P10",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "series",
+     "label": "Series",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "exceedance",
+     "label": "Exceedance (expectation curve)",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "logx",
+     "label": "Log x",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "volumetrics",
+    "bind": {
+     "value": "stoiip"
+    }
+   }
+  },
+  {
+   "id": "probit",
+   "name": "Probability plot",
+   "group": "basic",
+   "blurb": "Normal / log-normal probability paper",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "series",
+     "label": "Series",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "logx",
+     "label": "Log x (log-normal)",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "value": "PERM",
+     "series": "zone"
+    },
+    "opts": {
+     "logx": true
+    }
+   }
+  },
+  {
+   "id": "timeline",
+   "name": "Timeline (Gantt)",
+   "group": "basic",
+   "blurb": "Activities over time by lane",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "lane",
+     "label": "Lane",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "start",
+     "label": "Start",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "end",
+     "label": "End",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "label",
+     "label": "Label",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "schedule",
+    "bind": {
+     "lane": "rig",
+     "start": "start",
+     "end": "end",
+     "color": "activity",
+     "label": "well"
+    }
+   }
+  },
+  {
+   "id": "tornado",
+   "name": "Tornado",
+   "group": "uncertainty",
+   "blurb": "One-at-a-time sensitivity: swing of the output per parameter",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "parameter",
+     "label": "Parameter",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "low",
+     "label": "Low case",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "high",
+     "label": "High case",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "base",
+     "label": "Base case",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "low_input",
+     "label": "Low input",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "high_input",
+     "label": "High input",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "top",
+     "label": "Show top",
+     "type": "number",
+     "default": 12,
+     "min": 2,
+     "max": 40
+    },
+    {
+     "key": "base",
+     "label": "Base value (0: from data)",
+     "type": "number",
+     "default": 0
+    },
+    {
+     "key": "output",
+     "label": "Output name",
+     "type": "text",
+     "default": "STOIIP"
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "sensitivity",
+    "bind": {
+     "parameter": "parameter",
+     "low": "low",
+     "high": "high",
+     "base": "base",
+     "low_input": "low_input",
+     "high_input": "high_input"
+    }
+   }
+  },
+  {
+   "id": "tornadomc",
+   "name": "Sensitivity (Monte Carlo)",
+   "group": "uncertainty",
+   "blurb": "Rank correlation or variance share of each input with the output",
+   "interaction": "none",
+   "roles": [
+    {
+     "key": "output",
+     "label": "Output",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "inputs",
+     "label": "Inputs",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "method",
+     "label": "Measure",
+     "type": "select",
+     "default": "spearman",
+     "choices": [
+      "spearman",
+      "pearson",
+      "variance"
+     ]
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "volumetrics",
+    "bind": {
+     "output": "stoiip",
+     "inputs": [
+      "grv",
+      "ntg",
+      "phi",
+      "sw",
+      "bo"
+     ]
+    }
+   }
+  },
+  {
+   "id": "spider",
+   "name": "Spider plot",
+   "group": "uncertainty",
+   "blurb": "Output against % change of each input, one line per parameter",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "Input change",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Output",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    },
+    {
+     "key": "series",
+     "label": "Parameter",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "agg",
+     "label": "Aggregate",
+     "type": "select",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "sum"
+     ]
+    },
+    {
+     "key": "markers",
+     "label": "Markers",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "spider",
+    "bind": {
+     "x": "input_pct",
+     "y": [
+      "stoiip"
+     ],
+     "series": "parameter"
+    }
+   }
+  },
+  {
+   "id": "fan",
+   "name": "Fan chart (ensemble)",
+   "group": "uncertainty",
+   "blurb": "P90–P10 band and P50 over many realizations",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "realization",
+     "label": "Realization",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "bands",
+     "label": "Bands",
+     "type": "select",
+     "default": "p10p90",
+     "choices": [
+      "p10p90",
+      "p5p95"
+     ]
+    },
+    {
+     "key": "lines",
+     "label": "Show realizations",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "ensemble",
+    "bind": {
+     "x": "date",
+     "y": "oil_cum",
+     "realization": "realization"
+    },
+    "opts": {
+     "bands": "p5p95"
+    }
+   }
+  },
+  {
+   "id": "logtrack",
+   "name": "Log tracks",
+   "group": "petro",
+   "blurb": "Curves against depth for one well, facies strip and tops",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "depth",
+     "label": "Depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "tracks",
+     "label": "Curves",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    },
+    {
+     "key": "well",
+     "label": "Well",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "facies",
+     "label": "Facies strip",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": {
+    "label": "Tops",
+    "grid": false,
+    "roles": [
+     {
+      "key": "well",
+      "label": "Well",
+      "kind": "cat",
+      "required": false,
+      "multi": false
+     },
+     {
+      "key": "name",
+      "label": "Top name",
+      "kind": "cat",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "depth",
+      "label": "Depth",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     }
+    ]
+   },
+   "options": [
+    {
+     "key": "well",
+     "label": "Well (blank: marked or first)",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "depth": "md",
+     "tracks": [
+      "GR",
+      "RHOB",
+      "NPHI",
+      "RT",
+      "PHIE",
+      "SW"
+     ],
+     "well": "well",
+     "facies": "facies"
+    },
+    "dataset2": "tops",
+    "bind2": {
+     "well": "well",
+     "name": "surface",
+     "depth": "md"
+    }
+   }
+  },
+  {
+   "id": "correlation",
+   "name": "Well correlation",
+   "group": "petro",
+   "blurb": "One curve per well side by side, tops connected",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "well",
+     "label": "Well",
+     "kind": "cat",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "depth",
+     "label": "Depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "curve",
+     "label": "Curve",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": {
+    "label": "Tops",
+    "grid": false,
+    "roles": [
+     {
+      "key": "well",
+      "label": "Well",
+      "kind": "cat",
+      "required": false,
+      "multi": false
+     },
+     {
+      "key": "name",
+      "label": "Top name",
+      "kind": "cat",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "depth",
+      "label": "Depth",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     }
+    ]
+   },
+   "options": [
+    {
+     "key": "max",
+     "label": "Wells shown",
+     "type": "number",
+     "default": 6,
+     "min": 2,
+     "max": 16
+    },
+    {
+     "key": "flatten",
+     "label": "Flatten on top",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "well": "well",
+     "depth": "tvdss",
+     "curve": "GR"
+    },
+    "dataset2": "tops",
+    "bind2": {
+     "well": "well",
+     "name": "surface",
+     "depth": "tvdss"
+    },
+    "opts": {
+     "max": 5
+    }
+   }
+  },
+  {
+   "id": "ndx",
+   "name": "Neutron-density crossplot",
+   "group": "petro",
+   "blurb": "Lithology and porosity from NPHI and RHOB",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "nphi",
+     "label": "Neutron",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "rhob",
+     "label": "Density",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "size",
+     "label": "Size",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "nphi": "NPHI",
+     "rhob": "RHOB",
+     "color": "facies"
+    }
+   }
+  },
+  {
+   "id": "pickett",
+   "name": "Pickett plot",
+   "group": "petro",
+   "blurb": "Resistivity vs porosity, log-log, with Archie Sw lines",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "rt",
+     "label": "Resistivity",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "phi",
+     "label": "Porosity",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "rw",
+     "label": "Rw (ohm.m)",
+     "type": "number",
+     "default": 0.05,
+     "min": 0.001,
+     "max": 5
+    },
+    {
+     "key": "a",
+     "label": "a",
+     "type": "number",
+     "default": 1,
+     "min": 0.3,
+     "max": 2
+    },
+    {
+     "key": "m",
+     "label": "m",
+     "type": "number",
+     "default": 2,
+     "min": 1,
+     "max": 3.5
+    },
+    {
+     "key": "n",
+     "label": "n",
+     "type": "number",
+     "default": 2,
+     "min": 1,
+     "max": 3.5
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "rt": "RT",
+     "phi": "PHIE",
+     "color": "SW"
+    }
+   }
+  },
+  {
+   "id": "poroperm",
+   "name": "Porosity-permeability",
+   "group": "petro",
+   "blurb": "Log permeability vs porosity, fits and Winland R35 lines",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "phi",
+     "label": "Porosity",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "perm",
+     "label": "Permeability",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "label",
+     "label": "Label",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "fit",
+     "label": "Fit",
+     "type": "select",
+     "default": "none",
+     "choices": [
+      "none",
+      "linear",
+      "exp",
+      "power"
+     ]
+    },
+    {
+     "key": "winland",
+     "label": "Winland R35 lines",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "phi": "PHIE",
+     "perm": "PERM",
+     "color": "facies"
+    }
+   }
+  },
+  {
+   "id": "mn",
+   "name": "M-N plot",
+   "group": "petro",
+   "blurb": "Mineralogy from sonic, density and neutron",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "dt",
+     "label": "Sonic",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "rhob",
+     "label": "Density",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "nphi",
+     "label": "Neutron",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "dt": "DT",
+     "rhob": "RHOB",
+     "nphi": "NPHI",
+     "color": "facies"
+    }
+   }
+  },
+  {
+   "id": "buckles",
+   "name": "Buckles plot",
+   "group": "petro",
+   "blurb": "Water saturation vs porosity with bulk-volume-water lines",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "phi",
+     "label": "Porosity",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "sw",
+     "label": "Water saturation",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "phi": "PHIE",
+     "sw": "SW",
+     "color": "zone"
+    }
+   }
+  },
+  {
+   "id": "ternary",
+   "name": "Ternary plot",
+   "group": "petro",
+   "blurb": "Three-part composition (QFL), optional Folk fields",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "top",
+     "label": "Top apex",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "left",
+     "label": "Left apex",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "right",
+     "label": "Right apex",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "label",
+     "label": "Label",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "fields",
+     "label": "Classification",
+     "type": "select",
+     "default": "none",
+     "choices": [
+      "none",
+      "folk"
+     ]
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "petrography",
+    "bind": {
+     "top": "quartz",
+     "left": "feldspar",
+     "right": "lithics",
+     "color": "facies"
+    },
+    "opts": {
+     "fields": "folk"
+    }
+   }
+  },
+  {
+   "id": "lorenz",
+   "name": "Lorenz plot",
+   "group": "petro",
+   "blurb": "Flow vs storage capacity: heterogeneity and flow units",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "phi",
+     "label": "Porosity",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "perm",
+     "label": "Permeability",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "depth",
+     "label": "Depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "series",
+     "label": "Per",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "order",
+     "label": "Order",
+     "type": "select",
+     "default": "stratigraphic",
+     "choices": [
+      "stratigraphic",
+      "flow"
+     ]
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "phi": "PHIE",
+     "perm": "PERM",
+     "depth": "md",
+     "series": "zone"
+    },
+    "opts": {
+     "order": "flow"
+    }
+   }
+  },
+  {
+   "id": "decline",
+   "name": "Decline curve (Arps)",
+   "group": "production",
+   "blurb": "Rate history, Arps fit from the peak, forecast and EUR",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "time",
+     "label": "Time",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "rate",
+     "label": "Rate",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "well",
+     "label": "Well",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "scope",
+     "label": "Scope",
+     "type": "select",
+     "default": "well",
+     "choices": [
+      "well",
+      "all"
+     ]
+    },
+    {
+     "key": "well",
+     "label": "Well",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "forecast",
+     "label": "Forecast (years)",
+     "type": "number",
+     "default": 10,
+     "min": 0,
+     "max": 50
+    },
+    {
+     "key": "limit",
+     "label": "Economic limit rate",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
+     "key": "logy",
+     "label": "Log rate",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "production",
+    "bind": {
+     "time": "date",
+     "rate": "oil_rate",
+     "well": "well"
+    },
+    "opts": {
+     "well": "A-03"
+    }
+   }
+  },
+  {
+   "id": "ratecum",
+   "name": "Rate vs cumulative",
+   "group": "production",
+   "blurb": "Rate against cumulative with straight-line EUR",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "cum",
+     "label": "Cumulative",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "rate",
+     "label": "Rate",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "series",
+     "label": "Per",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "limit",
+     "label": "Rate limit",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "production",
+    "bind": {
+     "cum": "oil_cum",
+     "rate": "oil_rate",
+     "series": "well"
+    }
+   }
+  },
+  {
+   "id": "wctcum",
+   "name": "Water cut vs cumulative",
+   "group": "production",
+   "blurb": "Water cut development per well against cumulative oil",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "x",
+     "label": "Cumulative",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Water cut",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    },
+    {
+     "key": "series",
+     "label": "Per",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "agg",
+     "label": "Aggregate",
+     "type": "select",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "max"
+     ]
+    },
+    {
+     "key": "markers",
+     "label": "Markers",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "production",
+    "bind": {
+     "x": "oil_cum",
+     "y": [
+      "wct"
+     ],
+     "series": "well"
+    }
+   }
+  },
+  {
+   "id": "chan",
+   "name": "Chan diagnostic",
+   "group": "production",
+   "blurb": "WOR and its derivative, log-log: coning vs channelling",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "time",
+     "label": "Time",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "wor",
+     "label": "WOR",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "well",
+     "label": "Well",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "well",
+     "label": "Well",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "production",
+    "bind": {
+     "time": "date",
+     "wor": "wor",
+     "well": "well"
+    },
+    "opts": {
+     "well": "A-05"
+    }
+   }
+  },
+  {
+   "id": "hall",
+   "name": "Hall plot",
+   "group": "production",
+   "blurb": "Injector performance: pressure integral vs cumulative injection",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "time",
+     "label": "Time",
+     "kind": "numdate",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "rate",
+     "label": "Injection rate",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "pressure",
+     "label": "Bottom-hole pressure",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "well",
+     "label": "Well",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "pres",
+     "label": "Reservoir pressure",
+     "type": "number",
+     "default": 250,
+     "min": 0
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "production",
+    "bind": {
+     "time": "date",
+     "rate": "inj_rate",
+     "pressure": "bhp",
+     "well": "well"
+    }
+   }
+  },
+  {
+   "id": "pz",
+   "name": "P/Z vs cumulative gas",
+   "group": "production",
+   "blurb": "Gas material balance: straight line to GIIP",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "gp",
+     "label": "Cumulative gas",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "pz",
+     "label": "P/Z",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "gasfield",
+    "bind": {
+     "gp": "gp",
+     "pz": "p_over_z"
+    }
+   }
+  },
+  {
+   "id": "pressuredepth",
+   "name": "Pressure vs depth",
+   "group": "production",
+   "blurb": "Formation pressures, fluid gradients and contacts",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "pressure",
+     "label": "Pressure",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "depth",
+     "label": "Depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "fluid",
+     "label": "Fluid",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "fitby",
+     "label": "Fit gradients only on",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "fitvalue",
+     "label": "Fit value (blank: first)",
+     "type": "text",
+     "default": ""
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "pressure",
+    "bind": {
+     "pressure": "pressure",
+     "depth": "tvdss",
+     "fluid": "fluid",
+     "fitby": "survey"
+    }
+   }
+  },
+  {
+   "id": "relperm",
+   "name": "Relative permeability",
+   "group": "production",
+   "blurb": "kr curves against saturation per rock type",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "sw",
+     "label": "Saturation",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "kr",
+     "label": "kr curves",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    },
+    {
+     "key": "series",
+     "label": "Per",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "logy",
+     "label": "Log y",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "scal",
+    "bind": {
+     "sw": "sw",
+     "kr": [
+      "krw",
+      "kro"
+     ],
+     "series": "rocktype"
+    }
+   }
+  },
+  {
+   "id": "depthprofile",
+   "name": "Depth profile",
+   "group": "production",
+   "blurb": "Curves against depth; shaded window (mud weight)",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "depth",
+     "label": "Depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "curves",
+     "label": "Curves",
+     "kind": "num",
+     "required": true,
+     "multi": true
+    },
+    {
+     "key": "low",
+     "label": "Window low",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "high",
+     "label": "Window high",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "geomech",
+    "bind": {
+     "depth": "tvdss",
+     "curves": [
+      "hydrostatic",
+      "pore_pressure",
+      "mud_weight",
+      "frac_gradient",
+      "overburden"
+     ],
+     "low": "pore_pressure",
+     "high": "frac_gradient"
+    }
+   }
+  },
+  {
+   "id": "map",
+   "name": "Map",
+   "group": "spatial",
+   "blurb": "Wells or paths over a gridded surface with contours; pan, zoom, lasso",
+   "interaction": "map",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X / easting",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y / northing",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "size",
+     "label": "Size",
+     "kind": "num",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "label",
+     "label": "Label",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "path",
+     "label": "Connect as paths by",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": {
+    "label": "Surface (grid)",
+    "grid": true,
+    "roles": [
+     {
+      "key": "x",
+      "label": "X",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "y",
+      "label": "Y",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "value",
+      "label": "Value",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     }
+    ]
+   },
+   "options": [
+    {
+     "key": "contours",
+     "label": "Contours",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "interval",
+     "label": "Contour interval (0: auto)",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "wells",
+    "bind": {
+     "x": "x",
+     "y": "y",
+     "color": "segment",
+     "size": "cum_oil",
+     "label": "well"
+    },
+    "dataset2": "surfaces",
+    "bind2": {
+     "x": "x",
+     "y": "y",
+     "value": "top_res"
+    }
+   }
+  },
+  {
+   "id": "contour",
+   "name": "Contour map",
+   "group": "spatial",
+   "blurb": "Filled contour bands of a gridded property",
+   "interaction": "map",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "interval",
+     "label": "Interval (0: auto)",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "surfaces",
+    "bind": {
+     "x": "x",
+     "y": "y",
+     "value": "net_pay"
+    }
+   }
+  },
+  {
+   "id": "scene3d",
+   "name": "3D scene",
+   "group": "spatial",
+   "blurb": "Well paths and a surface mesh; drag to orbit, Shift-drag to mark",
+   "interaction": "orbit",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "z",
+     "label": "Z / depth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "path",
+     "label": "Path by",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": {
+    "label": "Surface (grid)",
+    "grid": true,
+    "roles": [
+     {
+      "key": "x",
+      "label": "X",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "y",
+      "label": "Y",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "z",
+      "label": "Z / depth",
+      "kind": "num",
+      "required": true,
+      "multi": false
+     },
+     {
+      "key": "color",
+      "label": "Colour by",
+      "kind": "num",
+      "required": false,
+      "multi": false
+     }
+    ]
+   },
+   "options": [
+    {
+     "key": "vex",
+     "label": "Vertical exaggeration",
+     "type": "number",
+     "default": 5,
+     "min": 1,
+     "max": 50
+    },
+    {
+     "key": "depth",
+     "label": "Z is depth (down)",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "trajectories",
+    "bind": {
+     "x": "x",
+     "y": "y",
+     "z": "tvdss",
+     "path": "well"
+    },
+    "dataset2": "surfaces",
+    "bind2": {
+     "x": "x",
+     "y": "y",
+     "z": "top_res",
+     "color": "top_res"
+    }
+   }
+  },
+  {
+   "id": "scatter3d",
+   "name": "3D scatter",
+   "group": "spatial",
+   "blurb": "Three measures as a rotatable point cloud",
+   "interaction": "orbit",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "z",
+     "label": "Z",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "vex",
+     "label": "Z stretch",
+     "type": "number",
+     "default": 1,
+     "min": 0.1,
+     "max": 10
+    },
+    {
+     "key": "depth",
+     "label": "Z points down",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "logs",
+    "bind": {
+     "x": "NPHI",
+     "y": "RHOB",
+     "z": "GR",
+     "color": "facies"
+    }
+   }
+  },
+  {
+   "id": "rose",
+   "name": "Rose diagram",
+   "group": "spatial",
+   "blurb": "Azimuth frequency: fractures, well azimuths, palaeocurrents",
+   "interaction": "none",
+   "roles": [
+    {
+     "key": "azimuth",
+     "label": "Azimuth",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Stack by",
+     "kind": "cat",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "bins",
+     "label": "Sectors",
+     "type": "number",
+     "default": 36,
+     "min": 4,
+     "max": 72
+    },
+    {
+     "key": "bidirectional",
+     "label": "Bidirectional (strikes)",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "fractures",
+    "bind": {
+     "azimuth": "dip_azimuth",
+     "color": "type"
+    }
+   }
+  },
+  {
+   "id": "stereonet",
+   "name": "Stereonet",
+   "group": "spatial",
+   "blurb": "Poles to planes, lower hemisphere equal area",
+   "interaction": "xy",
+   "roles": [
+    {
+     "key": "azimuth",
+     "label": "Dip direction",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "dip",
+     "label": "Dip",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "color",
+     "label": "Colour",
+     "kind": "any",
+     "required": false,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "planes",
+     "label": "Great circles (≤ 200)",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "fractures",
+    "bind": {
+     "azimuth": "dip_azimuth",
+     "dip": "dip",
+     "color": "type"
+    }
+   }
+  },
+  {
+   "id": "variogram",
+   "name": "Variogram",
+   "group": "spatial",
+   "blurb": "Experimental semivariogram with a spherical model",
+   "interaction": "none",
+   "roles": [
+    {
+     "key": "x",
+     "label": "X",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "y",
+     "label": "Y",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    },
+    {
+     "key": "value",
+     "label": "Value",
+     "kind": "num",
+     "required": true,
+     "multi": false
+    }
+   ],
+   "second": null,
+   "options": [
+    {
+     "key": "lags",
+     "label": "Lags",
+     "type": "number",
+     "default": 15,
+     "min": 4,
+     "max": 60
+    },
+    {
+     "key": "maxlag",
+     "label": "Max lag (0: auto)",
+     "type": "number",
+     "default": 0,
+     "min": 0
+    },
+    {
+     "key": "colormap",
+     "label": "Colour map",
+     "type": "select",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "blues",
+      "viridis",
+      "magma",
+      "depth",
+      "water",
+      "oil",
+      "gas",
+      "diverging",
+      "gray",
+      "turbo"
+     ]
+    }
+   ],
+   "sample": {
+    "dataset": "surfaces",
+    "bind": {
+     "x": "x",
+     "y": "y",
+     "value": "porosity"
+    }
+   }
+  }
+ ]
+}

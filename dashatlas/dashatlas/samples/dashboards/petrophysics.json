@@ -1,0 +1,243 @@
+{
+ "format": "dashatlas/1",
+ "id": "petrophysics",
+ "name": "Petrophysics",
+ "description": "Logs, crossplots and rock quality. Mark points in any plot to see them in the others.",
+ "pages": [
+  {
+   "id": "p1",
+   "name": "Logs and crossplots",
+   "widgets": [
+    {
+     "id": "w017",
+     "kind": "filter",
+     "x": 0,
+     "y": 0,
+     "w": 4,
+     "h": 18,
+     "title": "Filters",
+     "dataset": "logs",
+     "bind": {
+      "columns": [
+       "well",
+       "zone",
+       "facies"
+      ]
+     }
+    },
+    {
+     "id": "w018",
+     "kind": "plot",
+     "x": 4,
+     "y": 0,
+     "w": 8,
+     "h": 18,
+     "plot": "logtrack",
+     "title": "Log view",
+     "dataset": "logs",
+     "bind": {
+      "depth": "md",
+      "tracks": [
+       "GR",
+       "RHOB",
+       "NPHI",
+       "RT",
+       "PHIE",
+       "SW"
+      ],
+      "well": "well",
+      "facies": "facies"
+     },
+     "opts": {},
+     "dataset2": "tops",
+     "bind2": {
+      "well": "well",
+      "name": "surface",
+      "depth": "md"
+     }
+    },
+    {
+     "id": "w019",
+     "kind": "plot",
+     "x": 12,
+     "y": 0,
+     "w": 6,
+     "h": 9,
+     "plot": "ndx",
+     "title": "Neutron-density",
+     "dataset": "logs",
+     "bind": {
+      "nphi": "NPHI",
+      "rhob": "RHOB",
+      "color": "facies"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w020",
+     "kind": "plot",
+     "x": 18,
+     "y": 0,
+     "w": 6,
+     "h": 9,
+     "plot": "pickett",
+     "title": "Pickett",
+     "dataset": "logs",
+     "bind": {
+      "rt": "RT",
+      "phi": "PHIE",
+      "color": "SW"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w021",
+     "kind": "plot",
+     "x": 12,
+     "y": 9,
+     "w": 6,
+     "h": 9,
+     "plot": "poroperm",
+     "title": "Porosity-permeability",
+     "dataset": "logs",
+     "bind": {
+      "phi": "PHIE",
+      "perm": "PERM",
+      "color": "facies"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w022",
+     "kind": "plot",
+     "x": 18,
+     "y": 9,
+     "w": 6,
+     "h": 9,
+     "plot": "histogram",
+     "title": "Hydrocarbon pore volume",
+     "dataset": "logs",
+     "bind": {
+      "value": "hcpv",
+      "color": "facies"
+     },
+     "opts": {}
+    }
+   ]
+  },
+  {
+   "id": "p2",
+   "name": "Rock quality",
+   "widgets": [
+    {
+     "id": "w023",
+     "kind": "plot",
+     "x": 0,
+     "y": 0,
+     "w": 8,
+     "h": 10,
+     "plot": "box",
+     "title": "Permeability by facies",
+     "dataset": "logs",
+     "bind": {
+      "value": "PERM",
+      "category": "facies"
+     },
+     "opts": {
+      "logy": true
+     }
+    },
+    {
+     "id": "w024",
+     "kind": "plot",
+     "x": 8,
+     "y": 0,
+     "w": 8,
+     "h": 10,
+     "plot": "lorenz",
+     "title": "Stratigraphic Lorenz",
+     "dataset": "logs",
+     "bind": {
+      "phi": "PHIE",
+      "perm": "PERM",
+      "depth": "md",
+      "series": "zone"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w025",
+     "kind": "plot",
+     "x": 16,
+     "y": 0,
+     "w": 8,
+     "h": 10,
+     "plot": "ternary",
+     "title": "Sandstone classification",
+     "dataset": "petrography",
+     "bind": {
+      "top": "quartz",
+      "left": "feldspar",
+      "right": "lithics",
+      "color": "facies"
+     },
+     "opts": {
+      "fields": "folk"
+     }
+    },
+    {
+     "id": "w026",
+     "kind": "plot",
+     "x": 0,
+     "y": 10,
+     "w": 16,
+     "h": 12,
+     "plot": "correlation",
+     "title": "Correlation (GR)",
+     "dataset": "logs",
+     "bind": {
+      "well": "well",
+      "depth": "tvdss",
+      "curve": "GR"
+     },
+     "opts": {
+      "max": 5
+     },
+     "dataset2": "tops",
+     "bind2": {
+      "well": "well",
+      "name": "surface",
+      "depth": "tvdss"
+     }
+    },
+    {
+     "id": "w027",
+     "kind": "plot",
+     "x": 16,
+     "y": 10,
+     "w": 8,
+     "h": 12,
+     "plot": "heatmap",
+     "title": "Mean porosity by zone",
+     "dataset": "logs",
+     "bind": {
+      "x": "zone",
+      "y": "well",
+      "value": "PHIE"
+     },
+     "opts": {
+      "agg": "mean"
+     }
+    }
+   ]
+  }
+ ],
+ "calc": [
+  {
+   "dataset": "logs",
+   "name": "hcpv",
+   "expr": "PHIE * (1 - SW)"
+  }
+ ],
+ "filters": []
+}

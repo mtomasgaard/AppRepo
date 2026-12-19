@@ -1,0 +1,153 @@
+{
+ "format": "dashatlas/1",
+ "id": "subsurface",
+ "name": "Subsurface maps and 3D",
+ "description": "Maps, 3D, pressures and structural data.",
+ "pages": [
+  {
+   "id": "p1",
+   "name": "Maps and 3D",
+   "widgets": [
+    {
+     "id": "w039",
+     "kind": "plot",
+     "x": 0,
+     "y": 0,
+     "w": 8,
+     "h": 12,
+     "plot": "contour",
+     "title": "Net pay",
+     "dataset": "surfaces",
+     "bind": {
+      "x": "x",
+      "y": "y",
+      "value": "net_pay"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w040",
+     "kind": "plot",
+     "x": 8,
+     "y": 0,
+     "w": 10,
+     "h": 12,
+     "plot": "scene3d",
+     "title": "Wells and top reservoir",
+     "dataset": "trajectories",
+     "bind": {
+      "x": "x",
+      "y": "y",
+      "z": "tvdss",
+      "path": "well"
+     },
+     "opts": {
+      "vex": 5
+     },
+     "dataset2": "surfaces",
+     "bind2": {
+      "x": "x",
+      "y": "y",
+      "z": "top_res",
+      "color": "top_res"
+     }
+    },
+    {
+     "id": "w041",
+     "kind": "plot",
+     "x": 18,
+     "y": 0,
+     "w": 6,
+     "h": 12,
+     "plot": "variogram",
+     "title": "Porosity variogram",
+     "dataset": "surfaces",
+     "bind": {
+      "x": "x",
+      "y": "y",
+      "value": "porosity"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w042",
+     "kind": "plot",
+     "x": 0,
+     "y": 12,
+     "w": 8,
+     "h": 12,
+     "plot": "pressuredepth",
+     "title": "Pressure vs depth",
+     "dataset": "pressure",
+     "bind": {
+      "pressure": "pressure",
+      "depth": "tvdss",
+      "fluid": "fluid",
+      "fitby": "survey"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w043",
+     "kind": "plot",
+     "x": 8,
+     "y": 12,
+     "w": 6,
+     "h": 12,
+     "plot": "depthprofile",
+     "title": "Mud-weight window",
+     "dataset": "geomech",
+     "bind": {
+      "depth": "tvdss",
+      "curves": [
+       "hydrostatic",
+       "pore_pressure",
+       "mud_weight",
+       "frac_gradient",
+       "overburden"
+      ],
+      "low": "pore_pressure",
+      "high": "frac_gradient"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w044",
+     "kind": "plot",
+     "x": 14,
+     "y": 12,
+     "w": 5,
+     "h": 12,
+     "plot": "rose",
+     "title": "Fracture strikes",
+     "dataset": "fractures",
+     "bind": {
+      "azimuth": "dip_azimuth",
+      "color": "type"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w045",
+     "kind": "plot",
+     "x": 19,
+     "y": 12,
+     "w": 5,
+     "h": 12,
+     "plot": "stereonet",
+     "title": "Fracture poles",
+     "dataset": "fractures",
+     "bind": {
+      "azimuth": "dip_azimuth",
+      "dip": "dip",
+      "color": "type"
+     },
+     "opts": {}
+    }
+   ]
+  }
+ ],
+ "calc": [],
+ "filters": [],
+ "palette": "forest"
+}

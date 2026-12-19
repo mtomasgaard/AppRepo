@@ -43,7 +43,7 @@ class AppState {
   info = $state.raw<AppInfo | null>(null);
 
   constructor() {
-    document.documentElement.dataset.theme = this.theme;
+    if (typeof document !== "undefined") document.documentElement.dataset.theme = this.theme;
   }
 
   setTheme(t: 'light' | 'dark') {

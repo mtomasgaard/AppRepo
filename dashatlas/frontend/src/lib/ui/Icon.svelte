@@ -58,6 +58,18 @@
     pencil: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
     expand: 'M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7',
     newChat: 'M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6M18 15v6M15 18h6',
+    redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+    copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
+    trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+    shrink: 'M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7',
+    text: 'M5 6h14M12 6v13M9 19h6',
+    kpi: 'M4 18h16M6 14l4-4 3 3 5-6M17 7h2v2',
+    page: 'M6 3h9l4 4v14H6zM14 3v5h5',
+    sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
+    palette: 'M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.5 0-1.5-1.5-1.5-1.5-3s1-2 2.5-2H17a4 4 0 0 0 4-4c0-4-4-7.5-9-7.5zM7.5 11.5l.01 0M10 7.5l.01 0M15 7.5l.01 0',
+    grip: 'M9 6l.01 0M15 6l.01 0M9 12l.01 0M15 12l.01 0M9 18l.01 0M15 18l.01 0',
+    calc: 'M5 3h14v18H5zM8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01',
   } as const;
   export type IconName = keyof typeof PATHS;
 </script>

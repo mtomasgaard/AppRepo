@@ -1,0 +1,328 @@
+{
+ "format": "dashatlas/1",
+ "id": "field-overview",
+ "name": "Field overview",
+ "description": "Rates, cumulatives and the well map of the synthetic field, linked by well.",
+ "pages": [
+  {
+   "id": "p1",
+   "name": "Production",
+   "widgets": [
+    {
+     "id": "w001",
+     "kind": "kpi",
+     "x": 0,
+     "y": 0,
+     "w": 5,
+     "h": 4,
+     "title": "Field oil rate",
+     "dataset": "production",
+     "bind": {
+      "value": "oil_rate",
+      "x": "date"
+     },
+     "opts": {
+      "agg": "sum",
+      "at": "last"
+     }
+    },
+    {
+     "id": "w002",
+     "kind": "kpi",
+     "x": 5,
+     "y": 0,
+     "w": 5,
+     "h": 4,
+     "title": "Water cut",
+     "dataset": "production",
+     "bind": {
+      "value": "wct",
+      "x": "date"
+     },
+     "opts": {
+      "agg": "mean",
+      "at": "last"
+     }
+    },
+    {
+     "id": "w003",
+     "kind": "kpi",
+     "x": 10,
+     "y": 0,
+     "w": 5,
+     "h": 4,
+     "title": "Cumulative oil",
+     "dataset": "wells",
+     "bind": {
+      "value": "cum_oil"
+     },
+     "opts": {
+      "agg": "sum",
+      "at": "all"
+     }
+    },
+    {
+     "id": "w004",
+     "kind": "kpi",
+     "x": 15,
+     "y": 0,
+     "w": 4,
+     "h": 4,
+     "title": "Wells",
+     "dataset": "wells",
+     "bind": {},
+     "opts": {
+      "agg": "count",
+      "at": "all"
+     }
+    },
+    {
+     "id": "w005",
+     "kind": "filter",
+     "x": 19,
+     "y": 0,
+     "w": 5,
+     "h": 14,
+     "title": "Filters",
+     "dataset": "wells",
+     "bind": {
+      "columns": [
+       "platform",
+       "segment",
+       "type",
+       "status"
+      ]
+     }
+    },
+    {
+     "id": "w006",
+     "kind": "plot",
+     "x": 0,
+     "y": 4,
+     "w": 10,
+     "h": 14,
+     "plot": "map",
+     "title": "Top reservoir and wells",
+     "dataset": "wells",
+     "bind": {
+      "x": "x",
+      "y": "y",
+      "color": "segment",
+      "size": "cum_oil",
+      "label": "well"
+     },
+     "opts": {
+      "contours": true
+     },
+     "dataset2": "surfaces",
+     "bind2": {
+      "x": "x",
+      "y": "y",
+      "value": "top_res"
+     }
+    },
+    {
+     "id": "w007",
+     "kind": "plot",
+     "x": 10,
+     "y": 4,
+     "w": 9,
+     "h": 7,
+     "plot": "line",
+     "title": "Oil rate by platform",
+     "dataset": "production",
+     "bind": {
+      "x": "date",
+      "y": [
+       "oil_rate"
+      ],
+      "series": "platform"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w008",
+     "kind": "plot",
+     "x": 10,
+     "y": 11,
+     "w": 9,
+     "h": 7,
+     "plot": "ratecum",
+     "title": "Rate vs cumulative",
+     "dataset": "production",
+     "bind": {
+      "cum": "oil_cum",
+      "rate": "oil_rate",
+      "series": "well"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w009",
+     "kind": "table",
+     "x": 19,
+     "y": 14,
+     "w": 5,
+     "h": 4,
+     "title": "Marked wells",
+     "dataset": "wells",
+     "bind": {
+      "columns": [
+       "well",
+       "platform",
+       "cum_oil"
+      ]
+     },
+     "limit": true
+    },
+    {
+     "id": "w010",
+     "kind": "plot",
+     "x": 0,
+     "y": 18,
+     "w": 12,
+     "h": 8,
+     "plot": "bar",
+     "title": "Cumulative oil by segment",
+     "dataset": "wells",
+     "bind": {
+      "category": "segment",
+      "value": "cum_oil",
+      "color": "platform"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w011",
+     "kind": "plot",
+     "x": 12,
+     "y": 18,
+     "w": 12,
+     "h": 8,
+     "plot": "bubble",
+     "title": "Quality vs. performance",
+     "dataset": "wells",
+     "bind": {
+      "x": "phi_avg",
+      "y": "perm_avg",
+      "size": "cum_oil",
+      "color": "segment",
+      "label": "well"
+     },
+     "opts": {
+      "logy": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "p2",
+   "name": "Well performance",
+   "widgets": [
+    {
+     "id": "w012",
+     "kind": "plot",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 10,
+     "plot": "decline",
+     "title": "Decline and forecast",
+     "dataset": "production",
+     "bind": {
+      "time": "date",
+      "rate": "oil_rate",
+      "well": "well"
+     },
+     "opts": {
+      "scope": "all",
+      "forecast": 10
+     }
+    },
+    {
+     "id": "w013",
+     "kind": "plot",
+     "x": 12,
+     "y": 0,
+     "w": 12,
+     "h": 10,
+     "plot": "wctcum",
+     "title": "Water cut vs cumulative",
+     "dataset": "production",
+     "bind": {
+      "x": "oil_cum",
+      "y": [
+       "wct"
+      ],
+      "series": "well"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w014",
+     "kind": "plot",
+     "x": 0,
+     "y": 10,
+     "w": 8,
+     "h": 10,
+     "plot": "chan",
+     "title": "Chan diagnostic",
+     "dataset": "production",
+     "bind": {
+      "time": "date",
+      "wor": "wor",
+      "well": "well"
+     },
+     "opts": {
+      "well": "A-05"
+     }
+    },
+    {
+     "id": "w015",
+     "kind": "plot",
+     "x": 8,
+     "y": 10,
+     "w": 8,
+     "h": 10,
+     "plot": "hall",
+     "title": "Hall plot (injectors)",
+     "dataset": "production",
+     "bind": {
+      "time": "date",
+      "rate": "inj_rate",
+      "pressure": "bhp",
+      "well": "well"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w016",
+     "kind": "crosstab",
+     "x": 16,
+     "y": 10,
+     "w": 8,
+     "h": 10,
+     "title": "Cumulative oil by platform and type",
+     "dataset": "wells",
+     "bind": {
+      "rows": "platform",
+      "cols": "type",
+      "value": "cum_oil"
+     },
+     "opts": {
+      "agg": "sum"
+     }
+    }
+   ]
+  }
+ ],
+ "calc": [],
+ "filters": [],
+ "colors": {
+  "platform": {
+   "A": "blue",
+   "B": "orange",
+   "Exploration": "violet"
+  }
+ }
+}

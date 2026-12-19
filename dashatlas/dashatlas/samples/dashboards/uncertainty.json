@@ -1,0 +1,219 @@
+{
+ "format": "dashatlas/1",
+ "id": "uncertainty",
+ "name": "Volumes and uncertainty",
+ "description": "Probabilistic in-place volumes, what drives them, and the production forecast range.",
+ "pages": [
+  {
+   "id": "p1",
+   "name": "Volumes",
+   "widgets": [
+    {
+     "id": "w028",
+     "kind": "kpi",
+     "x": 0,
+     "y": 0,
+     "w": 6,
+     "h": 4,
+     "title": "Mean STOIIP",
+     "dataset": "volumetrics",
+     "bind": {
+      "value": "stoiip"
+     },
+     "opts": {
+      "agg": "mean",
+      "at": "all"
+     }
+    },
+    {
+     "id": "w029",
+     "kind": "kpi",
+     "x": 6,
+     "y": 0,
+     "w": 6,
+     "h": 4,
+     "title": "Median reserves",
+     "dataset": "volumetrics",
+     "bind": {
+      "value": "reserves"
+     },
+     "opts": {
+      "agg": "median",
+      "at": "all"
+     }
+    },
+    {
+     "id": "w030",
+     "kind": "text",
+     "x": 12,
+     "y": 0,
+     "w": 12,
+     "h": 4,
+     "text": "## Reading this page\nMark realizations in the parallel axes or the distribution: the forecast fan and the inputs follow."
+    },
+    {
+     "id": "w031",
+     "kind": "plot",
+     "x": 0,
+     "y": 4,
+     "w": 8,
+     "h": 10,
+     "plot": "cdf",
+     "title": "STOIIP distribution",
+     "dataset": "volumetrics",
+     "bind": {
+      "value": "stoiip"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w032",
+     "kind": "plot",
+     "x": 8,
+     "y": 4,
+     "w": 8,
+     "h": 10,
+     "plot": "tornado",
+     "title": "Deterministic sensitivities",
+     "dataset": "sensitivity",
+     "bind": {
+      "parameter": "parameter",
+      "low": "low",
+      "high": "high",
+      "base": "base",
+      "low_input": "low_input",
+      "high_input": "high_input"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w033",
+     "kind": "plot",
+     "x": 16,
+     "y": 4,
+     "w": 8,
+     "h": 10,
+     "plot": "tornadomc",
+     "title": "What drives STOIIP",
+     "dataset": "volumetrics",
+     "bind": {
+      "output": "stoiip",
+      "inputs": [
+       "grv",
+       "ntg",
+       "phi",
+       "sw",
+       "bo"
+      ]
+     },
+     "opts": {}
+    },
+    {
+     "id": "w034",
+     "kind": "plot",
+     "x": 0,
+     "y": 14,
+     "w": 12,
+     "h": 10,
+     "plot": "parallel",
+     "title": "Realizations",
+     "dataset": "volumetrics",
+     "bind": {
+      "axes": [
+       "grv",
+       "ntg",
+       "phi",
+       "sw",
+       "bo",
+       "stoiip"
+      ],
+      "color": "stoiip"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w035",
+     "kind": "plot",
+     "x": 12,
+     "y": 14,
+     "w": 12,
+     "h": 10,
+     "plot": "fan",
+     "title": "Cumulative oil forecast",
+     "dataset": "ensemble",
+     "bind": {
+      "x": "date",
+      "y": "oil_cum",
+      "realization": "realization"
+     },
+     "opts": {
+      "bands": "p10p90"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p2",
+   "name": "Economics",
+   "widgets": [
+    {
+     "id": "w036",
+     "kind": "plot",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 11,
+     "plot": "waterfall",
+     "title": "NPV build-up",
+     "dataset": "npv",
+     "bind": {
+      "step": "step",
+      "value": "value"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w037",
+     "kind": "plot",
+     "x": 12,
+     "y": 0,
+     "w": 12,
+     "h": 11,
+     "plot": "spider",
+     "title": "Spider",
+     "dataset": "spider",
+     "bind": {
+      "x": "input_pct",
+      "y": [
+       "stoiip"
+      ],
+      "series": "parameter"
+     },
+     "opts": {}
+    },
+    {
+     "id": "w038",
+     "kind": "plot",
+     "x": 0,
+     "y": 11,
+     "w": 24,
+     "h": 8,
+     "plot": "timeline",
+     "title": "Rig schedule",
+     "dataset": "schedule",
+     "bind": {
+      "lane": "rig",
+      "start": "start",
+      "end": "end",
+      "color": "activity",
+      "label": "well"
+     },
+     "opts": {}
+    }
+   ]
+  }
+ ],
+ "calc": [],
+ "filters": [],
+ "palette": "lagoon"
+}

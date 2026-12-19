@@ -2,7 +2,7 @@
 import { pendingCalls, whenIdle, failedCallCount } from '$lib/api/client';
 import { app, type ViewId } from '$lib/state/app.svelte';
 import { data } from '$lib/data/store.svelte';
-import { dash } from '$lib/dash/model.svelte';
+import { COLS, GAP, ROW, dash } from '$lib/dash/model.svelte';
 import { PLOT_LIST } from '$lib/plots/registry';
 
 declare global {
@@ -25,6 +25,20 @@ export function installTestHook(): void {
     mark: (ds: string, rows: number[]) => data.mark(ds, rows),
     clearMarking: () => data.clearMarking(),
     filter: (f: Parameters<typeof data.setFilter>[0], col?: string) => data.setFilter(f, col),
+    list: () => dash.list,
+    undo: () => dash.undo(),
+    redo: () => dash.redo(),
+    select: (id: string | null) => (dash.selected = id),
+    resize: (id: string, w: number, h: number) => dash.place(id, dash.widget(id)!.x, dash.widget(id)!.y, w, h),
+    move: (id: string, x: number, y: number) => dash.place(id, x, y),
+    replace: (doc: Parameters<typeof dash.replace>[0]) => dash.replace(doc),
+    doc: () => dash.snapshot(),
+    /** one grid step in px (column + gap, row + gap) */
+    cell: () => {
+      const el = document.querySelector('[data-canvas]') as HTMLElement | null;
+      const wpx = el?.clientWidth ?? 1200;
+      return { w: (wpx - GAP * (COLS - 1)) / COLS + GAP, h: ROW + GAP };
+    },
     plots: () => PLOT_LIST.map((p) => ({ id: p.id, group: p.group, dataset: p.sample.dataset })),
     state: () => ({
       view: app.view, backend: app.info?.backend, dashboard: dash.doc.name, page: dash.page, pages: dash.doc.pages.length,

@@ -10,9 +10,12 @@ import { call } from '$lib/api/client';
 import { data, type Filter } from '$lib/data/store.svelte';
 import type { CalcDef } from '$lib/data/types';
 import { PLOTS } from '$lib/plots/registry';
-import type { Binding } from '$lib/plots/types';
+import type { Binding, RoleDef, RoleKind } from '$lib/plots/types';
 
 export const COLS = 24;
+/** grid row height and gap in pixels (tiles are w x h cells) */
+export const ROW = 30;
+export const GAP = 8;
 
 export type WidgetKind = 'plot' | 'text' | 'kpi' | 'table' | 'crosstab' | 'filter' | 'app';
 
@@ -50,6 +53,10 @@ export interface DashDoc {
   pages: Page[];
   calc?: CalcDef[];
   filters?: Filter[];
+  /** palette theme (one per dashboard; see PALETTES) */
+  palette?: string;
+  /** fixed colours of categories, dashboard-wide: column -> label -> hue name or #hex */
+  colors?: Record<string, Record<string, string>>;
 }
 
 export interface DashEntry {
@@ -67,11 +74,59 @@ export function blankDoc(name = 'Untitled dashboard'): DashDoc {
   return { name, pages: [{ id: uid('p'), name: 'Page 1', widgets: [] }], calc: [], filters: [] };
 }
 
-const overlap = (a: Widget, b: Widget) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+export interface Box {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** gravity layout: `fixed` keeps its column and size, the others are pushed down out of its way, everything floats up */
+export function settleList(ws: Box[], fixedId?: string) {
+  const fixed = ws.find((w) => w.id === fixedId);
+  const others = ws.filter((w) => w !== fixed).sort((a, b) => a.y - b.y || a.x - b.x);
+  const placed: Box[] = [];
+  if (fixed) {
+    // float the fixed widget up as far as the widgets above it allow
+    const above = others.filter((o) => o.y + o.h <= fixed.y);
+    while (fixed.y > 0 && !above.some((p) => overlap({ ...fixed, y: fixed.y - 1 }, p))) fixed.y--;
+    placed.push(fixed);
+  }
+  for (const w of others) {
+    w.y = 0;
+    while (placed.some((p) => overlap(w, p))) w.y++;
+    placed.push(w);
+  }
+}
+
+/** can a column of kind `k` fill a role of kind `role`? */
+export function roleFits(role: RoleKind, k: 'num' | 'cat' | 'date' | undefined): boolean {
+  if (!k) return false;
+  if (role === 'any') return true;
+  if (role === 'numdate') return k === 'num' || k === 'date';
+  return role === k;
+}
+
+/** the part of `b` that still fits `roles` on dataset `ds` */
+function keepFitting(b: Binding | undefined, roles: RoleDef[], ds: string | undefined): Binding {
+  const out: Binding = {};
+  for (const r of roles) {
+    const v = b?.[r.key];
+    const ok = (n: string) => roleFits(r.kind, data.columnMeta(ds ?? '', n)?.kind);
+    if (Array.isArray(v)) {
+      const kept = v.filter(ok);
+      if (kept.length) out[r.key] = r.multi ? kept : kept[0];
+    } else if (v && ok(v)) out[r.key] = r.multi ? [v] : v;
+  }
+  return out;
+}
 
 /** default sizes by kind (grid cells) */
 const SIZE: Record<WidgetKind, [number, number]> = {
-  plot: [8, 9], text: [8, 3], kpi: [4, 3], table: [12, 8], crosstab: [8, 7], filter: [5, 9], app: [12, 12],
+  plot: [8, 10], text: [8, 3], kpi: [4, 4], table: [12, 9], crosstab: [8, 8], filter: [5, 10], app: [12, 14],
 };
 
 class Dash {
@@ -137,32 +192,23 @@ class Dash {
 
   /** resolve overlaps after `fixed` moved or grew: the others move down, then everything floats up */
   settle(fixedId?: string) {
-    const ws = this.cur.widgets;
-    const fixed = ws.find((w) => w.id === fixedId);
-    const others = ws.filter((w) => w !== fixed).sort((a, b) => a.y - b.y || a.x - b.x);
-    const placed: Widget[] = fixed ? [fixed] : [];
-    for (const w of others) {
-      w.y = 0;
-      while (placed.some((p) => overlap(w, p))) w.y++;
-      placed.push(w);
-    }
-    if (fixed) {
-      // float the fixed widget up too, as far as it goes
-      while (fixed.y > 0) {
-        fixed.y--;
-        if (placed.some((p) => p !== fixed && overlap(fixed, p))) {
-          fixed.y++;
-          break;
-        }
-      }
-    }
+    settleList(this.cur.widgets, fixedId);
+  }
+
+  /** where every widget would sit if `id` were dropped at x, y with size w x h (live preview while dragging) */
+  preview(id: string, x: number, y: number, w: number, h: number): Map<string, Box> {
+    const boxes: Box[] = this.cur.widgets.map((o) => ({ id: o.id, x: o.x, y: o.y, w: o.w, h: o.h }));
+    const me = boxes.find((b) => b.id === id);
+    if (me) Object.assign(me, { x: Math.max(0, Math.min(COLS - w, x)), y: Math.max(0, y), w, h });
+    settleList(boxes, id);
+    return new Map(boxes.map((b) => [b.id, b]));
   }
 
   place(id: string, x: number, y: number, w?: number, h?: number) {
     const wd = this.widget(id);
     if (!wd) return;
     const nw = Math.max(2, Math.min(COLS, w ?? wd.w));
-    const nh = Math.max(2, h ?? wd.h);
+    const nh = Math.max(2, Math.min(80, h ?? wd.h));
     const nx = Math.max(0, Math.min(COLS - nw, x));
     const ny = Math.max(0, y);
     if (nx === wd.x && ny === wd.y && nw === wd.w && nh === wd.h) return;
@@ -204,6 +250,54 @@ class Dash {
     return this.add({ kind });
   }
 
+  /** change a plot widget's type, keeping the bindings that still fit (or the sample's, on its dataset) */
+  setPlot(id: string, plotId: string) {
+    const wd = this.widget(id);
+    const p = PLOTS[plotId];
+    if (!wd || !p) return;
+    this.snap();
+    const old = wd.plot ? PLOTS[wd.plot] : undefined;
+    if (!wd.title || wd.title === old?.name) wd.title = p.name;
+    wd.plot = p.id;
+    if (wd.dataset === p.sample.dataset) {
+      wd.bind = structuredClone(p.sample.bind);
+      wd.opts = structuredClone(p.sample.opts ?? {});
+      wd.dataset2 = p.sample.dataset2;
+      wd.bind2 = structuredClone(p.sample.bind2 ?? {});
+    } else {
+      wd.bind = keepFitting(wd.bind, p.roles, wd.dataset);
+      wd.opts = {};
+      if (!p.second) {
+        wd.dataset2 = undefined;
+        wd.bind2 = {};
+      } else wd.bind2 = keepFitting(wd.bind2, p.second.roles, wd.dataset2);
+    }
+  }
+
+  /** point a widget (or its second dataset) at another dataset; bindings whose columns exist there are kept */
+  setDataset(id: string, ds: string | undefined, second = false) {
+    const wd = this.widget(id);
+    if (!wd) return;
+    this.snap();
+    const p = wd.plot ? PLOTS[wd.plot] : undefined;
+    if (second) {
+      wd.dataset2 = ds || undefined;
+      wd.bind2 = p?.second ? (ds && ds === p.sample.dataset2 ? structuredClone(p.sample.bind2 ?? {}) : keepFitting(wd.bind2, p.second.roles, ds)) : {};
+      return;
+    }
+    wd.dataset = ds;
+    if (p) wd.bind = ds === p.sample.dataset ? structuredClone(p.sample.bind) : keepFitting(wd.bind, p.roles, ds);
+    else {
+      const has = (n: string) => !!data.columnMeta(ds ?? '', n);
+      const b: Binding = {};
+      for (const [k, v] of Object.entries(wd.bind ?? {})) {
+        const kept = Array.isArray(v) ? v.filter(has) : has(v) ? v : null;
+        if (kept && kept.length) b[k] = kept;
+      }
+      wd.bind = b;
+    }
+  }
+
   update(id: string, patch: Partial<Widget>) {
     const wd = this.widget(id);
     if (!wd) return;
@@ -222,6 +316,44 @@ class Dash {
     if (value === null || (Array.isArray(value) && !value.length) || value === '') delete b[role];
     else b[role] = value;
     wd[key] = b;
+  }
+
+  /** dashboard-level settings (name, description, palette, fixed colours) */
+  setDoc(patch: Partial<Pick<DashDoc, 'name' | 'description' | 'palette' | 'colors'>>) {
+    this.snap();
+    Object.assign(this.doc, patch);
+  }
+
+  /** fix (or clear, with null) the colour of one category label, dashboard-wide */
+  setColor(column: string, labelText: string, value: string | null) {
+    this.snap();
+    const all = { ...(this.doc.colors ?? {}) };
+    const m = { ...(all[column] ?? {}) };
+    if (value) m[labelText] = value;
+    else delete m[labelText];
+    if (Object.keys(m).length) all[column] = m;
+    else delete all[column];
+    this.doc.colors = all;
+  }
+
+  /** replace the whole document (an AI edit): one undo step, page and selection kept when they still exist */
+  replace(doc: DashDoc) {
+    this.snap();
+    const page = this.cur?.id;
+    this.doc = { ...blankDoc(), ...doc, pages: doc.pages?.length ? doc.pages : blankDoc().pages };
+    const i = this.doc.pages.findIndex((p) => p.id === page);
+    this.page = i >= 0 ? i : Math.min(this.page, this.doc.pages.length - 1);
+    if (this.selected && !this.widget(this.selected)) this.selected = null;
+    if (this.maxed && !this.widget(this.maxed)) this.maxed = null;
+    data.setCalc(this.doc.calc ?? []);
+    if (doc.filters) data.filters = doc.filters;
+  }
+
+  /** the document as plain JSON with the live filter state */
+  snapshot(): DashDoc {
+    const d = $state.snapshot(this.doc) as DashDoc;
+    d.filters = data.filters;
+    return d;
   }
 
   setOpt(id: string, key: string, value: unknown) {
@@ -307,9 +439,8 @@ class Dash {
   }
 
   async save(name?: string) {
-    const doc = $state.snapshot(this.doc) as DashDoc;
+    const doc = this.snapshot();
     if (name) doc.name = name;
-    doc.filters = data.filters;
     const id = name && name !== this.doc.name ? undefined : doc.id;
     const r = await call<{ id: string }>('dashboard_save', { doc, id });
     this.doc.id = r.id;

@@ -104,6 +104,7 @@
 
   // draw
   let raf = 0;
+  $effect(() => () => cancelAnimationFrame(raf));
   $effect(() => {
     const m = model;
     const v = view;
@@ -111,7 +112,8 @@
     if (!canvas || W < 4 || H < 4) return;
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(() => {
-      const g = setupCanvas(canvas!, W, H);
+      if (!canvas) return; // the tile went away before the frame
+      const g = setupCanvas(canvas, W, H);
       if (!m) return;
       drawFailure = null;
       try {
