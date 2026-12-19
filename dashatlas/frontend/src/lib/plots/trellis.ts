@@ -92,7 +92,7 @@ export function trellis(def: PlotDef, ctx: PlotCtx, by: Column): Model {
         g.beginPath();
         g.rect(0, 0, p.w, p.h);
         g.clip();
-        if (p.model.empty) message(g, p.w, p.h, th, p.model.empty);
+        if (p.model.empty) message(g, p.w, p.h, th, p.model.empty, false);
         else drawModel(p.model, g, p.w, p.h, view);
         g.restore();
       });

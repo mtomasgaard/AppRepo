@@ -76,7 +76,7 @@
 
 <div class="ct" data-crosstab>
   {#if !table}
-    <div class="msg">{rName ? '' : 'Bind a row category'}</div>
+    <div class="msg" data-msg={rName ? 'No rows' : 'Bind a row category'}>{rName ? '' : 'Bind a row category'}</div>
   {:else}
     <div class="scroll">
       <table>

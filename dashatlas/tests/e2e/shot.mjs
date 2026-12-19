@@ -48,6 +48,15 @@ try {
   await app.idle();
   await app.page.screenshot({ path: out, fullPage: !!a.full });
   console.log(out);
+  // tiles that show an empty state instead of their content ("No rows", "Bind ...", "No dataset")
+  const empty = await app.page.evaluate(() =>
+    [...document.querySelectorAll('[data-msg]')].flatMap((el) => {
+      const t = el.closest('[data-widget]');
+      const msg = el.getAttribute('data-msg');
+      return t && msg ? [[t.getAttribute('data-widget'), t.querySelector('.title')?.firstChild?.textContent?.trim() ?? '', msg]] : [];
+    }),
+  );
+  for (const [id, title, msg] of empty) console.log(`EMPTY ${id}\t${title}\t${msg}`);
   const slow = app.calls.filter((c) => c.ms > 300).map((c) => `${c.method} ${c.ms} ms ${(c.bytes / 1e6).toFixed(2)} MB`);
   if (slow.length) console.log('slow calls:', slow.join('; '));
   const p = app.problems();

@@ -2,6 +2,7 @@
 `find` (reuse -> template -> new), plus the `python -m dashatlas canvas` command line."""
 
 import json
+import shutil
 import subprocess
 import sys
 
@@ -223,6 +224,27 @@ def test_command_line(tmp_path, monkeypatch):
     assert "find" in out["result"] and out["result"]["find"]["changes"] is False and out["result"]["peek"]["changes"] is False
     out, code = run("describe_plot", "kpi")  # a bare word for the first argument
     assert code == 0 and out["result"]["kind"] == "kpi"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="render needs node with Playwright")
+def test_render_lists_empty_tiles(tmp_path, monkeypatch):
+    monkeypatch.setenv("DASHATLAS_HOME", str(tmp_path / "home"))
+    f = tmp_path / "e.json"
+
+    def run(*args):
+        p = subprocess.run([sys.executable, "-m", "dashatlas", "canvas", str(f), *args], capture_output=True, text=True, timeout=300)
+        return json.loads(p.stdout)
+
+    run("add_widget", json.dumps({"kind": "plot", "plot": "bar", "dataset": "production", "title": "Fine",
+                                  "bind": {"category": "well", "value": "oil_rate"}}))
+    run("add_widget", json.dumps({"kind": "plot", "plot": "bar", "dataset": "production", "title": "Nothing",
+                                  "bind": {"category": "well", "value": "oil_rate"}, "where": [{"col": "oil_rate", "min": 1e12}]}))
+    out = run("render", str(tmp_path / "e.png"), "--width", "900")
+    if not out["ok"] and "Playwright" in out["error"]:
+        pytest.skip(out["error"])
+    assert out["ok"], out
+    assert [t["title"] for t in out["result"].get("empty_tiles", [])] == ["Nothing"]
+    assert out["result"]["empty_tiles"][0]["message"] == "No rows"
 
 
 def test_assistant_endpoints_scripted(api, monkeypatch):

@@ -162,7 +162,12 @@ The heat map needs a calculated column plus a custom `rect` spec, so all three s
 - 6: live text formats `{{mean(PHIE) | pct}}` (the KPI format names; `formatNum` in `widgets/common.ts` is shared with the KPI);
   the skill says `where` works on text tiles.
 - 7: KPI caption wraps to two lines; no change shows a plain "=".
-**Next: items 8-11.**
+- 8: `render` returns `empty_tiles` [{id, title, message}] (+ a `note`) for tiles that drew an empty state. How: kit
+  `message()` records the text, `drawModel()` returns it (trellis panels pass `report=false`, so one empty panel does
+  not flag the tile), PlotView sets `canvas[data-msg]`; Tile / Crosstab placeholders carry `data-msg` too; `shot.mjs`
+  prints `EMPTY id<TAB>title<TAB>msg` lines on stdout and `cli._render` parses them. Test `test_render_lists_empty_tiles`
+  (skipped without node).
+**Next: items 9-11.**
 
 Task: a two-page "Subsurface technical review" (petrophysics; production and pressure) that has to use many
 library templates. Result: validated, about 80 commands, the order reuse -> template -> custom was followed,

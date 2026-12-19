@@ -140,7 +140,11 @@
           g.textAlign = 'center';
           g.textBaseline = 'middle';
           g.fillText(m.empty, W / 2, H / 2);
-        } else drawModel(m, g, W, H, v);
+        }
+        // an empty state is named on the canvas (render lists such tiles for agents)
+        const msg = m.empty ?? drawModel(m, g, W, H, v);
+        if (msg) canvas.dataset.msg = msg;
+        else delete canvas.dataset.msg;
       } catch (e) {
         drawFailure = (e as Error).message;
         console.error(e);

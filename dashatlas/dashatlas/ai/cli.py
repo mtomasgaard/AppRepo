@@ -181,7 +181,19 @@ def _render(file: Path, out: Path, page: int | None, width: int, theme: str = "l
     problems = [ln for ln in (p.stderr or "").splitlines() if ln.strip()][-20:]
     if p.returncode and not out.exists():
         raise OpError("render failed: " + " | ".join(problems[-6:]))
-    return {"png": str(out), "page": pi, "size": [width, height], "problems": problems}
+    # tiles drawn as an empty state (shot.mjs prints "EMPTY id<TAB>title<TAB>message")
+    empty, seen = [], set()
+    for ln in (p.stdout or "").splitlines():
+        if ln.startswith("EMPTY "):
+            wid, title, msg = (ln[6:].split("\t") + ["", ""])[:3]
+            if (wid, msg) not in seen:
+                seen.add((wid, msg))
+                empty.append({"id": wid, "title": title, "message": msg})
+    res = {"png": str(out), "page": pi, "size": [width, height], "problems": problems}
+    if empty:
+        res["empty_tiles"] = empty
+        res["note"] = f"{len(empty)} tile(s) drew an empty state instead of data; fix their bind, where or options"
+    return res
 
 
 def main(argv: list[str]) -> int:

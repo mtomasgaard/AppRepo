@@ -77,7 +77,8 @@
       {#if def && w.dataset}
         <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} palette={dash.doc.palette} colors={dash.doc.colors} semantic={dash.doc.semantic !== false} where={w.where} />
       {:else}
-        <div class="msg">{w.plot ? `Unknown plot “${w.plot}”` : 'Choose a plot type'}</div>
+        {@const m = !w.plot ? 'Choose a plot type' : !def ? `Unknown plot “${w.plot}”` : 'No dataset'}
+        <div class="msg" data-msg={m}>{m}</div>
       {/if}
     {:else if w.kind === 'text'}
       <TextWidget {w} />

@@ -26,7 +26,7 @@ package. FILE is your working dashboard; it is created on the first change. Ever
 | `ops` | every operation with its arguments |
 | `OP '{...}'` | run one operation |
 | `batch '[{"op": ..., "args": {...}}, ...]'` | several operations in one call, all or nothing: at the first failure nothing is saved and the error names the step. `--keep-going` saves the steps that work |
-| `render out.png [--page N]` | screenshot the dashboard as the app draws it. Look at it. |
+| `render out.png [--page N]` | screenshot the dashboard as the app draws it. Look at it. `empty_tiles` lists tiles that drew "No rows", "Bind ..." or "No dataset" instead of data. |
 | `new "Name"` | start a blank dashboard file |
 | `install` | save the dashboard into the app's dashboard list |
 
@@ -210,6 +210,6 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
 
 1. Run `validate`: it lists bad bindings, broken specs, live text on missing columns, bad tile
    filters and overlapping tiles. Check the headline numbers with `peek`.
-2. Run `render out.png` and look at the picture: empty tiles, unreadable plots, wrong sizes.
+2. Run `render out.png` and look at the picture: empty tiles (also listed in `empty_tiles`), unreadable plots, wrong sizes.
 3. Fix what you see, then render again.
 4. Run `get_dashboard` to review the whole document.

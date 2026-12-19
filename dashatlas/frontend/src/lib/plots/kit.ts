@@ -429,14 +429,18 @@ function resolveRefs(th: ChartTheme, spec: FrameSpec): Ref[] {
 /** callouts and reference lines wait for the data to be drawn; drawModel runs them after the plot */
 let overlay: (() => void)[] = [];
 
-/** a plot model's draw, then its reference lines and callouts on top */
-export function drawModel(m: Model, g: CanvasRenderingContext2D, w: number, h: number, view: View) {
+/** a plot model's draw, then its reference lines and callouts on top; the empty-state message it drew, if any */
+export function drawModel(m: Model, g: CanvasRenderingContext2D, w: number, h: number, view: View): string | null {
+  const outer = shown;
+  shown = null;
   overlay = [];
   try {
     m.draw(g, w, h, view);
     for (const fn of overlay) fn();
+    return shown;
   } finally {
     overlay = [];
+    shown = outer;
   }
 }
 
@@ -1356,8 +1360,12 @@ export function validRows(rows: Int32Array, ...cols: (Column | undefined)[]): In
   return out.subarray(0, k);
 }
 
-/** Draw a message centred (empty states inside a plot) */
-export function message(g: CanvasRenderingContext2D, w: number, h: number, th: ChartTheme, s: string) {
+/** the empty-state message the plot being drawn showed (drawModel returns it; render lists such tiles) */
+let shown: string | null = null;
+
+/** Draw a message centred (empty states inside a plot); report false for one panel of several */
+export function message(g: CanvasRenderingContext2D, w: number, h: number, th: ChartTheme, s: string, report = true) {
+  if (report) shown = s;
   g.font = FONT;
   g.fillStyle = th.ink2;
   g.textAlign = 'center';
