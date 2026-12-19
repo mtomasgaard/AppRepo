@@ -42,9 +42,25 @@ function buildBar(ctx: PlotCtx): Model {
   const topN = ctx.opt<number>('top') || 0;
   const th = ctx.theme;
   // colour = the category itself (or fixed colours on it): one bar per category in its own colour, not a split
-  const perCat = (!!by && by.name === cat.name) || (!by && !!th.fixed?.[cat.name]);
+  let perCat = (!!by && by.name === cat.name) || (!by && !!th.fixed?.[cat.name]);
+  // a colour that is a property of the category (each well's platform): whole bars in that colour, not grouped slots
+  let prop: Column | undefined;
+  if (by && by.kind === 'cat' && !perCat) {
+    const seen = new Map<number, number>();
+    let one = true;
+    for (const r of validRows(ctx.rows, cat, val, by)) {
+      const k = cat.data[r], v = by.data[r];
+      const was = seen.get(k);
+      if (was === undefined) seen.set(k, v);
+      else if (was !== v) {
+        one = false;
+        break;
+      }
+    }
+    if (one && seen.size > 1) (prop = by), (perCat = true);
+  }
   const split = by && by.kind === 'cat' && !perCat ? by : undefined;
-  const rows = validRows(ctx.rows, cat, val, split);
+  const rows = validRows(ctx.rows, cat, val, split ?? prop);
   const byCat = rowsBy(rows, cat);
   let codes = codesOf(cat, rows);
   const total = (rs: ArrayLike<number>) => aggregate(val ? values(val, rs) : new Float64Array(rs.length), agg);
@@ -52,8 +68,8 @@ function buildBar(ctx: PlotCtx): Model {
   if (sort === 'desc') codes.sort((a, b) => totals.get(b)! - totals.get(a)!);
   if (sort === 'asc') codes.sort((a, b) => totals.get(a)! - totals.get(b)!);
   if (topN > 0) codes = codes.slice(0, topN);
-  const col = colorer(ctx, split);
-  const catCol = perCat ? colorer(ctx, cat) : null;
+  const col = colorer(ctx, split ?? prop);
+  const catCol = perCat ? (prop ? col : colorer(ctx, cat)) : null;
   const segs = split ? codesOf(split, rows) : [-1];
   // values per [category][segment]
   const cells = codes.map((k) => {
@@ -93,7 +109,7 @@ function buildBar(ctx: PlotCtx): Model {
       const f = frame(g, w, h, th, {
         x: horiz ? { domain: [lo, hi * 1.04], label: vLabel, vals: barVals } : { domain: [0, 0], bands: names },
         y: horiz ? { domain: [0, 0], bands: names, reverse: true } : { domain: [lo, hi * 1.04], label: vLabel, vals: barVals },
-        legend: split ? col.legend : undefined,
+        legend: split || prop ? col.legend : undefined,
       });
       const callouts: { x: number; y: number; text: string }[] = [];
       const band = Math.abs((horiz ? f.sy(1) - f.sy(0) : f.sx(1) - f.sx(0)));

@@ -6,8 +6,9 @@
 import { arpsFit, arpsRate, isNum, linfit } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import { buildLine } from './basic';
+import { trellis } from './trellis';
 import {
-  axisType, catColor, colorer, dot, extentOf, fdate, fnum, FONT, frame, fval, haloText, label, labelColor, message, need,
+  axisType, callout, catColor, colorer, dot, extentOf, fdate, fnum, FONT, frame, fval, haloText, label, labelColor, message, need,
   placeLabels, Points, polyline, spread, validRows, withAlpha, type Frame, type LegendItem,
 } from './kit';
 import type { Model, PlotCtx, PlotDef } from './types';
@@ -228,10 +229,34 @@ function buildRateCum(ctx: PlotCtx): Model {
 }
 
 // ===================================================================== Chan
+/**
+ * Chan: one well (chosen, else marked), or with neither the wells with the most water as small
+ * multiples, each saying whether its WOR derivative rises (channelling) or falls (coning).
+ */
 function buildChan(ctx: PlotCtx): Model {
   const t = ctx.col('time');
   const wor = ctx.col('wor');
   if (!t || !wor) return need('Bind time and WOR');
+  const wc = ctx.col('well');
+  const rows = validRows(ctx.rows, t, wor);
+  const anyMarked = !!ctx.marked && rows.some((r) => ctx.marked![r]);
+  if (wc?.kind === 'cat' && !ctx.opt<string>('well') && !anyMarked) {
+    const most = new Map<number, number>();
+    for (const r of rows) {
+      const k = wc.data[r], v = wor.data[r];
+      if (k >= 0 && v > 0) most.set(k, Math.max(most.get(k) ?? 0, v));
+    }
+    const n = Math.max(1, Math.min(24, Math.round(ctx.opt<number>('top') ?? 6)));
+    const keep = new Set([...most.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k));
+    if (keep.size > 1)
+      return trellis({ build: (c: PlotCtx) => chanOne(c, true) } as PlotDef, { ...ctx, rows: rows.filter((r) => keep.has(wc.data[r])) }, wc);
+  }
+  return chanOne(ctx, false);
+}
+
+function chanOne(ctx: PlotCtx, panel: boolean): Model {
+  const t = ctx.col('time')!;
+  const wor = ctx.col('wor')!;
   const th = ctx.theme;
   const pick = oneOf(ctx, ctx.col('well'), validRows(ctx.rows, t, wor));
   const rs = Array.from(pick.rows).filter((r) => wor.data[r] > 0).sort((a, b) => t.data[a] - t.data[b]);
@@ -245,16 +270,21 @@ function buildChan(ctx: PlotCtx): Model {
   });
   const c0 = catColor(th, 0), c1 = catColor(th, 1);
   const pts = new Points(rs.length * 2);
+  // the trend of the derivative over the later half (log-log slope): rising is channelling, falling coning
+  const late = dw.map((v, i) => [days[i], v] as const).filter(([d, v], i) => v > 0 && d > 0 && i >= dw.length * 0.4);
+  const fit = late.length >= 4 ? linfit(late.map(([d]) => Math.log10(d)), late.map(([, v]) => Math.log10(v))) : null;
+  const verdict = !fit || !isNum(fit.b) ? '' : fit.b > 0.15 ? '↗ WOR′ rising: channelling' : fit.b < -0.15 ? '↘ WOR′ falling: coning' : 'WOR′ flat';
   return {
     draw(g, W, H) {
       pts.reset();
       if (rs.length < 3) return message(g, W, H, th, 'Too few points with water production');
       const ys = [...w, ...dw.filter((v) => v > 0)];
       const f = frame(g, W, H, th, {
-        x: { type: 'log', domain: extentOf(days), label: `Days since ${fdate(t0)}${pick.name ? ` · ${pick.name}` : ''}` },
-        y: { type: 'log', domain: extentOf(ys.filter((v) => v > 0)), label: 'WOR and WOR′ (1/d)' },
+        x: { type: 'log', domain: extentOf(days), label: panel ? 'Days' : `Days since ${fdate(t0)}${pick.name ? ` · ${pick.name}` : ''}` },
+        y: { type: 'log', domain: extentOf(ys.filter((v) => v > 0)), label: panel ? 'WOR, WOR′' : 'WOR and WOR′ (1/d)' },
         legend: [{ label: 'WOR', color: c0 }, { label: 'WOR′', color: c1 }],
       });
+      if (verdict) callout(g, th, verdict, f.left + 6, f.top + 8);
       rs.forEach((r, i) => {
         const px = f.sx(days[i]);
         const m = ctx.marked?.[r];
@@ -638,8 +668,8 @@ export const PRODUCTION: PlotDef[] = [
   {
     id: 'chan', name: 'Chan diagnostic', group: 'production', glyph: 'chan', blurb: 'WOR and its derivative, log-log: coning vs channelling',
     roles: [{ key: 'time', label: 'Time', kind: 'numdate', required: true }, { key: 'wor', label: 'WOR', kind: 'num', required: true }, { key: 'well', label: 'Well', kind: 'cat' }],
-    options: [{ key: 'well', label: 'Well', type: 'text', default: '' }],
-    interaction: 'xy', sample: { dataset: 'production', bind: { time: 'date', wor: 'wor', well: 'well' }, opts: { well: 'A-05' } }, build: buildChan,
+    options: [{ key: 'well', label: 'Well (empty: the wells with most water)', type: 'text', default: '' }, { key: 'top', label: 'Wells shown', type: 'number', default: 6, min: 1, max: 24, step: 1 }],
+    interaction: 'xy', sample: { dataset: 'production', bind: { time: 'date', wor: 'wor', well: 'well' } }, build: buildChan,
   },
   {
     id: 'hall', name: 'Hall plot', group: 'production', glyph: 'hall', blurb: 'Injector performance: pressure integral vs cumulative injection',

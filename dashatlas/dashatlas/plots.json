@@ -4601,9 +4601,17 @@
    "options": [
     {
      "key": "well",
-     "label": "Well",
+     "label": "Well (empty: the wells with most water)",
      "type": "text",
      "default": ""
+    },
+    {
+     "key": "top",
+     "label": "Wells shown",
+     "type": "number",
+     "default": 6,
+     "min": 1,
+     "max": 24
     },
     {
      "key": "colormap",
@@ -4671,9 +4679,6 @@
      "time": "date",
      "wor": "wor",
      "well": "well"
-    },
-    "opts": {
-     "well": "A-05"
     }
    }
   },

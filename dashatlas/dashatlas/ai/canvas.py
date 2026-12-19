@@ -135,7 +135,7 @@ _STOP = {"a", "an", "the", "of", "for", "per", "by", "and", "or", "to", "in", "o
 _SYN = {
     "rate": ["rate", "wopr", "fopr", "opr", "oil_rate", "qo"], "average": ["mean", "bar", "aggregate"], "mean": ["average", "bar"],
     "total": ["sum", "bar", "aggregate"], "sum": ["total", "bar"], "count": ["bar", "histogram"], "share": ["pie", "treemap", "bar"], "production": ["rate", "wopr", "fopr", "wopt", "fopt", "cum", "decline"],
-    "oil": ["oil", "soil", "wopr", "fopr", "fopt", "wopt", "cum_oil", "stoiip"], "water": ["water", "wct", "wwct", "fwct", "swat", "sw", "wwpr"],
+    "oil": ["oil", "soil", "wopr", "fopr", "fopt", "wopt", "cum_oil", "stoiip"], "water": ["water", "wct", "wwct", "fwct", "swat", "sw", "wwpr", "wor"],
     "watercut": ["wct", "wwct", "fwct", "wctcum"], "cut": ["wct", "wwct", "fwct"], "pressure": ["pressure", "bhp", "wbhp", "fpr"],
     "cumulative": ["cum", "fopt", "wopt", "cum_oil", "ratecum"], "cum": ["cumulative", "fopt", "wopt"],
     "porosity": ["poro", "phi", "phie", "phit"], "permeability": ["perm", "permx", "poroperm"], "perm": ["permeability", "permx"],
@@ -165,6 +165,17 @@ _SYN = {
     "benchmark": ["daysdepth", "bullet"], "proportion": ["vpc", "facies"], "vertical": ["vpc"], "vpc": ["vpc"],
     "capillary": ["shf", "pc"], "height": ["shf"], "fwl": ["shf"], "scal": ["shf", "relperm"], "section": ["section"],
     "barrel": ["section"], "gun": ["section"], "spacing": ["section"], "profile": ["section", "depthprofile"],
+    # domain words (blind test 3)
+    "injector": ["hall", "inj"], "injectivity": ["hall"], "injection": ["hall", "inj"], "inj": ["hall"],
+    "coning": ["chan", "wor"], "channelling": ["chan", "wor"], "channeling": ["chan", "wor"], "breakthrough": ["chan", "wor", "wctcum"],
+    "fracture": ["rose", "stereonet"], "orientation": ["rose", "stereonet"], "strike": ["rose", "stereonet"], "azimuth": ["rose"],
+    "dip": ["stereonet"], "pole": ["stereonet"], "lithology": ["ndx", "mn"], "mineral": ["mn"], "mineralogy": ["mn", "ternary"],
+    "composition": ["ternary"], "thin": ["ternary"], "qfl": ["ternary"], "petrography": ["ternary"],
+    "relative": ["relperm"], "kr": ["relperm"], "krw": ["relperm"], "kro": ["relperm"],
+    "contact": ["pressuredepth"], "rft": ["pressuredepth"], "mdt": ["pressuredepth"], "gradient": ["pressuredepth"], "owc": ["pressuredepth"],
+    "gwc": ["pressuredepth"], "giip": ["pz"], "material": ["pz"], "schedule": ["timeline"], "rig": ["timeline"], "gantt": ["timeline"],
+    "window": ["depthprofile"], "mud": ["depthprofile"], "sensitivity": ["tornado", "spider"], "bridge": ["waterfall"],
+    "archie": ["pickett"], "heterogeneity": ["lorenz"], "lorenz": ["lorenz"], "capacity": ["lorenz"],
 }
 # words that ask for a sorted ranking (bars sorted high to low), and for a headline number
 _RANK = {"rank", "ranked", "ranking", "largest", "biggest", "highest", "best", "top", "lowest", "worst", "contributor", "leader", "leading"}
@@ -765,7 +776,9 @@ class Canvas:
             self._use_source(d)
         self._place(pg, wd, x, y)
         self._note("add_widget", args, f"added {wd.get('plot') or kind} {wd['id']}")
-        return self._brief(wd)
+        out = self._brief(wd)
+        note = self._scope_note(wd)
+        return {**out, "note": note} if note else out
 
     def _check_where(self, wd: dict, where: Any) -> list[dict]:
         """A tile's own filters, canonical: [{col, kind set, values} | {col, kind range, min, max}]. Takes that list,
@@ -863,6 +876,19 @@ class Canvas:
             raise OpError(f"{v!r} is a category column: a KPI on it counts (options.agg count or distinct), not {agg!r}")
         if agg == "distinct" and not v:
             raise OpError("agg distinct counts the different values of a column: bind value")
+
+    def _scope_note(self, wd: dict) -> str | None:
+        """a one-well plot (decline: scope well) titled as the field or a total: say so (the agent meant the sum)"""
+        p = self.plots.get(wd.get("plot") or "")
+        if not p or not any(o["key"] == "scope" for o in p.get("options", [])):
+            return None
+        o = wd.get("opts") or {}
+        if o.get("scope", "well") == "all":
+            return None
+        if _toks(f"{wd.get('title', '')} {wd.get('subtitle', '')}") & {"field", "total", "all", "overall", "sum"}:
+            return (f"this {wd['plot']} shows one well ({o.get('well') or 'the marked or first'}): "
+                    "options {\"scope\": \"all\"} sums every well into the field")
+        return None
 
     def _check_column_opts(self, wd: dict) -> None:
         """options that name columns or values: trellis (a category column), highlight (its labels), refs (values on the axes)"""
@@ -1128,7 +1154,8 @@ class Canvas:
             else:
                 w.pop("limit", None)
         self._note("update_widget", args, f"updated {id}")
-        return self._brief(w)
+        note = self._scope_note(w)
+        return {**self._brief(w), "note": note} if note else self._brief(w)
 
     def move_widget(self, id: str, x: int, y: int, page: int | str | None = None) -> dict:
         """Move a tile to x, y (cells), optionally to another page; tiles in the way move down (free / packed pages)."""
@@ -1463,6 +1490,14 @@ class Canvas:
             self.datasets[m["id"]] = m
             self.ds_source[m["id"]] = source
 
+    def _field(self, ds: str | None) -> str:
+        """where a dataset comes from: an app source (app / sample or path), else the engine's own data"""
+        src = self.ds_source.get(ds or "")
+        return f"{src.get('app')}/{src.get('sample') or src.get('path')}" if src else "engine"
+
+    def _used_datasets(self) -> set[str]:
+        return {d for pg in self.doc["pages"] for w in pg["widgets"] for d in (w.get("dataset"), w.get("dataset2")) if d}
+
     def _use_source(self, ds: str | None) -> None:
         src = self.ds_source.get(ds or "")
         if not src:
@@ -1506,6 +1541,9 @@ class Canvas:
         want = _terms(need)
         if not want:
             raise OpError("describe the need in a few words, e.g. 'oil rate per well over time'")
+        # a ranking shows the first 15 unless the need names how many ("top 10 wells")
+        m = re.search(r"\b(?:top|best|worst|largest|biggest|highest|lowest|first)\s+(\d{1,2})\b", need.lower())
+        top_n = max(3, min(50, int(m.group(1)))) if m else 15
         limit = max(1, min(20, int(limit)))
         reuse = []
         if self.sources is not None:
@@ -1538,19 +1576,32 @@ class Canvas:
             else:
                 grouped[k] = c
         reuse = list(grouped.values())
+        # the dashboard's data: reuse from the same source first, and say when a candidate is from another one
+        used = self._used_datasets()
+        fields = {self._field(d) for d in used}
         for c in reuse:
             del c["step"], c["use"]
+            f = self._field(c["dataset"])
+            if fields and f in fields:
+                c["score"] = round(c["score"] + 0.8, 2)
+            elif fields:
+                c["score"] = round(c["score"] - 0.5, 2)
+                c["note"] = f"from {f}, not the source of this dashboard's data ({', '.join(sorted(fields))}): another field?"
+        reuse.sort(key=lambda c: -c["score"])
         # datasets worth binding a template to (those of the app / sample asked for, if any)
         if dataset:
             self._dataset(dataset)
-            dss = [dataset]
+            dss = every = [dataset]
         else:
             pool = [m for m in self.datasets.values()
                     if not (app or sample) or ((src := self.ds_source.get(m["id"])) and (not app or src.get("app") == app)
                                               and (not sample or src.get("sample") == sample))]
-            ranked = sorted(pool, key=lambda m: -_score(want, m.get("name", "") + " " + m["id"],
-                                                         " ".join(c["name"] for c in m["columns"]) + " " + (m.get("description") or "")))
+            # the datasets the dashboard already shows come first at equal fit (one field per dashboard)
+            ranked = sorted(pool, key=lambda m: -(_score(want, m.get("name", "") + " " + m["id"],
+                                                          " ".join(c["name"] for c in m["columns"]) + " " + (m.get("description") or ""))
+                                                   + (1.5 if m["id"] in used else 0)))
             dss = [m["id"] for m in ranked[:4]]
+            every = [m["id"] for m in ranked]
         template = []
         for p in self.plots.values():
             if p["id"] == "custom":
@@ -1559,7 +1610,9 @@ class Canvas:
             # the plot's own sample dataset, with its curated binding, is a known-good fit when it is here
             own = p["sample"]["dataset"]
             free = not dataset and not (app or sample) and own in self.datasets
-            for ds in dss + ([own] if free and own not in dss else []):
+            # a plot the need names (lorenz, hall, pareto) tries every dataset, not only those the need's words rank first
+            tries = dss + ([d for d in every if d not in dss] if not dataset and ps >= 2 else [])
+            for ds in tries + ([own] if free and own not in tries else []):
                 if free and ds == own:
                     b, quality = copy.deepcopy(p["sample"]["bind"]), 1.0
                 else:
@@ -1568,7 +1621,8 @@ class Canvas:
                         continue
                     b, quality = ab
                 cols = " ".join(x for val in b.values() for x in (val if isinstance(val, list) else [val]))
-                sc = (ps + 0.6 * _score(want, "", cols + " " + ds)) * (0.4 + 0.6 * quality) + (0.4 if free and ds == own else 0)
+                sc = ((ps + 0.6 * _score(want, "", cols + " " + ds)) * (0.4 + 0.6 * quality) + (0.4 if free and ds == own else 0)
+                      + (0.6 if ds in used else 0))
                 if ps >= 1 and sc >= 1.5 and quality >= 0.5:
                     args = {"kind": "plot", "plot": p["id"], "dataset": ds, "bind": b}
                     if free and ds == own:
@@ -1580,9 +1634,13 @@ class Canvas:
                                                 ("median", "median"), ("max", "max"), ("min", "min")) if t in want), None)
                     if agg and any(o["key"] == "agg" and agg in (o.get("choices") or []) for o in p.get("options", [])):
                         args["options"] = {**args.get("options", {}), "agg": agg}
+                    if want & {"field", "total", "overall", "all"} and any(o["key"] == "scope" and "all" in (o.get("choices") or []) for o in p.get("options", [])):
+                        args["options"] = {**{k: v for k, v in args.get("options", {}).items() if k != "well"}, "scope": "all"}
                     if want & _RANK and any(o["key"] == "sort" and "desc" in (o.get("choices") or []) for o in p.get("options", [])):
+                        keys = {o["key"] for o in p.get("options", [])}
                         args["options"] = {**args.get("options", {}), "sort": "desc",
-                                           **({"horizontal": True} if any(o["key"] == "horizontal" for o in p.get("options", [])) else {})}
+                                           **({"horizontal": True} if "horizontal" in keys else {}),
+                                           **({"top": top_n} if "top" in keys else {})}
                         sc += 2.5  # a ranking need is a sorted bar first
                     template.append({"score": round(sc, 2), "plot": p["id"], "name": p["name"], "blurb": p["blurb"],
                                      "dataset": ds, "bind": b, "call": {"op": "add_widget", "args": args}})
@@ -1752,8 +1810,10 @@ class Canvas:
         return out
 
     def validate(self) -> dict:
-        """Problems the app would show: bad bindings, broken specs, live text on missing columns, overlapping tiles."""
-        issues = []
+        """Problems the app would show: bad bindings, broken specs, live text on missing columns, overlapping tiles;
+        notes: things that may be intended (a page mixing data sources)."""
+        issues: list[str] = []
+        notes: list[str] = []
         for i, pg in enumerate(self.doc["pages"]):
             lay = pg.get("layout", "free")
             ws = pg["widgets"]
@@ -1779,13 +1839,16 @@ class Canvas:
                     issues.append(f"{where}: {exc}")
                 if w["x"] < 0 or w["x"] + w["w"] > COLS:
                     issues.append(f"{where}: outside the 24 columns")
+            mixed = sorted({self._field(d) for w in ws for d in (w.get("dataset"), w.get("dataset2")) if d})
+            if len(mixed) > 1:
+                notes.append(f"page {i} shows data from {len(mixed)} sources ({', '.join(mixed)}): one field per page, unless the comparison is the point")
             if lay != "layered":
                 solid = [w for w in ws if w["kind"] != "section"]
                 for a in range(len(solid)):
                     for b in range(a + 1, len(solid)):
                         if _overlap(solid[a], solid[b]):
                             issues.append(f"page {i}: {solid[a]['id']} and {solid[b]['id']} overlap")
-        return {"ok": not issues, "issues": issues}
+        return {"ok": not issues, "issues": issues, **({"notes": notes} if notes else {})}
 
     # ================================================================ pages
     def add_page(self, name: str) -> dict:

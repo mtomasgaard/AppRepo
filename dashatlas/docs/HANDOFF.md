@@ -147,6 +147,20 @@ The heat map needs a calculated column plus a custom `rect` spec, so all three s
 
 ### Run 3 (smaller model, templates): open fixes, do these next
 
+**Progress (2026-12-19, commit after 0d7148d): items 1-5 DONE.**
+- 1: `find` domain synonyms (injector, coning, fracture, lithology, composition, relative, contact / rft, giip,
+  schedule, mud window, sensitivity, bridge, archie, heterogeneity, water -> wor); a plot the need names (score >= 2)
+  tries every dataset; datasets and app sources the dashboard already uses rank first; reuse candidates from another
+  source carry a `note`; `validate` returns `notes` for a page mixing sources.
+- 2: field / total needs propose `scope: "all"` (without the sample's `well`); add / update of a one-well decline
+  titled as the field or a total returns a `note`.
+- 3: `chan` with no well chosen and none marked shows the wells with most water as small multiples (`top`, default 6),
+  each with a verdict (WOR' rising: channelling / falling: coning); sample no longer fixes a well.
+- 4: bar coloured by a per-category property (well -> platform) colours whole bars (no grouped gaps); rank needs
+  propose `top` (15, or the number in "top 10").
+- 5: CLI `help OP` (a plot id gives its description), no traceback when piped into `head`.
+**Next: item 6 (live text formats), then 7-11.**
+
 Task: a two-page "Subsurface technical review" (petrophysics; production and pressure) that has to use many
 library templates. Result: validated, about 80 commands, the order reuse -> template -> custom was followed,
 and the renders are good overall. Its dashboard and renders are in the session scratchpad (`blind-sonnet2/`); the

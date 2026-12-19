@@ -5,6 +5,7 @@ Any agent (or script) that can run commands can build dashboards with this and t
 :class:`~dashatlas.ai.canvas.Canvas`; a refused call prints the reason and the valid choices.
 
     python -m dashatlas canvas work.json ops                         # the operations and their arguments
+    python -m dashatlas canvas work.json help add_widget              # one op in full (a plot id: its roles and options)
     python -m dashatlas canvas work.json find '{"need": "oil rate per well over time"}'
     python -m dashatlas canvas work.json add_app_visual '{"app": "simatlas", "sample": "synthetic", "visual": "well_wopr"}'
     python -m dashatlas canvas work.json batch '[{"op": "add_heading", "args": {"text": "Field"}}, ...]'
@@ -75,6 +76,39 @@ def _ops() -> dict[str, Any]:
         doc = inspect.getdoc(fn) or ""
         out[name] = {"args": params, "about": doc.split("\n\n")[0].replace("\n", " "), "changes": name not in READ_ONLY}
     return out
+
+
+CLI_OPS = {
+    "new": "new '{\"name\": \"Field review\"}' [--force]: start a blank dashboard in FILE",
+    "batch": "batch '[{\"op\": ..., \"args\": {...}}, ...]' [--keep-going]: several ops as one change (all or nothing)",
+    "render": "render out.png [--page N] [--width 1560] [--theme light|dark]: a picture of a page, and the problems it shows",
+    "install": "install: save FILE into the app's dashboards",
+    "help": "help OP: one op's arguments and full description (a plot id: its roles and options)",
+    "ops": "ops: every op with its arguments",
+}
+
+
+def _help(arg: str | None) -> Any:
+    """one op in full; a plot id gives its description (describe_plot); nothing gives the list"""
+    name = (arg or "").strip().strip("'\"")
+    if name.startswith("{"):
+        try:
+            name = str(json.loads(name).get("op") or json.loads(name).get("plot") or "")
+        except (ValueError, AttributeError):
+            name = ""
+    ops = _ops()
+    if name in ops:
+        fn = getattr(Canvas, name)
+        return {"op": name, "args": ops[name]["args"], "changes": ops[name]["changes"], "about": inspect.getdoc(fn) or "",
+                "example": f"dashatlas canvas FILE {name} '{{...}}'"}
+    if name in CLI_OPS:
+        return {"op": name, "about": CLI_OPS[name]}
+    plots = {p["id"]: p for p in load_catalog().get("plots", [])}
+    if name in plots:
+        return {"plot": name, "see": f"describe_plot '{{\"plot\": \"{name}\"}}' (this is it)", **plots[name]}
+    if name:
+        raise OpError(f"no op or plot {name!r}; ops: {sorted([*ops, *CLI_OPS])}; plots: list_plots")
+    return {"ops": {k: v["about"] for k, v in ops.items()}, "cli": CLI_OPS, "more": "help OP for one in full"}
 
 
 def _run(cv: Canvas, op: str, args: dict) -> Any:
@@ -157,7 +191,11 @@ def main(argv: list[str]) -> int:
     file, op, rest = Path(argv[0]), argv[1], argv[2:]
 
     def emit(ok: bool, payload: Any) -> int:
-        print(pretty({"ok": True, "result": payload} if ok else {"ok": False, "error": payload}))
+        try:
+            print(pretty({"ok": True, "result": payload} if ok else {"ok": False, "error": payload}))
+            sys.stdout.flush()
+        except BrokenPipeError:  # piped into head: the reader has what it wanted
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0 if ok else 1
 
     def load_args(s: str | None) -> Any:
@@ -173,6 +211,8 @@ def main(argv: list[str]) -> int:
         arg, flags = _flags(rest)
         if op == "ops":
             return emit(True, _ops())
+        if op == "help":
+            return emit(True, _help(arg))
         if op == "render":
             if not file.exists():
                 raise OpError(f"{file} does not exist yet")
