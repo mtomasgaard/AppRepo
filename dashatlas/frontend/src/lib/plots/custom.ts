@@ -297,7 +297,8 @@ export function buildCustom(ctx: PlotCtx): Model {
     const e = ch === 'x' ? ex : ey;
     if (k === 'band') return { domain: [0, 0], bands: b!.names, label: titleOf(ch, e), reverse: ch === 'y' };
     const [lo, hi] = dom(ch);
-    const pad = e.scale === 'log' ? 1 : 0;
+    const binned = ps.some((p) => (ch === 'x' ? p.xBins : p.yBins) && (p.layer.mark === 'bar' || p.layer.mark === 'rect'));
+    const pad = e.scale === 'log' || binned ? 1 : 0;
     const span = (hi - lo) * 0.04;
     return {
       type: k === 'time' ? 'time' : e.scale === 'log' ? 'log' : 'linear',
