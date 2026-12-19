@@ -1,9 +1,10 @@
 /** Basic and statistical plots. */
 import { aggregate, AGGS, binEdges, binIndex, groupBy, isNum, kde, linfit, pearson, probit, qSorted, rowsBy, values, type Agg } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
+import { fluidSeriesColors } from '$lib/charts/colors';
 import {
   bar, Boxes, catColor, clip, colorer, dot, extent, extentOf, fdate, fnum, FONT, FONT_B, frame, fval, haloText, label,
-  lutColor, markerFor, placeLabels, seqMap, spread, makeScale, message, need, Points, polyline, positiveExtent, seriesOf, sortRows, validRows, withAlpha,
+  inkOn, lutColor, lutInk, markerFor, placeLabels, seqMap, spread, makeScale, message, need, Points, polyline, positiveExtent, seriesOf, sortRows, validRows, withAlpha,
   axisType, roundRect, type Frame, type LegendItem,
 } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef, Selection } from './types';
@@ -157,6 +158,8 @@ function lineSeries(ctx: PlotCtx, x: Column, ys: Column[], by: Column | undefine
   const out: Series[] = [];
   const groups = seriesOf(validRows(ctx.rows, x), by);
   const col = colorer(ctx, by);
+  // oil, gas and water rate columns take their fluid colours (domain colours on)
+  const fluid = fluidSeriesColors(th, ys.map((c) => c.name));
   groups.forEach(([code, rs], gi) => {
     ys.forEach((yc, yi) => {
       const sorted = sortRows(rs, x);
@@ -185,7 +188,7 @@ function lineSeries(ctx: PlotCtx, x: Column, ys: Column[], by: Column | undefine
         }
       }
       const name = [code >= 0 ? by!.labels![code] : '', ys.length > 1 || code < 0 ? yc.name : ''].filter(Boolean).join(' · ');
-      const color = code >= 0 && ys.length === 1 ? col.of(rs[0]) : catColor(th, code >= 0 ? gi * ys.length + yi : yi);
+      const color = code >= 0 && ys.length === 1 ? col.of(rs[0]) : fluid && code < 0 ? fluid[yi] : catColor(th, code >= 0 ? gi * ys.length + yi : yi);
       out.push({ name, color, xs, ys: vs, rows: rr });
     });
   });
@@ -554,7 +557,7 @@ function buildHexbin(ctx: PlotCtx): Model {
       boxes.reset();
       const f = frame(g, w, h, th, {
         x: { domain: [x0, x1], label: label(x), nice: false }, y: { domain: [y0, y1], label: label(y), nice: false },
-        gradient: { title: v ? `Mean ${v.name}` : 'Count', lo, hi, map: seqMap(ctx) },
+        gradient: { title: v ? `Mean ${v.name}` : 'Count', lo, hi, map: seqMap(ctx, 'blues', v) },
       });
       const cw = (f.right - f.left) / nb, ch = (f.bottom - f.top) / nb;
       for (let k = 0; k < cnt.length; k++) {
@@ -562,7 +565,7 @@ function buildHexbin(ctx: PlotCtx): Model {
         const i = k % nb, j = Math.floor(k / nb);
         const px = f.left + i * cw, py = f.bottom - (j + 1) * ch;
         const t = v ? (vals[k] - lo) / (hi - lo || 1) : Math.log1p(cnt[k]) / Math.log1p(hi || 1);
-        g.fillStyle = lutColor(seqMap(ctx), 0.1 + 0.9 * t);
+        g.fillStyle = lutColor(seqMap(ctx, 'blues', v), 0.1 + 0.9 * t);
         g.fillRect(px, py, cw - 0.5, ch - 0.5);
         if (mk[k]) {
           g.strokeStyle = th.mark;
@@ -772,28 +775,33 @@ function buildHeatmap(ctx: PlotCtx): Model {
       const f = frame(g, w, h, th, {
         x: { domain: [0, 0], bands: xs.map((k) => cx.labels![k]) },
         y: { domain: [0, 0], bands: ys.map((k) => cy.labels![k]), reverse: true },
-        gradient: { title: v ? `${agg} ${v.name}` : 'Count', lo, hi, map: seqMap(ctx) },
+        gradient: { title: v ? `${agg} ${v.name}` : 'Count', lo, hi, map: seqMap(ctx, 'blues', v) },
       });
       const cw = Math.abs(f.sx(1) - f.sx(0)), ch = Math.abs(f.sy(1) - f.sy(0));
       g.font = FONT;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
+      const big = Math.max(Math.abs(lo), Math.abs(hi));
+      const dp = big >= 1000 || !isNum(big) || big === 0 ? -1 : Math.max(0, Math.min(4, Math.ceil(-Math.log10(big)) + 2));
+      const cellText = (x: number) => (dp < 0 ? fnum(x) : x.toFixed(dp));
+      const fits = g.measureText(cellText(big)).width + 6 < cw - 2 && ch > 15;
       xs.forEach((a, i) => ys.forEach((b, j) => {
         const k = `${a},${b}`;
         const rs = cell.get(k);
         if (!rs) return;
         const t = (val.get(k)! - lo) / (hi - lo || 1);
         const px = f.sx(i) - cw / 2 + 1, py = f.sy(j) - ch / 2 + 1;
-        g.fillStyle = lutColor(seqMap(ctx), 0.08 + 0.92 * t);
+        const map = seqMap(ctx, 'blues', v);
+        g.fillStyle = lutColor(map, 0.08 + 0.92 * t);
         g.fillRect(px, py, cw - 2, ch - 2);
         if (ctx.marked && rs.some((r) => ctx.marked![r])) {
           g.strokeStyle = th.mark;
           g.lineWidth = 2;
           g.strokeRect(px + 1, py + 1, cw - 4, ch - 4);
         }
-        if (cw > 34 && ch > 16) {
-          g.fillStyle = t > 0.55 ? '#fff' : th.ink;
-          g.fillText(fnum(val.get(k)!), px + cw / 2 - 1, py + ch / 2 - 1);
+        if (fits) {
+          g.fillStyle = lutInk(map, 0.08 + 0.92 * t);
+          g.fillText(cellText(val.get(k)!), px + cw / 2 - 1, py + ch / 2 - 1);
         }
         boxes.add(px, py, cw - 2, ch - 2, rs, () => ({ x: px + cw / 2, y: py, title: `${cx.labels![a]} · ${cy.labels![b]}`, lines: [[v ? `${agg} ${v.name}` : 'Count', fnum(val.get(k)!)], ['Rows', String(rs.length)]] }));
       }));
@@ -882,7 +890,7 @@ function buildTreemap(ctx: PlotCtx): Model {
           g.fill();
           const name = g2?.kind === 'cat' ? g2.labels![s] : g1.labels![k];
           if (sw > 40 && sh > 26) {
-            g.fillStyle = '#fff';
+            g.fillStyle = m ? '#fff' : inkOn(color);
             g.font = FONT_B;
             g.fillText(name, sx + 5, sy + 5, sw - 10);
             g.font = FONT;
@@ -1013,7 +1021,7 @@ function buildCorr(ctx: PlotCtx): Model {
         g.fillStyle = lutColor('diverging', 0.5 + v * 0.4);
         g.fillRect(px, py, cw - 2, ch - 2);
         if (cw > 28) {
-          g.fillStyle = Math.abs(v) > 0.6 ? '#fff' : th.ink;
+          g.fillStyle = lutInk('diverging', 0.5 + v * 0.4);
           g.fillText(isNum(v) ? v.toFixed(2) : '–', px + cw / 2 - 1, py + ch / 2 - 1);
         }
         boxes.add(px, py, cw, ch, [], () => ({ x: px + cw / 2, y: py, title: `${names[i]} × ${names[j]}`, lines: [['r', isNum(v) ? v.toFixed(3) : '–'], ['n', String(rows.length)]] }));
@@ -1296,7 +1304,7 @@ function buildTimeline(ctx: PlotCtx): Model {
         g.roundRect(x0 + 1, y, Math.max(2, x1 - x0 - 2), bh, 3);
         g.fill();
         if (lab && x1 - x0 > 40) {
-          g.fillStyle = '#fff';
+          g.fillStyle = inkOn(color);
           g.fillText(fval(lab, r), x0 + 6, y + bh / 2, x1 - x0 - 10);
         }
         boxes.add(x0, y, x1 - x0, bh, [r], () => ({

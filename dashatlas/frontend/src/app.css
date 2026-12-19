@@ -153,6 +153,86 @@
   --div-pos: #f07777;
 }
 
+/*
+ * Neutral tints that come with a palette theme (colors.ts PALETTES): warm for Basin (the default),
+ * cool for Jewel; the base neutrals above are the "neutral" tint (Atlas and its re-orders).
+ * Only neutrals and the UI accent change here; data colours come from the palette itself.
+ */
+:root[data-theme='light'][data-tint='warm'] {
+  --page: #f6f5f1;
+  --surface-2: #f3f1ec;
+  --surface-hover: rgba(60, 45, 20, 0.045);
+  --surface-active: rgba(60, 45, 20, 0.08);
+  --ink: #1d1b18;
+  --ink-2: #5f5a52;
+  --ink-3: #8c857a;
+  --border: rgba(60, 45, 20, 0.11);
+  --border-strong: rgba(60, 45, 20, 0.2);
+  --grid: #ece8e0;
+  --axis: #cbc4b7;
+  --accent: #08799b;
+  --accent-ink: #06637f;
+  --accent-wash: rgba(8, 121, 155, 0.1);
+  --cat-other: #b3ada3;
+  --veil: rgba(246, 245, 241, 0.6);
+}
+:root[data-theme='dark'][data-tint='warm'] {
+  --page: #12110f;
+  --surface: #1a1917;
+  --surface-2: #22201d;
+  --surface-hover: rgba(255, 240, 220, 0.05);
+  --surface-active: rgba(255, 240, 220, 0.09);
+  --ink: #eeebe6;
+  --ink-2: #a39d93;
+  --ink-3: #746e65;
+  --border: rgba(255, 240, 220, 0.09);
+  --border-strong: rgba(255, 240, 220, 0.18);
+  --grid: #2e2b27;
+  --axis: #47423b;
+  --accent: #1a96bb;
+  --accent-ink: #4fb6d6;
+  --accent-wash: rgba(26, 150, 187, 0.16);
+  --cat-other: #6d675e;
+  --veil: rgba(18, 17, 15, 0.6);
+}
+:root[data-theme='light'][data-tint='cool'] {
+  --page: #f3f5f8;
+  --surface-2: #eef1f5;
+  --surface-hover: rgba(20, 35, 60, 0.045);
+  --surface-active: rgba(20, 35, 60, 0.08);
+  --ink: #141a24;
+  --ink-2: #566173;
+  --ink-3: #8590a0;
+  --border: rgba(20, 35, 60, 0.1);
+  --border-strong: rgba(20, 35, 60, 0.2);
+  --grid: #e6e9ef;
+  --axis: #c3c9d3;
+  --accent: #2753c9;
+  --accent-ink: #1f45a8;
+  --accent-wash: rgba(39, 83, 201, 0.1);
+  --cat-other: #a9b0bb;
+  --veil: rgba(243, 245, 248, 0.6);
+}
+:root[data-theme='dark'][data-tint='cool'] {
+  --page: #101317;
+  --surface: #171a1f;
+  --surface-2: #1f232a;
+  --surface-hover: rgba(200, 220, 255, 0.05);
+  --surface-active: rgba(200, 220, 255, 0.09);
+  --ink: #e9edf3;
+  --ink-2: #97a1b0;
+  --ink-3: #6b7482;
+  --border: rgba(200, 220, 255, 0.09);
+  --border-strong: rgba(200, 220, 255, 0.18);
+  --grid: #2a2f37;
+  --axis: #424955;
+  --accent: #4f7ff0;
+  --accent-ink: #86a6f5;
+  --accent-wash: rgba(79, 127, 240, 0.16);
+  --cat-other: #646c78;
+  --veil: rgba(16, 19, 23, 0.6);
+}
+
 /* ------------------------------------------------------------------ base */
 *,
 *::before,

@@ -43,7 +43,7 @@ FRAMES = ("card", "flat", "none")
 ALIGNS = ("left", "right", "top", "bottom", "width", "height", "size", "hspread")
 LIVE_FUNCS = ("sum", "mean", "median", "min", "max", "last", "count", "distinct", "all", "marked")
 LIVE_RE = re.compile(r"\{\{\s*([a-zA-Z]+)\s*\(\s*([^)]*?)\s*\)\s*\}\}")
-PALETTES = ("atlas", "ember", "forest", "lagoon", "dusk", "bloom")
+PALETTES = ("basin", "jewel", "atlas", "ember", "forest", "lagoon", "dusk", "bloom")  # basin: the default (colors.ts PALETTES)
 HUES = ("blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red")
 AGGS = ("sum", "mean", "max", "min", "count", "distinct", "median", "last")
 # roles of the non-plot widgets (same shape as a plot's roles)
@@ -611,7 +611,7 @@ class Canvas:
         """The whole dashboard: pages and their tiles (positions, bindings), filters, calculated columns, theme."""
         d = self.doc
         return {
-            "name": d["name"], "description": d.get("description", ""), "palette": d.get("palette", "atlas"), "colors": d.get("colors", {}),
+            "name": d["name"], "description": d.get("description", ""), "palette": d.get("palette", "basin"), "domain_colors": d.get("semantic", True) is not False, "colors": d.get("colors", {}),
             "current_page": self.page,
             "pages": [{"index": i, "name": p["name"], "layout": p.get("layout", "free"), "fit": bool(p.get("fit")),
                        "rows": max([w["y"] + w["h"] for w in p["widgets"]] or [0]), "widgets": [self._brief(w) for w in p["widgets"]]}
@@ -623,7 +623,7 @@ class Canvas:
     def summary(self) -> str:
         """compact text of the current state (prepended to each assistant turn)"""
         d = self.doc
-        lines = [f"Dashboard {d['name']!r}, theme {d.get('palette', 'atlas')}, page {self.page} of {len(d['pages'])}: "
+        lines = [f"Dashboard {d['name']!r}, theme {d.get('palette', 'basin')}, page {self.page} of {len(d['pages'])}: "
                  + ", ".join(f"[{i}] {p['name']}" for i, p in enumerate(d["pages"]))]
         for w in self._page()["widgets"]:
             what = w.get("plot") or w["kind"]
@@ -1728,16 +1728,28 @@ class Canvas:
         return {"removed": f"{dataset}.{name}"}
 
     # ================================================================ looks
-    def set_theme(self, palette: str) -> dict:
-        """The dashboard's palette theme (one per dashboard)."""
-        if palette not in PALETTES:
-            raise OpError(f"palette must be one of {list(PALETTES)}")
-        if palette == "atlas":
-            self.doc.pop("palette", None)
-        else:
-            self.doc["palette"] = palette
-        self._note("set_theme", dict(palette=palette), f"theme {palette}")
-        return {"palette": palette}
+    def set_theme(self, palette: str | None = None, domain_colors: bool | None = None) -> dict:
+        """The dashboard's colours: its palette theme (one per dashboard: basin, the default, warm;
+        jewel, cool; atlas, the old neutral look; or a re-order of atlas), and whether domain colours
+        apply (default on: gas red, oil green, water blue, producer / injector, lithology colours for
+        facies / lithology / rock-type columns; off = the palette only). Fixed category colours win."""
+        if palette is None and domain_colors is None:
+            raise OpError("give palette and/or domain_colors")
+        if palette is not None:
+            if palette not in PALETTES:
+                raise OpError(f"palette must be one of {list(PALETTES)}")
+            if palette == "basin":
+                self.doc.pop("palette", None)
+            else:
+                self.doc["palette"] = palette
+        if domain_colors is not None:
+            if domain_colors:
+                self.doc.pop("semantic", None)
+            else:
+                self.doc["semantic"] = False
+        cur = {"palette": self.doc.get("palette", "basin"), "domain_colors": self.doc.get("semantic", True) is not False}
+        self._note("set_theme", dict(palette=palette, domain_colors=domain_colors), f"theme {cur['palette']}, domain colours {'on' if cur['domain_colors'] else 'off'}")
+        return cur
 
     def set_category_color(self, column: str, label: str, color: str | None) -> dict:
         """Fix the colour of one category label everywhere (hue name or #hex; null: automatic)."""

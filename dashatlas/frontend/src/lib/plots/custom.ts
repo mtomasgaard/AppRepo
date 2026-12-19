@@ -358,7 +358,7 @@ export function buildCustom(ctx: PlotCtx): Model {
     if (c && c.kind === 'cat' && !e.agg) {
       const k = it.c as number;
       const slot = catCols.get(c.name)?.slot.get(k) ?? -1;
-      return labelColor(th, c.name, c.labels![k] ?? '', slot);
+      return labelColor(th, c.name, c.labels![k] ?? '', slot, c.labels!);
     }
     const r = numRange.get(p);
     if (!r || !isNum(it.c as number)) return th.other;
@@ -372,7 +372,7 @@ export function buildCustom(ctx: PlotCtx): Model {
       let other = false;
       for (const [k, s] of slot) {
         if (s < 0) other = true;
-        else legend.push({ label: col.labels![k], color: labelColor(th, col.name, col.labels![k], s), kind: ps.some((p) => p.layer.mark === 'line' && p.cols.color === col) ? 'line' : 'dot' });
+        else legend.push({ label: col.labels![k], color: labelColor(th, col.name, col.labels![k], s, col.labels!), kind: ps.some((p) => p.layer.mark === 'line' && p.cols.color === col) ? 'line' : 'dot' });
       }
       if (other) legend.push({ label: 'Other', color: th.other });
     }

@@ -158,7 +158,8 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
 - **Pages:** `add_page`, `rename_page`, `show_page`, `remove_page`.
 - **Data and look:**
   - data: `set_filter`, `add_calculated_column`;
-  - look: `set_theme` (one palette theme per dashboard), `set_category_color`;
+  - look: `set_theme` (one palette per dashboard: `basin`, the default, warm and earthy; `jewel`, cool; `atlas`, the old neutral look; plus re-orders `ember`, `forest`, `lagoon`, `dusk`, `bloom`; `domain_colors` on by default gives gas red, oil green, water blue, producer / injector and lithology colours to facies / lithology / rock-type columns), `set_category_color`;
+  - colour maps: leave `colormap` on `auto` and a plot colours depth in the depth ramp, porosity in viridis, Sw / water cut in the water ramp, oil and gas in theirs, perm and pressure in magma;
   - name and description: `set_dashboard_info`.
 
 ## Good dashboards

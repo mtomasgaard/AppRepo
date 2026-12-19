@@ -411,7 +411,7 @@ function buildPressureDepth(ctx: PlotCtx): Model {
       if (rs.length < 3) continue;
       const fit = linfit(rs.map((r) => d.data[r]), rs.map((r) => p.data[r]));
       const ds = rs.map((r) => d.data[r]);
-      grads.push({ name: fluid.labels![k], color: labelColor(th, fluid.name, fluid.labels![k], k < 8 ? k : -1), a: fit.a, b: fit.b, lo: Math.min(...ds), hi: Math.max(...ds), n: rs.length });
+      grads.push({ name: fluid.labels![k], color: labelColor(th, fluid.name, fluid.labels![k], k < 8 ? k : -1, fluid.labels!), a: fit.a, b: fit.b, lo: Math.min(...ds), hi: Math.max(...ds), n: rs.length });
     }
     grads.sort((a, b) => a.lo - b.lo);
   }

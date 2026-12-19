@@ -16,6 +16,10 @@
   import WidgetProps from './WidgetProps.svelte';
   import DashProps from './DashProps.svelte';
   import AiPanel from './AiPanel.svelte';
+  import { applyTint } from '$lib/charts/colors';
+
+  // the dashboard's palette brings its neutral tint (page, ink, grid) before tiles draw
+  $effect.pre(() => applyTint(dash.doc.palette));
 
   /** the Assistant button; the panel says how to switch a provider on when none is configured (DASHATLAS_AI) */
   const AI_ENABLED = true;

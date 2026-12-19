@@ -11,7 +11,7 @@
  */
 import { scaleLinear, scaleLog, scaleUtc } from 'd3-scale';
 import { format } from 'd3-format';
-import { colormap, type ChartTheme } from '$lib/charts/colors';
+import { autoColormap, colormap, domainColors, type ChartTheme } from '$lib/charts/colors';
 import type { Column } from '$lib/data/types';
 import { isNum } from '$lib/data/stats';
 import type { Hit, PlotCtx, Selection } from './types';
@@ -689,15 +689,20 @@ export interface Colorer {
   code(row: number): number;
 }
 
-/** the widget's sequential colour map (its "Colour map" option), else the plot's default */
-export function seqMap(ctx: PlotCtx, fallback = 'blues'): string {
+/**
+ * the widget's sequential colour map (its "Colour map" option); on "auto", the property's usual map
+ * (autoColormap: depth, porosity, Sw, oil, gas, perm / pressure) when the plot's default is the
+ * generic blues, else the plot's default
+ */
+export function seqMap(ctx: PlotCtx, fallback = 'blues', col?: { name: string } | null): string {
   const m = ctx.opt<string>('colormap');
-  return m && m !== 'auto' ? m : fallback;
+  if (m && m !== 'auto') return m;
+  return (fallback === 'blues' && col && autoColormap(col.name)) || fallback;
 }
 
 /** colour of a category label, honouring dashboard-wide fixed colours */
-export function labelColor(th: ChartTheme, column: string, labelText: string, slot: number): string {
-  return th.fixed?.[column]?.[labelText] ?? catColor(th, slot);
+export function labelColor(th: ChartTheme, column: string, labelText: string, slot: number, labels?: string[]): string {
+  return th.fixed?.[column]?.[labelText] ?? (labels ? domainColors(th, column, labels)?.[labelText] : undefined) ?? catColor(th, slot);
 }
 
 export function catColor(th: ChartTheme, k: number): string {
@@ -710,6 +715,30 @@ export function lutColor(map: string, t: number): string {
   return `rgb(${lut[k]},${lut[k + 1]},${lut[k + 2]})`;
 }
 
+const INK_DARK = '#16191d';
+function inkFor(r: number, gr: number, b: number): string {
+  const lin = (c: number) => ((c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  // 0.2 is where white and near-black give the same contrast; pick the stronger one
+  return 0.2126 * lin(r) + 0.7152 * lin(gr) + 0.0722 * lin(b) < 0.2 ? '#fff' : INK_DARK;
+}
+
+/** Label ink that reads on a colour-map cell: white on dark steps, near-black on light ones. */
+export function lutInk(map: string, t: number): string {
+  const lut = colormap(map);
+  const k = Math.min(255, Math.max(0, Math.round((isNum(t) ? t : 0) * 255))) * 3;
+  return inkFor(lut[k], lut[k + 1], lut[k + 2]);
+}
+
+/** Label ink for text on a filled mark (#rgb, #rrggbb or rgb()/rgba()). */
+export function inkOn(fill: string): string {
+  let m = /^#([0-9a-f]{6})/i.exec(fill);
+  if (m) { const n = parseInt(m[1], 16); return inkFor(n >> 16, (n >> 8) & 255, n & 255); }
+  m = /^#([0-9a-f]{3})$/i.exec(fill);
+  if (m) { const [r, gr, b] = [...m[1]].map((c) => parseInt(c + c, 16)); return inkFor(r, gr, b); }
+  const p = /rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/.exec(fill);
+  return p ? inkFor(+p[1], +p[2], +p[3]) : '#fff';
+}
+
 /**
  * Colour role: categories in fixed slot order (by label order of the column, so colour follows
  * the entity whatever the filter), the 9th+ category folds into "Other"; numbers and dates on a
@@ -718,7 +747,7 @@ export function lutColor(map: string, t: number): string {
 export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, map = 'blues'): Colorer {
   const th = ctx.theme;
   const base = fallback ?? th.cat[0];
-  map = seqMap(ctx, map);
+  map = seqMap(ctx, map, c?.kind === 'num' ? c : null);
   if (!c) return { of: () => base, legend: [], gradient: null, code: () => -1 };
   if (c.kind === 'cat') {
     const present = new Set<number>();
@@ -727,8 +756,10 @@ export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, 
       if (v >= 0) present.add(v);
     }
     const codes = [...present].sort((a, b) => a - b);
-    // fixed colours (dashboard-wide) first; the other categories take the remaining slots in order
-    const fixed = th.fixed?.[c.name];
+    // fixed colours (dashboard-wide) first, then domain colours (fluids, lithology); the other
+    // categories take the remaining slots in order
+    const dom = domainColors(th, c.name, c.labels!);
+    const fixed = dom || th.fixed?.[c.name] ? { ...dom, ...th.fixed?.[c.name] } : undefined;
     const color = new Map<number, string>();
     const used = new Set<string>();
     if (fixed) c.labels!.forEach((lab, code) => {

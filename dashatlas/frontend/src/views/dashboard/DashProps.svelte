@@ -6,7 +6,7 @@
 <script lang="ts">
   import { LAYOUTS, dash } from '$lib/dash/model.svelte';
   import { data } from '$lib/data/store.svelte';
-  import { HUES, PALETTES, chartTheme, fixedCss } from '$lib/charts/colors';
+  import { DEFAULT_PALETTE, HUES, PALETTES, chartTheme, fixedCss, paletteHues } from '$lib/charts/colors';
   import { fdate, fnum } from '$lib/plots/kit';
   import { app } from '$lib/state/app.svelte';
   import Select from '$lib/ui/Select.svelte';
@@ -21,7 +21,7 @@
   };
 
   const th = $derived((void app.theme, chartTheme()));
-  const cur = $derived(dash.doc.palette ?? 'atlas');
+  const cur = $derived(dash.doc.palette ?? DEFAULT_PALETTE);
 
   // category columns over all datasets, by name
   const catCols = $derived.by(() => {
@@ -81,12 +81,14 @@
     <legend>Colour theme</legend>
     <div class="themes" role="radiogroup" aria-label="Colour theme">
       {#each PALETTES as p (p.id)}
-        <button role="radio" aria-checked={cur === p.id} class:on={cur === p.id} onclick={() => dash.setDoc({ palette: p.id === 'atlas' ? undefined : p.id })} data-palette={p.id}>
-          <span class="sw">{#each p.order.slice(0, 6) as k (k)}<i style:background={th.cat[k]}></i>{/each}</span>
+        {@const hues = paletteHues(th, p.id)}
+        <button role="radio" aria-checked={cur === p.id} class:on={cur === p.id} onclick={() => dash.setDoc({ palette: p.id === DEFAULT_PALETTE ? undefined : p.id })} data-palette={p.id}>
+          <span class="sw">{#each p.order.slice(0, 6) as k (k)}<i style:background={hues[k]}></i>{/each}</span>
           <span>{p.label}</span>
         </button>
       {/each}
     </div>
+    <Toggle label="Domain colours (gas red, oil green, water blue; lithology)" checked={dash.doc.semantic !== false} onchange={(v) => dash.setDoc({ semantic: v ? undefined : false })} />
   </fieldset>
 
   <fieldset>
@@ -97,14 +99,14 @@
         {#each labels as l (l)}
           {@const fixed = dash.doc.colors?.[colorCol]?.[l]}
           <li>
-            <button class="chip" class:auto={!fixed} style:background={fixed ? fixedCss(th, th.cat, fixed) : 'transparent'} aria-label="Colour of {l}" onclick={() => (picking = picking === l ? null : l)}></button>
+            <button class="chip" class:auto={!fixed} style:background={fixed ? fixedCss(th, paletteHues(th, dash.doc.palette), fixed) : 'transparent'} aria-label="Colour of {l}" onclick={() => (picking = picking === l ? null : l)}></button>
             <span>{l}</span>
             {#if fixed}<small>{fixed}</small>{/if}
           </li>
           {#if picking === l}
             <li class="pick">
               {#each HUES as h, k (h)}
-                <button class="chip" style:background={th.cat[k]} aria-label={h} title={h} onclick={() => ((picking = null), dash.setColor(colorCol, l, h))}></button>
+                <button class="chip" style:background={paletteHues(th, dash.doc.palette)[k]} aria-label={h} title={h} onclick={() => ((picking = null), dash.setColor(colorCol, l, h))}></button>
               {/each}
               <button class="txt" onclick={() => ((picking = null), dash.setColor(colorCol, l, null))}>Auto</button>
             </li>

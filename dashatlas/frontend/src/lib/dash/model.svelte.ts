@@ -107,8 +107,10 @@ export interface DashDoc {
   pages: Page[];
   calc?: CalcDef[];
   filters?: Filter[];
-  /** palette theme (one per dashboard; see PALETTES) */
+  /** palette theme (one per dashboard; see PALETTES; none = Basin) */
   palette?: string;
+  /** domain colours for fluids, lithology and well type (default on; false = palette only) */
+  semantic?: boolean;
   /** fixed colours of categories, dashboard-wide: column -> label -> hue name or #hex */
   colors?: Record<string, Record<string, string>>;
   /** app projects the dashboard's data comes from (opened on load) */
@@ -561,7 +563,7 @@ class Dash {
   }
 
   /** dashboard-level settings (name, description, palette, fixed colours) */
-  setDoc(patch: Partial<Pick<DashDoc, 'name' | 'description' | 'palette' | 'colors'>>) {
+  setDoc(patch: Partial<Pick<DashDoc, 'name' | 'description' | 'palette' | 'semantic' | 'colors'>>) {
     this.snap();
     Object.assign(this.doc, patch);
   }

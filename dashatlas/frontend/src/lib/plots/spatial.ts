@@ -213,7 +213,7 @@ function buildMap(ctx: PlotCtx): Model {
   const rows = x && y ? validRows(ctx.rows, x, y) : new Int32Array(0);
   const col = colorer(ctx, cc);
   const grid = gx && gy && gv && s2 ? gridOf(s2.rows, gx, gy, gv) : null;
-  const gmap = seqMap(ctx, ctx.opt<string>('gridmap') || 'blues');
+  const gmap = seqMap(ctx, ctx.opt<string>('gridmap') || 'blues', gv);
   const showContours = ctx.opt<boolean>('contours') ?? true;
   const img = grid ? gridImage(grid, gmap, grid.lo, grid.hi) : null;
   const step = grid ? (ctx.opt<number>('interval') || niceStep(grid.hi - grid.lo)) : 1;
@@ -377,7 +377,7 @@ function buildContour(ctx: PlotCtx): Model {
   const th = ctx.theme;
   const grid = gridOf(ctx.rows, x, y, v);
   if (!grid) return need('x and y do not form a regular grid');
-  const map = seqMap(ctx);
+  const map = seqMap(ctx, 'blues', v);
   const step = ctx.opt<number>('interval') || niceStep(grid.hi - grid.lo, 10);
   const bands = gridContours(grid, step);
   const lut = colormap(map);
@@ -522,7 +522,7 @@ function buildScene3D(ctx: PlotCtx): Model {
   // surface, decimated to <= 90 x 90 quads
   const grid = gx && gy && gz && s2 ? gridOf(s2.rows, gx, gy, gz) : null;
   const gcol = grid && gc && gc !== gz ? gridOf(s2!.rows, gx!, gy!, gc) : grid;
-  const map = seqMap(ctx);
+  const map = seqMap(ctx, 'blues', gc ?? gz);
   const lut = colormap(map);
   const groups = new Map<number, number[]>();
   for (const r of rows) {

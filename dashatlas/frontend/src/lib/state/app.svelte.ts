@@ -38,12 +38,17 @@ class AppState {
   host = $state<'pywebview' | 'webview2' | null>(null);
   view = $state<ViewId>('dashboard');
   theme = $state<'light' | 'dark'>(initialTheme());
+  /** neutral tint of the open dashboard's palette (warm, cool, neutral); charts re-read colours when it changes */
+  tint = $state<'warm' | 'cool' | 'neutral'>('warm');
   /** bumps when the dataset catalog changes (queries re-send) */
   generation = $state(0);
   info = $state.raw<AppInfo | null>(null);
 
   constructor() {
-    if (typeof document !== "undefined") document.documentElement.dataset.theme = this.theme;
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.theme = this.theme;
+      document.documentElement.dataset.tint = this.tint; // the default palette's (Basin) neutrals until a dashboard sets its own
+    }
   }
 
   setTheme(t: 'light' | 'dark') {

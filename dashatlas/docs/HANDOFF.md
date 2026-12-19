@@ -34,23 +34,27 @@ Standing rules:
 | 4c | Plot design review: refreshed visual language in `kit.ts` (axis titles, grid rules, direct labels, marker density, filled cell maps) | dca730f |
 | 4d | Canvas freedom: page layouts free / packed / layered (+ fit to window), sections that carry tiles, headings, live text `{{sum(col)}}`, images, tile frames / title bars / locks, multi-select, align, nudge, copy / paste, right-click menu; `tests/e2e/canvas.mjs` | c94edc7 |
 | 4e | Agent layer: canvas ops for all of the above, `find` (reuse -> template -> new), app visuals, custom plot type (spec of point/line/area/bar/rect/text/rule layers), CLI `python -m dashatlas canvas`, skill, render; assistant providers (Copilot SDK, scripted), service, endpoints | ff91b59, 6d69fa3, 71610f4 |
-| 4h | Template sweep fixes (part of run 3): probability plot clipped to its area and reaching the data's tails, category labels on two staggered rows when they do not fit, formation-top labels spaced wider, many-series line legend folds to "Other", `DASHATLAS_INDEX` env for e2e/render against a side bundle | (this commit) |
+| 5a | Plot round 2, colours: palettes v2 (**Basin** default, Jewel, Atlas + re-orders; each with its own warm / cool / neutral tint of page and inks), **domain colours** (gas red, oil green, water blue, injection light blue, condensate orange, neutral grey for unknown / exploration; lithology shades for facies columns) with a dashboard toggle and `set_theme(domain_colors=)`, **auto colour maps** by property (depth, water, gas, oil, porosity, perm / pressure), label ink picked from the fill's luminance, heat-map labels with one shared precision | (this commit) |
+| 4h | Template sweep fixes (part of run 3): probability plot clipped to its area and reaching the data's tails, category labels on two staggered rows when they do not fit, formation-top labels spaced wider, many-series line legend folds to "Other", `DASHATLAS_INDEX` env for e2e/render against a side bundle | 0be989e |
 | 4g | Blind-test run 2 fixes: `peek`, bins by width / anchor, bare-word args, KPI change chip, filter marker, producer / injector type, assistant opens sources | 1f1db8e |
 | 4f | Blind-test run 1 fixes: per-tile `where` filters, KPI formats and distinct, axis titles and legend off on every plot, persistent sources, atomic batch, `describe_widget`, calc kinds and natural labels, bin centres, bar colours, assistant panel | 7945c73 |
 | 4b | Whole-app tiles removed. **Visuals from apps**: `source_visuals(app, sample)` opens a SimAtlas / LogAtlas project once and returns plot specs on its datasets; palette "From apps"; `doc.sources` reopened by `dashboard_load`; example `from-apps` | (DashAtlas 5) |
 
 ## In progress / next, in order
 
-0. **Plot round 2: WAITING FOR THE USER'S GO-AHEAD** (user, 2026-12-19: research new plot types first, then a deep review of the
-   plot look and colours that covers the new types; "wait for my go ahead").
-   - The research and the proposal are in `docs/plot-review-proposal.md`:
-     - tier 1–3 new plots;
-     - the look review (why the plots feel generic);
-     - the L1–L9 changes and the open choices (palette, font).
-   - Look test:
-     - the same 12 plots rendered in the current look, "Basin" and "Jewel", using a bundle copy with CSS overrides and `DASHATLAS_INDEX`;
-     - a palette swap alone changes little: domain colours, restraint, marks and tile anatomy matter more.
-   - Build nothing from it until the user approves.
+0. **Plot round 2: APPROVED, IN PROGRESS** (user, 2026-12-19: "Go with your recommendation. Colors could also be an option?").
+   - Plan and research: `docs/plot-review-proposal.md` (tier 1–3 new plots, look review, L1–L9).
+   - Order of work, as approved:
+     1. Restyle the existing plots. Done: L1 domain colours, L2 auto colour maps, L8 palettes (row 5a).
+        Next: L4 marks (area fill at reduced opacity with a top line, thinner bars with 2 px gaps and 4 px rounded data ends,
+        point alpha by density), L5 tile anatomy (title 13 px / 600, optional subtitle, tabular numerals in HTML),
+        L6 chrome (quieter y-only grid, hairline cards).
+     2. Tier-1 new plots: typewell, pareto, section (gun barrel), vpc, daysdepth, shf, bullet, ridgeline, dumbbell, cashflow;
+        trellis for every plot; table in-cell bars / sparklines. Then `npm run catalog`, `find` synonyms, skill, docs.
+     3. L3 highlight, L7 annotations, L9 well symbols.
+   - Colours stay a user choice: palette per dashboard (Basin / Jewel / Atlas and re-orders) and the domain-colours toggle.
+     System font with tabular numerals.
+   - Look test: `look.json` mock of 12 tiles, rendered with `dashatlas canvas look.json render`; compare before and after each step.
 
 1. **AI / agent layer (task 14): ACTIVE again** (user, 2026-12-19: "its key that all this is exposed to the agent").
    The user wants agents to follow the order **reuse an app's visual -> use a library plot as a template -> make a new custom plot**.

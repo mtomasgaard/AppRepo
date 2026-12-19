@@ -27,11 +27,13 @@
     still?: boolean;
     /** the dashboard's palette theme and fixed category colours */
     palette?: string | null;
+    /** domain colours (fluids, lithology, well type) on */
+    semantic?: boolean;
     colors?: Record<string, Record<string, string>> | null;
     /** the tile's own filters, on top of the shared ones */
     where?: Filter[];
   }
-  let { def, dataset, bind, opts = {}, dataset2, bind2 = {}, limit = false, still = false, palette = null, colors = null, where = undefined }: Props = $props();
+  let { def, dataset, bind, opts = {}, dataset2, bind2 = {}, limit = false, still = false, palette = null, colors = null, semantic = true, where = undefined }: Props = $props();
 
   let canvas = $state<HTMLCanvasElement>();
   let w = $state(0);
@@ -95,7 +97,7 @@
     if (missing.length) return { draw() {}, empty: `Bind ${missing.map((r) => r.label.toLowerCase()).join(', ')}` };
     if (names(bind).some((n) => !data.col(dataset, n))) return null; // loading
     if (dataset2 && names(bind2).some((n) => !data.col(dataset2!, n))) return null;
-    const base = themed(chartTheme(), palette, colors);
+    const base = themed(chartTheme(), palette, colors, semantic);
     const look = lookOf(opts);
     const theme = look ? { ...base, look } : base;
     const defaults = Object.fromEntries((def.options ?? []).map((o) => [o.key, o.default]));

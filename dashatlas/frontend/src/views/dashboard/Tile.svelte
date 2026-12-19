@@ -75,7 +75,7 @@
   <div class="body">
     {#if w.kind === 'plot'}
       {#if def && w.dataset}
-        <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} palette={dash.doc.palette} colors={dash.doc.colors} where={w.where} />
+        <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} palette={dash.doc.palette} colors={dash.doc.colors} semantic={dash.doc.semantic !== false} where={w.where} />
       {:else}
         <div class="msg">{w.plot ? `Unknown plot “${w.plot}”` : 'Choose a plot type'}</div>
       {/if}
