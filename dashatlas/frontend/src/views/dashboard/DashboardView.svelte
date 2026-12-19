@@ -10,6 +10,7 @@
   import Icon from '$lib/ui/Icon.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
   import Canvas from './Canvas.svelte';
+  import GroupProps from './GroupProps.svelte';
   import Tile from './Tile.svelte';
   import Palette from './Palette.svelte';
   import WidgetProps from './WidgetProps.svelte';
@@ -25,6 +26,8 @@
   let note = $state<string | null>(null);
 
   const sel = $derived(dash.widget(dash.selected));
+  const many = $derived(dash.selection.length > 1);
+  let scrollH = $state(800);
   const maxed = $derived(dash.widget(dash.maxed));
 
   async function save() {
@@ -53,9 +56,27 @@
     } else if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       void save();
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && dash.edit && dash.selected) {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && dash.edit && dash.selection.length) {
       e.preventDefault();
-      dash.remove(dash.selected);
+      dash.removeMany([...dash.selection]);
+    } else if (dash.edit && mod && e.key.toLowerCase() === 'c' && dash.selection.length) {
+      const ts = window.getSelection();
+      if (ts && !ts.isCollapsed && ts.toString().trim()) return; // copying text from a tile
+      e.preventDefault();
+      dash.copy();
+    } else if (dash.edit && mod && e.key.toLowerCase() === 'v' && dash.canPaste) {
+      e.preventDefault();
+      dash.paste();
+    } else if (dash.edit && mod && e.key.toLowerCase() === 'd' && dash.selected) {
+      e.preventDefault();
+      dash.duplicate(dash.selected);
+    } else if (dash.edit && mod && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      dash.selection = dash.cur.widgets.map((w) => w.id);
+    } else if (dash.edit && dash.selection.length && e.key.startsWith('Arrow') && !dash.maxed) {
+      e.preventDefault();
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0];
+      dash.nudge(d[0], d[1], e.shiftKey);
     } else if (e.key === 'Escape') {
       if (dash.maxed) dash.maxed = null;
       else if (data.marking) data.clearMarking();
@@ -141,15 +162,18 @@
           <Tile w={maxed} />
         </div>
       {:else}
-        <div class="scroll">
-          <Canvas />
+        <div class="scroll" bind:clientHeight={scrollH}>
+          <Canvas viewH={scrollH - 24} />
         </div>
       {/if}
     </div>
     {#if dash.edit}
       <aside class="props" aria-label="Properties">
         <div class="ph">
-          {#if sel}
+          {#if many}
+            <b>{dash.selection.length} tiles</b>
+            <IconButton icon="x" size="sm" label="Done" onclick={() => (dash.selected = null)} />
+          {:else if sel}
             <b>{sel.kind === 'plot' ? 'Plot' : sel.kind[0].toUpperCase() + sel.kind.slice(1)}</b>
             <IconButton icon="x" size="sm" label="Done" onclick={() => (dash.selected = null)} />
           {:else}
@@ -157,7 +181,9 @@
           {/if}
         </div>
         <div class="pb">
-          {#if sel}
+          {#if many}
+            <GroupProps />
+          {:else if sel}
             {#key sel.id}<WidgetProps w={sel} />{/key}
           {:else}
             <DashProps />

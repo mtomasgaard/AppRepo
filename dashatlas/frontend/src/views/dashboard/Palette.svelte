@@ -11,13 +11,22 @@
   import Glyph from '$lib/plots/Glyph.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
 
-  const KINDS: { kind: WidgetKind; label: string; icon: IconName }[] = [
-    { kind: 'text', label: 'Text', icon: 'text' },
-    { kind: 'kpi', label: 'KPI', icon: 'kpi' },
-    { kind: 'table', label: 'Table', icon: 'table' },
-    { kind: 'crosstab', label: 'Cross table', icon: 'gridqc' },
-    { kind: 'filter', label: 'Filters', icon: 'filter' },
+  const KINDS: { kind?: WidgetKind; preset?: 'heading' | 'dyntext'; label: string; icon: IconName; tip: string }[] = [
+    { preset: 'heading', label: 'Heading', icon: 'heading', tip: 'A page title without a card' },
+    { kind: 'text', label: 'Text', icon: 'text', tip: 'Markdown notes' },
+    { preset: 'dyntext', label: 'Live text', icon: 'dyntext', tip: 'A sentence with values from the data, e.g. {{sum(cum_oil)}}' },
+    { kind: 'kpi', label: 'KPI', icon: 'kpi', tip: 'A headline number' },
+    { kind: 'table', label: 'Table', icon: 'table', tip: 'Rows of a dataset' },
+    { kind: 'crosstab', label: 'Cross table', icon: 'gridqc', tip: 'A value across two categories' },
+    { kind: 'filter', label: 'Filters', icon: 'filter', tip: 'Checklists and range sliders' },
+    { kind: 'image', label: 'Image', icon: 'image', tip: 'A logo, schematic or photo' },
+    { kind: 'section', label: 'Section', icon: 'panel', tip: 'A background panel to group tiles' },
   ];
+  function addOne(k: (typeof KINDS)[number]) {
+    if (k.preset === 'heading') return dash.addHeading();
+    if (k.preset === 'dyntext') return dash.addDynamicText();
+    if (k.kind) return dash.addKind(k.kind);
+  }
   let q = $state('');
   const groups = $derived(
     byGroup()
@@ -60,8 +69,8 @@
 
 <aside class="pal" aria-label="Add to the page">
   <div class="kinds">
-    {#each KINDS as k (k.kind)}
-      <button draggable="true" ondragstart={(e) => drag(e, { kind: k.kind })} onclick={() => dash.addKind(k.kind)} data-add-kind={k.kind}>
+    {#each KINDS as k (k.label)}
+      <button draggable="true" ondragstart={(e) => drag(e, k.preset ? { preset: k.preset } : { kind: k.kind })} onclick={() => addOne(k)} title={k.tip} data-add-kind={k.preset ?? k.kind}>
         <Icon name={k.icon} size={16} />
         <span>{k.label}</span>
       </button>

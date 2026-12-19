@@ -104,3 +104,54 @@ export function rowsOf(ds: string, limit = false): Int32Array {
   }
   return rows;
 }
+
+/** read an image file as a data URI (over 4 MB is refused: the dashboard file carries it) */
+export function readImage(f: File, done: (uri: string) => void, fail: (msg: string) => void) {
+  if (!f.type.startsWith('image/')) return fail('Not an image file');
+  if (f.size > 4 * 1024 * 1024) return fail('Images up to 4 MB');
+  const r = new FileReader();
+  r.onload = () => done(String(r.result));
+  r.onerror = () => fail('Could not read the file');
+  r.readAsDataURL(f);
+}
+
+// ------------------------------------------------------------------ live text
+/** `{{agg(column)}}`, `{{count()}}`, `{{all()}}`, `{{marked()}}` in text */
+export const LIVE = /\{\{\s*([a-z]+)\s*\(\s*([^)]*?)\s*\)\s*\}\}/gi;
+export const LIVE_FUNCS = ['sum', 'mean', 'median', 'min', 'max', 'last', 'count', 'distinct', 'all', 'marked'] as const;
+
+/** columns that the live values of `src` read */
+export function liveColumns(src: string): string[] {
+  const out = new Set<string>();
+  for (const m of src.matchAll(LIVE)) if (m[2]) out.add(m[2]);
+  return [...out];
+}
+
+/** `src` with its live values filled in from the filtered rows of `ds` (marked only with `limit`) */
+export function fillLive(src: string, ds: string | undefined, limit = false): string {
+  if (!src.includes('{{')) return src;
+  return src.replace(LIVE, (_all, fn: string, name: string) => {
+    const f = fn.toLowerCase();
+    if (!ds || !data.meta(ds)) return '–';
+    if (f === 'all') return fnum(data.meta(ds)!.rows);
+    if (f === 'marked') {
+      const m = data.markedMask(ds);
+      let n = 0;
+      if (m) for (let i = 0; i < m.length; i++) n += m[i];
+      return fnum(n);
+    }
+    const rows = rowsOf(ds, limit);
+    if (f === 'count' && !name) return fnum(rows.length);
+    const c = data.col(ds, name);
+    if (!c) return data.columnMeta(ds, name) ? '…' : `⚠ ${name}`;
+    if (f === 'distinct' || (c.kind === 'cat' && f === 'count')) {
+      const s = new Set<number>();
+      for (let k = 0; k < rows.length; k++) if (c.data[rows[k]] >= 0) s.add(c.data[rows[k]]);
+      return fnum(s.size);
+    }
+    if (c.kind === 'cat') return `⚠ ${f}(${name})`;
+    const v = aggregate(c, rows, f);
+    if (!Number.isFinite(v)) return '–';
+    return c.kind === 'date' ? fdate(v) : fnum(v);
+  });
+}

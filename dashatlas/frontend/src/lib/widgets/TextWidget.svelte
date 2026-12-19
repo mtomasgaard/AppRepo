@@ -1,12 +1,30 @@
 <!--
   Text box with light markdown (#, ##, ### headings, **bold**, *italic*, `code`, - bullets,
-  1. numbered lists). Double-click to edit in place while the dashboard is in edit mode.
+  1. numbered lists) and live values from its dataset that follow the filters:
+  {{sum(cum_oil)}}, {{mean(phi)}}, {{max(date)}}, {{count()}}, {{distinct(well)}}, {{marked()}}.
+  Size (s, m, l, xl), alignment and vertical placement are options. Double-click to edit in
+  place while the dashboard is in edit mode.
 -->
 <script lang="ts">
   import { dash, type Widget } from '$lib/dash/model.svelte';
-  import { md } from './common';
+  import { data } from '$lib/data/store.svelte';
+  import { ensureFor, fillLive, liveColumns, md } from './common';
 
   let { w }: { w: Widget } = $props();
+  const src = $derived(w.text ?? '');
+  const cols = $derived(liveColumns(src));
+  $effect(() => {
+    if (src.includes('{{')) ensureFor(w.dataset, cols);
+  });
+  const html = $derived.by(() => {
+    void data.version;
+    void data.filters;
+    void data.marking;
+    return md(fillLive(src, w.dataset, !!w.limit));
+  });
+  const size = $derived((w.opts?.size as string) ?? 'm');
+  const align = $derived((w.opts?.align as string) ?? 'left');
+  const valign = $derived((w.opts?.valign as string) ?? 'top');
   let editing = $state(false);
   let draft = $state('');
 
@@ -38,8 +56,8 @@
   ></textarea>
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="md" ondblclick={start} class:hint={dash.edit} data-text>
-    {@html md(w.text ?? '')}
+  <div class="md s-{size} v-{valign}" style:text-align={align} ondblclick={start} class:hint={dash.edit} data-text>
+    <div class="in">{@html html}</div>
   </div>
 {/if}
 
@@ -55,6 +73,44 @@
   }
   .md.hint {
     cursor: text;
+  }
+  .md.v-middle,
+  .md.v-bottom {
+    display: flex;
+    flex-direction: column;
+  }
+  .md.v-middle {
+    justify-content: center;
+  }
+  .md.v-bottom {
+    justify-content: flex-end;
+  }
+  .md.s-s {
+    font-size: var(--fs-sm);
+  }
+  .md.s-l {
+    font-size: var(--fs-md);
+  }
+  .md.s-l :global(h1) {
+    font-size: 26px;
+    letter-spacing: -0.015em;
+  }
+  .md.s-l :global(h2) {
+    font-size: 19px;
+  }
+  .md.s-xl {
+    font-size: 17px;
+  }
+  .md.s-xl :global(h1) {
+    font-size: 34px;
+    letter-spacing: -0.02em;
+  }
+  .md.s-xl :global(h2) {
+    font-size: 24px;
+  }
+  .md :global(b) {
+    color: var(--ink);
+    font-weight: 650;
   }
   .md :global(h1) {
     font-size: var(--fs-xl);

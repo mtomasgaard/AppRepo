@@ -12,7 +12,7 @@
   import NumberField from '$lib/ui/NumberField.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
-  import { AGGS, names } from '$lib/widgets/common';
+  import { AGGS, names, readImage } from '$lib/widgets/common';
 
   let { w }: { w: Widget } = $props();
   const def = $derived(w.kind === 'plot' && w.plot ? PLOTS[w.plot] : undefined);
@@ -33,6 +33,9 @@
   $effect(() => {
     title = w.title ?? '';
   });
+  const frame = $derived(w.frame ?? (w.kind === 'section' ? 'flat' : 'card'));
+  let imgErr = $state<string | null>(null);
+  let file = $state<HTMLInputElement>();
 </script>
 
 <div class="wp" data-props={w.id}>
@@ -43,9 +46,9 @@
 
   <fieldset class="grid4">
     <legend>Size and position</legend>
-    <NumberField label="W" value={w.w} min={2} max={COLS} step={1} onchange={(v) => v && dash.place(w.id, w.x, w.y, v, w.h)} />
-    <NumberField label="H" value={w.h} min={2} max={80} step={1} onchange={(v) => v && dash.place(w.id, w.x, w.y, w.w, v)} />
-    <NumberField label="X" value={w.x} min={0} max={COLS - 2} step={1} onchange={(v) => v !== null && dash.place(w.id, v, w.y)} />
+    <NumberField label="W" value={w.w} min={1} max={COLS} step={1} onchange={(v) => v && dash.place(w.id, w.x, w.y, v, w.h)} />
+    <NumberField label="H" value={w.h} min={1} max={120} step={1} onchange={(v) => v && dash.place(w.id, w.x, w.y, w.w, v)} />
+    <NumberField label="X" value={w.x} min={0} max={COLS - 1} step={1} onchange={(v) => v !== null && dash.place(w.id, v, w.y)} />
     <NumberField label="Y" value={w.y} min={0} step={1} onchange={(v) => v !== null && dash.place(w.id, w.x, v)} />
   </fieldset>
 
@@ -53,7 +56,7 @@
     <Select label="Plot type" value={w.plot ?? ''} options={plotOptions} onchange={(v) => dash.setPlot(w.id, v)} />
   {/if}
 
-  {#if w.kind !== 'text'}
+  {#if w.kind !== 'text' && w.kind !== 'image' && w.kind !== 'section'}
     <Select label="Dataset" value={w.dataset ?? ''} options={dsOptions} onchange={(v) => dash.setDataset(w.id, v)} />
   {/if}
 
@@ -126,7 +129,58 @@
       <span>Text (markdown)</span>
       <textarea rows="8" value={w.text ?? ''} onchange={(e) => dash.update(w.id, { text: e.currentTarget.value })}></textarea>
     </label>
+    <fieldset>
+      <legend>Text style</legend>
+      <Segmented label="Size" hideLabel={false} size="sm" value={String(w.opts?.size ?? 'm')} options={[{ value: 's', label: 'S' }, { value: 'm', label: 'M' }, { value: 'l', label: 'L' }, { value: 'xl', label: 'XL' }]} onchange={(v) => dash.setOpt(w.id, 'size', v)} />
+      <Segmented label="Align" hideLabel={false} size="sm" value={String(w.opts?.align ?? 'left')} options={[{ value: 'left', label: 'Left' }, { value: 'center', label: 'Centre' }, { value: 'right', label: 'Right' }]} onchange={(v) => dash.setOpt(w.id, 'align', v)} />
+      <Segmented label="Vertical" hideLabel={false} size="sm" value={String(w.opts?.valign ?? 'top')} options={[{ value: 'top', label: 'Top' }, { value: 'middle', label: 'Middle' }, { value: 'bottom', label: 'Bottom' }]} onchange={(v) => dash.setOpt(w.id, 'valign', v)} />
+    </fieldset>
+    <fieldset>
+      <legend>Live values</legend>
+      <Select label="From dataset" value={w.dataset ?? ''} options={[NONE, ...dsOptions]} onchange={(v) => dash.update(w.id, { dataset: v || undefined })} />
+      <p class="help">Write <code>{'{{sum(column)}}'}</code>, <code>{'{{mean(…)}}'}</code>, <code>{'{{max(…)}}'}</code>, <code>{'{{count()}}'}</code>, <code>{'{{distinct(…)}}'}</code> or <code>{'{{marked()}}'}</code>: they follow the filters.</p>
+      {#if w.dataset}
+        <div class="cols">
+          {#each data.columns(w.dataset).slice(0, 40) as c (c.name)}
+            <button class="col" title="Insert {c.kind === 'cat' ? 'distinct' : 'sum'}({c.name})" onclick={() => dash.update(w.id, { text: `${w.text ?? ''}${(w.text ?? '').endsWith(' ') || !(w.text ?? '') ? '' : ' '}{{${c.kind === 'cat' ? 'distinct' : c.kind === 'date' ? 'max' : 'sum'}(${c.name})}}` })}>{c.name}</button>
+          {/each}
+        </div>
+      {/if}
+    </fieldset>
+  {:else if w.kind === 'image'}
+    <fieldset>
+      <legend>Image</legend>
+      <div class="imgrow">
+        <button class="btn" onclick={() => file?.click()}>{w.image ? 'Replace image' : 'Choose image'}</button>
+        {#if w.image}<button class="btn" onclick={() => dash.update(w.id, { image: undefined })}>Remove</button>{/if}
+      </div>
+      <input bind:this={file} type="file" accept="image/*" hidden onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) readImage(f, (uri) => ((imgErr = null), dash.update(w.id, { image: uri })), (m) => (imgErr = m)); }} />
+      {#if imgErr}<p class="err">{imgErr}</p>{/if}
+      <label class="f"><span>Or a link</span><input type="text" placeholder="https://… or data:image/…" value={w.image?.startsWith('data:') ? '' : (w.image ?? '')} onchange={(e) => dash.update(w.id, { image: e.currentTarget.value.trim() || undefined })} /></label>
+      <Segmented label="Fit" hideLabel={false} size="sm" value={String(w.opts?.fit ?? 'contain')} options={[{ value: 'contain', label: 'Whole image' }, { value: 'cover', label: 'Fill tile' }]} onchange={(v) => dash.setOpt(w.id, 'fit', v)} />
+    </fieldset>
+  {:else if w.kind === 'section'}
+    <label class="f">
+      <span>Note under the heading</span>
+      <textarea rows="2" value={w.text ?? ''} onchange={(e) => dash.update(w.id, { text: e.currentTarget.value || undefined })}></textarea>
+    </label>
+    <p class="help">Tiles placed on a section move with it.</p>
   {/if}
+
+  <fieldset>
+    <legend>Appearance</legend>
+    <Segmented label="Frame" hideLabel={false} size="sm" value={frame} options={[{ value: 'card', label: 'Card' }, { value: 'flat', label: 'Flat' }, { value: 'none', label: 'None' }]} onchange={(v) => dash.update(w.id, { frame: v })} />
+    {#if w.kind !== 'section'}
+      <Toggle label="Title bar" checked={!w.hideTitle} onchange={(v) => dash.update(w.id, { hideTitle: !v || undefined })} />
+    {/if}
+    <Toggle label="Locked in place" checked={!!w.locked} onchange={(v) => dash.update(w.id, { locked: v || undefined })} />
+    {#if dash.layout === 'layered'}
+      <div class="imgrow">
+        <button class="btn" onclick={() => dash.order(w.id, 'front')}>Bring to front</button>
+        <button class="btn" onclick={() => dash.order(w.id, 'back')}>Send to back</button>
+      </div>
+    {/if}
+  </fieldset>
 
   {#if w.kind === 'plot' || w.kind === 'table' || w.kind === 'kpi' || w.kind === 'crosstab'}
     <Toggle label="Only marked rows" checked={!!w.limit} onchange={(v) => dash.update(w.id, { limit: v })} />
@@ -183,5 +237,55 @@
   textarea {
     resize: vertical;
     font-family: var(--font-mono);
+  }
+  .help {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--ink-2);
+    line-height: 1.5;
+  }
+  .help code {
+    font-family: var(--font-mono);
+    background: var(--surface-2);
+    padding: 0 3px;
+    border-radius: 3px;
+  }
+  .cols {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-height: 120px;
+    overflow: auto;
+  }
+  .col,
+  .btn {
+    all: unset;
+    cursor: pointer;
+    font-size: var(--fs-xs);
+    padding: 2px 7px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--ink-2);
+  }
+  .btn {
+    border-radius: var(--radius-sm);
+    padding: 4px 10px;
+    font-size: var(--fs-sm);
+    color: var(--ink);
+  }
+  .col:hover,
+  .btn:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+  .imgrow {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .err {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--status-critical);
   }
 </style>

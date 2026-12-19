@@ -2,7 +2,10 @@
  * The dashboard document and its editing operations.
  *
  * A dashboard is pages of widgets on a 24-column grid (x, y, w, h in grid cells). Widgets:
- * plot (any library plot bound to a dataset), text, kpi, table, crosstab, filter. Visuals from
+ * plot (any library plot bound to a dataset), text, kpi, table, crosstab, filter, image and
+ * section (a background panel that tiles sit on). Each page has a layout mode: free (tiles stay
+ * where they are put, gaps allowed, only tiles in the way move down), packed (tiles float up) or
+ * layered (tiles may overlap; front-to-back order). Visuals from
  * LogAtlas / SimAtlas are plot widgets on their data; the document lists those `sources` so they
  * reopen with it. Calculated columns and the filter state are part of the document, so a saved
  * dashboard opens exactly as it was left.
@@ -18,7 +21,16 @@ export const COLS = 24;
 export const ROW = 30;
 export const GAP = 8;
 
-export type WidgetKind = 'plot' | 'text' | 'kpi' | 'table' | 'crosstab' | 'filter';
+export type WidgetKind = 'plot' | 'text' | 'kpi' | 'table' | 'crosstab' | 'filter' | 'image' | 'section';
+/** how a page lays its tiles out */
+export type Layout = 'free' | 'packed' | 'layered';
+export const LAYOUTS: { value: Layout; label: string }[] = [
+  { value: 'free', label: 'Free' },
+  { value: 'packed', label: 'Packed' },
+  { value: 'layered', label: 'Layered' },
+];
+/** tile chrome: card (surface and border), flat (surface only) or none (transparent) */
+export type TileFrame = 'card' | 'flat' | 'none';
 
 export interface Widget {
   id: string;
@@ -37,6 +49,16 @@ export interface Widget {
   /** show only the marked rows (details-on-demand) */
   limit?: boolean;
   text?: string;
+  /** image widgets: a data URI or URL */
+  image?: string;
+  /** chrome of the tile (default card; sections default flat) */
+  frame?: TileFrame;
+  /** no title bar (it appears on hover in edit mode, to move the tile) */
+  hideTitle?: boolean;
+  /** locked tiles do not move or resize, and other tiles flow around them */
+  locked?: boolean;
+  /** front-to-back order on layered pages (higher is in front) */
+  z?: number;
 }
 
 /** a LogAtlas / SimAtlas project whose data the dashboard uses */
@@ -64,6 +86,10 @@ export interface Page {
   id: string;
   name: string;
   widgets: Widget[];
+  /** layout mode (default free) */
+  layout?: Layout;
+  /** scale the rows so the page fits the window height (no scrolling) */
+  fit?: boolean;
 }
 
 export interface DashDoc {
@@ -105,26 +131,55 @@ export interface Box {
   y: number;
   w: number;
   h: number;
+  /** a background (section): never collides */
+  bg?: boolean;
+  /** locked: never moves */
+  pin?: boolean;
 }
 
 const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-/** gravity layout: `fixed` keeps its column and size, the others are pushed down out of its way, everything floats up */
-export function settleList(ws: Box[], fixedId?: string) {
-  const fixed = ws.find((w) => w.id === fixedId);
-  const others = ws.filter((w) => w !== fixed).sort((a, b) => a.y - b.y || a.x - b.x);
-  const placed: Box[] = [];
-  if (fixed) {
-    // float the fixed widget up as far as the widgets above it allow
-    const above = others.filter((o) => o.y + o.h <= fixed.y);
-    while (fixed.y > 0 && !above.some((p) => overlap({ ...fixed, y: fixed.y - 1 }, p))) fixed.y--;
-    placed.push(fixed);
+export const boxOf = (w: Widget): Box => ({ id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, bg: w.kind === 'section', pin: !!w.locked });
+
+/**
+ * Resolve overlaps after the `moved` boxes were put where the user wants them.
+ *   free:    the moved and locked boxes stay; a box in their way moves down just below, and so on
+ *            down the page; nothing floats up, so gaps stay where the user left them
+ *   packed:  as free, then every box floats up as far as it can (gravity)
+ *   layered: overlaps are allowed; nothing else moves
+ * Sections are backgrounds: they never push or get pushed.
+ */
+export function arrangeList(ws: Box[], mode: Layout = 'free', moved: string[] = []) {
+  for (const b of ws) b.x = Math.max(0, Math.min(COLS - b.w, b.x));
+  if (mode === 'layered') return;
+  const solid = ws.filter((b) => !b.bg);
+  const pins = solid.filter((b) => b.pin);
+  const lead = solid.filter((b) => !b.pin && moved.includes(b.id)).sort((a, b) => a.y - b.y || a.x - b.x);
+  const others = solid.filter((b) => !b.pin && !moved.includes(b.id)).sort((a, b) => a.y - b.y || a.x - b.x);
+  const placed: Box[] = [...pins];
+  const below = (w: Box) => {
+    let hit: Box | undefined;
+    while ((hit = placed.find((p) => overlap(w, p)))) w.y = hit.y + hit.h;
+  };
+  for (const f of lead) {
+    if (mode === 'packed') {
+      // float the moved box up as far as the boxes above it allow
+      const above = [...others.filter((o) => o.y + o.h <= f.y), ...placed];
+      while (f.y > 0 && !above.some((p) => overlap({ ...f, y: f.y - 1 }, p))) f.y--;
+    }
+    below(f);
+    placed.push(f);
   }
   for (const w of others) {
-    w.y = 0;
-    while (placed.some((p) => overlap(w, p))) w.y++;
+    if (mode === 'packed') w.y = 0;
+    below(w);
     placed.push(w);
   }
+}
+
+/** gravity layout (packed), kept for callers of the old name */
+export function settleList(ws: Box[], fixedId?: string) {
+  arrangeList(ws, 'packed', fixedId ? [fixedId] : []);
 }
 
 /** can a column of kind `k` fill a role of kind `role`? */
@@ -151,13 +206,17 @@ function keepFitting(b: Binding | undefined, roles: RoleDef[], ds: string | unde
 
 /** default sizes by kind (grid cells) */
 const SIZE: Record<WidgetKind, [number, number]> = {
-  plot: [8, 10], text: [8, 3], kpi: [4, 4], table: [12, 9], crosstab: [8, 8], filter: [5, 10],
+  plot: [8, 10], text: [8, 3], kpi: [4, 4], table: [12, 9], crosstab: [8, 8], filter: [5, 10], image: [6, 6], section: [12, 12],
 };
+
+/** tiles copied with Ctrl+C (any page, any dashboard of this session) */
+let clipboard: Widget[] = [];
 
 class Dash {
   doc = $state<DashDoc>(blankDoc());
   page = $state(0);
-  selected = $state<string | null>(null);
+  /** selected widget ids; the last one is the primary (its properties are shown) */
+  selection = $state<string[]>([]);
   edit = $state(true);
   dirty = $state(false);
   maxed = $state<string | null>(null);
@@ -165,6 +224,23 @@ class Dash {
   busy = $state(false);
   private past: string[] = [];
   private future: string[] = [];
+
+  get selected(): string | null {
+    return this.selection.length ? this.selection[this.selection.length - 1] : null;
+  }
+  set selected(id: string | null) {
+    this.selection = id ? [id] : [];
+  }
+  /** add or remove a widget from the selection (shift/ctrl-click) */
+  toggleSelect(id: string) {
+    this.selection = this.selection.includes(id) ? this.selection.filter((s) => s !== id) : [...this.selection, id];
+  }
+  isSelected(id: string) {
+    return this.selection.includes(id);
+  }
+  get layout(): Layout {
+    return this.cur.layout ?? 'free';
+  }
 
   get cur(): Page {
     return this.doc.pages[Math.min(this.page, this.doc.pages.length - 1)];
@@ -204,9 +280,13 @@ class Dash {
   }
 
   // -------------------------------------------------------------- layout
-  /** first free spot for a w x h box, scanning rows top-down */
-  freeSpot(w: number, h: number): [number, number] {
-    const ws = this.cur.widgets;
+  /** first free spot for a w x h box, scanning rows top-down (sections are backgrounds) */
+  freeSpot(w: number, h: number, section = false): [number, number] {
+    const ws = this.cur.widgets.filter((o) => section || o.kind !== 'section');
+    if (this.layout === 'layered' && !section) {
+      // stack new tiles below the content, so they never land on top of others by surprise
+      return [0, Math.max(0, ...ws.map((o) => o.y + o.h))];
+    }
     for (let y = 0; y < 400; y++)
       for (let x = 0; x <= COLS - w; x++) {
         const box = { x, y, w, h } as Widget;
@@ -215,31 +295,124 @@ class Dash {
     return [0, Math.max(0, ...ws.map((o) => o.y + o.h))];
   }
 
-  /** resolve overlaps after `fixed` moved or grew: the others move down, then everything floats up */
-  settle(fixedId?: string) {
-    settleList(this.cur.widgets, fixedId);
+  /** resolve overlaps after the `moved` widgets were placed, by the page's layout mode */
+  settle(...moved: string[]) {
+    const boxes = this.cur.widgets.map(boxOf);
+    arrangeList(boxes, this.layout, moved);
+    const by = new Map(boxes.map((b) => [b.id, b]));
+    for (const w of this.cur.widgets) {
+      const b = by.get(w.id)!;
+      if (b.x !== w.x) w.x = b.x;
+      if (b.y !== w.y) w.y = b.y;
+    }
   }
 
-  /** where every widget would sit if `id` were dropped at x, y with size w x h (live preview while dragging) */
-  preview(id: string, x: number, y: number, w: number, h: number): Map<string, Box> {
-    const boxes: Box[] = this.cur.widgets.map((o) => ({ id: o.id, x: o.x, y: o.y, w: o.w, h: o.h }));
-    const me = boxes.find((b) => b.id === id);
-    if (me) Object.assign(me, { x: Math.max(0, Math.min(COLS - w, x)), y: Math.max(0, y), w, h });
-    settleList(boxes, id);
+  /** where every widget would sit if `targets` were dropped where they are (live preview while dragging) */
+  preview(targets: Box[]): Map<string, Box> {
+    const t = new Map(targets.map((b) => [b.id, b]));
+    const boxes: Box[] = this.cur.widgets.map((o) => ({ ...boxOf(o), ...(t.get(o.id) ?? {}) }));
+    arrangeList(boxes, this.layout, targets.map((b) => b.id));
     return new Map(boxes.map((b) => [b.id, b]));
   }
 
   place(id: string, x: number, y: number, w?: number, h?: number) {
+    this.placeMany([{ id, x, y, w: w ?? this.widget(id)?.w ?? 2, h: h ?? this.widget(id)?.h ?? 2 }]);
+  }
+
+  /** move / resize several widgets at once (a group drag, align, nudge) as one undo step */
+  placeMany(boxes: Box[]) {
+    const changes: [Widget, Box][] = [];
+    for (const b of boxes) {
+      const wd = this.widget(b.id);
+      if (!wd) continue;
+      const nw = Math.max(1, Math.min(COLS, b.w));
+      const nh = Math.max(1, Math.min(120, b.h));
+      const nb = { id: b.id, x: Math.max(0, Math.min(COLS - nw, b.x)), y: Math.max(0, b.y), w: nw, h: nh };
+      if (nb.x !== wd.x || nb.y !== wd.y || nb.w !== wd.w || nb.h !== wd.h) changes.push([wd, nb]);
+    }
+    if (!changes.length) return;
+    this.snap();
+    for (const [wd, nb] of changes) Object.assign(wd, { x: nb.x, y: nb.y, w: nb.w, h: nb.h });
+    this.settle(...changes.map(([wd]) => wd.id));
+  }
+
+  /** move (or with `resize`, grow) the selection by whole cells: arrow keys */
+  nudge(dx: number, dy: number, resize = false) {
+    const ws = this.selection.map((id) => this.widget(id)).filter((w): w is Widget => !!w && !w.locked);
+    if (!ws.length) return;
+    if (!resize) {
+      // the group stops as a whole at the page edge
+      dx = Math.max(-Math.min(...ws.map((w) => w.x)), Math.min(COLS - Math.max(...ws.map((w) => w.x + w.w)), dx));
+      dy = Math.max(-Math.min(...ws.map((w) => w.y)), dy);
+      if (!dx && !dy) return;
+    }
+    this.placeMany(ws.map((w) => (resize ? { id: w.id, x: w.x, y: w.y, w: w.w + dx, h: w.h + dy } : { id: w.id, x: w.x + dx, y: w.y + dy, w: w.w, h: w.h })));
+  }
+
+  /** align the selection to its outermost edge, or match the primary's size */
+  align(how: 'left' | 'right' | 'top' | 'bottom' | 'width' | 'height' | 'size' | 'hspread') {
+    const ws = this.selection.map((id) => this.widget(id)).filter((w): w is Widget => !!w);
+    if (ws.length < 2) return;
+    const ref = ws[ws.length - 1];
+    const l = Math.min(...ws.map((w) => w.x)), r = Math.max(...ws.map((w) => w.x + w.w));
+    const t = Math.min(...ws.map((w) => w.y)), b = Math.max(...ws.map((w) => w.y + w.h));
+    let out: Box[] = ws.map((w) => ({ id: w.id, x: w.x, y: w.y, w: w.w, h: w.h }));
+    if (how === 'left') out = out.map((o) => ({ ...o, x: l }));
+    if (how === 'right') out = out.map((o) => ({ ...o, x: r - o.w }));
+    if (how === 'top') out = out.map((o) => ({ ...o, y: t }));
+    if (how === 'bottom') out = out.map((o) => ({ ...o, y: b - o.h }));
+    if (how === 'width' || how === 'size') out = out.map((o) => ({ ...o, w: ref.w }));
+    if (how === 'height' || how === 'size') out = out.map((o) => ({ ...o, h: ref.h }));
+    if (how === 'hspread') {
+      // side by side across the span of the selection, equal widths, top-aligned
+      const order = out.slice().sort((a, c) => a.x - c.x);
+      const span = r - l, each = Math.max(1, Math.floor(span / order.length));
+      out = order.map((o, i) => ({ ...o, x: l + i * each, w: i === order.length - 1 ? span - each * (order.length - 1) : each, y: t }));
+    }
+    this.placeMany(out);
+  }
+
+  /** lay the page's tiles out in reading order as a grid of `cols` equal columns */
+  tile(cols: number) {
+    const ws = this.cur.widgets.filter((w) => w.kind !== 'section' && !w.locked).sort((a, b) => a.y - b.y || a.x - b.x);
+    if (!ws.length) return;
+    const each = Math.floor(COLS / cols);
+    let y = 0;
+    const out: Box[] = [];
+    for (let i = 0; i < ws.length; i += cols) {
+      const row = ws.slice(i, i + cols);
+      const rh = Math.max(...row.map((w) => w.h));
+      row.forEach((w, k) => out.push({ id: w.id, x: k * each, y, w: k === row.length - 1 && row.length === cols ? COLS - each * (cols - 1) : each, h: rh }));
+      y += rh;
+    }
+    this.placeMany(out);
+  }
+
+  /** pack the page once (float everything up), whatever its layout mode */
+  tidy() {
+    this.snap();
+    const boxes = this.cur.widgets.map(boxOf);
+    arrangeList(boxes, 'packed');
+    const by = new Map(boxes.map((b) => [b.id, b]));
+    for (const w of this.cur.widgets) Object.assign(w, { x: by.get(w.id)!.x, y: by.get(w.id)!.y });
+  }
+
+  /** page settings: name, layout mode, fit to window */
+  setPage(patch: Partial<Pick<Page, 'name' | 'layout' | 'fit'>>) {
+    this.snap();
+    Object.assign(this.cur, patch);
+    if (patch.layout === 'free') delete this.cur.layout;
+    if (patch.fit === false) delete this.cur.fit;
+    if (patch.layout && patch.layout !== 'layered') this.settle();
+  }
+
+  /** front-to-back order on layered pages */
+  order(id: string, where: 'front' | 'back') {
     const wd = this.widget(id);
     if (!wd) return;
-    const nw = Math.max(2, Math.min(COLS, w ?? wd.w));
-    const nh = Math.max(2, Math.min(80, h ?? wd.h));
-    const nx = Math.max(0, Math.min(COLS - nw, x));
-    const ny = Math.max(0, y);
-    if (nx === wd.x && ny === wd.y && nw === wd.w && nh === wd.h) return;
     this.snap();
-    Object.assign(wd, { x: nx, y: ny, w: nw, h: nh });
-    this.settle(id);
+    const zs = this.cur.widgets.filter((w) => w.id !== id).map((w) => w.z ?? 0);
+    wd.z = where === 'front' ? Math.max(0, ...zs) + 1 : Math.min(0, ...zs) - 1;
   }
 
   // ------------------------------------------------------------- widgets
@@ -247,8 +420,9 @@ class Dash {
     this.snap();
     const [dw, dh] = SIZE[w.kind];
     const ww = w.w ?? dw, hh = w.h ?? dh;
-    const [x, y] = this.freeSpot(ww, hh);
+    const [x, y] = this.freeSpot(ww, hh, w.kind === 'section');
     const wd: Widget = { ...w, id: uid(), x, y, w: ww, h: hh };
+    if (this.layout === 'layered' && w.kind !== 'section') wd.z = Math.max(0, ...this.cur.widgets.map((o) => o.z ?? 0)) + 1;
     this.cur.widgets.push(wd);
     this.selected = wd.id;
     return wd;
@@ -264,9 +438,22 @@ class Dash {
     });
   }
 
+  /** a page heading: large text without a card */
+  addHeading() {
+    return this.add({ kind: 'text', text: '# Page title\nA line about what this page shows.', frame: 'none', hideTitle: true, w: 16, h: 3, opts: { size: 'l' } });
+  }
+
+  /** a live sentence: values computed from a dataset, kept up to date with the filters */
+  addDynamicText() {
+    const ds = data.metas.find((m) => m.id === 'wells')?.id ?? data.metas[0]?.id;
+    return this.add({ kind: 'text', dataset: ds, text: '**{{count()}}** wells in view, **{{sum(cum_oil)}}** produced in total.', frame: 'flat', hideTitle: true, w: 10, h: 2 });
+  }
+
   addKind(kind: WidgetKind) {
     const ds = data.metas.find((m) => m.id === 'production')?.id ?? data.metas[0]?.id;
     if (kind === 'text') return this.add({ kind, text: '## Heading\nNotes about this page.' });
+    if (kind === 'image') return this.add({ kind, title: 'Image', hideTitle: true, frame: 'none' });
+    if (kind === 'section') return this.add({ kind, title: 'Section', frame: 'flat' });
     if (kind === 'kpi') return this.add({ kind, title: 'Oil rate', dataset: ds, bind: { value: 'oil_rate', x: 'date' }, opts: { agg: 'sum', at: 'last' } });
     if (kind === 'table') return this.add({ kind, title: 'Table', dataset: data.metas.find((m) => m.id === 'wells')?.id ?? ds, bind: {} });
     if (kind === 'crosstab') return this.add({ kind, title: 'Cross table', dataset: ds, bind: { rows: 'well', cols: 'platform', value: 'oil_cum' }, opts: { agg: 'max' } });
@@ -339,7 +526,16 @@ class Dash {
     if (!wd) return;
     this.snap();
     Object.assign(wd, patch);
-    if (patch.w !== undefined || patch.h !== undefined) this.settle(id);
+    if (patch.w !== undefined || patch.h !== undefined || patch.locked === false) this.settle(id);
+  }
+
+  /** the same change to several widgets, one undo step */
+  updateMany(ids: string[], patch: Partial<Widget>) {
+    const ws = ids.map((id) => this.widget(id)).filter((w): w is Widget => !!w);
+    if (!ws.length) return;
+    this.snap();
+    for (const w of ws) Object.assign(w, patch);
+    if (patch.locked === false || patch.locked === undefined) this.settle(...ws.map((w) => w.id));
   }
 
   /** change a binding role */
@@ -379,7 +575,7 @@ class Dash {
     this.doc = { ...blankDoc(), ...doc, pages: doc.pages?.length ? doc.pages : blankDoc().pages };
     const i = this.doc.pages.findIndex((p) => p.id === page);
     this.page = i >= 0 ? i : Math.min(this.page, this.doc.pages.length - 1);
-    if (this.selected && !this.widget(this.selected)) this.selected = null;
+    this.selection = this.selection.filter((id) => !!this.widget(id));
     if (this.maxed && !this.widget(this.maxed)) this.maxed = null;
     data.setCalc(this.doc.calc ?? []);
     if (doc.filters) data.filters = doc.filters;
@@ -400,21 +596,62 @@ class Dash {
   }
 
   remove(id: string) {
+    this.removeMany([id]);
+  }
+
+  removeMany(ids: string[]) {
+    if (!ids.length) return;
     this.snap();
-    this.cur.widgets = this.cur.widgets.filter((w) => w.id !== id);
-    if (this.selected === id) this.selected = null;
-    if (this.maxed === id) this.maxed = null;
-    this.settle();
+    this.cur.widgets = this.cur.widgets.filter((w) => !ids.includes(w.id));
+    this.selection = this.selection.filter((s) => !ids.includes(s));
+    if (this.maxed && ids.includes(this.maxed)) this.maxed = null;
+    if (this.layout === 'packed') this.settle();
   }
 
   duplicate(id: string) {
-    const wd = this.widget(id);
-    if (!wd) return;
-    const { id: _id, x: _x, y: _y, ...rest } = structuredClone($state.snapshot(wd));
-    void _id;
-    void _x;
-    void _y;
-    this.add(rest);
+    if (this.isSelected(id) && this.selection.length > 1) {
+      this.copy();
+      this.paste();
+      return;
+    }
+    this.selected = id;
+    this.copy();
+    this.paste();
+  }
+
+  /** copy the selected tiles (Ctrl+C) */
+  copy() {
+    clipboard = this.selection.map((id) => this.widget(id)).filter((w): w is Widget => !!w).map((w) => structuredClone($state.snapshot(w)) as Widget);
+  }
+  get canPaste() {
+    return clipboard.length > 0;
+  }
+
+  /** paste the copied tiles (Ctrl+V) at the first free spot, keeping their arrangement */
+  paste() {
+    if (!clipboard.length) return;
+    const l = Math.min(...clipboard.map((w) => w.x)), t = Math.min(...clipboard.map((w) => w.y));
+    const bw = Math.max(...clipboard.map((w) => w.x + w.w)) - l, bh = Math.max(...clipboard.map((w) => w.y + w.h)) - t;
+    this.snap();
+    const [x, y] = this.freeSpot(Math.min(COLS, bw), bh, clipboard.every((w) => w.kind === 'section'));
+    const z0 = Math.max(0, ...this.cur.widgets.map((o) => o.z ?? 0));
+    const made = clipboard.map((w, i) => ({ ...structuredClone(w), id: uid(), x: x + w.x - l, y: y + w.y - t, locked: undefined, ...(this.layout === 'layered' ? { z: z0 + 1 + i } : {}) }));
+    this.cur.widgets.push(...made);
+    this.selection = made.map((w) => w.id);
+    this.settle(...made.map((w) => w.id));
+  }
+
+  /** move tiles to another page (first free spot there) */
+  moveToPage(ids: string[], page: number) {
+    const to = this.doc.pages[page];
+    if (!to || to === this.cur) return;
+    this.snap();
+    const moving = this.cur.widgets.filter((w) => ids.includes(w.id));
+    this.cur.widgets = this.cur.widgets.filter((w) => !ids.includes(w.id));
+    const bottom = Math.max(0, ...to.widgets.map((w) => w.y + w.h));
+    const t = Math.min(...moving.map((w) => w.y));
+    for (const w of moving) to.widgets.push({ ...w, y: bottom + w.y - t });
+    this.selection = [];
   }
 
   // ---------------------------------------------------------------- pages

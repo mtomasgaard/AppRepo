@@ -4,13 +4,21 @@
   calculated columns and the active filters.
 -->
 <script lang="ts">
-  import { dash } from '$lib/dash/model.svelte';
+  import { LAYOUTS, dash } from '$lib/dash/model.svelte';
   import { data } from '$lib/data/store.svelte';
   import { HUES, PALETTES, chartTheme, fixedCss } from '$lib/charts/colors';
   import { fdate, fnum } from '$lib/plots/kit';
   import { app } from '$lib/state/app.svelte';
   import Select from '$lib/ui/Select.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
+  import Segmented from '$lib/ui/Segmented.svelte';
+  import Toggle from '$lib/ui/Toggle.svelte';
+
+  const LAYOUT_HELP: Record<string, string> = {
+    free: 'Tiles stay where you put them; gaps are kept. Tiles in the way move down.',
+    packed: 'Tiles float up to close gaps.',
+    layered: 'Tiles may overlap; right-click to bring to front or send to back.',
+  };
 
   const th = $derived((void app.theme, chartTheme()));
   const cur = $derived(dash.doc.palette ?? 'atlas');
@@ -52,6 +60,20 @@
 </script>
 
 <div class="dp" data-dash-props>
+  <fieldset data-page-props>
+    <legend>This page</legend>
+    <Segmented label="Layout" hideLabel={false} size="sm" value={dash.layout} options={LAYOUTS} onchange={(v) => dash.setPage({ layout: v })} />
+    <p class="help">{LAYOUT_HELP[dash.layout]}</p>
+    <Toggle label="Fit to window (no scrolling)" checked={!!dash.cur.fit} onchange={(v) => dash.setPage({ fit: v })} />
+    <div class="arr" role="group" aria-label="Arrange">
+      <span>Arrange</span>
+      <button onclick={() => dash.tidy()} title="Float every tile up once">Tidy</button>
+      {#each [1, 2, 3, 4] as n (n)}
+        <button onclick={() => dash.tile(n)} title="{n} equal column{n > 1 ? 's' : ''}" data-arrange={n}>{n} col</button>
+      {/each}
+    </div>
+  </fieldset>
+
   <label class="f"><span>Name</span><input type="text" value={dash.doc.name} onchange={(e) => dash.setDoc({ name: e.currentTarget.value || 'Untitled dashboard' })} /></label>
   <label class="f"><span>Description</span><textarea rows="2" value={dash.doc.description ?? ''} onchange={(e) => dash.setDoc({ description: e.currentTarget.value })}></textarea></label>
 
@@ -275,5 +297,33 @@
   .add:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  .help {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--ink-2);
+  }
+  .arr {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    font-size: var(--fs-sm);
+    color: var(--ink-2);
+  }
+  .arr span {
+    margin-right: 2px;
+  }
+  .arr button {
+    all: unset;
+    cursor: pointer;
+    font-size: var(--fs-xs);
+    padding: 3px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--ink);
+  }
+  .arr button:hover {
+    background: var(--surface-hover);
   }
 </style>
