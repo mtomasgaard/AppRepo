@@ -39,22 +39,22 @@ function buildTornado(ctx: PlotCtx): Model {
       const labW = Math.min(w * 0.35, Math.max(...items.map((it) => g.measureText(it.name).width)) + 12);
       const xs = items.flatMap((it) => [it.lo, it.hi]).concat(b0);
       const [a, b] = extentOf(xs, 0.12);
+      g.save();
+      g.translate(labW, 0);
       const f = frame(g, w - labW, h, th, {
-        x: { domain: [a, b], label: label(lo, 'Output').replace(/^low\b/i, ctx.opt<string>('output') || 'Output') },
+        x: { domain: [a, b], label: `${ctx.opt<string>('output') || 'Output'}${lo.unit ? ` (${lo.unit})` : ''}` },
         y: { domain: [0, 1], hidden: true },
         legend: [{ label: 'Low case', color: cLo, kind: 'box' }, { label: 'High case', color: cHi, kind: 'box' }],
       });
-      g.save();
-      g.translate(labW, 0);
       const band = (f.bottom - f.top) / items.length;
       const bh = Math.min(26, band * 0.66);
-      const x0 = f.sx(b0) - labW;
+      const x0 = f.sx(b0);
       items.forEach((it, i) => {
         const cy = f.top + band * (i + 0.5);
         const marked = ctx.marked?.[it.r] === 1;
         // the side nearer the base first, so both ends stay visible when they fall on one side
         for (const [v, c, isLo] of [[it.lo, cLo, true], [it.hi, cHi, false]] as [number, string, boolean][]) {
-          const px = f.sx(v) - labW;
+          const px = f.sx(v);
           bar(g, x0, cy - bh / 2, bh, px, marked ? th.mark : ctx.marked ? withAlpha(c, 0.35) : c, true);
           boxes.add(Math.min(x0, px) + labW, cy - bh / 2, Math.abs(px - x0), bh, [it.r], () => ({
             x: px + labW, y: cy, title: it.name, color: c,
@@ -69,7 +69,7 @@ function buildTornado(ctx: PlotCtx): Model {
         // value labels at both ends, outside the bars
         g.font = FONT;
         g.textBaseline = 'middle';
-        const pl = f.sx(Math.min(it.lo, it.hi)) - labW, ph = f.sx(Math.max(it.lo, it.hi)) - labW;
+        const pl = f.sx(Math.min(it.lo, it.hi)), ph = f.sx(Math.max(it.lo, it.hi));
         const left = Math.min(pl, x0), right = Math.max(ph, x0);
         g.textAlign = 'right';
         haloText(g, fnum(Math.min(it.lo, it.hi)), left - 4, cy, th.ink2, th.surface);
@@ -78,10 +78,7 @@ function buildTornado(ctx: PlotCtx): Model {
         // parameter name in the gutter
         g.textAlign = 'right';
         g.fillStyle = th.ink;
-        g.fillText(clip(g, it.name, labW - 10), -8, cy);
-        if (loIn && hiIn) {
-          // input range under the name, small
-        }
+        g.fillText(clip(g, it.name, labW - 10), f.left - 8, cy);
       });
       // base line
       g.strokeStyle = th.ink2;
@@ -131,19 +128,19 @@ function buildTornadoMC(ctx: PlotCtx): Model {
       if (rows.length < 3) return message(g, w, h, th, 'Too few rows');
       g.font = FONT;
       const labW = Math.min(w * 0.3, Math.max(...items.map((it) => g.measureText(it.name).width)) + 12);
+      g.save();
+      g.translate(labW, 0);
       const f = frame(g, w - labW, h, th, {
         x: { domain: [-1, 1], label: xLab, fmt: (v) => (method === 'variance' ? `${Math.round(Math.abs(v) * 100)}%` : fnum(v)) },
         y: { domain: [0, 1], hidden: true },
         legend: [{ label: 'Raises output', color: pos, kind: 'box' }, { label: 'Lowers output', color: neg, kind: 'box' }],
       });
-      g.save();
-      g.translate(labW, 0);
       const band = (f.bottom - f.top) / Math.max(items.length, 1);
       const bh = Math.min(24, band * 0.66);
-      const x0 = f.sx(0) - labW;
+      const x0 = f.sx(0);
       items.forEach((it, i) => {
         const cy = f.top + band * (i + 0.5);
-        const px = f.sx(it.r) - labW;
+        const px = f.sx(it.r);
         bar(g, x0, cy - bh / 2, bh, px, it.r >= 0 ? pos : neg, true);
         boxes.add(Math.min(x0, px) + labW, cy - bh / 2, Math.abs(px - x0), bh, [], () => ({
           x: px + labW, y: cy, title: it.name, color: it.r >= 0 ? pos : neg,
@@ -155,7 +152,7 @@ function buildTornadoMC(ctx: PlotCtx): Model {
         haloText(g, method === 'variance' ? `${Math.round(Math.abs(it.r) * 100)}%` : fnum(it.r), px + (it.r >= 0 ? 4 : -4), cy, th.ink2, th.surface);
         g.textAlign = 'right';
         g.fillStyle = th.ink;
-        g.fillText(clip(g, it.name, labW - 10), -8, cy);
+        g.fillText(clip(g, it.name, labW - 10), f.left - 8, cy);
       });
       g.strokeStyle = th.axis;
       g.beginPath();

@@ -1,0 +1,881 @@
+/**
+ * Spatial and structural: map (wells, paths, gridded surface, contours), filled contour map,
+ * 3D scene (trajectories over a surface mesh), 3D scatter, rose diagram, stereonet and
+ * variogram. 3D is projected on the CPU into a 2D canvas: no view depends on a GPU.
+ */
+import { contours } from 'd3-contour';
+import { colormap } from '$lib/charts/colors';
+import { isNum } from '$lib/data/stats';
+import type { Column } from '$lib/data/types';
+import {
+  catColor, colorer, dot, drawLegend, extentOf, fnum, FONT, FONT_B, frame, fval, haloText, legendHeight, lutColor, message,
+  need, placeLabels, Points, polyline, seqMap, validRows, withAlpha, type Gradient, type LegendItem,
+} from './kit';
+import type { Hit, Model, PlotCtx, PlotDef, Side, View } from './types';
+
+// ------------------------------------------------------------------ grids
+interface Grid {
+  nx: number;
+  ny: number;
+  xs: number[];
+  ys: number[];
+  /** value per cell, index j * nx + i (NaN: empty) */
+  v: Float64Array;
+  /** row of each cell (-1: empty) */
+  row: Int32Array;
+  lo: number;
+  hi: number;
+  dx: number;
+  dy: number;
+}
+
+/** A regular grid read from x, y, value columns (any row order; holes allowed). */
+function gridOf(rows: Int32Array, x: Column, y: Column, val: Column): Grid | null {
+  const key = (v: number) => Math.round(v * 1000) / 1000;
+  const ux = new Set<number>(), uy = new Set<number>();
+  for (const r of rows) {
+    const a = x.data[r], b = y.data[r];
+    if (isNum(a) && isNum(b)) ux.add(key(a)), uy.add(key(b));
+  }
+  const xs = [...ux].sort((a, b) => a - b), ys = [...uy].sort((a, b) => a - b);
+  const nx = xs.length, ny = ys.length;
+  if (nx < 2 || ny < 2 || nx * ny > 4e6) return null;
+  const ix = new Map(xs.map((v, i) => [v, i])), iy = new Map(ys.map((v, i) => [v, i]));
+  const v = new Float64Array(nx * ny).fill(Number.NaN);
+  const row = new Int32Array(nx * ny).fill(-1);
+  let lo = Infinity, hi = -Infinity;
+  for (const r of rows) {
+    const i = ix.get(key(x.data[r])), j = iy.get(key(y.data[r]));
+    if (i === undefined || j === undefined) continue;
+    const z = val.data[r];
+    v[j * nx + i] = z;
+    row[j * nx + i] = r;
+    if (isNum(z)) (lo = Math.min(lo, z)), (hi = Math.max(hi, z));
+  }
+  return { nx, ny, xs, ys, v, row, lo, hi, dx: (xs[nx - 1] - xs[0]) / (nx - 1), dy: (ys[ny - 1] - ys[0]) / (ny - 1) };
+}
+
+/** grid colours as an image (north up), drawn scaled */
+function gridImage(gr: Grid, map: string, lo: number, hi: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = gr.nx;
+  c.height = gr.ny;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(gr.nx, gr.ny);
+  const lut = colormap(map);
+  const span = hi - lo || 1;
+  for (let j = 0; j < gr.ny; j++)
+    for (let i = 0; i < gr.nx; i++) {
+      const z = gr.v[j * gr.nx + i];
+      const o = ((gr.ny - 1 - j) * gr.nx + i) * 4;
+      if (!isNum(z)) continue;
+      const k = Math.max(0, Math.min(255, Math.round((0.08 + 0.92 * ((z - lo) / span)) * 255))) * 3;
+      img.data[o] = lut[k];
+      img.data[o + 1] = lut[k + 1];
+      img.data[o + 2] = lut[k + 2];
+      img.data[o + 3] = 255;
+    }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+/** contour lines in grid index space (d3-contour), at "nice" levels */
+function gridContours(gr: Grid, step: number) {
+  const vals = Array.from(gr.v, (z) => (isNum(z) ? z : gr.lo - 1e9));
+  const levels: number[] = [];
+  for (let t = Math.ceil(gr.lo / step) * step; t <= gr.hi; t += step) levels.push(t);
+  return contours().size([gr.nx, gr.ny]).thresholds(levels)(vals);
+}
+
+function niceStep(span: number, n = 12): number {
+  const raw = span / n;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (raw <= m * p) return m * p;
+  return 10 * p;
+}
+
+/** world -> screen for a north-up map fitted in the box, with the view's pan / zoom */
+function mapTransform(b: [number, number, number, number], w: number, h: number, top: number, view: View) {
+  const [x0, x1, y0, y1] = b;
+  const s0 = Math.min((w - 24) / (x1 - x0 || 1), (h - top - 24) / (y1 - y0 || 1));
+  const s = s0 * view.zoom;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const ox = w / 2 + view.px, oy = top / 2 + h / 2 + view.py;
+  return {
+    s,
+    sx: (x: number) => ox + (x - cx) * s,
+    sy: (y: number) => oy - (y - cy) * s,
+    ix: (px: number) => cx + (px - ox) / s,
+    iy: (py: number) => cy - (py - oy) / s,
+  };
+}
+
+function scaleBar(g: CanvasRenderingContext2D, s: number, w: number, h: number, th: PlotCtx['theme']) {
+  const target = 110 / s;
+  const p = Math.pow(10, Math.floor(Math.log10(target)));
+  const len = [1, 2, 5, 10].map((m) => m * p).filter((v) => v <= target).pop() ?? p;
+  const px = len * s;
+  const x = 12, y = h - 12;
+  g.strokeStyle = th.ink2;
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(x, y - 4);
+  g.lineTo(x, y);
+  g.lineTo(x + px, y);
+  g.lineTo(x + px, y - 4);
+  g.stroke();
+  g.font = FONT;
+  g.textAlign = 'left';
+  g.textBaseline = 'bottom';
+  haloText(g, len >= 1000 ? `${len / 1000} km` : `${len} m`, x + 4, y - 4, th.ink2, th.surface);
+  // north arrow
+  const nx = w - 18, ny = h - 34;
+  g.fillStyle = th.ink2;
+  g.beginPath();
+  g.moveTo(nx, ny - 10);
+  g.lineTo(nx + 5, ny + 4);
+  g.lineTo(nx, ny + 1);
+  g.lineTo(nx - 5, ny + 4);
+  g.closePath();
+  g.fill();
+  g.textAlign = 'center';
+  g.textBaseline = 'top';
+  g.fillText('N', nx, ny + 6);
+}
+
+// ======================================================================== map
+function buildMap(ctx: PlotCtx): Model {
+  const x = ctx.col('x'), y = ctx.col('y');
+  const s2 = ctx.second;
+  const gx = s2?.col('x'), gy = s2?.col('y'), gv = s2?.col('value');
+  if ((!x || !y) && !(gx && gy && gv)) return need('Bind x and y (points) or a grid');
+  const th = ctx.theme;
+  const cc = ctx.col('color'), sc = ctx.col('size'), lab = ctx.col('label'), path = ctx.col('path');
+  const rows = x && y ? validRows(ctx.rows, x, y) : new Int32Array(0);
+  const col = colorer(ctx, cc);
+  const grid = gx && gy && gv && s2 ? gridOf(s2.rows, gx, gy, gv) : null;
+  const gmap = seqMap(ctx, ctx.opt<string>('gridmap') || 'blues');
+  const showContours = ctx.opt<boolean>('contours') ?? true;
+  const img = grid ? gridImage(grid, gmap, grid.lo, grid.hi) : null;
+  const step = grid ? (ctx.opt<number>('interval') || niceStep(grid.hi - grid.lo)) : 1;
+  const iso = grid && showContours ? gridContours(grid, step) : [];
+  // paths (trajectories): rows per group in row order
+  const paths: { code: number; rows: number[] }[] = [];
+  if (path?.kind === 'cat') {
+    const m = new Map<number, number[]>();
+    for (const r of rows) {
+      const k = path.data[r];
+      let a = m.get(k);
+      if (!a) m.set(k, (a = []));
+      a.push(r);
+    }
+    for (const [code, rs] of m) paths.push({ code, rows: rs });
+  }
+  let sLo = 0, sHi = 1;
+  if (sc) [sLo, sHi] = extentOf(Array.from(rows, (r) => sc.data[r]));
+  const rad = (r: number) => (sc && isNum(sc.data[r]) ? Math.sqrt(9 + ((sc.data[r] - sLo) / (sHi - sLo || 1)) * 260) : paths.length ? 3 : 4.5);
+  // bounds: points and grid
+  const bx: number[] = [], by: number[] = [];
+  for (const r of rows) bx.push(x!.data[r]), by.push(y!.data[r]);
+  if (grid) bx.push(grid.xs[0] - grid.dx / 2, grid.xs[grid.nx - 1] + grid.dx / 2), by.push(grid.ys[0] - grid.dy / 2, grid.ys[grid.ny - 1] + grid.dy / 2);
+  const [x0, x1] = extentOf(bx, 0.03), [y0, y1] = extentOf(by, 0.03);
+  const pts = new Points(rows.length);
+  let tf: ReturnType<typeof mapTransform> | null = null;
+  const grad: Gradient | null = grid ? { title: `${gv!.name}${gv!.unit ? ` (${gv!.unit})` : ''}`, lo: grid.lo, hi: grid.hi, map: gmap } : col.gradient;
+  return {
+    draw(g, w, h, view) {
+      pts.reset();
+      const legend: LegendItem[] = col.legend.length ? col.legend : [];
+      const top = legendHeight(g, w, legend.length ? legend : undefined, grad) + 8;
+      const t = mapTransform([x0, x1, y0, y1], w, h, top, view);
+      tf = t;
+      g.save();
+      g.beginPath();
+      g.rect(0, top, w, h - top);
+      g.clip();
+      if (grid && img) {
+        g.imageSmoothingEnabled = t.s * grid.dx < 6;
+        const left = t.sx(grid.xs[0] - grid.dx / 2), right = t.sx(grid.xs[grid.nx - 1] + grid.dx / 2);
+        const topY = t.sy(grid.ys[grid.ny - 1] + grid.dy / 2), botY = t.sy(grid.ys[0] - grid.dy / 2);
+        g.globalAlpha = 0.9;
+        g.drawImage(img, left, topY, right - left, botY - topY);
+        g.globalAlpha = 1;
+        // contour lines, every 5th heavier and labelled
+        const toX = (i: number) => t.sx(grid.xs[0] + (i - 0.5) * grid.dx), toY = (j: number) => t.sy(grid.ys[0] + (j - 0.5) * grid.dy);
+        const labels: { x: number; y: number; text: string; r: number }[] = [];
+        iso.forEach((c) => {
+          const major = Math.abs(c.value / step / 5 - Math.round(c.value / step / 5)) < 1e-6;
+          g.strokeStyle = withAlpha(th.ink, major ? 0.55 : 0.25);
+          g.lineWidth = major ? 1.2 : 0.7;
+          g.beginPath();
+          let best: number[][] | null = null;
+          for (const poly of c.coordinates)
+            for (const ring of poly) {
+              ring.forEach(([i, j], k) => (k ? g.lineTo(toX(i), toY(j)) : g.moveTo(toX(i), toY(j))));
+              if (!best || ring.length > best.length) best = ring;
+            }
+          g.stroke();
+          if (major && best && best.length > 20) {
+            const [i, j] = best[Math.floor(best.length / 3)];
+            labels.push({ x: toX(i), y: toY(j), text: fnum(c.value), r: 0 });
+          }
+        });
+        placeLabels(g, labels, th, { left: 0, top, right: w, bottom: h }, 30);
+      }
+      // paths
+      for (const p of paths) {
+        const c = p.rows.some((r) => ctx.marked?.[r]) ? th.mark : cc ? col.of(p.rows[0]) : th.ink2;
+        polyline(g, p.rows.map((r) => t.sx(x!.data[r])), p.rows.map((r) => t.sy(y!.data[r])), c, 1.5);
+        for (const r of p.rows) pts.push(t.sx(x!.data[r]), t.sy(y!.data[r]), r);
+      }
+      // points (paths: only their ends)
+      const marked = ctx.marked;
+      const show = paths.length ? paths.map((p) => p.rows[p.rows.length - 1]) : Array.from(rows);
+      const order = sc ? show.slice().sort((a, b) => sc.data[b] - sc.data[a]) : show;
+      for (const r of order) {
+        const px = t.sx(x!.data[r]), py = t.sy(y!.data[r]);
+        if (!paths.length) pts.push(px, py, r);
+        if (marked?.[r]) continue;
+        const c = col.of(r);
+        dot(g, px, py, rad(r), marked ? withAlpha(c, 0.35) : sc ? withAlpha(c, 0.8) : c, th.surface);
+      }
+      if (marked) for (const r of order) if (marked[r]) dot(g, t.sx(x!.data[r]), t.sy(y!.data[r]), Math.max(4, rad(r)), th.mark, th.surface);
+      const labelCol = lab ?? (paths.length ? path : undefined);
+      if (labelCol && order.length <= 600) {
+        const pri = order.slice().sort((a, b) => (marked?.[b] ?? 0) - (marked?.[a] ?? 0));
+        placeLabels(g, pri.map((r) => ({ x: t.sx(x!.data[r]), y: t.sy(y!.data[r]), text: fval(labelCol, r), r: rad(r) })), th, { left: 0, top, right: w, bottom: h }, 80);
+      }
+      g.restore();
+      drawLegend(g, w, th, legend.length ? legend : undefined, grad, 8);
+      scaleBar(g, t.s, w, h, th);
+    },
+    hit(px, py) {
+      const i = pts.nearest(px, py, 10);
+      if (i >= 0) {
+        const r = pts.rows[i];
+        const lines: [string, string][] = [];
+        if (cc) lines.push([cc.name, fval(cc, r)]);
+        if (sc) lines.push([sc.name, fval(sc, r)]);
+        lines.push(['X', fnum(x!.data[r])], ['Y', fnum(y!.data[r])]);
+        if (grid && tf) {
+          const z = cellAt(grid, x!.data[r], y!.data[r]);
+          if (isNum(z)) lines.push([gv!.name, fnum(z)]);
+        }
+        const title = lab ? fval(lab, r) : path ? fval(path, r) : undefined;
+        return { x: pts.xs[i], y: pts.ys[i], title, lines, rows: [r], color: col.of(r) };
+      }
+      if (grid && tf) {
+        const wx = tf.ix(px), wy = tf.iy(py);
+        const z = cellAt(grid, wx, wy);
+        if (isNum(z)) return { x: px, y: py, lines: [[gv!.name, fnum(z)], ['X', fnum(wx)], ['Y', fnum(wy)]] } as Hit;
+      }
+      return null;
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+function cellAt(gr: Grid, x: number, y: number): number {
+  const i = Math.round((x - gr.xs[0]) / gr.dx), j = Math.round((y - gr.ys[0]) / gr.dy);
+  if (i < 0 || j < 0 || i >= gr.nx || j >= gr.ny) return Number.NaN;
+  return gr.v[j * gr.nx + i];
+}
+
+// ============================================================ filled contours
+function buildContour(ctx: PlotCtx): Model {
+  const x = ctx.col('x'), y = ctx.col('y'), v = ctx.col('value');
+  if (!x || !y || !v) return need('Bind x, y and a value on a grid');
+  const th = ctx.theme;
+  const grid = gridOf(ctx.rows, x, y, v);
+  if (!grid) return need('x and y do not form a regular grid');
+  const map = seqMap(ctx);
+  const step = ctx.opt<number>('interval') || niceStep(grid.hi - grid.lo, 10);
+  const bands = gridContours(grid, step);
+  const lut = colormap(map);
+  const bandColor = (val: number) => {
+    const k = Math.max(0, Math.min(255, Math.round((0.08 + 0.92 * ((val + step / 2 - grid.lo) / (grid.hi - grid.lo || 1))) * 255))) * 3;
+    return `rgb(${lut[k]},${lut[k + 1]},${lut[k + 2]})`;
+  };
+  let tf: ReturnType<typeof mapTransform> | null = null;
+  const x0 = grid.xs[0] - grid.dx / 2, x1 = grid.xs[grid.nx - 1] + grid.dx / 2, y0 = grid.ys[0] - grid.dy / 2, y1 = grid.ys[grid.ny - 1] + grid.dy / 2;
+  const grad: Gradient = { title: `${v.name}${v.unit ? ` (${v.unit})` : ''}`, lo: grid.lo, hi: grid.hi, map };
+  return {
+    draw(g, w, h, view) {
+      const top = legendHeight(g, w, undefined, grad) + 8;
+      const t = mapTransform([x0, x1, y0, y1], w, h, top, view);
+      tf = t;
+      const toX = (i: number) => t.sx(grid.xs[0] + (i - 0.5) * grid.dx), toY = (j: number) => t.sy(grid.ys[0] + (j - 0.5) * grid.dy);
+      g.save();
+      g.beginPath();
+      g.rect(0, top, w, h - top);
+      g.clip();
+      for (const b of bands) {
+        g.beginPath();
+        for (const poly of b.coordinates) for (const ring of poly) ring.forEach(([i, j], k) => (k ? g.lineTo(toX(i), toY(j)) : g.moveTo(toX(i), toY(j))));
+        g.fillStyle = bandColor(b.value);
+        g.fill('evenodd');
+        g.strokeStyle = withAlpha(th.surface, 0.7);
+        g.lineWidth = 0.8;
+        g.stroke();
+      }
+      // marked cells
+      if (ctx.marked) {
+        g.fillStyle = withAlpha(th.mark, 0.55);
+        const cw = grid.dx * t.s, ch = grid.dy * t.s;
+        for (let k = 0; k < grid.row.length; k++) {
+          const r = grid.row[k];
+          if (r >= 0 && ctx.marked[r]) g.fillRect(t.sx(grid.xs[k % grid.nx]) - cw / 2, t.sy(grid.ys[Math.floor(k / grid.nx)]) - ch / 2, cw + 0.5, ch + 0.5);
+        }
+      }
+      g.restore();
+      drawLegend(g, w, th, undefined, grad, 8);
+      scaleBar(g, t.s, w, h, th);
+    },
+    hit(px, py) {
+      if (!tf) return null;
+      const wx = tf.ix(px), wy = tf.iy(py);
+      const i = Math.round((wx - grid.xs[0]) / grid.dx), j = Math.round((wy - grid.ys[0]) / grid.dy);
+      if (i < 0 || j < 0 || i >= grid.nx || j >= grid.ny) return null;
+      const z = grid.v[j * grid.nx + i];
+      if (!isNum(z)) return null;
+      const r = grid.row[j * grid.nx + i];
+      return { x: px, y: py, lines: [[v.name, fnum(z)], ['X', fnum(grid.xs[i])], ['Y', fnum(grid.ys[j])]], rows: r >= 0 ? [r] : undefined };
+    },
+    pick(sel) {
+      if (!tf) return null;
+      const out: number[] = [];
+      const inside = (px: number, py: number) => (sel.kind === 'rect'
+        ? px >= Math.min(sel.x0, sel.x1) && px <= Math.max(sel.x0, sel.x1) && py >= Math.min(sel.y0, sel.y1) && py <= Math.max(sel.y0, sel.y1)
+        : pointInPoly(px, py, sel.pts));
+      for (let k = 0; k < grid.row.length; k++) {
+        const r = grid.row[k];
+        if (r >= 0 && inside(tf.sx(grid.xs[k % grid.nx]), tf.sy(grid.ys[Math.floor(k / grid.nx)]))) out.push(r);
+      }
+      return out;
+    },
+  };
+}
+
+function pointInPoly(x: number, y: number, pts: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+// ======================================================================== 3D
+interface Cam {
+  p(x: number, y: number, z: number): [number, number, number];
+}
+/** orthographic camera: yaw about the vertical, pitch = elevation (pi/2 = from above) */
+function camera(b: number[][], w: number, h: number, top: number, view: View, vex: number): Cam {
+  const [[x0, x1], [y0, y1], [z0, z1]] = b;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+  const span = Math.max(x1 - x0, y1 - y0, (z1 - z0) * vex) || 1;
+  const s = (Math.min(w, h - top) * 0.78 * view.zoom) / span;
+  const cyaw = Math.cos(view.yaw), syaw = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+  const ox = w / 2 + view.px, oy = top / 2 + h / 2 + view.py;
+  return {
+    p(x, y, z) {
+      const px = x - cx, py = y - cy, pz = (z - cz) * vex;
+      const xr = px * cyaw - py * syaw, yr = px * syaw + py * cyaw;
+      const up = yr * sp + pz * cp;
+      const depth = -yr * cp + pz * sp;
+      return [ox + xr * s, oy - up * s, depth];
+    },
+  };
+}
+
+function box3d(g: CanvasRenderingContext2D, cam: Cam, b: number[][], th: PlotCtx['theme'], names: [string, string, string]) {
+  const [[x0, x1], [y0, y1], [z0, z1]] = b;
+  const P = (i: number, j: number, k: number) => cam.p([x0, x1][i], [y0, y1][j], [z0, z1][k]);
+  g.strokeStyle = th.grid;
+  g.lineWidth = 1;
+  g.beginPath();
+  const edges: [number[], number[]][] = [];
+  for (const j of [0, 1]) for (const k of [0, 1]) edges.push([[0, j, k], [1, j, k]]);
+  for (const i of [0, 1]) for (const k of [0, 1]) edges.push([[i, 0, k], [i, 1, k]]);
+  for (const i of [0, 1]) for (const j of [0, 1]) edges.push([[i, j, 0], [i, j, 1]]);
+  for (const [a, c] of edges) {
+    const pa = P(a[0], a[1], a[2]), pc = P(c[0], c[1], c[2]);
+    g.moveTo(pa[0], pa[1]);
+    g.lineTo(pc[0], pc[1]);
+  }
+  g.stroke();
+  g.font = FONT;
+  g.fillStyle = th.ink3;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const lx = P(1, 0, 0), ly = P(0, 1, 0), lz = P(0, 0, 1);
+  g.fillText(names[0], lx[0], lx[1] + 12);
+  g.fillText(names[1], ly[0], ly[1] + 12);
+  g.fillText(names[2], lz[0] - 14, lz[1]);
+}
+
+function shade(rgb: [number, number, number], k: number): string {
+  return `rgb(${Math.round(rgb[0] * k)},${Math.round(rgb[1] * k)},${Math.round(rgb[2] * k)})`;
+}
+
+function buildScene3D(ctx: PlotCtx): Model {
+  const x = ctx.col('x'), y = ctx.col('y'), z = ctx.col('z');
+  const s2 = ctx.second;
+  const gx = s2?.col('x'), gy = s2?.col('y'), gz = s2?.col('z'), gc = s2?.col('color');
+  if (!(x && y && z) && !(gx && gy && gz)) return need('Bind x, y, z (paths) or a surface');
+  const th = ctx.theme;
+  const depthDown = ctx.opt<boolean>('depth') ?? true; // z is depth (positive down)
+  const vex = ctx.opt<number>('vex') ?? 5;
+  const path = ctx.col('path'), cc = ctx.col('color');
+  const rows = x && y && z ? validRows(ctx.rows, x, y, z) : new Int32Array(0);
+  const col = colorer(ctx, cc);
+  const Z = (v: number) => (depthDown ? -v : v);
+  // surface, decimated to <= 90 x 90 quads
+  const grid = gx && gy && gz && s2 ? gridOf(s2.rows, gx, gy, gz) : null;
+  const gcol = grid && gc && gc !== gz ? gridOf(s2!.rows, gx!, gy!, gc) : grid;
+  const map = seqMap(ctx);
+  const lut = colormap(map);
+  const groups = new Map<number, number[]>();
+  for (const r of rows) {
+    const k = path?.kind === 'cat' ? path.data[r] : -1;
+    let a = groups.get(k);
+    if (!a) groups.set(k, (a = []));
+    a.push(r);
+  }
+  // positions (a 3D scatter of unlike measures is normalised to a unit cube)
+  const norm = !!ctx.opt<boolean>('normalize');
+  const ext = (f: (r: number) => number) => extentOf(Array.from(rows, f));
+  const ex = x ? ext((r) => x.data[r]) : [0, 1], ey = y ? ext((r) => y.data[r]) : [0, 1], ez = z ? ext((r) => Z(z.data[r])) : [0, 1];
+  const PX = (r: number) => (norm ? (x!.data[r] - ex[0]) / (ex[1] - ex[0] || 1) : x!.data[r]);
+  const PY = (r: number) => (norm ? (y!.data[r] - ey[0]) / (ey[1] - ey[0] || 1) : y!.data[r]);
+  const PZ = (r: number) => (norm ? (Z(z!.data[r]) - ez[0]) / (ez[1] - ez[0] || 1) : Z(z!.data[r]));
+  const bx: number[] = [], by: number[] = [], bz: number[] = [];
+  for (const r of rows) bx.push(PX(r)), by.push(PY(r)), bz.push(PZ(r));
+  if (grid) bx.push(grid.xs[0], grid.xs[grid.nx - 1]), by.push(grid.ys[0], grid.ys[grid.ny - 1]), bz.push(Z(grid.lo), Z(grid.hi));
+  const b = [extentOf(bx), extentOf(by), extentOf(bz)];
+  const pts = new Points(rows.length);
+  const step = grid ? Math.max(1, Math.ceil(Math.max(grid.nx, grid.ny) / 90)) : 1;
+  const grad: Gradient | null = gcol ? { title: (gc ?? gz)!.name, lo: gcol.lo, hi: gcol.hi, map } : col.gradient;
+  return {
+    draw(g, w, h, view) {
+      pts.reset();
+      const legend = col.legend.length ? col.legend : undefined;
+      const top = legendHeight(g, w, legend, grad) + 8;
+      const cam = camera(b, w, h, top, view, vex);
+      box3d(g, cam, b, th, [x?.name ?? gx!.name, y?.name ?? gy!.name, z?.name ?? gz!.name]);
+      // primitives sorted far to near (painter's algorithm)
+      const prims: { d: number; f: () => void }[] = [];
+      if (grid && gcol) {
+        const L = [0.35, -0.45, 0.82];
+        for (let j = 0; j + step < grid.ny; j += step)
+          for (let i = 0; i + step < grid.nx; i += step) {
+            const ids = [j * grid.nx + i, j * grid.nx + i + step, (j + step) * grid.nx + i + step, (j + step) * grid.nx + i];
+            const zs = ids.map((k) => grid.v[k]);
+            if (!zs.every(isNum)) continue;
+            const xs = [grid.xs[i], grid.xs[i + step], grid.xs[i + step], grid.xs[i]], ys = [grid.ys[j], grid.ys[j], grid.ys[j + step], grid.ys[j + step]];
+            const P = ids.map((_, k) => cam.p(xs[k], ys[k], Z(zs[k])));
+            // normal (world, vertical exaggeration applied) for a soft light
+            const ux = xs[1] - xs[0], uz = (Z(zs[1]) - Z(zs[0])) * vex, vy = ys[3] - ys[0], vz = (Z(zs[3]) - Z(zs[0])) * vex;
+            const n = [-uz * vy, -ux * vz, ux * vy];
+            const nl = Math.hypot(n[0], n[1], n[2]) || 1;
+            const lam = Math.max(0, (n[0] * L[0] + n[1] * L[1] + n[2] * L[2]) / nl);
+            const cv = gcol.v[ids[0]];
+            const t = (cv - gcol.lo) / (gcol.hi - gcol.lo || 1);
+            const k3 = Math.max(0, Math.min(255, Math.round((0.08 + 0.92 * (isNum(t) ? t : 0)) * 255))) * 3;
+            const fill = shade([lut[k3], lut[k3 + 1], lut[k3 + 2]], 0.62 + 0.38 * lam);
+            prims.push({
+              d: (P[0][2] + P[1][2] + P[2][2] + P[3][2]) / 4,
+              f: () => {
+                g.beginPath();
+                g.moveTo(P[0][0], P[0][1]);
+                for (let k = 1; k < 4; k++) g.lineTo(P[k][0], P[k][1]);
+                g.closePath();
+                g.fillStyle = fill;
+                g.fill();
+                g.strokeStyle = fill;
+                g.lineWidth = 0.6;
+                g.stroke();
+              },
+            });
+          }
+      }
+      for (const [code, rs] of groups) {
+        const color = rs.some((r) => ctx.marked?.[r]) ? th.mark : cc ? col.of(rs[0]) : code >= 0 ? th.ink : th.ink2;
+        const P = rs.map((r) => cam.p(PX(r), PY(r), PZ(r)));
+        rs.forEach((r, k) => pts.push(P[k][0], P[k][1], r));
+        if (path) {
+          for (let k = 1; k < P.length; k++) {
+            const a = P[k - 1], c = P[k];
+            prims.push({
+              d: (a[2] + c[2]) / 2 + 1e-6,
+              f: () => {
+                g.strokeStyle = color;
+                g.lineWidth = 2;
+                g.lineCap = 'round';
+                g.beginPath();
+                g.moveTo(a[0], a[1]);
+                g.lineTo(c[0], c[1]);
+                g.stroke();
+              },
+            });
+          }
+        } else
+          rs.forEach((r, k) => prims.push({ d: P[k][2], f: () => dot(g, P[k][0], P[k][1], 3, ctx.marked?.[r] ? th.mark : col.of(r), th.surface) }));
+      }
+      prims.sort((a, c) => a.d - c.d);
+      for (const p of prims) p.f();
+      // path names at their top
+      if (path?.kind === 'cat' && groups.size <= 60) {
+        const labels = [...groups.entries()].map(([code, rs]) => {
+          const P = cam.p(PX(rs[0]), PY(rs[0]), PZ(rs[0]));
+          return { x: P[0], y: P[1], text: path.labels![code], r: 3 };
+        });
+        placeLabels(g, labels, th, { left: 0, top, right: w, bottom: h }, 60);
+      }
+      drawLegend(g, w, th, legend, grad, 8);
+      g.font = FONT;
+      g.textAlign = 'right';
+      g.textBaseline = 'bottom';
+      g.fillStyle = th.ink3;
+      g.fillText(`vertical ×${vex}`, w - 8, h - 6);
+    },
+    hit(px, py) {
+      const i = pts.nearest(px, py, 8);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      const lines: [string, string][] = [[x!.name, fnum(x!.data[r])], [y!.name, fnum(y!.data[r])], [z!.name, fnum(z!.data[r])]];
+      if (cc) lines.push([cc.name, fval(cc, r)]);
+      return { x: pts.xs[i], y: pts.ys[i], title: path ? fval(path, r) : undefined, lines, rows: [r] };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+// ============================================================== rose diagram
+function buildRose(ctx: PlotCtx): Model {
+  const az = ctx.col('azimuth');
+  if (!az) return need('Bind an azimuth');
+  const th = ctx.theme;
+  const by = ctx.col('color');
+  const nb = ctx.opt<number>('bins') ?? 36;
+  const bidir = ctx.opt<boolean>('bidirectional');
+  const rows = validRows(ctx.rows, az);
+  const col = colorer(ctx, by?.kind === 'cat' ? by : undefined);
+  const codes = by?.kind === 'cat' ? [...new Set(Array.from(rows, (r) => by.data[r]))].filter((k) => k >= 0).sort((a, b) => a - b) : [-1];
+  // counts[bin][series]
+  const counts = Array.from({ length: nb }, () => codes.map(() => [] as number[]));
+  const add = (deg: number, r: number) => {
+    const b = Math.floor((((deg % 360) + 360) % 360) / (360 / nb)) % nb;
+    const si = by?.kind === 'cat' ? codes.indexOf(by.data[r]) : 0;
+    if (si >= 0) counts[b][si].push(r);
+  };
+  for (const r of rows) {
+    add(az.data[r], r);
+    if (bidir) add(az.data[r] + 180, r);
+  }
+  const tot = counts.map((c) => c.reduce((s, a) => s + a.length, 0));
+  const max = Math.max(1, ...tot);
+  let geo = { cx: 0, cy: 0, R: 0 };
+  return {
+    draw(g, w, h) {
+      if (!rows.length) return message(g, w, h, th, 'No azimuths');
+      const legend = col.legend.length ? col.legend : undefined;
+      const top = legendHeight(g, w, legend, null) + 8;
+      const R = Math.max(20, Math.min(w, h - top) / 2 - 22);
+      const cx = w / 2, cy = top + (h - top) / 2;
+      geo = { cx, cy, R };
+      // rings (count, square-root scale keeps area honest) and spokes
+      g.strokeStyle = th.grid;
+      g.lineWidth = 1;
+      g.font = FONT;
+      g.fillStyle = th.ink3;
+      for (const f of [0.25, 0.5, 0.75, 1]) {
+        g.beginPath();
+        g.arc(cx, cy, R * Math.sqrt(f), 0, Math.PI * 2);
+        g.stroke();
+        g.textAlign = 'left';
+        g.textBaseline = 'middle';
+        const ra = R * Math.sqrt(f), ang = (75 * Math.PI) / 180;
+        g.fillText(fnum(Math.round(max * f)), cx + ra * Math.sin(ang) + 2, cy - ra * Math.cos(ang));
+      }
+      for (let a = 0; a < 360; a += 30) {
+        const t = (a * Math.PI) / 180;
+        g.beginPath();
+        g.moveTo(cx, cy);
+        g.lineTo(cx + R * Math.sin(t), cy - R * Math.cos(t));
+        g.stroke();
+      }
+      g.fillStyle = th.ink2;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      for (const [s, a] of [['N', 0], ['E', 90], ['S', 180], ['W', 270]] as [string, number][]) {
+        const t = (a * Math.PI) / 180;
+        g.fillText(s, cx + (R + 12) * Math.sin(t), cy - (R + 12) * Math.cos(t));
+      }
+      const dA = (2 * Math.PI) / nb;
+      counts.forEach((c, b) => {
+        let acc = 0;
+        c.forEach((rs, si) => {
+          if (!rs.length) return;
+          const r0 = R * Math.sqrt(acc / max), r1 = R * Math.sqrt((acc + rs.length) / max);
+          acc += rs.length;
+          const a0 = b * dA - Math.PI / 2, a1 = a0 + dA;
+          g.beginPath();
+          g.arc(cx, cy, r1, a0 + 0.01, a1 - 0.01);
+          g.arc(cx, cy, r0, a1 - 0.01, a0 + 0.01, true);
+          g.closePath();
+          const m = ctx.marked && rs.some((r) => ctx.marked![r]);
+          g.fillStyle = m ? th.mark : ctx.marked ? withAlpha(col.of(rs[0]), 0.35) : by ? col.of(rs[0]) : catColor(th, 0);
+          g.fill();
+          void si;
+        });
+      });
+      drawLegend(g, w, th, legend, null, 8);
+    },
+    hit(px, py) {
+      const dx = px - geo.cx, dy = py - geo.cy;
+      const r = Math.hypot(dx, dy);
+      if (r > geo.R + 4 || r < 2) return null;
+      let a = (Math.atan2(dx, -dy) * 180) / Math.PI;
+      if (a < 0) a += 360;
+      const b = Math.floor(a / (360 / nb)) % nb;
+      const lo = b * (360 / nb);
+      const all = counts[b].flat();
+      return { x: px, y: py, title: `${fnum(lo)}°–${fnum(lo + 360 / nb)}°`, lines: [['Count', String(tot[b])], ...counts[b].map((rs, si) => (codes[si] >= 0 ? [by!.labels![codes[si]], String(rs.length)] : null)).filter((l): l is [string, string] => !!l && l[1] !== '0')], rows: all };
+    },
+  };
+}
+
+// ================================================================= stereonet
+function buildStereonet(ctx: PlotCtx): Model {
+  const dd = ctx.col('azimuth'), dip = ctx.col('dip');
+  if (!dd || !dip) return need('Bind dip direction and dip');
+  const th = ctx.theme;
+  const cc = ctx.col('color');
+  const planes = ctx.opt<boolean>('planes');
+  const rows = validRows(ctx.rows, dd, dip);
+  const col = colorer(ctx, cc);
+  const pts = new Points(rows.length);
+  const rad = Math.PI / 180;
+  // lower hemisphere, equal area (Schmidt): r = R * sqrt(2) * sin(theta / 2), theta = 90 - plunge
+  const proj = (trend: number, plunge: number, R: number): [number, number] => {
+    const r = R * Math.SQRT2 * Math.sin(((90 - plunge) * rad) / 2);
+    return [r * Math.sin(trend * rad), -r * Math.cos(trend * rad)];
+  };
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!rows.length) return message(g, w, h, th, 'No orientations');
+      const legend = col.legend.length ? col.legend : undefined;
+      const top = legendHeight(g, w, legend, col.gradient) + 8;
+      const R = Math.max(20, Math.min(w, h - top) / 2 - 20);
+      const cx = w / 2, cy = top + (h - top) / 2;
+      g.strokeStyle = th.grid;
+      g.lineWidth = 1;
+      for (const pl of [30, 60]) {
+        const [, ry] = proj(0, pl, R);
+        g.beginPath();
+        g.arc(cx, cy, Math.abs(ry), 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.beginPath();
+      g.moveTo(cx - R, cy);
+      g.lineTo(cx + R, cy);
+      g.moveTo(cx, cy - R);
+      g.lineTo(cx, cy + R);
+      g.stroke();
+      g.strokeStyle = th.axis;
+      g.beginPath();
+      g.arc(cx, cy, R, 0, Math.PI * 2);
+      g.stroke();
+      g.font = FONT_B;
+      g.fillStyle = th.ink2;
+      g.textAlign = 'center';
+      g.textBaseline = 'bottom';
+      g.fillText('N', cx, cy - R - 3);
+      if (planes && rows.length <= 200) {
+        for (const r of rows) {
+          const a = dd.data[r], d = dip.data[r];
+          const s = a - 90;
+          const sv = [Math.sin(s * rad), Math.cos(s * rad), 0];
+          const dv = [Math.sin(a * rad) * Math.cos(d * rad), Math.cos(a * rad) * Math.cos(d * rad), -Math.sin(d * rad)];
+          const xs: number[] = [], ys: number[] = [];
+          for (let k = 0; k <= 60; k++) {
+            const t = (k / 60) * Math.PI;
+            const v = [Math.cos(t) * sv[0] + Math.sin(t) * dv[0], Math.cos(t) * sv[1] + Math.sin(t) * dv[1], Math.cos(t) * sv[2] + Math.sin(t) * dv[2]];
+            const plunge = Math.asin(Math.max(-1, Math.min(1, -v[2]))) / rad;
+            const trend = Math.atan2(v[0], v[1]) / rad;
+            const [px, py] = proj(trend, plunge, R);
+            xs.push(cx + px);
+            ys.push(cy + py);
+          }
+          polyline(g, xs, ys, withAlpha(ctx.marked?.[r] ? th.mark : col.of(r), 0.5), 1);
+        }
+      }
+      for (const r of rows) {
+        const [px, py] = proj(dd.data[r] + 180, 90 - dip.data[r], R);
+        pts.push(cx + px, cy + py, r);
+        if (ctx.marked?.[r]) continue;
+        dot(g, cx + px, cy + py, 3, ctx.marked ? withAlpha(col.of(r), 0.35) : col.of(r), th.surface);
+      }
+      if (ctx.marked) for (let i = 0; i < pts.n; i++) if (ctx.marked[pts.rows[i]]) dot(g, pts.xs[i], pts.ys[i], 3.5, th.mark, th.surface);
+      drawLegend(g, w, th, legend, col.gradient, 8);
+    },
+    hit(px, py) {
+      const i = pts.nearest(px, py, 8);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      const lines: [string, string][] = [['Dip direction', `${fnum(dd.data[r])}°`], ['Dip', `${fnum(dip.data[r])}°`]];
+      if (cc) lines.push([cc.name, fval(cc, r)]);
+      return { x: pts.xs[i], y: pts.ys[i], rows: [r], color: col.of(r), lines, title: 'Pole' };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+// ================================================================= variogram
+function buildVariogram(ctx: PlotCtx): Model {
+  const x = ctx.col('x'), y = ctx.col('y'), v = ctx.col('value');
+  if (!x || !y || !v) return need('Bind x, y and a value');
+  const th = ctx.theme;
+  const nl = ctx.opt<number>('lags') ?? 15;
+  const all = validRows(ctx.rows, x, y, v);
+  // at most 1500 samples (deterministic stride) keeps the pair count near a million
+  const stride = Math.max(1, Math.ceil(all.length / 1500));
+  const rows = all.filter((_, i) => i % stride === 0);
+  let maxD = 0;
+  for (let i = 0; i < rows.length; i += Math.max(1, Math.floor(rows.length / 200)))
+    for (let j = 0; j < rows.length; j += Math.max(1, Math.floor(rows.length / 200))) maxD = Math.max(maxD, Math.hypot(x.data[rows[i]] - x.data[rows[j]], y.data[rows[i]] - y.data[rows[j]]));
+  const maxLag = (ctx.opt<number>('maxlag') || maxD / 2) || 1;
+  const lag = maxLag / nl;
+  const gs = new Float64Array(nl), ns = new Float64Array(nl), ds = new Float64Array(nl);
+  for (let i = 0; i < rows.length; i++) {
+    const xi = x.data[rows[i]], yi = y.data[rows[i]], vi = v.data[rows[i]];
+    for (let j = i + 1; j < rows.length; j++) {
+      const d = Math.hypot(xi - x.data[rows[j]], yi - y.data[rows[j]]);
+      const k = Math.floor(d / lag);
+      if (k >= nl) continue;
+      const dv = vi - v.data[rows[j]];
+      gs[k] += dv * dv;
+      ns[k]++;
+      ds[k] += d;
+    }
+  }
+  const exp = Array.from({ length: nl }, (_, k) => ({ h: ns[k] ? ds[k] / ns[k] : (k + 0.5) * lag, g: ns[k] ? gs[k] / (2 * ns[k]) : Number.NaN, n: ns[k] })).filter((e) => e.n > 0);
+  // spherical model by grid search: nugget, sill, range
+  const sph = (h: number, c0: number, c: number, a: number) => (h >= a ? c0 + c : c0 + c * (1.5 * (h / a) - 0.5 * (h / a) ** 3));
+  let best = { c0: 0, c: 1, a: maxLag / 2, err: Infinity };
+  const gmax = Math.max(...exp.map((e) => e.g));
+  for (let ia = 1; ia <= 30; ia++)
+    for (let ic = 0; ic <= 10; ic++) {
+      const a = (maxLag * ia) / 30, c0 = (gmax * ic) / 20;
+      // best sill for this nugget and range by weighted least squares
+      let num = 0, den = 0;
+      for (const e of exp) {
+        const f = e.h >= a ? 1 : 1.5 * (e.h / a) - 0.5 * (e.h / a) ** 3;
+        num += e.n * f * (e.g - c0);
+        den += e.n * f * f;
+      }
+      const c = den ? Math.max(0, num / den) : 0;
+      let err = 0;
+      for (const e of exp) err += e.n * (e.g - sph(e.h, c0, c, a)) ** 2;
+      if (err < best.err) best = { c0, c, a, err };
+    }
+  const c0 = catColor(th, 0), c1 = catColor(th, 1);
+  const pts = new Points(exp.length);
+  const nMax = Math.max(1, ...exp.map((e) => e.n));
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!exp.length) return message(g, w, h, th, 'Too few samples');
+      const f = frame(g, w, h, th, {
+        x: { domain: [0, maxLag], label: `Lag distance${x.unit ? ` (${x.unit})` : ''}` },
+        y: { domain: [0, Math.max(gmax, best.c0 + best.c) * 1.1], label: `Semivariance of ${v.name}` },
+        legend: [{ label: 'Experimental', color: c0 }, { label: `Spherical: range ${fnum(best.a)}, sill ${fnum(best.c0 + best.c)}, nugget ${fnum(best.c0)}`, color: c1, kind: 'line' }],
+      });
+      const xs = Array.from({ length: 80 }, (_, i) => (maxLag * i) / 79);
+      polyline(g, xs.map((h2) => f.sx(h2)), xs.map((h2) => f.sy(sph(h2, best.c0, best.c, best.a))), c1, 2);
+      polyline(g, [f.sx(0), f.sx(maxLag)], [f.sy(best.c0 + best.c), f.sy(best.c0 + best.c)], th.ink3, 1, [4, 4]);
+      for (const e of exp) {
+        const px = f.sx(e.h), py = f.sy(e.g);
+        pts.push(px, py, 0);
+        dot(g, px, py, 3 + 4 * Math.sqrt(e.n / nMax), c0, th.surface);
+      }
+    },
+    hit(px, py) {
+      const i = pts.nearest(px, py, 12);
+      if (i < 0) return null;
+      const e = exp[i];
+      return { x: pts.xs[i], y: pts.ys[i], title: `Lag ${fnum(e.h)}`, color: c0, lines: [['γ', fnum(e.g)], ['Pairs', fnum(e.n)], ['Model', fnum(sph(e.h, best.c0, best.c, best.a))]] };
+    },
+  };
+}
+
+// ================================================================= 3D scatter
+function buildScatter3D(ctx: PlotCtx): Model {
+  return buildScene3D({ ...ctx, second: null as Side | null, opt: <T,>(k: string) => (k === 'normalize' ? (true as T) : ctx.opt<T>(k)) });
+}
+
+const GRID_ROLES = { label: 'Surface (grid)', grid: true, roles: [{ key: 'x', label: 'X', kind: 'num' as const, required: true }, { key: 'y', label: 'Y', kind: 'num' as const, required: true }, { key: 'value', label: 'Value', kind: 'num' as const, required: true }] };
+const MAP_OPTS = [
+  { key: 'contours', label: 'Contours', type: 'bool' as const, default: true },
+  { key: 'interval', label: 'Contour interval (0: auto)', type: 'number' as const, default: 0, min: 0 },
+];
+
+export const SPATIAL: PlotDef[] = [
+  {
+    id: 'map', name: 'Map', group: 'spatial', glyph: 'map', blurb: 'Wells or paths over a gridded surface with contours; pan, zoom, lasso',
+    roles: [
+      { key: 'x', label: 'X / easting', kind: 'num', required: true }, { key: 'y', label: 'Y / northing', kind: 'num', required: true },
+      { key: 'color', label: 'Colour', kind: 'any' }, { key: 'size', label: 'Size', kind: 'num' }, { key: 'label', label: 'Label', kind: 'cat' },
+      { key: 'path', label: 'Connect as paths by', kind: 'cat' },
+    ],
+    second: GRID_ROLES,
+    options: MAP_OPTS,
+    interaction: 'map',
+    sample: { dataset: 'wells', bind: { x: 'x', y: 'y', color: 'segment', size: 'cum_oil', label: 'well' }, dataset2: 'surfaces', bind2: { x: 'x', y: 'y', value: 'top_res' } },
+    build: buildMap,
+  },
+  {
+    id: 'contour', name: 'Contour map', group: 'spatial', glyph: 'contour', blurb: 'Filled contour bands of a gridded property',
+    roles: [{ key: 'x', label: 'X', kind: 'num', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true }, { key: 'value', label: 'Value', kind: 'num', required: true }],
+    options: [{ key: 'interval', label: 'Interval (0: auto)', type: 'number', default: 0, min: 0 }],
+    interaction: 'map', sample: { dataset: 'surfaces', bind: { x: 'x', y: 'y', value: 'net_pay' } }, build: buildContour,
+  },
+  {
+    id: 'scene3d', name: '3D scene', group: 'spatial', glyph: 'cube', blurb: 'Well paths and a surface mesh; drag to orbit, Shift-drag to mark',
+    roles: [
+      { key: 'x', label: 'X', kind: 'num', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true }, { key: 'z', label: 'Z / depth', kind: 'num', required: true },
+      { key: 'path', label: 'Path by', kind: 'cat' }, { key: 'color', label: 'Colour', kind: 'any' },
+    ],
+    second: { label: 'Surface (grid)', grid: true, roles: [{ key: 'x', label: 'X', kind: 'num', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true }, { key: 'z', label: 'Z / depth', kind: 'num', required: true }, { key: 'color', label: 'Colour by', kind: 'num' }] },
+    options: [{ key: 'vex', label: 'Vertical exaggeration', type: 'number', default: 5, min: 1, max: 50, step: 1 }, { key: 'depth', label: 'Z is depth (down)', type: 'bool', default: true }],
+    interaction: 'orbit',
+    sample: { dataset: 'trajectories', bind: { x: 'x', y: 'y', z: 'tvdss', path: 'well' }, dataset2: 'surfaces', bind2: { x: 'x', y: 'y', z: 'top_res', color: 'top_res' } },
+    build: buildScene3D,
+  },
+  {
+    id: 'scatter3d', name: '3D scatter', group: 'spatial', glyph: 'cloud', blurb: 'Three measures as a rotatable point cloud',
+    roles: [{ key: 'x', label: 'X', kind: 'num', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true }, { key: 'z', label: 'Z', kind: 'num', required: true }, { key: 'color', label: 'Colour', kind: 'any' }],
+    options: [{ key: 'vex', label: 'Z stretch', type: 'number', default: 1, min: 0.1, max: 10, step: 0.1 }, { key: 'depth', label: 'Z points down', type: 'bool', default: false }],
+    interaction: 'orbit', sample: { dataset: 'logs', bind: { x: 'NPHI', y: 'RHOB', z: 'GR', color: 'facies' } }, build: buildScatter3D,
+  },
+  {
+    id: 'rose', name: 'Rose diagram', group: 'spatial', glyph: 'rose', blurb: 'Azimuth frequency: fractures, well azimuths, palaeocurrents',
+    roles: [{ key: 'azimuth', label: 'Azimuth', kind: 'num', required: true }, { key: 'color', label: 'Stack by', kind: 'cat' }],
+    options: [{ key: 'bins', label: 'Sectors', type: 'number', default: 36, min: 4, max: 72, step: 1 }, { key: 'bidirectional', label: 'Bidirectional (strikes)', type: 'bool', default: false }],
+    interaction: 'none', sample: { dataset: 'fractures', bind: { azimuth: 'dip_azimuth', color: 'type' } }, build: buildRose,
+  },
+  {
+    id: 'stereonet', name: 'Stereonet', group: 'spatial', glyph: 'stereonet', blurb: 'Poles to planes, lower hemisphere equal area',
+    roles: [{ key: 'azimuth', label: 'Dip direction', kind: 'num', required: true }, { key: 'dip', label: 'Dip', kind: 'num', required: true }, { key: 'color', label: 'Colour', kind: 'any' }],
+    options: [{ key: 'planes', label: 'Great circles (≤ 200)', type: 'bool', default: false }],
+    interaction: 'xy', sample: { dataset: 'fractures', bind: { azimuth: 'dip_azimuth', dip: 'dip', color: 'type' } }, build: buildStereonet,
+  },
+  {
+    id: 'variogram', name: 'Variogram', group: 'spatial', glyph: 'variogram', blurb: 'Experimental semivariogram with a spherical model',
+    roles: [{ key: 'x', label: 'X', kind: 'num', required: true }, { key: 'y', label: 'Y', kind: 'num', required: true }, { key: 'value', label: 'Value', kind: 'num', required: true }],
+    options: [{ key: 'lags', label: 'Lags', type: 'number', default: 15, min: 4, max: 60, step: 1 }, { key: 'maxlag', label: 'Max lag (0: auto)', type: 'number', default: 0, min: 0 }],
+    interaction: 'none', sample: { dataset: 'surfaces', bind: { x: 'x', y: 'y', value: 'porosity' } }, build: buildVariogram,
+  },
+];

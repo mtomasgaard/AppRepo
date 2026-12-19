@@ -8,7 +8,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { setupCanvas } from '$lib/charts/canvas';
-  import { chartTheme } from '$lib/charts/colors';
+  import { chartTheme, themed } from '$lib/charts/colors';
   import { data, markMode } from '$lib/data/store.svelte';
   import { app } from '$lib/state/app.svelte';
   import type { Binding, Hit, Model, PlotCtx, PlotDef, Selection, Side, View } from './types';
@@ -24,8 +24,11 @@
     limit?: boolean;
     /** no interaction (thumbnails) */
     still?: boolean;
+    /** the dashboard's palette theme and fixed category colours */
+    palette?: string | null;
+    colors?: Record<string, Record<string, string>> | null;
   }
-  let { def, dataset, bind, opts = {}, dataset2, bind2 = {}, limit = false, still = false }: Props = $props();
+  let { def, dataset, bind, opts = {}, dataset2, bind2 = {}, limit = false, still = false, palette = null, colors = null }: Props = $props();
 
   let canvas = $state<HTMLCanvasElement>();
   let w = $state(0);
@@ -88,7 +91,7 @@
     if (missing.length) return { draw() {}, empty: `Bind ${missing.map((r) => r.label.toLowerCase()).join(', ')}` };
     if (names(bind).some((n) => !data.col(dataset, n))) return null; // loading
     if (dataset2 && names(bind2).some((n) => !data.col(dataset2!, n))) return null;
-    const theme = chartTheme();
+    const theme = themed(chartTheme(), palette, colors);
     const defaults = Object.fromEntries((def.options ?? []).map((o) => [o.key, o.default]));
     const ctx: PlotCtx = {
       ...side(dataset, bind, limit),

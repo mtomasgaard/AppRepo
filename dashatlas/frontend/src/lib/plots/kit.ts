@@ -25,7 +25,8 @@ const fc = format('.3~s');
 export function fnum(v: number | null | undefined): string {
   if (v === null || v === undefined || !isNum(v)) return '–';
   const a = Math.abs(v);
-  if (a !== 0 && (a >= 1e5 || a < 1e-3)) return fc(v).replace('G', 'B');
+  if (a !== 0 && a < 1e-3) return format('.2~e')(v).replace('e-', 'e−');
+  if (a >= 1e5) return fc(v).replace('G', 'B');
   if (a >= 1000) return format(',.0f')(v);
   return f3(v);
 }
@@ -374,7 +375,7 @@ export function frame(g: CanvasRenderingContext2D, w: number, h: number, th: Cha
   };
 }
 
-function legendHeight(g: CanvasRenderingContext2D, w: number, items?: LegendItem[], grad?: Gradient | null): number {
+export function legendHeight(g: CanvasRenderingContext2D, w: number, items?: LegendItem[], grad?: Gradient | null): number {
   if (grad) return 26;
   if (!items || items.length < 2) return 0;
   g.font = FONT;
@@ -390,7 +391,7 @@ function legendHeight(g: CanvasRenderingContext2D, w: number, items?: LegendItem
   return Math.min(rows, 3) * 16 + 4;
 }
 
-function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartTheme, items?: LegendItem[], grad?: Gradient | null, top = 8) {
+export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartTheme, items?: LegendItem[], grad?: Gradient | null, top = 8) {
   g.font = FONT;
   g.textBaseline = 'middle';
   g.textAlign = 'left';
@@ -564,6 +565,17 @@ export interface Colorer {
   code(row: number): number;
 }
 
+/** the widget's sequential colour map (its "Colour map" option), else the plot's default */
+export function seqMap(ctx: PlotCtx, fallback = 'blues'): string {
+  const m = ctx.opt<string>('colormap');
+  return m && m !== 'auto' ? m : fallback;
+}
+
+/** colour of a category label, honouring dashboard-wide fixed colours */
+export function labelColor(th: ChartTheme, column: string, labelText: string, slot: number): string {
+  return th.fixed?.[column]?.[labelText] ?? catColor(th, slot);
+}
+
 export function catColor(th: ChartTheme, k: number): string {
   return k >= 0 && k < th.cat.length ? th.cat[k] : th.other;
 }
@@ -582,6 +594,7 @@ export function lutColor(map: string, t: number): string {
 export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, map = 'blues'): Colorer {
   const th = ctx.theme;
   const base = fallback ?? th.cat[0];
+  map = seqMap(ctx, map);
   if (!c) return { of: () => base, legend: [], gradient: null, code: () => -1 };
   if (c.kind === 'cat') {
     const present = new Set<number>();
@@ -590,22 +603,32 @@ export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, 
       if (v >= 0) present.add(v);
     }
     const codes = [...present].sort((a, b) => a - b);
-    const slot = new Map<number, number>();
-    const allCodes = c.labels!.map((_, i) => i);
-    // slots follow the column's label order (stable across filters) while it fits in 8
-    (c.labels!.length <= 8 ? allCodes : codes).forEach((code, i) => slot.set(code, i < 8 ? i : -1));
+    // fixed colours (dashboard-wide) first; the other categories take the remaining slots in order
+    const fixed = th.fixed?.[c.name];
+    const color = new Map<number, string>();
+    const used = new Set<string>();
+    if (fixed) c.labels!.forEach((lab, code) => {
+      if (fixed[lab]) color.set(code, fixed[lab]), used.add(fixed[lab]);
+    });
+    const free = th.cat.filter((css) => !used.has(css));
+    const allCodes = c.labels!.map((_, i) => i).filter((k) => !color.has(k));
+    // slots follow the column's label order (stable across filters) while it fits
+    let k = 0;
+    for (const code of c.labels!.length <= 8 ? allCodes : codes.filter((x) => !color.has(x))) {
+      if (k < free.length) color.set(code, free[k++]);
+    }
     const legend: LegendItem[] = [];
     let other = false;
     for (const code of codes) {
-      const s = slot.get(code) ?? -1;
-      if (s >= 0) legend.push({ label: c.labels![code], color: th.cat[s] });
+      const css = color.get(code);
+      if (css) legend.push({ label: c.labels![code], color: css });
       else other = true;
     }
     if (other) legend.push({ label: 'Other', color: th.other });
     return {
       of: (row) => {
         const v = c.data[row];
-        return v >= 0 ? catColor(th, slot.get(v) ?? -1) : th.other;
+        return v >= 0 ? (color.get(v) ?? th.other) : th.other;
       },
       legend,
       gradient: null,

@@ -27,6 +27,8 @@ export interface ChartTheme {
   divMid: string;
   divPos: string;
   fontFamily: string;
+  /** fixed colours per category: column name -> label -> css (dashboard-wide, colour follows the entity) */
+  fixed?: Record<string, Record<string, string>>;
 }
 
 const cache = new Map<string, ChartTheme>();
@@ -64,6 +66,47 @@ export function chartTheme(): ChartTheme {
 /** Drop resolved colours (after the theme attribute changed). */
 export function resetTheme(): void {
   cache.clear();
+}
+
+// ------------------------------------------------------------ palette themes
+/** The eight categorical hues in their base slot order (app.css --cat-1..8). */
+export const HUES = ['blue', 'orange', 'aqua', 'yellow', 'magenta', 'green', 'violet', 'red'] as const;
+
+/**
+ * Palette themes: slot orders of the same eight hues. Every order here passed the dataviz palette
+ * validator in light and dark mode (adjacent pairs: CVD and normal-vision floors), and its first
+ * three slots pass all-pairs (scatter, maps). One theme per dashboard - never mixed within one.
+ */
+export const PALETTES: { id: string; label: string; order: number[] }[] = [
+  { id: 'atlas', label: 'Atlas', order: [0, 1, 2, 3, 4, 5, 6, 7] },
+  { id: 'ember', label: 'Ember', order: [1, 0, 2, 3, 4, 5, 6, 7] },
+  { id: 'forest', label: 'Forest', order: [5, 0, 4, 3, 2, 1, 6, 7] },
+  { id: 'lagoon', label: 'Lagoon', order: [2, 1, 0, 3, 4, 5, 6, 7] },
+  { id: 'dusk', label: 'Dusk', order: [6, 5, 4, 3, 2, 1, 0, 7] },
+  { id: 'bloom', label: 'Bloom', order: [4, 5, 0, 3, 2, 1, 6, 7] },
+];
+
+/** A fixed colour value: a hue name (stepped for the mode) or a #hex. */
+export function fixedCss(th: ChartTheme, base: string[], v: string): string {
+  const k = (HUES as readonly string[]).indexOf(v);
+  if (k >= 0) return base[k];
+  return /^#[0-9a-f]{6}$/i.test(v) ? v : th.other;
+}
+
+const themedCache = new Map<string, ChartTheme>();
+/** The theme with a dashboard's palette order and fixed category colours applied. */
+export function themed(th: ChartTheme, palette?: string | null, fixed?: Record<string, Record<string, string>> | null): ChartTheme {
+  const key = `${th.mode}|${palette ?? ''}|${fixed ? JSON.stringify(fixed) : ''}`;
+  const hit = themedCache.get(key);
+  if (hit && hit.surface === th.surface) return hit;
+  const order = PALETTES.find((p) => p.id === palette)?.order ?? PALETTES[0].order;
+  const out: ChartTheme = { ...th, cat: order.map((i) => th.cat[i]) };
+  if (fixed && Object.keys(fixed).length) {
+    out.fixed = Object.fromEntries(Object.entries(fixed).map(([col, m]) => [col, Object.fromEntries(Object.entries(m).map(([lab, v]) => [lab, fixedCss(th, th.cat, v)]))]));
+  }
+  if (themedCache.size > 64) themedCache.clear();
+  themedCache.set(key, out);
+  return out;
 }
 
 export function runColor(i: number): string {

@@ -3,7 +3,7 @@ import { aggregate, AGGS, binEdges, binIndex, groupBy, isNum, kde, linfit, pears
 import type { Column } from '$lib/data/types';
 import {
   bar, Boxes, catColor, colorer, dot, extent, extentOf, fdate, fnum, FONT, FONT_B, frame, fval, haloText, label,
-  lutColor, placeLabels, spread, makeScale, message, need, Points, polyline, positiveExtent, seriesOf, sortRows, validRows, withAlpha,
+  lutColor, placeLabels, seqMap, spread, makeScale, message, need, Points, polyline, positiveExtent, seriesOf, sortRows, validRows, withAlpha,
   axisType, type Frame, type LegendItem,
 } from './kit';
 import type { Hit, Model, PlotCtx, PlotDef, Selection } from './types';
@@ -441,7 +441,7 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
       }
       opts.over?.(g, f);
       g.restore();
-      if (fits.length) {
+      if (fits.length === 1) {
         g.font = FONT;
         g.textAlign = 'right';
         g.textBaseline = 'top';
@@ -459,6 +459,7 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
       if (cc) lines.push([cc.name, fval(cc, r)]);
       if (sc) lines.push([sc.name, fval(sc, r)]);
       if (opts.extra) lines.push(...opts.extra(r));
+      for (const ft of fits) if (ft.name === 'All' || (cc && fval(cc, r) === ft.name)) lines.push([`Fit r²${fits.length > 1 ? ` (${ft.name})` : ''}`, fnum(ft.f.r2)]);
       return { x: pts.xs[i], y: pts.ys[i], title: lab ? fval(lab, r) : undefined, lines, rows: [r], color: col.of(r) };
     },
     pick: (sel) => pts.select(sel),
@@ -495,7 +496,7 @@ function buildHexbin(ctx: PlotCtx): Model {
       boxes.reset();
       const f = frame(g, w, h, th, {
         x: { domain: [x0, x1], label: label(x), nice: false }, y: { domain: [y0, y1], label: label(y), nice: false },
-        gradient: { title: v ? `Mean ${v.name}` : 'Count', lo, hi, map: 'blues' },
+        gradient: { title: v ? `Mean ${v.name}` : 'Count', lo, hi, map: seqMap(ctx) },
       });
       const cw = (f.right - f.left) / nb, ch = (f.bottom - f.top) / nb;
       for (let k = 0; k < cnt.length; k++) {
@@ -503,7 +504,7 @@ function buildHexbin(ctx: PlotCtx): Model {
         const i = k % nb, j = Math.floor(k / nb);
         const px = f.left + i * cw, py = f.bottom - (j + 1) * ch;
         const t = v ? (vals[k] - lo) / (hi - lo || 1) : Math.log1p(cnt[k]) / Math.log1p(hi || 1);
-        g.fillStyle = lutColor('blues', 0.1 + 0.9 * t);
+        g.fillStyle = lutColor(seqMap(ctx), 0.1 + 0.9 * t);
         g.fillRect(px, py, cw - 0.5, ch - 0.5);
         if (mk[k]) {
           g.strokeStyle = th.mark;
@@ -713,7 +714,7 @@ function buildHeatmap(ctx: PlotCtx): Model {
       const f = frame(g, w, h, th, {
         x: { domain: [0, 0], bands: xs.map((k) => cx.labels![k]) },
         y: { domain: [0, 0], bands: ys.map((k) => cy.labels![k]), reverse: true },
-        gradient: { title: v ? `${agg} ${v.name}` : 'Count', lo, hi, map: 'blues' },
+        gradient: { title: v ? `${agg} ${v.name}` : 'Count', lo, hi, map: seqMap(ctx) },
       });
       const cw = Math.abs(f.sx(1) - f.sx(0)), ch = Math.abs(f.sy(1) - f.sy(0));
       g.font = FONT;
@@ -725,7 +726,7 @@ function buildHeatmap(ctx: PlotCtx): Model {
         if (!rs) return;
         const t = (val.get(k)! - lo) / (hi - lo || 1);
         const px = f.sx(i) - cw / 2 + 1, py = f.sy(j) - ch / 2 + 1;
-        g.fillStyle = lutColor('blues', 0.08 + 0.92 * t);
+        g.fillStyle = lutColor(seqMap(ctx), 0.08 + 0.92 * t);
         g.fillRect(px, py, cw - 2, ch - 2);
         if (ctx.marked && rs.some((r) => ctx.marked![r])) {
           g.strokeStyle = th.mark;

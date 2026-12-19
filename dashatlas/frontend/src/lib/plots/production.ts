@@ -1,0 +1,677 @@
+/**
+ * Production and reservoir engineering: Arps decline, rate-cumulative, Chan WOR diagnostic,
+ * water cut vs cumulative, Hall plot, P/Z, pressure-depth with fluid gradients and contacts,
+ * relative permeability and depth profiles (mud-weight window).
+ */
+import { arpsFit, arpsRate, isNum, linfit } from '$lib/data/stats';
+import type { Column } from '$lib/data/types';
+import { buildLine } from './basic';
+import {
+  axisType, catColor, colorer, dot, extentOf, fdate, fnum, FONT, frame, fval, haloText, label, labelColor, message, need,
+  placeLabels, Points, polyline, spread, validRows, withAlpha, type Frame, type LegendItem,
+} from './kit';
+import type { Model, PlotCtx, PlotDef } from './types';
+
+const YEAR = 365.25 * 864e5;
+const DAY = 864e5;
+
+/** rows of one entity (well): the option, the first marked one, or the first */
+function oneOf(ctx: PlotCtx, c: Column | undefined, rows: Int32Array, optKey = 'well'): { rows: Int32Array; name: string } {
+  if (!c || c.kind !== 'cat') return { rows, name: '' };
+  const want = ctx.opt<string>(optKey);
+  let k = want ? c.labels!.indexOf(want) : -1;
+  if (k < 0 && ctx.marked) for (const r of rows) if (ctx.marked[r]) {
+    k = c.data[r];
+    break;
+  }
+  if (k < 0 && rows.length) k = c.data[rows[0]];
+  return { rows: rows.filter((r) => c.data[r] === k), name: c.labels![k] ?? '' };
+}
+
+/** sum of a measure per x (wells summed into a field total when no well is chosen) */
+function sumByX(rows: Int32Array, x: Column, y: Column): { xs: number[]; ys: number[]; rows: number[][] } {
+  const m = new Map<number, { v: number; rows: number[] }>();
+  for (const r of rows) {
+    const k = x.data[r], v = y.data[r];
+    if (!isNum(k) || !isNum(v)) continue;
+    const e = m.get(k);
+    if (e) (e.v += v), e.rows.push(r);
+    else m.set(k, { v, rows: [r] });
+  }
+  const ks = [...m.keys()].sort((a, b) => a - b);
+  return { xs: ks, ys: ks.map((k) => m.get(k)!.v), rows: ks.map((k) => m.get(k)!.rows) };
+}
+
+// ===================================================================== decline
+function buildDecline(ctx: PlotCtx): Model {
+  const t = ctx.col('time');
+  const q = ctx.col('rate');
+  if (!t || !q) return need('Bind time and rate');
+  const th = ctx.theme;
+  const wellC = ctx.col('well');
+  const scope = ctx.opt<string>('scope') ?? 'well';
+  const years = ctx.opt<number>('forecast') ?? 10;
+  const limit = ctx.opt<number>('limit') ?? 0;
+  const logy = ctx.opt<boolean>('logy') ?? true;
+  const base = validRows(ctx.rows, t, q);
+  const pick = scope === 'well' ? oneOf(ctx, wellC, base) : { rows: base, name: 'All wells' };
+  const s = sumByX(pick.rows, t, q);
+  const unit = t.kind === 'date' ? YEAR : 1;
+  // fit from the peak rate on (the decline period)
+  let ip = 0;
+  s.ys.forEach((v, i) => v > s.ys[ip] && (ip = i));
+  const from = ctx.opt<number>('fromPeak') === 0 ? 0 : ip;
+  const ft = s.xs.slice(from).map((x) => (x - s.xs[from]) / unit);
+  const fq = s.ys.slice(from);
+  const fit = arpsFit(ft, fq);
+  const c0 = catColor(th, 0), c1 = catColor(th, 1);
+  // forecast to the horizon or the economic limit; EUR by integrating the curve
+  const fc: { x: number[]; y: number[] } = { x: [], y: [] };
+  let eur = 0;
+  if (fit) {
+    const tEnd = ft[ft.length - 1] + years;
+    const steps = 200;
+    let prev = arpsRate(fit, 0);
+    for (let k = 0; k <= steps; k++) {
+      const tt = (tEnd * k) / steps;
+      const v = arpsRate(fit, tt);
+      if (limit > 0 && v < limit) break;
+      fc.x.push(s.xs[from] + tt * unit);
+      fc.y.push(v);
+      if (k) eur += ((prev + v) / 2) * (tEnd / steps) * (t.kind === 'date' ? 365.25 : 1);
+      prev = v;
+    }
+  }
+  const histEnd = s.xs[s.xs.length - 1];
+  const pts = new Points(s.xs.length);
+  let fr: Frame | null = null;
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!s.xs.length) return message(g, w, h, th, 'No production');
+      const ally = [...s.ys, ...fc.y].filter((v) => v > 0);
+      fr = frame(g, w, h, th, {
+        x: { type: axisType(t), domain: extentOf([...s.xs, ...fc.x]), label: label(t) },
+        y: { type: logy ? 'log' : 'linear', domain: logy ? extentOf(ally) : [0, Math.max(...ally) * 1.05], label: label(q) },
+        legend: [
+          { label: pick.name ? `${pick.name} history` : 'History', color: c0 },
+          { label: 'Arps fit', color: c1, kind: 'line' },
+          { label: 'Forecast', color: c1, kind: 'dash' },
+        ],
+      });
+      const f = fr;
+      g.save();
+      g.beginPath();
+      g.rect(f.left, f.top, f.right - f.left, f.bottom - f.top);
+      g.clip();
+      s.xs.forEach((x, i) => {
+        const v = s.ys[i];
+        if (logy && v <= 0) return;
+        const px = f.sx(x), py = f.sy(v);
+        pts.push(px, py, s.rows[i][0]);
+        const m = ctx.marked && s.rows[i].some((r) => ctx.marked![r]);
+        dot(g, px, py, m ? 3.5 : 2.5, m ? th.mark : i < from ? withAlpha(c0, 0.4) : c0, th.surface);
+      });
+      const hx: number[] = [], hy: number[] = [], px: number[] = [], py: number[] = [];
+      fc.x.forEach((x, i) => {
+        (x <= histEnd ? (hx.push(f.sx(x)), hy) : (px.push(f.sx(x)), py)).push(f.sy(fc.y[i]));
+      });
+      if (hx.length && px.length) px.unshift(hx[hx.length - 1]), py.unshift(hy[hy.length - 1]);
+      polyline(g, hx, hy, c1, 2);
+      polyline(g, px, py, c1, 2, [6, 4]);
+      g.restore();
+      if (fit) {
+        g.font = FONT;
+        g.textAlign = 'right';
+        g.textBaseline = 'top';
+        const lines = [`b ${fit.b.toFixed(2)} · Di ${(fit.di * 100).toFixed(0)}%/yr`, `EUR ${fnum(eur)}${q.unit ? ` ${q.unit.split('/')[0]}` : ''}`];
+        lines.forEach((l, i) => haloText(g, l, f.right - 4, f.top + 4 + i * 14, th.ink2, th.surface));
+      }
+    },
+    hit(x, y) {
+      const i = pts.nearest(x, y, 10);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      const k = s.rows.findIndex((rs) => rs[0] === r);
+      return {
+        x: pts.xs[i], y: pts.ys[i], title: t.kind === 'date' ? fdate(s.xs[k]) : fnum(s.xs[k]), color: c0,
+        lines: [[q.name, fnum(s.ys[k])], ...(fit ? [['Fit', fnum(arpsRate(fit, (s.xs[k] - s.xs[from]) / unit))] as [string, string]] : [])],
+        rows: s.rows[k],
+      };
+    },
+    pick(sel) {
+      const hit = new Set(pts.select(sel));
+      return s.rows.filter((rs) => hit.has(rs[0])).flat();
+    },
+  };
+}
+
+// ====================================================== rate vs cumulative
+function buildRateCum(ctx: PlotCtx): Model {
+  const cum = ctx.col('cum'), rate = ctx.col('rate');
+  if (!cum || !rate) return need('Bind cumulative and rate');
+  const th = ctx.theme;
+  const by = ctx.col('series');
+  const rows = validRows(ctx.rows, cum, rate);
+  const col = colorer(ctx, by?.kind === 'cat' ? by : undefined);
+  const groups = new Map<number, number[]>();
+  for (const r of rows) {
+    const k = by?.kind === 'cat' ? by.data[r] : -1;
+    let a = groups.get(k);
+    if (!a) groups.set(k, (a = []));
+    a.push(r);
+  }
+  const limit = ctx.opt<number>('limit') ?? 0;
+  const lastCum = (rs: number[]) => Math.max(...rs.map((r) => cum.data[r]));
+  const top8 = new Set([...groups.entries()].sort((a, b) => lastCum(b[1]) - lastCum(a[1])).slice(0, 8).map(([k]) => k));
+  const series = [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([code, rs]) => {
+    rs.sort((a, b) => cum.data[a] - cum.data[b]);
+    // straight-line extrapolation of the last third to the rate limit
+    const tail = rs.slice(Math.floor(rs.length * 0.66)).filter((r) => rate.data[r] > 0);
+    const fit = tail.length >= 3 ? linfit(tail.map((r) => cum.data[r]), tail.map((r) => rate.data[r])) : null;
+    const eur = fit && fit.b < 0 ? (limit - fit.a) / fit.b : Number.NaN;
+    const other = groups.size > 8 && !top8.has(code);
+    return { code, rows: rs, color: other ? th.other : code >= 0 ? col.of(rs[0]) : catColor(th, 0), fit, eur, name: code >= 0 ? by!.labels![code] : 'All', other };
+  });
+  // the eight largest keep their colours (in label order); the rest fold into "Other"
+  if (groups.size > 8) {
+    const keep = series.filter((x) => !x.other);
+    keep.forEach((x, i) => (x.color = catColor(th, i)));
+  }
+  const pts = new Points(rows.length);
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!rows.length) return message(g, w, h, th, 'No rows');
+      const xmax = Math.max(...rows.map((r) => cum.data[r]), ...series.map((s) => (isNum(s.eur) ? s.eur : 0)));
+      const f = frame(g, w, h, th, {
+        x: { domain: [0, xmax * 1.03], label: label(cum) },
+        y: { domain: [0, Math.max(...rows.map((r) => rate.data[r])) * 1.05], label: label(rate) },
+        legend: series.length > 1 ? [...series.filter((x) => !x.other).map((x) => ({ label: x.name, color: x.color, kind: 'line' as const })), ...(series.some((x) => x.other) ? [{ label: 'Other', color: th.other, kind: 'line' as const }] : [])] : undefined,
+      });
+      g.save();
+      g.beginPath();
+      g.rect(f.left, f.top, f.right - f.left, f.bottom - f.top);
+      g.clip();
+      for (const s of [...series.filter((x) => x.other), ...series.filter((x) => !x.other)]) {
+        const xs = s.rows.map((r) => f.sx(cum.data[r])), ys = s.rows.map((r) => f.sy(rate.data[r]));
+        polyline(g, xs, ys, ctx.marked ? withAlpha(s.color, 0.4) : s.color, s.other ? 1 : 1.5);
+        s.rows.forEach((r, i) => {
+          pts.push(xs[i], ys[i], r);
+          if (ctx.marked?.[r]) dot(g, xs[i], ys[i], 3, th.mark, th.surface);
+        });
+        if (s.fit && isNum(s.eur) && !s.other && series.length <= 8) {
+          const last = s.rows[s.rows.length - 1];
+          polyline(g, [f.sx(cum.data[last]), f.sx(s.eur)], [f.sy(s.fit.a + s.fit.b * cum.data[last]), f.sy(limit)], s.color, 1.5, [5, 4]);
+        }
+      }
+      g.restore();
+      if (series.length === 1 && isNum(series[0].eur)) {
+        g.font = FONT;
+        g.textAlign = 'right';
+        g.textBaseline = 'top';
+        haloText(g, `EUR ${fnum(series[0].eur)}${cum.unit ? ` ${cum.unit}` : ''}`, f.right - 4, f.top + 4, th.ink2, th.surface);
+      }
+    },
+    hit(x, y) {
+      const i = pts.nearest(x, y, 8);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      const s = series.find((ss) => ss.rows.includes(r));
+      return {
+        x: pts.xs[i], y: pts.ys[i], title: s?.name, color: s?.color, rows: [r],
+        lines: [[cum.name, fval(cum, r)], [rate.name, fval(rate, r)], ...(s && isNum(s.eur) ? [['EUR (linear)', fnum(s.eur)] as [string, string]] : [])],
+      };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+// ===================================================================== Chan
+function buildChan(ctx: PlotCtx): Model {
+  const t = ctx.col('time');
+  const wor = ctx.col('wor');
+  if (!t || !wor) return need('Bind time and WOR');
+  const th = ctx.theme;
+  const pick = oneOf(ctx, ctx.col('well'), validRows(ctx.rows, t, wor));
+  const rs = Array.from(pick.rows).filter((r) => wor.data[r] > 0).sort((a, b) => t.data[a] - t.data[b]);
+  const t0 = rs.length ? t.data[rs[0]] : 0;
+  const days = rs.map((r) => Math.max(1, (t.data[r] - t0) / (t.kind === 'date' ? DAY : 1) + 1));
+  const w = rs.map((r) => wor.data[r]);
+  // derivative on a log-smoothed series (central differences)
+  const dw = w.map((_, i) => {
+    const a = Math.max(0, i - 2), b = Math.min(w.length - 1, i + 2);
+    return b > a ? (w[b] - w[a]) / (days[b] - days[a]) : Number.NaN;
+  });
+  const c0 = catColor(th, 0), c1 = catColor(th, 1);
+  const pts = new Points(rs.length * 2);
+  return {
+    draw(g, W, H) {
+      pts.reset();
+      if (rs.length < 3) return message(g, W, H, th, 'Too few points with water production');
+      const ys = [...w, ...dw.filter((v) => v > 0)];
+      const f = frame(g, W, H, th, {
+        x: { type: 'log', domain: extentOf(days), label: `Days since ${fdate(t0)}${pick.name ? ` · ${pick.name}` : ''}` },
+        y: { type: 'log', domain: extentOf(ys.filter((v) => v > 0)), label: 'WOR and WOR′ (1/d)' },
+        legend: [{ label: 'WOR', color: c0 }, { label: 'WOR′', color: c1 }],
+      });
+      rs.forEach((r, i) => {
+        const px = f.sx(days[i]);
+        const m = ctx.marked?.[r];
+        dot(g, px, f.sy(w[i]), 2.5, m ? th.mark : c0, th.surface);
+        pts.push(px, f.sy(w[i]), r);
+        if (dw[i] > 0) {
+          dot(g, px, f.sy(dw[i]), 2.5, m ? th.mark : c1, th.surface);
+          pts.push(px, f.sy(dw[i]), r);
+        }
+      });
+    },
+    hit(x, y) {
+      const i = pts.nearest(x, y, 8);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      const k = rs.indexOf(r);
+      return { x: pts.xs[i], y: pts.ys[i], title: fdate(t.data[r]), rows: [r], lines: [['WOR', fnum(w[k])], ['WOR′', isNum(dw[k]) ? fnum(dw[k]) : '–'], ['Days', fnum(days[k])]] };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+// ===================================================================== Hall
+function buildHall(ctx: PlotCtx): Model {
+  const t = ctx.col('time'), inj = ctx.col('rate'), p = ctx.col('pressure');
+  if (!t || !inj || !p) return need('Bind time, injection rate and pressure');
+  const th = ctx.theme;
+  const pres = ctx.opt<number>('pres') ?? 250;
+  const by = ctx.col('well');
+  const rows = validRows(ctx.rows, t, inj, p).filter((r) => inj.data[r] > 0);
+  const col = colorer({ ...ctx, rows }, by?.kind === 'cat' ? by : undefined);
+  const groups = new Map<number, number[]>();
+  for (const r of rows) {
+    const k = by?.kind === 'cat' ? by.data[r] : -1;
+    let a = groups.get(k);
+    if (!a) groups.set(k, (a = []));
+    a.push(r);
+  }
+  const series = [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([code, rs]) => {
+    rs.sort((a, b) => t.data[a] - t.data[b]);
+    let wi = 0, hall = 0;
+    const xs: number[] = [], ys: number[] = [];
+    rs.forEach((r, i) => {
+      const dt = i ? (t.data[r] - t.data[rs[i - 1]]) / (t.kind === 'date' ? DAY : 1) : 0;
+      wi += inj.data[r] * dt;
+      hall += (p.data[r] - pres) * dt;
+      xs.push(wi);
+      ys.push(hall);
+    });
+    return { name: code >= 0 ? by!.labels![code] : 'All', color: code >= 0 ? col.of(rs[0]) : catColor(th, 0), rows: rs, xs, ys };
+  });
+  const pts = new Points(rows.length);
+  const unit = inj.unit?.split('/')[0] ?? '';
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!rows.length) return message(g, w, h, th, 'No injection');
+      const f = frame(g, w, h, th, {
+        x: { domain: [0, Math.max(...series.flatMap((s) => s.xs)) * 1.02], label: `Cumulative injection${unit ? ` (${unit})` : ''}` },
+        y: { domain: extentOf(series.flatMap((s) => s.ys)), label: `Σ (Pwf − ${pres}) · Δt${p.unit ? ` (${p.unit}·d)` : ''}` },
+        legend: series.length > 1 && series.length <= 12 ? series.map((s) => ({ label: s.name, color: s.color, kind: 'line' as const })) : undefined,
+      });
+      for (const s of series) {
+        const px = s.xs.map((v) => f.sx(v)), py = s.ys.map((v) => f.sy(v));
+        polyline(g, px, py, s.color, 2);
+        s.rows.forEach((r, i) => {
+          pts.push(px[i], py[i], r);
+          if (ctx.marked?.[r]) dot(g, px[i], py[i], 3, th.mark, th.surface);
+        });
+      }
+    },
+    hit(x, y) {
+      const i = pts.nearest(x, y, 8);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      const s = series.find((ss) => ss.rows.includes(r))!;
+      const k = s.rows.indexOf(r);
+      const slope = k > 2 ? (s.ys[k] - s.ys[k - 3]) / (s.xs[k] - s.xs[k - 3] || 1) : Number.NaN;
+      return { x: pts.xs[i], y: pts.ys[i], title: `${s.name} · ${fdate(t.data[r])}`, color: s.color, rows: [r], lines: [['Hall', fnum(s.ys[k])], ['Slope', isNum(slope) ? fnum(slope) : '–']] };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+// ======================================================================= P/Z
+function buildPZ(ctx: PlotCtx): Model {
+  const gp = ctx.col('gp'), pz = ctx.col('pz');
+  if (!gp || !pz) return need('Bind cumulative gas and P/Z');
+  const th = ctx.theme;
+  const rows = validRows(ctx.rows, gp, pz);
+  const fit = rows.length >= 2 ? linfit(Array.from(rows, (r) => gp.data[r]), Array.from(rows, (r) => pz.data[r])) : null;
+  const giip = fit && fit.b < 0 ? -fit.a / fit.b : Number.NaN;
+  const c0 = catColor(th, 0), c1 = catColor(th, 1);
+  const pts = new Points(rows.length);
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!rows.length) return message(g, w, h, th, 'No rows');
+      const xmax = Math.max(...rows.map((r) => gp.data[r]), isNum(giip) ? giip : 0);
+      const f = frame(g, w, h, th, {
+        x: { domain: [0, xmax * 1.05], label: label(gp) },
+        y: { domain: [0, Math.max(...rows.map((r) => pz.data[r]), fit ? fit.a : 0) * 1.05], label: label(pz) },
+        legend: [{ label: 'Measured', color: c0 }, { label: 'Material balance line', color: c1, kind: 'dash' }],
+      });
+      if (fit && isNum(giip)) {
+        polyline(g, [f.sx(0), f.sx(giip)], [f.sy(fit.a), f.sy(0)], c1, 2, [6, 4]);
+        dot(g, f.sx(giip), f.sy(0), 4, c1, th.surface);
+        g.font = FONT;
+        g.textAlign = 'right';
+        g.textBaseline = 'bottom';
+        haloText(g, `GIIP ${fnum(giip)}${gp.unit ? ` ${gp.unit}` : ''}`, f.sx(giip) - 4, f.sy(0) - 6, th.ink, th.surface);
+      }
+      for (const r of rows) {
+        const px = f.sx(gp.data[r]), py = f.sy(pz.data[r]);
+        pts.push(px, py, r);
+        dot(g, px, py, 3.5, ctx.marked?.[r] ? th.mark : c0, th.surface);
+      }
+    },
+    hit(x, y) {
+      const i = pts.nearest(x, y, 10);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      return { x: pts.xs[i], y: pts.ys[i], rows: [r], color: c0, lines: [[gp.name, fval(gp, r)], [pz.name, fval(pz, r)], ...(isNum(giip) ? [['GIIP', fnum(giip)] as [string, string]] : [])] };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+// =========================================================== pressure-depth
+function buildPressureDepth(ctx: PlotCtx): Model {
+  const p = ctx.col('pressure'), d = ctx.col('depth');
+  if (!p || !d) return need('Bind pressure and depth');
+  const th = ctx.theme;
+  const fluid = ctx.col('fluid');
+  const cc = ctx.col('color') ?? fluid;
+  const rows = validRows(ctx.rows, p, d);
+  const col = colorer(ctx, cc);
+  // a gradient per fluid, P = a + b * depth, fitted only on the chosen rows (e.g. the initial survey)
+  const fitBy = ctx.col('fitby');
+  const fitVal = (ctx.opt<string>('fitvalue') ?? '').trim();
+  const fitCode = fitBy?.kind === 'cat' ? (fitVal ? fitBy.labels!.indexOf(fitVal) : 0) : -1;
+  const used = (r: number) => !fitBy || fitBy.kind !== 'cat' || fitBy.data[r] === fitCode;
+  const grads: { name: string; color: string; a: number; b: number; lo: number; hi: number; n: number }[] = [];
+  if (fluid?.kind === 'cat') {
+    const byF = new Map<number, number[]>();
+    for (const r of rows) {
+      const k = fluid.data[r];
+      if (k < 0 || !used(r)) continue;
+      let a = byF.get(k);
+      if (!a) byF.set(k, (a = []));
+      a.push(r);
+    }
+    for (const [k, rs] of [...byF.entries()].sort((a, b) => a[0] - b[0])) {
+      if (rs.length < 3) continue;
+      const fit = linfit(rs.map((r) => d.data[r]), rs.map((r) => p.data[r]));
+      const ds = rs.map((r) => d.data[r]);
+      grads.push({ name: fluid.labels![k], color: labelColor(th, fluid.name, fluid.labels![k], k < 8 ? k : -1), a: fit.a, b: fit.b, lo: Math.min(...ds), hi: Math.max(...ds), n: rs.length });
+    }
+    grads.sort((a, b) => a.lo - b.lo);
+  }
+  // contacts where consecutive (by depth) gradient lines cross
+  const contacts: { name: string; depth: number; pressure: number }[] = [];
+  for (let i = 0; i + 1 < grads.length; i++) {
+    const A = grads[i], B = grads[i + 1];
+    if (Math.abs(A.b - B.b) < 1e-12) continue;
+    const dc = (B.a - A.a) / (A.b - B.b);
+    if (isNum(dc)) contacts.push({ name: `${A.name[0]}${B.name[0]}C`.toUpperCase(), depth: dc, pressure: A.a + A.b * dc });
+  }
+  const pts = new Points(rows.length);
+  const gunit = `${p.unit ?? ''}/${(d.unit ?? 'm').split(' ')[0]}`;
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!rows.length) return message(g, w, h, th, 'No pressure points');
+      const legend: LegendItem[] = [...col.legend];
+      const f = frame(g, w, h, th, {
+        x: { domain: extentOf(rows.map((r) => p.data[r]), 0.06), label: label(p) },
+        y: { domain: extentOf([...rows.map((r) => d.data[r]), ...contacts.map((c) => c.depth)], 0.04), label: label(d), reverse: true },
+        legend: legend.length ? legend : undefined, gradient: col.gradient,
+      });
+      g.save();
+      g.beginPath();
+      g.rect(f.left, f.top, f.right - f.left, f.bottom - f.top);
+      g.clip();
+      // gradient lines across the plot, labelled with the gradient
+      const labels: { x: number; y: number; text: string }[] = [];
+      for (const gr of grads) {
+        const d0 = f.sy.invert(f.top), d1 = f.sy.invert(f.bottom);
+        polyline(g, [f.sx(gr.a + gr.b * d0), f.sx(gr.a + gr.b * d1)], [f.sy(d0), f.sy(d1)], withAlpha(gr.color, 0.8), 1.5, [6, 4]);
+        const dm = (gr.lo + gr.hi) / 2;
+        labels.push({ x: f.sx(gr.a + gr.b * dm), y: f.sy(dm), text: `${gr.name} ${gr.b.toFixed(3)} ${gunit}` });
+      }
+      g.font = FONT;
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      const cy = spread(contacts.map((c) => f.sy(c.depth) - 8), 13, f.top + 6, f.bottom - 6);
+      contacts.forEach((c, i) => {
+        const py = f.sy(c.depth);
+        g.strokeStyle = th.ink2;
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(f.left, py);
+        g.lineTo(f.right, py);
+        g.stroke();
+        haloText(g, `${c.name} ${fnum(c.depth)}`, f.left + 4, cy[i], th.ink, th.surface);
+      });
+      for (const r of rows) {
+        const px = f.sx(p.data[r]), py = f.sy(d.data[r]);
+        pts.push(px, py, r);
+        const c = ctx.marked?.[r] ? th.mark : ctx.marked ? withAlpha(col.of(r), 0.35) : col.of(r);
+        if (used(r)) dot(g, px, py, 3.5, c, th.surface);
+        else {
+          // not used in the gradient fit: hollow
+          g.strokeStyle = c;
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.arc(px, py, 3, 0, Math.PI * 2);
+          g.stroke();
+        }
+      }
+      placeLabels(g, labels.map((l) => ({ ...l, r: 6 })), th, f);
+      g.restore();
+    },
+    hit(x, y) {
+      const i = pts.nearest(x, y, 10);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      const lines: [string, string][] = [[p.name, fval(p, r)], [d.name, fval(d, r)]];
+      if (fluid) lines.push([fluid.name, fval(fluid, r)]);
+      if (cc && cc !== fluid) lines.push([cc.name, fval(cc, r)]);
+      if (fitBy) lines.push([fitBy.name, `${fval(fitBy, r)}${used(r) ? ' (in fit)' : ''}`]);
+      return { x: pts.xs[i], y: pts.ys[i], rows: [r], color: col.of(r), lines };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+// ==================================================================== relperm
+function buildRelperm(ctx: PlotCtx): Model {
+  const sw = ctx.col('sw');
+  const curves = ctx.cols('kr');
+  if (!sw || !curves.length) return need('Bind saturation and one or more kr curves');
+  const th = ctx.theme;
+  const by = ctx.col('series');
+  const logy = ctx.opt<boolean>('logy');
+  const rows = validRows(ctx.rows, sw);
+  const col = colorer(ctx, by?.kind === 'cat' ? by : undefined);
+  const groups = new Map<number, number[]>();
+  for (const r of rows) {
+    const k = by?.kind === 'cat' ? by.data[r] : -1;
+    let a = groups.get(k);
+    if (!a) groups.set(k, (a = []));
+    a.push(r);
+  }
+  const dashes = [[], [6, 4], [2, 3], [8, 3, 2, 3]];
+  const pts = new Points(rows.length * curves.length);
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!rows.length) return message(g, w, h, th, 'No rows');
+      const ys = curves.flatMap((c) => Array.from(rows, (r) => c.data[r])).filter((v) => isNum(v) && (!logy || v > 0));
+      const legend: LegendItem[] = [
+        ...col.legend.map((l) => ({ ...l, kind: 'line' as const })),
+        ...curves.map((c, i) => ({ label: c.name, color: th.ink2, kind: (i ? 'dash' : 'line') as LegendItem['kind'] })),
+      ];
+      const f = frame(g, w, h, th, {
+        x: { domain: [0, 1], label: label(sw), nice: false },
+        y: { type: logy ? 'log' : 'linear', domain: logy ? extentOf(ys) : [0, Math.max(1, ...ys)], label: curves.length === 1 ? label(curves[0]) : 'Relative permeability' },
+        legend,
+      });
+      for (const [, rs] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
+        rs.sort((a, b) => sw.data[a] - sw.data[b]);
+        const color = by?.kind === 'cat' ? col.of(rs[0]) : catColor(th, 0);
+        curves.forEach((c, ci) => {
+          const px = rs.map((r) => f.sx(sw.data[r])), py = rs.map((r) => (logy && !(c.data[r] > 0) ? Number.NaN : f.sy(c.data[r])));
+          polyline(g, px, py, color, 2, dashes[ci % dashes.length]);
+          rs.forEach((r, i) => isNum(py[i]) && pts.push(px[i], py[i], r));
+        });
+      }
+    },
+    hit(x, y) {
+      const i = pts.nearest(x, y, 8);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      const lines: [string, string][] = [[sw.name, fval(sw, r)], ...curves.map((c) => [c.name, fval(c, r)] as [string, string])];
+      if (by) lines.unshift([by.name, fval(by, r)]);
+      return { x: pts.xs[i], y: pts.ys[i], rows: [r], lines };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+// ============================================================== depth profile
+function buildDepthProfile(ctx: PlotCtx): Model {
+  const d = ctx.col('depth');
+  const curves = ctx.cols('curves');
+  if (!d || !curves.length) return need('Bind depth and one or more curves');
+  const th = ctx.theme;
+  const lo = ctx.col('low'), hi = ctx.col('high');
+  const rows = validRows(ctx.rows, d).slice().sort((a, b) => d.data[a] - d.data[b]);
+  const pts = new Points(rows.length * curves.length);
+  // curves in the same unit share the axis (one x scale per chart)
+  const unit = curves[0].unit ?? '';
+  const use = curves.filter((c) => (c.unit ?? '') === unit);
+  return {
+    draw(g, w, h) {
+      pts.reset();
+      if (!rows.length) return message(g, w, h, th, 'No rows');
+      const xs = use.flatMap((c) => Array.from(rows, (r) => c.data[r]));
+      const legend = use.map((c, i) => ({ label: c.name, color: catColor(th, i), kind: 'line' as const }));
+      const f = frame(g, w, h, th, {
+        x: { domain: extentOf(xs, 0.04), label: unit ? `${use.length === 1 ? use[0].name : 'Value'} (${unit})` : use[0].name },
+        y: { domain: extentOf(Array.from(rows, (r) => d.data[r])), label: label(d), reverse: true },
+        legend: use.length > 4 ? legend : undefined,
+        xTop: true,
+      });
+      // window between two curves (mud weight window: pore pressure .. fracture gradient)
+      if (lo && hi) {
+        g.beginPath();
+        rows.forEach((r, i) => (i ? g.lineTo(f.sx(lo.data[r]), f.sy(d.data[r])) : g.moveTo(f.sx(lo.data[r]), f.sy(d.data[r]))));
+        for (let i = rows.length - 1; i >= 0; i--) g.lineTo(f.sx(hi.data[rows[i]]), f.sy(d.data[rows[i]]));
+        g.closePath();
+        g.fillStyle = withAlpha(th.cat[2], 0.12);
+        g.fill();
+      }
+      const ends: { y: number; x: number; text: string }[] = [];
+      use.forEach((c, i) => {
+        const color = catColor(th, i);
+        const px = rows.map((r) => f.sx(c.data[r])), py = rows.map((r) => f.sy(d.data[r]));
+        polyline(g, px, py, color, 2);
+        rows.forEach((r, k) => isNum(px[k]) && pts.push(px[k], py[k], r));
+        let k = rows.length - 1;
+        while (k > 0 && !isNum(px[k])) k--;
+        ends.push({ x: px[k], y: py[k] - 9, text: c.name });
+      });
+      if (use.length <= 4) {
+        const ys = spread(ends.map((e) => e.y), 12, f.top + 6, f.bottom - 6);
+        g.font = FONT;
+        g.textBaseline = 'middle';
+        ends.forEach((e, i) => {
+          g.textAlign = e.x > (f.left + f.right) / 2 ? 'right' : 'left';
+          haloText(g, e.text, e.x + (g.textAlign === 'right' ? -4 : 4), ys[i], th.ink2, th.surface);
+        });
+      }
+    },
+    hit(x, y) {
+      const i = pts.nearest(x, y, 10);
+      if (i < 0) return null;
+      const r = pts.rows[i];
+      return { x: pts.xs[i], y: pts.ys[i], title: `${fnum(d.data[r])} ${d.unit ?? ''}`, rows: [r], lines: use.map((c) => [c.name, fval(c, r)] as [string, string]) };
+    },
+    pick: (sel) => pts.select(sel),
+  };
+}
+
+const LOGY = { key: 'logy', label: 'Log y', type: 'bool' as const, default: false };
+
+export const PRODUCTION: PlotDef[] = [
+  {
+    id: 'decline', name: 'Decline curve (Arps)', group: 'production', glyph: 'decline', blurb: 'Rate history, Arps fit from the peak, forecast and EUR',
+    roles: [{ key: 'time', label: 'Time', kind: 'numdate', required: true }, { key: 'rate', label: 'Rate', kind: 'num', required: true }, { key: 'well', label: 'Well', kind: 'cat' }],
+    options: [
+      { key: 'scope', label: 'Scope', type: 'select', default: 'well', options: [['well', 'One well (marked or first)'], ['all', 'Sum of all rows']] },
+      { key: 'well', label: 'Well', type: 'text', default: '' }, { key: 'forecast', label: 'Forecast (years)', type: 'number', default: 10, min: 0, max: 50, step: 1 },
+      { key: 'limit', label: 'Economic limit rate', type: 'number', default: 0, min: 0, step: 1 }, { key: 'logy', label: 'Log rate', type: 'bool', default: true },
+    ],
+    interaction: 'xy', sample: { dataset: 'production', bind: { time: 'date', rate: 'oil_rate', well: 'well' }, opts: { well: 'A-03' } }, build: buildDecline,
+  },
+  {
+    id: 'ratecum', name: 'Rate vs cumulative', group: 'production', glyph: 'decline', blurb: 'Rate against cumulative with straight-line EUR',
+    roles: [{ key: 'cum', label: 'Cumulative', kind: 'num', required: true }, { key: 'rate', label: 'Rate', kind: 'num', required: true }, { key: 'series', label: 'Per', kind: 'cat' }],
+    options: [{ key: 'limit', label: 'Rate limit', type: 'number', default: 0, min: 0, step: 1 }],
+    interaction: 'xy', sample: { dataset: 'production', bind: { cum: 'oil_cum', rate: 'oil_rate', series: 'well' } }, build: buildRateCum,
+  },
+  {
+    id: 'wctcum', name: 'Water cut vs cumulative', group: 'production', glyph: 'line', blurb: 'Water cut development per well against cumulative oil',
+    roles: [{ key: 'x', label: 'Cumulative', kind: 'num', required: true }, { key: 'y', label: 'Water cut', kind: 'num', required: true, multi: true }, { key: 'series', label: 'Per', kind: 'cat' }],
+    options: [{ key: 'agg', label: 'Aggregate', type: 'select', default: 'mean', options: [['mean', 'Mean'], ['max', 'Max']] }, { key: 'markers', label: 'Markers', type: 'bool', default: false }],
+    interaction: 'xy', sample: { dataset: 'production', bind: { x: 'oil_cum', y: ['wct'], series: 'well' } }, build: (c) => buildLine(c),
+  },
+  {
+    id: 'chan', name: 'Chan diagnostic', group: 'production', glyph: 'chan', blurb: 'WOR and its derivative, log-log: coning vs channelling',
+    roles: [{ key: 'time', label: 'Time', kind: 'numdate', required: true }, { key: 'wor', label: 'WOR', kind: 'num', required: true }, { key: 'well', label: 'Well', kind: 'cat' }],
+    options: [{ key: 'well', label: 'Well', type: 'text', default: '' }],
+    interaction: 'xy', sample: { dataset: 'production', bind: { time: 'date', wor: 'wor', well: 'well' }, opts: { well: 'A-05' } }, build: buildChan,
+  },
+  {
+    id: 'hall', name: 'Hall plot', group: 'production', glyph: 'hall', blurb: 'Injector performance: pressure integral vs cumulative injection',
+    roles: [{ key: 'time', label: 'Time', kind: 'numdate', required: true }, { key: 'rate', label: 'Injection rate', kind: 'num', required: true }, { key: 'pressure', label: 'Bottom-hole pressure', kind: 'num', required: true }, { key: 'well', label: 'Well', kind: 'cat' }],
+    options: [{ key: 'pres', label: 'Reservoir pressure', type: 'number', default: 250, min: 0, step: 5 }],
+    interaction: 'xy', sample: { dataset: 'production', bind: { time: 'date', rate: 'inj_rate', pressure: 'bhp', well: 'well' } }, build: buildHall,
+  },
+  {
+    id: 'pz', name: 'P/Z vs cumulative gas', group: 'production', glyph: 'pz', blurb: 'Gas material balance: straight line to GIIP',
+    roles: [{ key: 'gp', label: 'Cumulative gas', kind: 'num', required: true }, { key: 'pz', label: 'P/Z', kind: 'num', required: true }],
+    interaction: 'xy', sample: { dataset: 'gasfield', bind: { gp: 'gp', pz: 'p_over_z' } }, build: buildPZ,
+  },
+  {
+    id: 'pressuredepth', name: 'Pressure vs depth', group: 'production', glyph: 'pressure', blurb: 'Formation pressures, fluid gradients and contacts',
+    roles: [
+      { key: 'pressure', label: 'Pressure', kind: 'num', required: true }, { key: 'depth', label: 'Depth', kind: 'num', required: true }, { key: 'fluid', label: 'Fluid', kind: 'cat' },
+      { key: 'color', label: 'Colour', kind: 'any' }, { key: 'fitby', label: 'Fit gradients only on', kind: 'cat' },
+    ],
+    options: [{ key: 'fitvalue', label: 'Fit value (blank: first)', type: 'text', default: '' }],
+    interaction: 'xy', sample: { dataset: 'pressure', bind: { pressure: 'pressure', depth: 'tvdss', fluid: 'fluid', fitby: 'survey' } }, build: buildPressureDepth,
+  },
+  {
+    id: 'relperm', name: 'Relative permeability', group: 'production', glyph: 'relperm', blurb: 'kr curves against saturation per rock type',
+    roles: [{ key: 'sw', label: 'Saturation', kind: 'num', required: true }, { key: 'kr', label: 'kr curves', kind: 'num', required: true, multi: true }, { key: 'series', label: 'Per', kind: 'cat' }],
+    options: [LOGY],
+    interaction: 'xy', sample: { dataset: 'scal', bind: { sw: 'sw', kr: ['krw', 'kro'], series: 'rocktype' } }, build: buildRelperm,
+  },
+  {
+    id: 'depthprofile', name: 'Depth profile', group: 'production', glyph: 'depth', blurb: 'Curves against depth; shaded window (mud weight)',
+    roles: [{ key: 'depth', label: 'Depth', kind: 'num', required: true }, { key: 'curves', label: 'Curves', kind: 'num', required: true, multi: true }, { key: 'low', label: 'Window low', kind: 'num' }, { key: 'high', label: 'Window high', kind: 'num' }],
+    interaction: 'xy',
+    sample: { dataset: 'geomech', bind: { depth: 'tvdss', curves: ['hydrostatic', 'pore_pressure', 'mud_weight', 'frac_gradient', 'overburden'], low: 'pore_pressure', high: 'frac_gradient' } },
+    build: buildDepthProfile,
+  },
+];
