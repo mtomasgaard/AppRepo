@@ -82,6 +82,16 @@ Standing rules:
    - Keep the dataviz-skill rules: one y scale, categorical hues in fixed order, a sequential
      ramp for magnitude, a diverging ramp for polarity, the reserved `--mark` colour, a legend
      plus direct labels for ≤4 series, and no label collisions.
+   - Findings so far (from `tests/e2e/out/dash-from-apps.png` and the example dashboards):
+     - Simulation grid-cell maps draw as dense dots. They should be filled cells (a raster or
+       polygons from `gridOf`) when the points form a grid.
+     - A line plot with many series (well oil rates, 26 wells) lists every well in the legend.
+       Fold to 8 and "Other" as `ratecum` does.
+     - Line end labels stack at the right edge (base / hm2 / lowaq, A / B). Give the labels a
+       reserved right gutter.
+     - The mud-weight window's top axis title overlaps its tick labels.
+     - The look is generic overall: consider lighter frames, fewer gridlines, a title and
+       subtitle hierarchy, rounded marks, and an emphasised current value.
 3. **C# version (task 11).** `dashatlas/csharp`:
    - `DashAtlas.Core`: the same API and envelopes. `IDashSource` implemented by Folder,
      JsonApi and a StdioProcess subapp. Dashboards, CSV and nd encoding.
