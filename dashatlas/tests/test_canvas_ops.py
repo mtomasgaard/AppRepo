@@ -105,3 +105,10 @@ def test_round2_plots_take_their_samples(cv):
         assert w["bind"], pid
     r = cv.find("drilling days vs depth against the offsets")
     assert r["2_template"][0]["plot"] == "daysdepth"
+
+
+def test_live_text_formats(cv):
+    t = cv.add_widget(kind="text", dataset="logs", text="Mean porosity {{mean(PHIE) | pct}}, {{count()|int}} samples")
+    assert "pct" in t["text"]
+    with pytest.raises(OpError, match="live value format 'percent' is not one of"):
+        cv.add_widget(kind="text", dataset="logs", text="{{mean(PHIE) | percent}}")

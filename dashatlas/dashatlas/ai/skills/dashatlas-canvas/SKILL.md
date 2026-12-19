@@ -148,7 +148,9 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
     `{{mean(PHIE)}}` need `dataset`. Options `size` (s / m / l / xl), `align`, `valign`.
     A live value aggregates every row in view: `sum` of a cumulative column adds up all its
     time steps (and all runs). Use `last(...)` for "to date" values, with `where` on one run;
-    check the number with `peek`;
+    check the number with `peek`. A format after a bar, the KPI format names:
+    `{{mean(PHIE) | pct}}`, `{{sum(cum_oil) | compact}}`, `int`, `dec1`, `dec2`. `where` works on
+    text tiles too (`"where": {"platform": "A"}`: the live values of platform A only);
   - `kpi`: a hero number. `bind: {value, x}`. Options:
     - `agg`: sum, mean, max, min, count, `distinct` (on a category column: how many wells), median, last;
     - `at`: `last` (latest step of x) or `all`;

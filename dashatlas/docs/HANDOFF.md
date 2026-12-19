@@ -159,7 +159,10 @@ The heat map needs a calculated column plus a custom `rect` spec, so all three s
 - 4: bar coloured by a per-category property (well -> platform) colours whole bars (no grouped gaps); rank needs
   propose `top` (15, or the number in "top 10").
 - 5: CLI `help OP` (a plot id gives its description), no traceback when piped into `head`.
-**Next: item 6 (live text formats), then 7-11.**
+- 6: live text formats `{{mean(PHIE) | pct}}` (the KPI format names; `formatNum` in `widgets/common.ts` is shared with the KPI);
+  the skill says `where` works on text tiles.
+- 7: KPI caption wraps to two lines; no change shows a plain "=".
+**Next: items 8-11.**
 
 Task: a two-page "Subsurface technical review" (petrophysics; production and pressure) that has to use many
 library templates. Result: validated, about 80 commands, the order reuse -> template -> custom was followed,

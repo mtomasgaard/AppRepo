@@ -10,7 +10,7 @@
   import { fmt } from '$lib/charts/fmt';
   import { fdate, fnum } from '$lib/plots/kit';
   import { app } from '$lib/state/app.svelte';
-  import { aggregate, ensureFor, rowsOf, type Agg } from './common';
+  import { aggregate, ensureFor, formatNum, rowsOf, type Agg } from './common';
 
   let { w }: { w: Widget } = $props();
   const ds = $derived(w.dataset ?? '');
@@ -69,13 +69,7 @@
   const format = $derived(String(w.opts?.format ?? 'auto'));
   /** the number as the `format` option says (pct: a fraction shown as a percentage) */
   function big(v: number): string {
-    if (!Number.isFinite(v)) return '–';
-    if (format === 'int') return Math.round(v).toLocaleString('en-US');
-    if (format === 'dec1') return v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-    if (format === 'dec2') return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    if (format === 'pct') return fmt.pct(v);
-    if (format === 'compact') return fmt.compact(v);
-    return Math.abs(v) >= 10_000 ? fmt.compact(v) : fnum(v);
+    return formatNum(v, format);
   }
   const unit = $derived(typeof w.opts?.unit === 'string' ? w.opts.unit : format === 'pct' || agg === 'count' || agg === 'distinct' ? null : stat?.unit);
   const caption = $derived(typeof w.opts?.caption === 'string' && w.opts.caption ? w.opts.caption : null);
@@ -92,13 +86,13 @@
     <div class="sub">
       {#if stat.delta !== null && Number.isFinite(stat.delta) && w.opts?.delta !== 'off'}
         <span class="d" title={`Change from the previous step${stat.prevWhen !== null ? ` (${stat.xDate ? fdate(stat.prevWhen) : fnum(stat.prevWhen)})` : ''}`}>
-          {stat.delta > 0 ? '▲' : stat.delta < 0 ? '▼' : '='} {stat.counted ? fnum(Math.abs(stat.delta)) : fmt.pct(Math.abs(stat.delta))}
+          {#if stat.delta === 0}={:else}{stat.delta > 0 ? '▲' : '▼'} {stat.counted ? fnum(Math.abs(stat.delta)) : fmt.pct(Math.abs(stat.delta))}{/if}
         </span>
       {/if}
       {#if caption}
-        <span>{caption}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ''}</span>
+        <span class="cap">{caption}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ''}</span>
       {:else}
-        <span>{agg}{vName ? ` of ${vName}` : ''}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ` · ${fmt.plural(stat.n, 'row')}`}</span>
+        <span class="cap">{agg}{vName ? ` of ${vName}` : ''}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ` · ${fmt.plural(stat.n, 'row')}`}</span>
       {/if}
     </div>
     {#if spark}
@@ -140,16 +134,28 @@
   }
   .sub {
     display: flex;
+    align-items: baseline;
     gap: 8px;
     font-size: var(--fs-xs);
     color: var(--ink-2);
     margin-top: 2px;
-    white-space: nowrap;
     overflow: hidden;
+  }
+  /* the caption wraps to two lines rather than clipping its date */
+  .cap {
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.3;
   }
   .d {
     color: var(--ink);
     font-weight: 600;
+    white-space: nowrap;
+    flex: none;
   }
   .spark {
     flex: 1;

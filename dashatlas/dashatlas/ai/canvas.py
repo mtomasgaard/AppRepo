@@ -43,7 +43,8 @@ LAYOUTS = ("free", "packed", "layered")
 FRAMES = ("card", "flat", "none")
 ALIGNS = ("left", "right", "top", "bottom", "width", "height", "size", "hspread")
 LIVE_FUNCS = ("sum", "mean", "median", "min", "max", "last", "count", "distinct", "all", "marked")
-LIVE_RE = re.compile(r"\{\{\s*([a-zA-Z]+)\s*\(\s*([^)]*?)\s*\)\s*\}\}")
+LIVE_RE = re.compile(r"\{\{\s*([a-zA-Z]+)\s*\(\s*([^)]*?)\s*\)\s*(?:\|\s*([a-zA-Z0-9]+)\s*)?\}\}")
+NUM_FORMATS = ("auto", "int", "dec1", "dec2", "pct", "compact")
 PALETTES = ("basin", "jewel", "atlas", "ember", "forest", "lagoon", "dusk", "bloom")  # basin: the default (colors.ts PALETTES)
 HUES = ("blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red")
 AGGS = ("sum", "mean", "max", "min", "count", "distinct", "median", "last")
@@ -627,7 +628,8 @@ class Canvas:
                 out["help"] = TABLE_HELP
             if plot == "text":
                 out["help"] = (f"markdown (# heading, **bold**, - lists); live values {{{{fn(column)}}}} with fn in {list(LIVE_FUNCS)} on the "
-                               "text's dataset follow the filters; add_heading makes a title tile")
+                               f"text's dataset follow the filters (and the tile's `where`); a format after a bar, {{{{mean(PHIE) | pct}}}}, "
+                               f"one of {list(NUM_FORMATS)}; add_heading makes a title tile")
             return out
         raise OpError(f"no plot {plot!r}; plots: {sorted(self.plots)}; tile kinds: {[k for k in KINDS if k != 'plot']}")
 
@@ -979,9 +981,11 @@ class Canvas:
             return
         ds = wd.get("dataset")
         if not ds:
-            raise OpError(f"live values {['{{%s(%s)}}' % t for t in toks][:3]} need the text's `dataset`")
+            raise OpError(f"live values {['{{%s(%s)}}' % t[:2] for t in toks][:3]} need the text's `dataset`")
         cols = self.columns(ds)
-        for fn, col in toks:
+        for fn, col, form in toks:
+            if form and form.lower() not in NUM_FORMATS:
+                raise OpError(f"live value format {form!r} is not one of {list(NUM_FORMATS)} (as the KPI format), e.g. {{{{mean(PHIE) | pct}}}}")
             if fn.lower() not in LIVE_FUNCS:
                 raise OpError(f"live value function {fn!r} is not one of {list(LIVE_FUNCS)}")
             if col and col not in cols:

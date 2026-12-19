@@ -3,6 +3,7 @@ import { untrack } from 'svelte';
 import { data, type Filter } from '$lib/data/store.svelte';
 import type { Column } from '$lib/data/types';
 import { fdate, fnum } from '$lib/plots/kit';
+import { fmt } from '$lib/charts/fmt';
 
 export const AGGS = ['sum', 'mean', 'max', 'min', 'count', 'distinct', 'median', 'last'] as const;
 export type Agg = (typeof AGGS)[number];
@@ -125,8 +126,21 @@ export function readImage(f: File, done: (uri: string) => void, fail: (msg: stri
 }
 
 // ------------------------------------------------------------------ live text
-/** `{{agg(column)}}`, `{{count()}}`, `{{all()}}`, `{{marked()}}` in text */
-export const LIVE = /\{\{\s*([a-z]+)\s*\(\s*([^)]*?)\s*\)\s*\}\}/gi;
+/** `{{agg(column)}}`, `{{count()}}`, `{{all()}}`, `{{marked()}}` in text, with an optional format: `{{mean(PHIE) | pct}}` */
+export const LIVE = /\{\{\s*([a-z]+)\s*\(\s*([^)]*?)\s*\)\s*(?:\|\s*([a-z0-9]+)\s*)?\}\}/gi;
+/** number formats, the same names as the KPI `format` option */
+export const NUM_FORMATS = ['auto', 'int', 'dec1', 'dec2', 'pct', 'compact'] as const;
+
+/** a number in one of NUM_FORMATS (pct: a fraction shown as a percentage) */
+export function formatNum(v: number, format = 'auto'): string {
+  if (!Number.isFinite(v)) return '–';
+  if (format === 'int') return Math.round(v).toLocaleString('en-US');
+  if (format === 'dec1') return v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  if (format === 'dec2') return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (format === 'pct') return fmt.pct(v);
+  if (format === 'compact') return fmt.compact(v);
+  return Math.abs(v) >= 10_000 ? fmt.compact(v) : fnum(v);
+}
 export const LIVE_FUNCS = ['sum', 'mean', 'median', 'min', 'max', 'last', 'count', 'distinct', 'all', 'marked'] as const;
 
 /** columns that the live values of `src` read */
@@ -139,28 +153,29 @@ export function liveColumns(src: string): string[] {
 /** `src` with its live values filled in from the filtered rows of `ds` (marked only with `limit`) */
 export function fillLive(src: string, ds: string | undefined, limit = false, where?: Filter[]): string {
   if (!src.includes('{{')) return src;
-  return src.replace(LIVE, (_all, fn: string, name: string) => {
+  return src.replace(LIVE, (_all, fn: string, name: string, form?: string) => {
     const f = fn.toLowerCase();
+    const num = (v: number) => (form ? formatNum(v, form.toLowerCase()) : fnum(v));
     if (!ds || !data.meta(ds)) return '–';
-    if (f === 'all') return fnum(data.meta(ds)!.rows);
+    if (f === 'all') return num(data.meta(ds)!.rows);
     if (f === 'marked') {
       const m = data.markedMask(ds);
       let n = 0;
       if (m) for (let i = 0; i < m.length; i++) n += m[i];
-      return fnum(n);
+      return num(n);
     }
     const rows = rowsOf(ds, limit, where);
-    if (f === 'count' && !name) return fnum(rows.length);
+    if (f === 'count' && !name) return num(rows.length);
     const c = data.col(ds, name);
     if (!c) return data.columnMeta(ds, name) ? '…' : `⚠ ${name}`;
     if (f === 'distinct' || (c.kind === 'cat' && f === 'count')) {
       const s = new Set<number>();
       for (let k = 0; k < rows.length; k++) if (c.data[rows[k]] >= 0) s.add(c.data[rows[k]]);
-      return fnum(s.size);
+      return num(s.size);
     }
     if (c.kind === 'cat') return `⚠ ${f}(${name})`;
     const v = aggregate(c, rows, f);
     if (!Number.isFinite(v)) return '–';
-    return c.kind === 'date' ? fdate(v) : fnum(v);
+    return c.kind === 'date' ? fdate(v) : num(v);
   });
 }
