@@ -2,6 +2,10 @@
 
 State of the work and how to pick it up. Read this first in a new session.
 
+The user plans to refit these pieces into their own host app and subapp library (2026-12-19).
+`PORTING.md` maps the layers, the contracts, the logic that exists in both TS and Python, and
+the seams to cut. Keep it current with every change to a contract.
+
 ## What DashAtlas is
 
 An interactive subsurface dashboard (Spotfire-like): a large plot library, a blank canvas you fill
@@ -218,7 +222,7 @@ dashatlas/
     lib/widgets/        Text, Kpi, Table, Crosstab, Filter widgets + common.ts
     views/dashboard/    DashboardView, Canvas (drag/resize), Tile, Palette, WidgetProps, DashProps, GroupProps, AiPanel
   tests/                pytest (python API); e2e/ harness.mjs, smoke.mjs, shot.mjs
-  docs/                 plot-library.md (research), HANDOFF.md (this)
+  docs/                 HANDOFF.md (this), PORTING.md (refit into another host), INTEGRATION.md (app sources), plot-library.md (research)
 ```
 
 ## Commands
