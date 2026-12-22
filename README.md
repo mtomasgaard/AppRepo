@@ -8,12 +8,13 @@ engine behind it, **no network port**, and no view that depends on a working GPU
 |--------|------------|------------|
 | [`logatlas/`](logatlas/) | **LogAtlas**: geospatial analysis of well logs ahead of reservoir modelling (map, log viewer, statistics, variograms, 3D, grid QC, property modelling, simulation-ready model). It includes the **seismic forward-modelling engine** (`logatlas.seismic`: elastic grid properties to angle-stack traces, 1D and PSF) | [README](logatlas/README.md), [handoff](logatlas/docs/HANDOFF.md), seismic: [README](logatlas/docs/seismic/README.md), [handoff](logatlas/docs/seismic/HANDOFF.md) |
 | [`simatlas/`](simatlas/) | **SimAtlas**: reservoir simulation results (map, 3D, cross sections, time series, wells with RFT / PLT, run and ensemble comparison, quick scenarios) | [README](simatlas/README.md), [handoff](simatlas/docs/HANDOFF.md) |
+| [`dashatlas/`](dashatlas/) | **DashAtlas**: interactive dashboards on a blank canvas (58 plot types, filters, linked marking) with data and visuals from the other apps; a Python version and a C# / WPF version | [README](dashatlas/README.md), [handoff](dashatlas/docs/HANDOFF.md), [porting](dashatlas/docs/PORTING.md) |
 
-## One environment for both
+## One environment for all
 
 ```sh
-python -m venv .venv                                  # in the repository root, shared by both apps
-.venv/bin/pip install -e "logatlas[desktop,grid,fast]" -e "simatlas[desktop,eclipse]"
+python -m venv .venv                                  # in the repository root, shared by the apps
+.venv/bin/pip install -e "logatlas[desktop,grid,fast]" -e "simatlas[desktop,eclipse]" -e "dashatlas[desktop,excel]"
 .venv/bin/python -m logatlas --sample drogon          # or: .venv/bin/python -m simatlas --sample synthetic
 ```
 
@@ -22,10 +23,12 @@ Run each app's tests from its own folder:
 ```sh
 cd logatlas && ../.venv/bin/python -m pytest          # LogAtlas + the seismic engine
 cd simatlas && ../.venv/bin/python -m pytest          # SimAtlas
+cd dashatlas && ../.venv/bin/python -m pytest         # DashAtlas
 ```
 
 Each app's frontend lives in `<app>/frontend` (`npm ci && npm run check && npm run build`). The built
-single-file bundle is committed (`logatlas/logatlas/web/index.html`, `simatlas/simatlas/web/index.html`),
+single-file bundle is committed (`logatlas/logatlas/web/index.html`, `simatlas/simatlas/web/index.html`,
+`dashatlas/dashatlas/web/index.html`),
 so Node is only needed to change the UI.
 
 ## History

@@ -71,6 +71,8 @@ try {
   const bo = await values('pvt_table', 'bo');
   ok('data of a web sub-app is drawn', bo.length === 5000 && Math.abs(bo[0] - 1.575) < 1e-9, String(bo[0]));
 
+  ok('no Assistant button when the host has no assistant', (await app.page.locator('[data-edit-toggle]').count()) === 1 && (await app.page.locator('[data-ai-toggle]').count()) === 0);
+
   // ------------------------------------------------------------ the host speaks to the page
   await app.host({ host: 'demo' });
   const demo = await app.state();

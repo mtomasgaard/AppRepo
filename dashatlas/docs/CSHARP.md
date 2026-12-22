@@ -83,7 +83,7 @@ filters, layout, colours. `agent.json` and `plots.json` hold the texts and table
 
 Three ways in:
 
-1. **The Assistant panel.** Off until the host sets `options.Assistant`:
+1. **The Assistant panel.** Its button is not there until the host sets `options.Assistant`:
 
    ```csharp
    options.Assistant = new CopilotAssistant(options);   // DashAtlas.Copilot; settings from the environment

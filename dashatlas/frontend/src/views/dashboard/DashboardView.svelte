@@ -19,13 +19,15 @@
   import DashProps from './DashProps.svelte';
   import AiPanel from './AiPanel.svelte';
   import { app } from '$lib/state/app.svelte';
+  import { call } from '$lib/api/client';
   import { applyTint } from '$lib/charts/colors';
 
   // the dashboard's palette brings its neutral tint (page, ink, grid) before tiles draw
   $effect.pre(() => applyTint(dash.doc.palette));
 
-  /** the Assistant button; the panel says how to switch a provider on when none is configured (DASHATLAS_AI) */
-  const AI_ENABLED = true;
+  /** the Assistant button: not there when the host has none or it is off (DASHATLAS_AI=off); where only its runtime is missing, the panel says how to set it up */
+  let assistant = $state(false);
+  call<{ mode: string }>('ai_status', {}, { track: false }).then((s) => (assistant = s.mode !== 'off'), () => {});
   let ai = $state(false);
   let renaming = $state<number | null>(null);
   let openMenu = $state(false);
@@ -186,7 +188,7 @@
       <button class="mode" class:on={dash.edit} onclick={() => ((dash.edit = !dash.edit), (dash.selected = null))} data-edit-toggle>
         <Icon name={dash.edit ? 'eye' : 'pencil'} size={14} />{dash.edit ? 'View' : 'Edit'}
       </button>
-      {#if AI_ENABLED}
+      {#if assistant}
         <button class="mode ai" class:on={ai} onclick={() => (ai = !ai)} data-ai-toggle>
           <Icon name="sparkle" size={14} />Assistant
         </button>

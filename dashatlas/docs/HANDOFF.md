@@ -16,7 +16,7 @@ hosts are planned:
 - **Python + Svelte** (`python -m dashatlas`; pywebview desktop, stdio bridge for tests). Also
   meant to be usable directly inside a subapp (a SimAtlas "Dashboard" view).
 - **Windows C# module** inside the user's own WPF host app, which hosts other Svelte subapps.
-  DashAtlas pulls data and visual specs from those subapps. Not started yet.
+  DashAtlas pulls data and visual specs from those subapps. Built in `csharp/`; see `CSHARP.md`.
 
 Standing rules:
 
