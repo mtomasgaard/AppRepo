@@ -7,6 +7,9 @@
  *
  * backend: 'python' (python -m dashatlas --stdio) or 'dotnet' (the C# DashAtlas.Stdio host).
  * bridge:  'pywebview' (window.pywebview.api.call) or 'webview2' (a chrome.webview postMessage stand-in).
+ *          With both 'dotnet' and 'webview2' the messages of the page go to the C# PageBridge as they are, and what it
+ *          would hand to WebView2 comes back as it is, shared buffers included: only the WPF control itself is not run.
+ *          app.host({host: 'send' | 'put', ...}) then plays the host app (DashAtlas.Stdio/Program.cs).
  * Env: DASHATLAS_PYTHON overrides the interpreter (default <repo>/.venv/bin/python);
  *      DASHATLAS_BACKEND / DASHATLAS_BRIDGE set the defaults; DASHATLAS_DOTNET the dotnet binary.
  */
@@ -38,15 +41,16 @@ function loadPlaywright() {
   throw new Error('playwright not found');
 }
 
-export function startBridge({ backend = process.env.DASHATLAS_BACKEND || 'python', env = {} } = {}) {
+export function startBridge({ backend = process.env.DASHATLAS_BACKEND || 'python', env = {}, page = false } = {}) {
   let cmd, args;
   if (backend === 'dotnet') {
     if (!existsSync(STDIO_DLL)) throw new Error(`C# host missing: ${STDIO_DLL} (dotnet build -c Release dashatlas/csharp)`);
-    (cmd = DOTNET), (args = [STDIO_DLL]);
+    (cmd = DOTNET), (args = page ? [STDIO_DLL, '--page'] : [STDIO_DLL]);
   } else (cmd = PYTHON), (args = ['-m', 'dashatlas', '--stdio']);
-  const proc = spawn(cmd, args, { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1', ...env } });
+  const proc = spawn(cmd, args, { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], env: { DASHATLAS_PYTHON: PYTHON, ...process.env, PYTHONUNBUFFERED: '1', ...env } });
   const waiting = new Map();
   let nextId = 1;
+  let onLine = null;
   let stderr = '';
   let exited = null;
   proc.stderr.on('data', (d) => (stderr = (stderr + d.toString()).slice(-100_000)));
@@ -57,6 +61,7 @@ export function startBridge({ backend = process.env.DASHATLAS_BACKEND || 'python
   });
   createInterface({ input: proc.stdout }).on('line', (line) => {
     if (!line.trim()) return;
+    if (page) return onLine?.(line);
     let id;
     try {
       id = JSON.parse(line).id;
@@ -76,6 +81,9 @@ export function startBridge({ backend = process.env.DASHATLAS_BACKEND || 'python
         proc.stdin.write(JSON.stringify({ id, method, params: paramsJson || '{}' }) + '\n');
       });
     },
+    /** page mode: raw lines both ways */
+    send: (line) => proc.stdin.write(line + '\n'),
+    listen: (fn) => (onLine = fn),
     stderr: () => stderr,
     close() {
       if (!exited) proc.stdin.end();
@@ -113,7 +121,8 @@ export function listeningTcpSockets(pid) {
 
 export async function launch({ width = 1560, height = 960, scale = 1, theme = 'light', chromiumArgs = [], backend: kind, bridge = process.env.DASHATLAS_BRIDGE || 'pywebview', env = {}, query = '' } = {}) {
   if (!existsSync(INDEX)) throw new Error(`UI bundle missing: ${INDEX} (cd dashatlas/frontend && npm run build)`);
-  const backend = startBridge({ backend: kind, env });
+  const raw = (kind ?? process.env.DASHATLAS_BACKEND) === 'dotnet' && bridge === 'webview2';
+  const backend = startBridge({ backend: kind, env, page: raw });
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ args: chromiumArgs });
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: theme });
@@ -136,7 +145,41 @@ export async function launch({ width = 1560, height = 960, scale = 1, theme = 'l
     }
     return text;
   });
-  if (bridge === 'webview2') {
+  if (raw) {
+    const sent = new Map();
+    await page.exposeFunction('__dashatlasPost', (msg) => {
+      sent.set(msg.id, { method: msg.method, params: msg.params, t0: Date.now() });
+      backend.send(JSON.stringify(msg));
+    });
+    backend.listen((line) => {
+      const m = JSON.parse(line);
+      const reply = m.post ?? m.shared;
+      const c = sent.get(reply.id);
+      if (c) {
+        sent.delete(reply.id);
+        calls.push({ method: c.method, ms: Date.now() - c.t0, bytes: line.length, shared: !!m.shared });
+        const env = JSON.parse(reply.body);
+        if (!env.ok && env.error?.kind !== 'user') failedCalls.push({ method: c.method, params: c.params, message: env.error?.message, trace: env.error?.trace });
+      }
+      page.evaluate(([msg, bin]) => window.__fromHost(msg, bin), [reply, m.bin ?? null]).catch(() => {});
+    });
+    await page.addInitScript(() => {
+      const on = { message: new Set(), sharedbufferreceived: new Set() };
+      window.__released = 0;
+      window.__fromHost = (msg, bin) => {
+        if (bin === null) return on.message.forEach((l) => l({ data: msg }));
+        const buffer = Uint8Array.from(atob(bin), (c) => c.charCodeAt(0)).buffer;
+        on.sharedbufferreceived.forEach((l) => l({ additionalData: msg, getBuffer: () => buffer }));
+      };
+      window.chrome = window.chrome || {};
+      window.chrome.webview = {
+        postMessage: (msg) => window.__dashatlasPost(msg),
+        addEventListener: (t, l) => on[t]?.add(l),
+        removeEventListener: (t, l) => on[t]?.delete(l),
+        releaseBuffer: () => window.__released++,
+      };
+    });
+  } else if (bridge === 'webview2') {
     // The same message shapes WebView2 uses: page -> host postMessage({id, method, params}); host -> page {id, body}.
     await page.addInitScript(() => {
       const listeners = new Set();
@@ -170,6 +213,12 @@ export async function launch({ width = 1560, height = 960, scale = 1, theme = 'l
     page,
     backend,
     calls,
+    /** something the host app does (page mode only): {host: 'send', event, data} or {host: 'put', id, values} */
+    async host(msg) {
+      backend.send(JSON.stringify(msg));
+      await page.waitForTimeout(150);
+      await app.idle();
+    },
     problems: () => [
       ...consoleErrors.map((m) => `console: ${m}`),
       ...pageErrors.map((m) => `pageerror: ${m}`),

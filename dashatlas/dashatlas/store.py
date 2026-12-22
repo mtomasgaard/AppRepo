@@ -32,6 +32,8 @@ from typing import Any, Iterable
 
 import numpy as np
 
+from .tabletext import parse_dates, read_text
+
 FORMAT = "dashatlas-dataset/1"
 _NUMPY = {"f4": "<f4", "f8": "<f8", "i4": "<i4", "i2": "<i2", "u1": "u1"}
 
@@ -229,11 +231,12 @@ def from_frame(df, id: str, name: str | None = None, description: str = "", sour
             txt = s.astype("string")
             parsed = None
             if _DATE_HINT.search(cname):
-                parsed = pd.to_datetime(txt, errors="coerce", utc=True)
-                if parsed.notna().sum() < 0.9 * txt.notna().sum():
-                    parsed = None
+                uniq = txt.dropna().unique().tolist()  # dates repeat (one row per well): read each text once
+                ms = txt.map(dict(zip(uniq, parse_dates(uniq)))).to_numpy(dtype=np.float64, na_value=np.nan)
+                if uniq and np.isfinite(ms).sum() >= 0.9 * txt.notna().sum():
+                    parsed = ms
             if parsed is not None:
-                cols.append(date(cname, parsed.dt.tz_localize(None).to_numpy()))
+                cols.append(date(cname, parsed))
             else:
                 numeric = pd.to_numeric(txt, errors="coerce")
                 if txt.notna().sum() and numeric.notna().sum() >= 0.98 * txt.notna().sum():
@@ -250,6 +253,14 @@ def from_frame(df, id: str, name: str | None = None, description: str = "", sour
     return Dataset(id, name or id, cols, description, source=source)
 
 
+def import_types() -> list[str]:
+    """the file extensions this engine reads"""
+    from importlib.util import find_spec
+
+    return ["csv", "tsv", "tab", "txt", *(["parquet", "feather", "arrow"] if find_spec("pyarrow") else []),
+            *(["xlsx"] if find_spec("openpyxl") else [])]
+
+
 def read_table_file(path: str | Path):
     """CSV / TSV / TXT, Parquet, Arrow / Feather, Excel -> DataFrame."""
     import pandas as pd
@@ -263,8 +274,7 @@ def read_table_file(path: str | Path):
             return pd.read_feather(p)
         if ext in (".xlsx", ".xls"):
             return pd.read_excel(p)
-        sep = "\t" if ext in (".tsv", ".tab") else None
-        return pd.read_csv(p, sep=sep, engine="python" if sep is None else "c")
+        return read_text(p)
     except FileNotFoundError as exc:
         raise StoreError(f"{p}: file not found") from exc
     except ImportError as exc:

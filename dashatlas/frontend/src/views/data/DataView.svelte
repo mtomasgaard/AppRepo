@@ -53,6 +53,7 @@
     if (isYear(c)) return `${c.min} to ${c.max}`;
     return c.kind === 'date' ? `${fdate(c.min)} to ${fdate(c.max)}` : `${fnum(c.min)} to ${fnum(c.max)}`;
   }
+  const types = $derived(app.info?.importTypes ?? ['csv']);
   const KIND = { num: 'Number', cat: 'Category', date: 'Date' } as Record<string, string>;
 
   function choose(id: string) {
@@ -82,7 +83,7 @@
       askPath = !askPath; // no native dialog in this host: type the path
       return;
     }
-    const r = await call<{ paths: string[] }>('pick_path', { kind: 'files', fileTypes: ['Tables (*.csv;*.tsv;*.txt;*.parquet;*.feather;*.arrow;*.xlsx)', 'All files (*.*)'] });
+    const r = await call<{ paths: string[] }>('pick_path', { kind: 'files', fileTypes: [`Tables (${types.map((t) => `*.${t}`).join(';')})`, 'All files (*.*)'] });
     if (r.paths.length) await run(r.paths);
   }
   async function remove() {
@@ -110,7 +111,7 @@
     <h1>Data <span>{fmt.plural(data.metas.length, 'dataset')}</span></h1>
     {#if askPath}
       <form onsubmit={(e) => (e.preventDefault(), path.trim() && run([path.trim()]))}>
-        <input use:focus bind:value={path} placeholder="Path to a CSV, Parquet, Arrow or Excel file" aria-label="File to import" data-import-path />
+        <input use:focus bind:value={path} placeholder={`Path to a file (${types.join(', ')})`} aria-label="File to import" data-import-path />
         <Button type="submit" disabled={busy || !path.trim()}>{busy ? 'Reading…' : 'Read file'}</Button>
       </form>
     {/if}

@@ -85,6 +85,30 @@ def source_visuals(api, app: str, sample: str | None = None, path: str | None = 
     return {"source": src, "datasets": [m["id"] for m in metas], "visuals": vis}
 
 
+# ----------------------------------------------------- the sub-app contract, for another host
+# The C# engine starts `python -m dashatlas --stdio` and asks these three (ProcessSource.PythonApps), so
+# LogAtlas and SimAtlas projects open in the Windows host like any sub-app of its own.
+@endpoint
+def dash_info(api, app: str):
+    """{id, name, description, samples: [{id, name}]} of one app."""
+    _require_app(app)
+    return next(a for a in api.invoke("source_apps") if a["id"] == app)
+
+
+@endpoint(mutates=True)
+def dash_manifest(api, app: str, sample: str | None = None, path: str | None = None):
+    """{datasets: [meta], visuals: [spec]} of a project: no values."""
+    metas = ensure_source(api, app, sample, path)
+    return {"datasets": metas, "visuals": source_visuals(api, app, sample, path)["visuals"]}
+
+
+@endpoint
+def dash_columns(api, app: str, dataset: str, columns: list, sample: str | None = None, path: str | None = None):
+    """{rows, columns: {name: $nd}}. Opens the project again when this process has been restarted."""
+    ensure_source(api, app, sample, path)
+    return api.invoke("dataset_columns", id=dataset, columns=columns)
+
+
 # ------------------------------------------------------------------ visuals
 def _cols(meta: dict | None) -> dict:
     return {c["name"]: c for c in (meta or {}).get("columns", [])}

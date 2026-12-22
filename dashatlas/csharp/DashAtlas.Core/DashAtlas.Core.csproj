@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The DashAtlas engine for .NET hosts: datasets, dashboards, sources and the message bridge.
+       No package dependencies and no UI framework, so it runs in the WPF host and in tests on any system. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>DashAtlas</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- One copy of the UI, the samples and the plot catalogue: the Python package's files, placed beside the DLL. -->
+    <Content Include="..\..\dashatlas\web\index.html" Link="DashAtlas\web\index.html" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\dashatlas\plots.json" Link="DashAtlas\plots.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\dashatlas\samples\**\*" Link="DashAtlas\samples\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DashAtlas.Tests" />
+  </ItemGroup>
+</Project>

@@ -190,8 +190,8 @@ def test_store_round_trip(tmp_path):
 
 @pytest.mark.skipif(importlib.util.find_spec("logatlas") is None, reason="LogAtlas not installed")
 def test_logatlas_source_and_visuals(api):
-    info = call(api, "app_info")
-    assert {a["id"] for a in info["apps"] if a["available"]} >= {"logatlas"}
+    apps = {a["id"]: a for a in call(api, "source_apps")}
+    assert apps["logatlas"]["available"] and "volve" in {s["id"] for s in apps["logatlas"]["samples"]}
     made = call(api, "source_open", app="logatlas", sample="volve")
     ids = [m["id"] for m in made]
     assert ids[:2] == ["log_volve_wells", "log_volve_logs"]

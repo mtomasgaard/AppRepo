@@ -5,11 +5,15 @@ import { resetTheme } from '$lib/charts/colors';
 export type ViewId = 'dashboard' | 'library' | 'data';
 
 export interface EmbeddableApp {
-  id: 'simatlas' | 'logatlas';
+  id: string;
   name: string;
   description: string;
   available: boolean;
+}
+/** `source_apps`: the apps with their projects, or why one cannot be reached. */
+export interface SourceApp extends EmbeddableApp {
   samples: { id: string; name: string }[];
+  error?: string;
 }
 
 export interface AppInfo {
@@ -19,12 +23,16 @@ export interface AppInfo {
   desktop: boolean;
   home: string;
   apps: EmbeddableApp[];
+  /** file extensions `dataset_import` reads */
+  importTypes: string[];
 }
 
 const THEME_KEY = 'dashatlas.theme';
 
 function initialTheme(): 'light' | 'dark' {
   try {
+    const asked = new URLSearchParams(location.search).get('theme'); // a host app opens the page in its own theme
+    if (asked === 'light' || asked === 'dark') return asked;
     const t = localStorage.getItem(THEME_KEY);
     if (t === 'light' || t === 'dark') return t;
   } catch {

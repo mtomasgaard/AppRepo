@@ -27,7 +27,7 @@ class ApiSources:
 
     def apps(self) -> list[dict]:
         if self._apps is None:
-            self._apps = self.api.invoke("app_info")["apps"]
+            self._apps = self.api.invoke("source_apps")
         return self._apps
 
     def visuals(self, app: str, sample: str | None = None, path: str | None = None) -> dict:

@@ -7,7 +7,7 @@
   import { byGroup, PLOTS } from '$lib/plots/registry';
   import { call } from '$lib/api/client';
   import { data } from '$lib/data/store.svelte';
-  import { app } from '$lib/state/app.svelte';
+  import type { SourceApp } from '$lib/state/app.svelte';
   import Glyph from '$lib/plots/Glyph.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
 
@@ -34,7 +34,11 @@
       .filter(([, , l]) => l.length),
   );
   // visuals from LogAtlas / SimAtlas projects: plots of their data, drawn here
-  const apps = $derived((app.info?.apps ?? []).filter((a) => a.available));
+  let apps = $state.raw<SourceApp[]>([]);
+  $effect(() => {
+    // asked when the palette opens: a sub-app may have to start before it can list its projects
+    void call<SourceApp[]>('source_apps').then((l) => (apps = l.filter((a) => a.available)), (e) => (srcError = (e as Error).message));
+  });
   let srcApp = $state('');
   let srcSample = $state('');
   let visuals = $state<{ source: Source; list: Visual[] } | null>(null);

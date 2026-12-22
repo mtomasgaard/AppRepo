@@ -8,7 +8,8 @@
  *   {"ok":true,"ms":..,"result":..}  or  {"ok":false,"error":{kind,message,trace}}
  *
  * Binary arrays (`{"$nd":{dtype,shape,b64}}`) are decoded into typed arrays while
- * parsing. Every decoded array carries its shape as an extra `shape` property
+ * parsing. In WebView2 large arrays do not pass through the JSON at all: they come beside it in a shared
+ * buffer and `$nd` holds their place there (`at`, in bytes) in the stead of `b64`. Every decoded array carries its shape as an extra `shape` property
  * (row-major, flat data): use `shapeOf(arr)` to read it, e.g. a [nrow, ncol] grid
  * is `arr[i * ncol + j]`. NaN inside float arrays means "missing".
  */
@@ -39,8 +40,14 @@ export function toApiError(e: unknown, method = ''): ApiCallError {
 }
 
 // ------------------------------------------------------------------ bridge
+/** An envelope whose large arrays are in `buffer`; `release` gives the memory back to the host. */
+export interface PackedReply {
+  body: string;
+  buffer: ArrayBuffer;
+  release(): void;
+}
 interface Bridge {
-  call(method: string, paramsJson: string): Promise<string>;
+  call(method: string, paramsJson: string): Promise<string | PackedReply>;
 }
 declare global {
   interface Window {
@@ -51,11 +58,28 @@ declare global {
 interface WebView2 {
   postMessage(message: unknown): void;
   addEventListener(type: 'message', listener: (e: { data: unknown }) => void): void;
+  addEventListener(type: 'sharedbufferreceived', listener: (e: { additionalData: unknown; getBuffer(): ArrayBuffer }) => void): void;
+  releaseBuffer?(buffer: ArrayBuffer): void;
 }
 declare global {
   interface Window {
     chrome?: { webview?: WebView2 };
   }
+}
+
+/** Something the host says on its own account (PageBridge.Send): the open dashboard, the theme, new data. */
+export interface HostEvent {
+  event: string;
+  id?: string;
+  ids?: string[];
+  value?: string;
+}
+let hostListener: ((e: HostEvent) => void) | null = null;
+const early: HostEvent[] = [];
+/** Listen to the host. Events that came before anyone listened are delivered first. */
+export function onHostEvent(fn: (e: HostEvent) => void): void {
+  hostListener = fn;
+  early.splice(0).forEach(fn);
 }
 
 let wv2: Bridge | null = null;
@@ -64,20 +88,32 @@ function webview2Bridge(): Bridge | null {
   const wv = window.chrome?.webview;
   if (!wv) return null;
   if (wv2) return wv2;
-  const waiting = new Map<number, (body: string) => void>();
+  const waiting = new Map<number, (reply: string | PackedReply) => void>();
   let next = 1;
+  const take = (id: number | undefined) => {
+    const done = typeof id === 'number' ? waiting.get(id) : undefined;
+    if (done) waiting.delete(id!);
+    return done;
+  };
   wv.addEventListener('message', (e) => {
-    const m = (typeof e.data === 'string' ? JSON.parse(e.data) : e.data) as { id?: number; body?: string };
-    const done = m && typeof m.id === 'number' ? waiting.get(m.id) : undefined;
-    if (done) {
-      waiting.delete(m.id!);
-      done(m.body ?? '');
-    }
+    const m = (typeof e.data === 'string' ? JSON.parse(e.data) : e.data) as { id?: number; body?: string } & Partial<HostEvent>;
+    if (m && typeof m.event === 'string') {
+      if (hostListener) hostListener(m as HostEvent);
+      else early.push(m as HostEvent);
+    } else take(m?.id)?.(m.body ?? '');
+  });
+  wv.addEventListener('sharedbufferreceived', (e) => {
+    const m = e.additionalData as { id?: number; body?: string };
+    const buffer = e.getBuffer();
+    const release = () => wv.releaseBuffer?.(buffer);
+    const done = take(m?.id);
+    if (done) done({ body: m.body ?? '', buffer, release });
+    else release();
   });
   wv2 = {
     call(method: string, paramsJson: string) {
       const id = next++;
-      return new Promise<string>((resolve) => {
+      return new Promise<string | PackedReply>((resolve) => {
         waiting.set(id, resolve);
         wv.postMessage({ id, method, params: paramsJson });
       });
@@ -151,13 +187,27 @@ if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) {
   console.error('DashAtlas: big-endian platform - binary arrays would be decoded incorrectly');
 }
 
+interface Nd {
+  dtype: NdDtype;
+  shape: number[];
+  b64?: string;
+  at?: number;
+}
 /** Decode one `$nd` payload into a typed array with `.shape` attached. */
-export function decodeNd(nd: { dtype: NdDtype; shape: number[]; b64: string }): NumArray {
+export function decodeNd(nd: Nd, buffer?: ArrayBuffer): NumArray {
   const Ctor = CTORS[nd.dtype];
   if (!Ctor) throw new ApiCallError('protocol', `unknown $nd dtype ${nd.dtype}`);
-  const bytes = b64ToBytes(nd.b64);
-  // fresh buffer, offset 0 -> always aligned for the element size
-  const arr = new Ctor(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength / Ctor.BYTES_PER_ELEMENT);
+  let arr: NumArray;
+  if (nd.at !== undefined) {
+    if (!buffer) throw new ApiCallError('protocol', '$nd points into a buffer that did not come');
+    // copied out: the shared memory is read-only and goes back to the host at once
+    const n = nd.shape.reduce((a, b) => a * b, 1) * Ctor.BYTES_PER_ELEMENT;
+    arr = new Ctor(buffer.slice(nd.at, nd.at + n));
+  } else {
+    const bytes = b64ToBytes(nd.b64 ?? '');
+    // fresh buffer, offset 0 -> always aligned for the element size
+    arr = new Ctor(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength / Ctor.BYTES_PER_ELEMENT);
+  }
   Object.defineProperty(arr, 'shape', { value: nd.shape, enumerable: false });
   return arr;
 }
@@ -167,16 +217,19 @@ export function shapeOf(arr: ArrayLike<number>): number[] {
   return (arr as { shape?: number[] }).shape ?? [arr.length];
 }
 
-function reviver(_key: string, value: unknown): unknown {
-  if (value !== null && typeof value === 'object' && '$nd' in value) {
-    return decodeNd((value as { $nd: Parameters<typeof decodeNd>[0] }).$nd);
-  }
-  return value;
+/** Parse a response envelope (exported for tests / the fake bridge). */
+export function parseEnvelope(text: string, buffer?: ArrayBuffer): unknown {
+  return JSON.parse(text, (_key, value: unknown) =>
+    value !== null && typeof value === 'object' && '$nd' in value ? decodeNd((value as { $nd: Nd }).$nd, buffer) : value,
+  );
 }
-
-/** Parse a response envelope string (exported for tests / the fake bridge). */
-export function parseEnvelope(text: string): unknown {
-  return JSON.parse(text, reviver);
+function unpack(raw: string | PackedReply): unknown {
+  if (typeof raw === 'string') return parseEnvelope(raw);
+  try {
+    return parseEnvelope(raw.body, raw.buffer);
+  } finally {
+    raw.release();
+  }
 }
 
 // ------------------------------------------------------------- pending calls
@@ -201,15 +254,6 @@ export function whenIdle(settleMs = 150): Promise<void> {
   });
 }
 
-/**
- * The engine's response envelope as text, untouched (no decoding). The embedded LogAtlas /
- * SimAtlas tiles use it: their own client parses what their own engine answered.
- */
-export async function callRaw(method: string, params: object = {}): Promise<string> {
-  const bridge = await bridgeReady();
-  return bridge.call(method, JSON.stringify(params));
-}
-
 // --------------------------------------------------------------------- call
 export interface CallOptions {
   /**
@@ -232,7 +276,7 @@ export async function call<T = unknown>(method: string, params: object = {}, opt
   if (track) pending++;
   try {
     const bridge = await bridgeReady();
-    let raw: string;
+    let raw: string | PackedReply;
     try {
       raw = await bridge.call(method, JSON.stringify(params));
     } catch (e) {
@@ -240,7 +284,7 @@ export async function call<T = unknown>(method: string, params: object = {}, opt
     }
     let env: { ok: boolean; result?: unknown; error?: { kind: ErrorKind; message: string; trace: string | null } };
     try {
-      env = (typeof raw === 'string' ? parseEnvelope(raw) : raw) as typeof env;
+      env = unpack(raw) as typeof env;
     } catch (e) {
       throw new ApiCallError('protocol', `Malformed response from ${method}: ${(e as Error).message}`, null, method);
     }

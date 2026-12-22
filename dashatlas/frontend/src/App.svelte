@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { app } from '$lib/state/app.svelte';
+  import { onHostEvent, type HostEvent } from '$lib/api/client';
+  import { app, type ViewId } from '$lib/state/app.svelte';
   import { data } from '$lib/data/store.svelte';
   import { dash } from '$lib/dash/model.svelte';
   import Shell from '$lib/ui/Shell.svelte';
@@ -12,6 +13,19 @@
 
   let error = $state<unknown>(null);
 
+  /** what the host app may ask of the page (C#: DashboardControl) */
+  async function host(e: HostEvent) {
+    if (e.event === 'datasets') {
+      for (const id of e.ids ?? []) data.forget(id);
+      await data.refresh();
+    } else if (e.event === 'dashboard') {
+      if (e.id) await dash.load(e.id);
+      else dash.newBlank();
+      app.view = 'dashboard';
+    } else if (e.event === 'theme' && (e.value === 'light' || e.value === 'dark')) app.setTheme(e.value);
+    else if (e.event === 'view' && e.id) app.view = e.id as ViewId;
+  }
+
   onMount(() => {
     app
       .init()
@@ -20,6 +34,7 @@
         await dash.refreshList();
         const start = new URLSearchParams(location.search).get('dashboard') ?? dash.list.find((d) => d.source === 'example')?.id;
         if (start) await dash.load(start);
+        onHostEvent((e) => void host(e).catch((x) => (data.error = (x as Error).message)));
       })
       .catch((e) => (error = e))
       .finally(() => {

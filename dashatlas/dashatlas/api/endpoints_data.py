@@ -8,7 +8,7 @@ from typing import Any
 
 from .. import __version__, dashboards
 from ..encoding import nd
-from ..store import StoreError, from_frame, read_table_file, slug
+from ..store import StoreError, from_frame, import_types, read_table_file, slug
 from .core import ApiError, endpoint
 
 SOURCE_APPS = (("simatlas", "SimAtlas", "Simulation results: maps, 3D, time series, wells, sections, ensembles"),
@@ -25,12 +25,17 @@ def _ds(api, id: str):
 @endpoint
 def app_info(api):
     """Name, version and host; which LogAtlas / SimAtlas engines can supply data and visuals here."""
-    apps = []
-    for mod, name, desc in SOURCE_APPS:
-        ok = importlib.util.find_spec(mod) is not None
-        apps.append({"id": mod, "name": name, "description": desc, "available": ok, "samples": _app_samples(mod) if ok else []})
+    apps = [{"id": mod, "name": name, "description": desc, "available": importlib.util.find_spec(mod) is not None}
+            for mod, name, desc in SOURCE_APPS]
     return {"name": "DashAtlas", "version": __version__, "backend": "python", "desktop": api.window is not None,
-            "home": str(dashboards.home()), "apps": apps, "datasets": len(api.catalog.all())}
+            "home": str(dashboards.home()), "apps": apps, "datasets": len(api.catalog.all()),
+            "importTypes": import_types()}
+
+
+@endpoint
+def source_apps(api):
+    """The apps with the projects to choose from (apart from app_info: listing them imports the apps)."""
+    return [{**a, "samples": _app_samples(a["id"]) if a["available"] else []} for a in app_info(api)["apps"]]
 
 
 def _app_samples(mod: str) -> list[dict]:
