@@ -64,11 +64,11 @@
   --mark: #901674;
   --mark-wash: rgba(144, 22, 116, 0.12);
 
-  /* sequential blue ramp (100 = near zero) */
-  --seq-100: #cce3fd; --seq-150: #b6d5f8; --seq-200: #9dc8f7; --seq-250: #84b9f3;
-  --seq-300: #6aabf1; --seq-350: #519ced; --seq-400: #338ced; --seq-450: #257de0;
-  --seq-500: #2370cd; --seq-550: #1b64be; --seq-600: #1757ac; --seq-650: #0f4a96;
-  --seq-700: #0e3d7e;
+  /* sequential petrol ramp, the accent's hue (100 = near zero): counts, densities, probabilities */
+  --seq-100: #c4e9fb; --seq-150: #abdbf2; --seq-200: #92cde9; --seq-250: #79bfde;
+  --seq-300: #61b1d3; --seq-350: #4aa2c6; --seq-400: #3494b8; --seq-450: #1e86a9;
+  --seq-500: #077799; --seq-550: #006988; --seq-600: #005b76; --seq-650: #024d63;
+  --seq-700: #0a3f51;
 
   /* diverging blue <-> red, neutral gray midpoint */
   --div-neg: #1757ac;
