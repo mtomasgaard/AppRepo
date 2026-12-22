@@ -63,12 +63,11 @@ class AiService:
         with self._lock:
             cv = canvas_for(self.api, doc, page)
             tools = catalogue()
+            one = threading.Lock()
 
             def execute(name: str, args: dict) -> tuple[bool, str]:
-                spec = tools.get(name)
-                if spec is None:
-                    return False, f'{{"error": "no tool {name!r}"}}'
-                return call(cv, spec, args)
+                with one:  # a model may send several calls at once; they change one document
+                    return call(cv, tools, name, args)
 
             text = f"[Dashboard now]\n{cv.summary()}\n\n[Request]\n{prompt}"
             reply = p.turn(text, SYSTEM, list(tools.values()), execute)

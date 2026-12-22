@@ -37,6 +37,7 @@ from typing import Any
 
 COLS = 24
 MAX_H = 80
+FIND_SAMPLES = 8  # projects per app that `find` opens when none is named
 KINDS = ("plot", "text", "kpi", "table", "crosstab", "filter", "image", "section")
 SIZE = {"plot": (8, 10), "text": (8, 3), "kpi": (4, 4), "table": (12, 9), "crosstab": (8, 8), "filter": (5, 10), "image": (6, 6), "section": (12, 12)}
 LAYOUTS = ("free", "packed", "layered")
@@ -83,6 +84,9 @@ KPI_HELP = ("value: a number column (sum / mean / ...) or a category column (agg
             "x: a date or number column gives a sparkline and, with at last, the latest step; format auto / int / dec1 / dec2 / pct (a fraction "
             "shown as %) / compact; unit and caption replace the column's unit and the 'sum of column' line. With x and at last, a chip shows "
             "the change from the previous step (a percentage; for count / distinct the difference); delta off hides it. peek computes the same number.")
+TEXT_HELP = (f"markdown (# heading, **bold**, - lists); live values {{{{fn(column)}}}} with fn in {list(LIVE_FUNCS)} on the "
+             f"text's dataset follow the filters (and the tile's `where`); a format after a bar, {{{{mean(PHIE) | pct}}}}, "
+             f"one of {list(NUM_FORMATS)}; add_heading makes a title tile")
 EXPR_WORDS = {"abs", "sqrt", "exp", "ln", "log10", "log", "pow", "min", "max", "clamp", "round", "floor", "ceil", "if", "isnan",
               "coalesce", "year", "month", "day", "and", "or", "not", "nan", "pi", "e", "true", "false"}
 
@@ -195,14 +199,17 @@ _GENERIC = {"x", "y", "z", "value", "color", "size", "label", "category", "serie
             "curve", "curves", "tracks", "inputs", "output", "path", "fitby"}
 
 
+AXIS_TERMS = {"x": ["easting"], "y": ["northing"], "z": ["depth", "tvdss"]}  # of a spatial plot
+LABEL_STOP = {"x", "y", "z", "value", "colour", "size", "label", "category", "series", "group", "column", "axe", "curve", "by", "per", "split", "stack", "mean"}
+
+
 def _role_terms(r: dict, p: dict) -> set[str]:
     """terms a column for role r of plot p is likely named by (empty: any column of the kind will do)"""
     key = r["key"]
     if key in _GENERIC:
         if key in ("x", "y", "z") and p.get("group") == "spatial":
-            return {key, *{"x": ["easting"], "y": ["northing"], "z": ["depth", "tvdss"]}[key]}
-        label = (r.get("label") or "").lower()
-        return _toks(label) - {"x", "y", "z", "value", "colour", "size", "label", "category", "series", "group", "column", "axe", "curve", "by", "per", "split", "stack", "mean"}
+            return {key, *AXIS_TERMS[key]}
+        return _toks(r.get("label") or "") - LABEL_STOP
     return _toks(key + " " + (r.get("label") or "")) | set(_ROLE_SYN.get(key, []))
 
 
@@ -627,11 +634,14 @@ class Canvas:
             if plot == "table":
                 out["help"] = TABLE_HELP
             if plot == "text":
-                out["help"] = (f"markdown (# heading, **bold**, - lists); live values {{{{fn(column)}}}} with fn in {list(LIVE_FUNCS)} on the "
-                               f"text's dataset follow the filters (and the tile's `where`); a format after a bar, {{{{mean(PHIE) | pct}}}}, "
-                               f"one of {list(NUM_FORMATS)}; add_heading makes a title tile")
+                out["help"] = TEXT_HELP
             return out
         raise OpError(f"no plot {plot!r}; plots: {sorted(self.plots)}; tile kinds: {[k for k in KINDS if k != 'plot']}")
+
+    def _plot(self, plot: str) -> dict:
+        if plot not in self.plots:
+            raise OpError(f"no plot {plot!r}; plots: {sorted(self.plots)}")
+        return self.plots[plot]
 
     def describe_widget(self, id: str) -> dict:
         """One tile in full (a custom plot's spec included), with what its kind or plot can bind and set."""
@@ -671,7 +681,7 @@ class Canvas:
             what = w.get("plot") or w["kind"]
             lines.append(f"- {w['id']} {what} {w.get('title') or ''!r} on {w.get('dataset') or '-'} at x{w['x']} y{w['y']} {w['w']}x{w['h']}")
         if d.get("filters"):
-            lines.append("filters: " + json.dumps(d["filters"]))
+            lines.append("filters: " + json.dumps(d["filters"], ensure_ascii=False, separators=(",", ":")))
         return "\n".join(lines)
 
     # ================================================================ widgets
@@ -699,7 +709,7 @@ class Canvas:
         if kind == "plot":
             if not plot:
                 raise OpError("a plot widget needs `plot` (see list_plots)")
-            p = self.describe_plot(plot)
+            p = self._plot(plot)
             wd["plot"] = plot
             ds = dataset or p["sample"]["dataset"]
             self._dataset(ds)
@@ -1020,8 +1030,19 @@ class Canvas:
                       dataset2: str | None = None, bind2: dict | None = None, frame: str | None = None, hide_title: bool | None = None,
                       locked: bool | None = None, image: str | None = None, where: Any = None, subtitle: str | None = None) -> dict:
         """Change a tile: title, subtitle ("" removes it), plot type, dataset, bind (merged; a role set to null is removed), options (merged; an option set to null goes back to its default), text, limit to marked rows, frame, hide_title, locked, image, where (the tile's own filters; replaces them, {} removes them)."""
-        out = self._update(id, title, plot, dataset, bind, options, text, limit, dataset2, bind2, frame, hide_title, locked, image)
         _, w = self._find(id)
+        before, logged = copy.deepcopy(w), len(self.log)
+        try:
+            return self._update_all(w, id, title, plot, dataset, bind, options, text, limit, dataset2, bind2, frame, hide_title, locked, image, where, subtitle)
+        except OpError:  # a refused change leaves the tile as it was
+            w.clear()
+            w.update(before)
+            del self.log[logged:]
+            raise
+
+    def _update_all(self, w: dict, id: str, title, plot, dataset, bind, options, text, limit, dataset2, bind2, frame, hide_title, locked, image,
+                    where, subtitle) -> dict:
+        out = self._update(id, title, plot, dataset, bind, options, text, limit, dataset2, bind2, frame, hide_title, locked, image)
         if subtitle is not None:
             self._looks(w, None, None, None, subtitle)
             out = self._brief(w)
@@ -1092,7 +1113,7 @@ class Canvas:
         if plot is not None:
             if kind != "plot":
                 raise OpError("only plot widgets have a plot type")
-            p = self.describe_plot(plot)
+            p = self._plot(plot)
             old = self.plots.get(w.get("plot") or "")
             if not w.get("title") or (old and w.get("title") == old["name"]):
                 w["title"] = p["name"]
@@ -1488,7 +1509,12 @@ class Canvas:
         return out
 
     def _open_source(self, app: str, sample: str | None, path: str | None) -> dict:
-        r = self._need_sources().visuals(app, sample, path)
+        try:
+            r = self._need_sources().visuals(app, sample, path)
+        except OpError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - an unknown app or a project that does not open is an answer, not a crash
+            raise OpError(str(exc)) from exc
         self.know_source(r["source"], r.get("metas", []))
         return r
 
@@ -1553,14 +1579,18 @@ class Canvas:
         m = re.search(r"\b(?:top|best|worst|largest|biggest|highest|lowest|first)\s+(\d{1,2})\b", need.lower())
         top_n = max(3, min(50, int(m.group(1)))) if m else 15
         limit = max(1, min(20, int(limit)))
-        reuse = []
+        reuse, skipped = [], []
         if self.sources is not None:
+            inuse = {(s.get("app"), s.get("sample")) for s in self.doc.get("sources", [])}
             for a in self.sources.apps():
                 if app and a["id"] != app or not a.get("available", True):
                     continue
-                for smp in a.get("samples", []):
-                    if sample and smp["id"] != sample:
-                        continue
+                samples = [s for s in a.get("samples", []) if not sample or s["id"] == sample]
+                # opening a project takes time: the ones in use, then the first few
+                samples.sort(key=lambda s: (a["id"], s["id"]) not in inuse)
+                if len(samples) > FIND_SAMPLES:
+                    skipped.append(f"{len(samples) - FIND_SAMPLES} more of {a['id']}")
+                for smp in samples[:FIND_SAMPLES]:
                     try:
                         r = self._open_source(a["id"], smp["id"], None)
                     except Exception:  # noqa: BLE001 - one broken source does not hide the others
@@ -1605,9 +1635,9 @@ class Canvas:
                     if not (app or sample) or ((src := self.ds_source.get(m["id"])) and (not app or src.get("app") == app)
                                               and (not sample or src.get("sample") == sample))]
             # the datasets the dashboard already shows come first at equal fit (one field per dashboard)
-            ranked = sorted(pool, key=lambda m: -(_score(want, m.get("name", "") + " " + m["id"],
+            ranked = sorted(pool, key=lambda m: (-(_score(want, m.get("name", "") + " " + m["id"],
                                                           " ".join(c["name"] for c in m["columns"]) + " " + (m.get("description") or ""))
-                                                   + (1.5 if m["id"] in used else 0)))
+                                                   + (1.5 if m["id"] in used else 0)), m["id"]))
             dss = [m["id"] for m in ranked[:4]]
             every = [m["id"] for m in ranked]
         template = []
@@ -1664,7 +1694,8 @@ class Canvas:
                "when": "only if no reuse or template candidate shows what is needed"}
         return {"need": need, "order": "Take the first that shows what is needed: 1 reuse (an app's visual), 2 template (a library plot), 3 new (custom spec).",
                 "1_reuse": reuse[:limit], "2_template": tl[:limit], "3_new": new,
-                **({} if self.sources is not None else {"note": "no app sources in this session: reuse is empty"})}
+                **({"note": "no app sources in this session: reuse is empty"} if self.sources is None else
+                   {"note": f"not every project was searched ({', '.join(skipped)}): give app and sample to search one (list_app_sources)"} if skipped else {})}
 
     def _kpi_candidates(self, want: set[str], dss: list[str]) -> list[dict]:
         """headline numbers for a need ('total oil produced', 'how many wells'): KPI tiles on the best-matching column"""
@@ -1832,7 +1863,7 @@ class Canvas:
                         if w.get("plot") == "custom":
                             self.check_spec(w.get("dataset", ""), (w.get("opts") or {}).get("spec"))
                         else:
-                            self._check_bind("plot", self.describe_plot(w.get("plot", "")), w.get("dataset", ""), w.get("bind"))
+                            self._check_bind("plot", self._plot(w.get("plot", "")), w.get("dataset", ""), w.get("bind"))
                     elif w["kind"] in ("kpi", "table", "filter", "crosstab"):
                         self._check_bind(w["kind"], None, w.get("dataset", ""), w.get("bind"), partial=w["kind"] != "crosstab")
                     elif w["kind"] == "text":
@@ -1910,7 +1941,7 @@ class Canvas:
                 labels.update(self.columns(ds).get(column, {}).get("labels") or [])
             bad = [v for v in values if labels and v not in labels]
             if bad:
-                raise OpError(f"{column!r} has no label(s) {bad}; labels: {sorted(labels)[:40]}")
+                raise OpError(f"{column!r} has no label(s) {bad}; labels: {sorted(labels, key=_natural)[:40]}")
             f = {"col": column, "kind": "set", "values": list(values)}
         else:
             if min is None and max is None:

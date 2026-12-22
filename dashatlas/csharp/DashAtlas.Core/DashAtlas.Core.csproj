@@ -11,10 +11,12 @@
   <ItemGroup>
     <!-- One copy of the UI, the samples and the plot catalogue: the Python package's files, placed beside the DLL. -->
     <Content Include="..\..\dashatlas\web\index.html" Link="DashAtlas\web\index.html" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\dashatlas\agent.json" Link="DashAtlas\agent.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\dashatlas\plots.json" Link="DashAtlas\plots.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\dashatlas\samples\**\*" Link="DashAtlas\samples\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="DashAtlas.Tests" />
+    <InternalsVisibleTo Include="DashAtlas.Stdio" />
   </ItemGroup>
 </Project>

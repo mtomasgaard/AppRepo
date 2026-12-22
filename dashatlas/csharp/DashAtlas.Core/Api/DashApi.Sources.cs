@@ -42,22 +42,33 @@ public sealed partial class DashApi
         Register("source_visuals", ["app", "sample", "path"], async (a, ct) =>
         {
             var o = await OpenSource(Need(a, "app"), Text(a, "sample"), Text(a, "path"), ct).ConfigureAwait(false);
-            var src = new JsonObject { ["app"] = o.Source.Id };
-            if (o.Sample is not null) src["sample"] = o.Sample;
-            if (o.Path is not null) src["path"] = o.Path;
-            return w => w.Node(new JsonObject { ["source"] = src, ["datasets"] = Strings(o.Datasets), ["visuals"] = new JsonArray([.. o.Visuals.Select(v => v.DeepClone())]) });
+            return w => w.Node(new JsonObject { ["source"] = SourceOf(o.Source.Id, o.Sample, o.Path), ["datasets"] = Strings(o.Datasets), ["visuals"] = new JsonArray([.. o.Visuals.Select(v => v.DeepClone())]) });
         }, mutates: true);
+    }
+
+    /// <summary>A source as dashboards record it.</summary>
+    private static JsonObject SourceOf(string app, string? sample, string? path)
+    {
+        var o = new JsonObject { ["app"] = app };
+        if (sample is not null) o["sample"] = sample;
+        if (path is not null) o["path"] = path;
+        return o;
     }
 
     private Task EnsureSource(JsonObject src, CancellationToken ct) =>
         Text(src, "app") == "file" ? EnsureFile(src, ct) : OpenSource(Text(src, "app") ?? "", Text(src, "sample"), Text(src, "path"), ct);
 
+    private IDashSource SourceNamed(string app, string? sample, string? path)
+    {
+        var source = Options.Sources.FirstOrDefault(s => s.Id == app) ??
+            throw new DashException(Options.Sources.Count == 0 ? $"the app '{app}' is not connected here" : $"the app '{app}' is not connected here; connected: {string.Join(", ", Options.Sources.Select(s => s.Id).Order(StringComparer.Ordinal))}");
+        return sample is null && path is null ? throw new DashException("give a sample id or a path") : source;
+    }
+
     /// <summary>Open a source once. Calls that come while it opens wait for the same answer; a failure is tried again next time.</summary>
     private async Task<Opened> OpenSource(string app, string? sample, string? path, CancellationToken ct)
     {
-        var source = Options.Sources.FirstOrDefault(s => s.Id == app) ??
-            throw new DashException(Options.Sources.Count == 0 ? $"the app '{app}' is not connected here" : $"the app '{app}' is not connected here; connected: {string.Join(", ", Options.Sources.Select(s => s.Id))}");
-        if (sample is null && path is null) throw new DashException("give a sample id or a path");
+        var source = SourceNamed(app, sample, path);
         string key = $"{app}|{sample}|{path}";
         while (true)
         {
@@ -106,6 +117,7 @@ public sealed partial class DashApi
     /// <param name="ct">Cancels the call.</param>
     public async Task RefreshSourceAsync(string app, CancellationToken ct = default)
     {
+        foreach (var key in _listings.Keys.Where(k => k.App == app)) _listings.TryRemove(key, out _);
         foreach (var (key, task) in _opened.ToArray())
         {
             if (!task.IsCompletedSuccessfully || task.Result.Source.Id != app) continue;

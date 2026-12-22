@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 import types
 import typing
 from dataclasses import dataclass
@@ -67,10 +68,13 @@ def catalogue() -> dict[str, ToolSpec]:
             hints_cache = {}
         props, required = {}, []
         for p in list(inspect.signature(fn).parameters.values())[1:]:
-            s = _schema(hints_cache.get(p.name, p.annotation), p.name)
-            props[p.name] = s
+            hint = hints_cache.get(p.name, p.annotation)
+            s = _schema(hint, p.name)
             if p.default is inspect.Parameter.empty:
                 required.append(p.name)
+                if type(None) in typing.get_args(hint):  # must be given, and null means something (an automatic colour)
+                    s = {"anyOf": [s, {"type": "null"}]}
+            props[p.name] = s
         doc = inspect.getdoc(fn) or name.replace("_", " ")
 
         def run(cv: Canvas, args: dict, _name: str = name) -> Any:
@@ -82,12 +86,91 @@ def catalogue() -> dict[str, ToolSpec]:
     return out
 
 
-def call(cv: Canvas, spec: ToolSpec, args: dict | None) -> tuple[bool, str]:
+WORDS = {"integer": "a whole number", "number": "a number", "boolean": "true or false", "string": "text", "array": "a list", "object": "an object"}
+
+
+def _is(v: Any, t: str) -> bool:
+    if t in ("integer", "number"):
+        return isinstance(v, int if t == "integer" else (int, float)) and not isinstance(v, bool)
+    return isinstance(v, {"boolean": bool, "string": str, "array": list, "object": dict}.get(t, type(None)))
+
+
+def _coerce(where: str, name: str, schema: dict, v: Any) -> Any:
+    """v as the schema wants it; what a model plainly meant ("12" for 12, one name for a list of one) is taken"""
+    options = schema.get("anyOf") or [schema]
+    kinds = [s["type"] for s in options if "type" in s]
+    hit = next((s for s in options if "type" in s and _is(v, s["type"])), None)
+    if hit is not None:
+        return [_coerce(where, name, hit["items"], x) for x in v] if hit["type"] == "array" and hit.get("items") else v
+    if not kinds or name in ("where", "spec"):  # those two also come as JSON text, and say themselves what they take
+        return v
+    for t in kinds:
+        if t == "integer" and isinstance(v, float) and v.is_integer() or t == "integer" and isinstance(v, str) and re.fullmatch(r"-?[0-9]{1,9}", v.strip()):
+            return int(v)
+        if t == "number" and isinstance(v, str) and re.fullmatch(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?", v.strip()):
+            return float(v)
+        if t == "boolean" and str(v).lower() in ("true", "false", "0", "1"):
+            return str(v).lower() in ("true", "1")
+        if t == "string" and _is(v, "number"):
+            return json.dumps(v)
+        if t in ("array", "object") and isinstance(v, str) and v.lstrip().startswith("[" if t == "array" else "{"):
+            try:
+                return _coerce(where, name, schema, json.loads(v))
+            except json.JSONDecodeError:
+                break
+        if t == "array" and isinstance(v, (str, int, float)) and not isinstance(v, bool):
+            return _coerce(where, name, schema, [v])
+    raise OpError(f"{where}: {name} takes {' or '.join(WORDS[t] for t in kinds if t in WORDS)}, not {v!r}")
+
+
+def check_args(spec: ToolSpec, args: dict | None) -> dict:
+    """The arguments as the op takes them, or an OpError that names the wrong one."""
+    if not isinstance(args or {}, dict):
+        raise OpError(f"{spec.name}: the arguments are an object, e.g. {{\"need\": \"...\"}}")
+    props, required = spec.parameters["properties"], spec.parameters["required"]
+    unknown = [k for k in args or {} if k not in props]
+    if unknown:
+        raise OpError(f"{spec.name}: unknown argument(s) {unknown}; it takes {list(props)}")
+    out = {}
+    for k, v in (args or {}).items():
+        if v is not None:
+            out[k] = _coerce(spec.name, k, props[k], v)
+        elif {"type": "null"} in props[k].get("anyOf", []):
+            out[k] = None
+    missing = [k for k in required if k not in out]
+    if missing:
+        raise OpError(f"{spec.name}: missing argument(s) {missing}; it takes {list(props)}")
+    return out
+
+
+def run_op(cv: Canvas, tools: dict[str, ToolSpec], op: Any, args: dict | None) -> Any:
+    """One op by name, its arguments checked. Raises OpError."""
+    if op not in tools:
+        raise OpError(f"unknown op {op!r}; ops: {list(tools)}")
+    return tools[op].run(cv, check_args(tools[op], args))
+
+
+def call(cv: Canvas, tools: dict[str, ToolSpec], op: str, args: dict | None) -> tuple[bool, str]:
     """Run a tool; (ok, JSON text for the model)."""
     try:
-        r = spec.run(cv, dict(args or {}))
-        return True, json.dumps(r, ensure_ascii=False, default=str)[:60_000]
+        return True, json.dumps(run_op(cv, tools, op, args), ensure_ascii=False, default=str)[:60_000]
     except OpError as exc:
-        return False, json.dumps({"error": str(exc)})
-    except TypeError as exc:
-        return False, json.dumps({"error": f"{spec.name}: {exc}"})
+        return False, json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+def run_ops(cv: Canvas, steps: list, keep_going: bool = False) -> tuple[list[dict], int | None]:
+    """Several ops in a row: (one result per step, the index of the first that failed). Stops there unless keep_going."""
+    tools = catalogue()
+    out, failed = [], None
+    for i, st in enumerate(steps):
+        op = st.get("op") if isinstance(st, dict) else None
+        try:
+            if op is None:
+                raise OpError('each step is {"op": "...", "args": {...}}')
+            out.append({"op": op, "ok": True, "result": run_op(cv, tools, op, st.get("args"))})
+        except OpError as exc:
+            out.append({"op": op, "ok": False, "error": str(exc)})
+            failed = i if failed is None else failed
+            if not keep_going:
+                break
+    return out, failed

@@ -25,6 +25,12 @@ public sealed class DashOptions
     /// <summary>How long a sub-app may take to open a project or to send columns before the tile says so.</summary>
     public TimeSpan SourceTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// The model behind the page's Assistant panel; none leaves the panel off. DashAtlas.Copilot has one for the GitHub
+    /// Copilot SDK. The engine disposes it.
+    /// </summary>
+    public IAssistant? Assistant { get; set; }
+
     private static string DefaultHome()
     {
         if (Environment.GetEnvironmentVariable("DASHATLAS_HOME") is { Length: > 0 } e) return e;

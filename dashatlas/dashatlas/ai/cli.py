@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Any
 
 from .canvas import Canvas, OpError, load_catalog
-from .sources import ApiSources, canvas_for
+from .sources import canvas_for
+from .tools import catalogue, run_op, run_ops
 
 READ_ONLY = {"list_datasets", "describe_dataset", "list_plots", "describe_plot", "describe_widget", "get_dashboard", "summary",
              "list_app_sources", "list_app_visuals", "find", "spec_help", "validate", "check_spec", "peek"}
@@ -112,17 +113,13 @@ def _help(arg: str | None) -> Any:
 
 
 def _run(cv: Canvas, op: str, args: dict) -> Any:
-    if op not in _ops() and op != "check_spec":
-        raise OpError(f"unknown op {op!r}; run `ops` for the list")
-    fn = getattr(cv, op)
-    sig = inspect.signature(fn)
-    unknown = [k for k in args if k not in sig.parameters]
-    if unknown:
-        raise OpError(f"{op}: unknown argument(s) {unknown}; it takes {list(sig.parameters)}")
-    r = fn(**args)
     if op == "check_spec":
-        r = {"spec": r[0], "fields": r[1]}
-    return r
+        spec, fields = cv.check_spec(**args)
+        return {"spec": spec, "fields": fields}
+    tools = catalogue()
+    if op not in tools:
+        raise OpError(f"unknown op {op!r}; run `ops` for the list")
+    return run_op(cv, tools, op, args)
 
 
 def _args_for(op: str, arg: str | None, load: Any) -> Any:
@@ -256,18 +253,7 @@ def main(argv: list[str]) -> int:
             steps = load_args(arg or "-")
             if not isinstance(steps, list):
                 raise OpError('batch takes a JSON list: [{"op": "...", "args": {...}}, ...]')
-            results, failed = [], None
-            for i, st in enumerate(steps):
-                try:
-                    if not isinstance(st, dict) or "op" not in st:
-                        raise OpError('each step is {"op": "...", "args": {...}}')
-                    results.append({"op": st["op"], "ok": True, "result": _run(cv, st["op"], st.get("args") or {})})
-                except (OpError, KeyError, TypeError, ValueError) as exc:
-                    results.append({"op": st.get("op") if isinstance(st, dict) else None, "ok": False, "error": str(exc)})
-                    if failed is None:
-                        failed = i
-                    if not flags.get("keep-going"):
-                        break
+            results, failed = run_ops(cv, steps, bool(flags.get("keep-going")))
             if failed is not None and not flags.get("keep-going"):
                 # all or nothing: the file is left as it was
                 print(pretty({"ok": False, "error": f"step {failed} ({results[-1]['op']}) failed: {results[-1]['error']}. Nothing was saved: "

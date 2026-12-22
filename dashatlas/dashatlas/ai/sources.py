@@ -81,6 +81,9 @@ def canvas_for(api, doc: dict | None, page: int = 0, warn: Callable[[str], None]
                 warn(f"file {s.get('path')} could not be read: {exc}")
     metas = {m["id"]: m for m in api.invoke("datasets")}
     known: list[tuple[dict, list[dict]]] = [(hit["source"], hit["metas"]) for hit in sources.opened()]
+    for key, ids in api.state.get("sources", {}).items():  # what the user opened in the palette
+        app, sample, path = key.split("|", 2)
+        known.append(({"app": app, **({"sample": sample} if sample else {}), **({"path": path} if path else {})}, [metas[i] for i in ids if i in metas]))
     for s in (doc or {}).get("sources", []):
         if s in files:
             continue
@@ -98,7 +101,10 @@ def canvas_for(api, doc: dict | None, page: int = 0, warn: Callable[[str], None]
                 api.invoke("source_open", app=src.get("app"), sample=src.get("sample"), path=src.get("path"))
         return api.catalog.get(ds_id)
 
-    cv = Canvas(doc, catalog=load_catalog(), datasets=list(metas.values()), page=page, sources=sources, data=data)
+    # the engine's own datasets, then those of the projects: the same order whatever was opened first
+    known.sort(key=lambda k: (k[0].get("app") or "", k[0].get("sample") or "", k[0].get("path") or ""))
+    of_apps = {m["id"] for _, ms in known for m in ms}
+    cv = Canvas(doc, catalog=load_catalog(), datasets=[m for i, m in metas.items() if i not in of_apps], page=page, sources=sources, data=data)
     for src, ms in known:
         cv.know_source(src, ms)
     return cv

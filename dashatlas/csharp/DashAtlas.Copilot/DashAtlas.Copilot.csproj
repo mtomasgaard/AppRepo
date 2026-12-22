@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The GitHub Copilot SDK behind DashAtlas's Assistant panel. A project of its own, so that a host without an
+       assistant, or with another vendor's, carries none of it. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>DashAtlas.Copilot</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;MCPSDK001</NoWarn>
+    <!-- The SDK would download its runtime (about 250 MB from GitHub Releases) at every first build. Off unless asked for:
+         dotnet build -p:CopilotSkipCliDownload=false puts the runtime beside the app; or set DASHATLAS_COPILOT_CLI. -->
+    <CopilotSkipCliDownload Condition="'$(CopilotSkipCliDownload)' == ''">true</CopilotSkipCliDownload>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="2.0.15" />
+    <ProjectReference Include="..\DashAtlas.Core\DashAtlas.Core.csproj" />
+    <Content Include="..\..\dashatlas\ai\skills\**\*.md" Link="DashAtlas\skills\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

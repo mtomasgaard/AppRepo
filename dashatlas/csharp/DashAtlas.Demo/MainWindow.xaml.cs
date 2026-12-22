@@ -1,4 +1,5 @@
 using System.Windows;
+using DashAtlas.Copilot;
 using DashAtlas.Wpf;
 
 namespace DashAtlas.Demo;
@@ -20,6 +21,13 @@ public partial class MainWindow : Window
             _python = ProcessSource.Python(python);
             foreach (var s in ProcessSource.PythonApps(_python)) options.Sources.Add(s);
         }
+        // the Assistant panel, with the same variable as the Python version: copilot, or scripted (a stand-in without a model)
+        options.Assistant = Environment.GetEnvironmentVariable("DASHATLAS_AI") switch
+        {
+            "copilot" => new CopilotAssistant(options),
+            "scripted" => new ScriptedAssistant(),
+            _ => null,
+        };
         _api = new DashApi(options);
         _api.DashboardSaved += id => Dispatcher.BeginInvoke(() => Status.Text = $"Saved {id}");
         Dash.Api = _api;

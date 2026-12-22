@@ -1,10 +1,14 @@
-// The C# engine over stdin / stdout, one JSON object per line. Two modes:
+// The C# engine over stdin / stdout, one JSON object per line. Modes:
 //
 //   DashAtlas.Stdio            {"id", "method", "params"} in, {"id", "ok", "ms", "result"} out: the protocol of
 //                              `python -m dashatlas --stdio`, so tests and scripts can talk to either engine.
 //   DashAtlas.Stdio --page     the messages of the WPF host exactly as the page sees them: {"post": message}, or
 //                              {"shared": message, "bin": base64} where WebView2 would hand over a shared buffer.
 //
+//   DashAtlas.Stdio canvas FILE OP [JSON]   one canvas operation on a dashboard file: what an agent with a shell uses
+//                              (dashatlas/ai/skills/dashatlas-canvas/SKILL.md; the same as `python -m dashatlas canvas`)
+//
+// DASHATLAS_AI=scripted turns the assistant on with the offline stand-in for a model.
 // DASHATLAS_PYTHON=<python> connects SimAtlas and LogAtlas through the Python packages.
 // DASHATLAS_EXAMPLE_APP=1 connects the example sub-app written in C# (ReservoirApp).
 
@@ -13,7 +17,15 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using DashAtlas;
 
+if (args is ["canvas", ..]) return await CanvasCommand.Run(args[1..]);
+
+if (Environment.GetEnvironmentVariable("DASHATLAS_TEST_IDS") == "1") // the parity test compares ids too
+{
+    int n = 0;
+    Canvas.NewId = prefix => $"{prefix}{++n:000000}";
+}
 var options = new DashOptions();
+if (Environment.GetEnvironmentVariable("DASHATLAS_AI") == "scripted") options.Assistant = new ScriptedAssistant();
 using var python = Environment.GetEnvironmentVariable("DASHATLAS_PYTHON") is { Length: > 0 } exe ? ProcessSource.Python(exe) : null;
 if (python is not null) foreach (var s in ProcessSource.PythonApps(python)) options.Sources.Add(s);
 var example = new ReservoirApp();

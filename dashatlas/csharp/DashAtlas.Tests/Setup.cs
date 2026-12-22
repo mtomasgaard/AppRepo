@@ -42,7 +42,7 @@ public abstract class EngineTest : IDisposable
         ["name"] = name, ["pages"] = new JsonArray(new JsonObject { ["id"] = "p1", ["name"] = "One", ["widgets"] = new JsonArray() }),
     };
 
-    public void Dispose()
+    public virtual void Dispose()
     {
         Directory.Delete(Dir, true);
         GC.SuppressFinalize(this);

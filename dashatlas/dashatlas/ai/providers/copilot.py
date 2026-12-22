@@ -120,6 +120,8 @@ class CopilotProvider(Provider):
             opts["github"]["capi"] = {"enabled": False}
             prov: dict = {"name": "byok", "type": "openai" if s.byok_type == "ollama" else s.byok_type, "base_url": s.byok_url}
             key = s.byok_key()
+            if s.byok_key_env and not key:
+                raise ProviderUnavailable(f"the environment variable {s.byok_key_env}, which should hold the model key, is not set")
             if key:
                 prov["api_key"] = key
             if s.byok_type == "azure" and s.azure_version:
@@ -160,6 +162,12 @@ class CopilotProvider(Provider):
         try:
             await self.session.send(prompt)
             await asyncio.wait_for(self._done.wait(), self.settings.timeout)
+        except asyncio.TimeoutError as exc:
+            try:  # stop the model too: it must not go on calling tools for a turn that is over
+                await asyncio.wait_for(self.session.abort(), 5)
+            except Exception:  # noqa: BLE001 - it has stopped already
+                pass
+            raise ProviderUnavailable(f"the model did not finish within {self.settings.timeout:g} seconds") from exc
         finally:
             self._done = None
         if self._error and not self._reply:

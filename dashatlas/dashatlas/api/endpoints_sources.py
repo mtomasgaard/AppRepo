@@ -33,7 +33,7 @@ _LOCK = threading.Lock()
 
 def _require_app(app: str):
     if app not in _APPS:
-        raise ApiError(f"unknown app {app!r}; one of {sorted(_APPS)}")
+        raise ApiError(f"the app {app!r} is not connected here; connected: {', '.join(sorted(_APPS))}")
     try:
         return importlib.import_module(app)
     except ImportError as exc:

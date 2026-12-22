@@ -8,6 +8,7 @@
     <RootNamespace>DashAtlas.Demo</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\DashAtlas.Copilot\DashAtlas.Copilot.csproj" />
     <ProjectReference Include="..\DashAtlas.Wpf\DashAtlas.Wpf.csproj" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,7 @@
 """Agent-facing canvas ops: layout modes, new tile kinds, custom plot specs, app visuals and
 `find` (reuse -> template -> new), plus the `python -m dashatlas canvas` command line."""
 
+import copy
 import json
 import shutil
 import subprocess
@@ -274,3 +275,48 @@ def test_tool_schemas():
     assert tools["find"].parameters["required"] == ["need"] and not tools["find"].mutates
     assert tools["add_custom_plot"].parameters["properties"]["x"] == {"type": "integer"}
     assert tools["align_widgets"].parameters["properties"]["ids"]["type"] == "array"
+
+
+def test_agent_json_is_current():
+    """the file hosts in other languages read; refresh with: python -m dashatlas.ai.export"""
+    from dashatlas.ai import export
+
+    assert export.FILE.read_text(encoding="utf-8") == export.text(), "run: python -m dashatlas.ai.export"
+
+
+def test_refused_update_changes_nothing(cv):
+    t = cv.add_widget(kind="kpi", dataset="wells", bind={"value": "cum_oil"})
+    before, n = copy.deepcopy(cv.doc), len(cv.log)
+    with pytest.raises(OpError, match="counts"):
+        cv.update_widget(t["id"], title="Wells", bind={"value": "well"})
+    assert cv.doc == before and len(cv.log) == n
+
+
+def test_arguments_are_checked_by_the_schema(cv):
+    from dashatlas.ai.tools import call, catalogue
+
+    tools = catalogue()
+    ok, out = call(cv, tools, "add_widget", {"kind": "kpi", "dataset": "wells", "w": "6", "bind": '{"value": "cum_oil"}'})
+    assert ok and json.loads(out)["w"] == 6
+    for args, says in (({"kind": "kpi", "dataset": "wells", "w": "wide"}, "w takes a whole number"), ({"dataset": "wells"}, "missing argument"), ({"kind": "kpi", "size": 3}, "unknown argument")):
+        ok, out = call(cv, tools, "add_widget", args)
+        assert not ok and says in json.loads(out)["error"]
+    ok, _ = call(cv, tools, "set_filter", {"column": "well", "values": "A-01"})  # one name for a list of one
+    assert ok and cv.doc["filters"][0]["values"] == ["A-01"]
+
+
+def test_an_unknown_app_is_refused():
+    from dashatlas.api import Api
+
+    r = Api().call("canvas_ops", json.dumps({"doc": {}, "ops": [{"op": "add_app_visual", "args": {"app": "zz", "sample": "a", "visual": "b"}}]}))
+    d = json.loads(r)
+    assert d["ok"] and not d["result"]["ok"] and "not connected" in d["result"]["results"][0]["error"]
+
+
+def test_skill_headers_are_plain_yaml():
+    """a colon and a space inside an unquoted value makes the header invalid, and the runtime then drops the skill without a word"""
+    from dashatlas.ai.service import SKILL
+
+    for f in SKILL.parent.parent.glob("*/SKILL.md"):
+        head = dict(line.split(": ", 1) for line in f.read_text(encoding="utf-8").split("---")[1].strip().splitlines())
+        assert head["name"] == f.parent.name and all(": " not in v and " #" not in v for v in head.values()) and len(head["description"]) <= 1024

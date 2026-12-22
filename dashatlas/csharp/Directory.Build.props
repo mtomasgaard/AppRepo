@@ -7,6 +7,8 @@
     <Version>0.1.0</Version>
     <Deterministic>true</Deterministic>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The Copilot SDK's dependencies are tested by their maker from .NET 10 on. A .NET 10 host gets the SDK's .NET 10 build by itself. -->
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 </Project>

@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 desktop = ["pywebview>=5.0"]
 excel = ["openpyxl>=3.1"]
+assistant = ["microsoft-copilot-sdk>=2.0,<3; python_version >= '3.11'"]  # its runtime: python -m copilot download-runtime
 dev = ["pytest>=8"]
 all = ["dashatlas[desktop,excel,dev]"]
 
@@ -27,7 +28,7 @@ dashatlas = "dashatlas.__main__:main"
 include = ["dashatlas*"]
 
 [tool.setuptools.package-data]
-dashatlas = ["web/*", "samples/datasets/*/*", "samples/dashboards/*"]
+dashatlas = ["*.json", "ai/skills/*/*.md", "web/*", "samples/datasets/*/*", "samples/dashboards/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

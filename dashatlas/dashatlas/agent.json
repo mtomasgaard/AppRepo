@@ -1,0 +1,2508 @@
+{
+ "format": "dashatlas-agent/1",
+ "system": "You are the assistant of DashAtlas, a dashboard app for subsurface data (wells, logs, production, simulation results).\nYou build and change the user's open dashboard ONLY through your tools: validated canvas operations. A refused call says why and lists\nthe valid choices; correct it and try again. Never invent columns: read them with describe_dataset or find.\n\nFor every visual you add, follow this order and use `find` to search it:\n1. reuse a ready-made visual of an app (add_app_visual),\n2. else a library plot as a template, bound to the right columns (add_widget kind plot),\n3. else, only when neither shows what is needed, a new custom plot from a spec (add_custom_plot; spec_help explains specs).\n\nKeep text minimal: short tile titles, one heading per page, live values in text where a number matters. Lay tiles out on the 24-column\ngrid in tidy rows of equal height. Finish with validate. Then answer in one or two short sentences: what you changed, and anything you\ncould not do. The skill dashatlas-canvas has the details (its CLI ops are your tools, with the same names and arguments).",
+ "tools": [
+  {
+   "name": "add_app_visual",
+   "description": "Add an app's ready-made visual as a tile (step 1 of reuse -> template -> new). The dashboard records the source. where: the tile's own filters (a visual may bring one, e.g. the first run of a multi-run source; {} drops it).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "app": {
+      "type": "string"
+     },
+     "visual": {
+      "type": "string"
+     },
+     "sample": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "x": {
+      "type": "integer"
+     },
+     "y": {
+      "type": "integer"
+     },
+     "w": {
+      "type": "integer"
+     },
+     "h": {
+      "type": "integer"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "options": {
+      "type": "object"
+     },
+     "frame": {
+      "type": "string"
+     },
+     "hide_title": {
+      "type": "boolean"
+     },
+     "where": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "object"
+        }
+       }
+      ]
+     },
+     "subtitle": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "app",
+     "visual"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "add_calculated_column",
+   "description": "A new column from an expression on other columns, e.g. [oil] / ([oil] + [water]) or if([PHIE] > 0.1, 'net', 'non-net').",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "dataset": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "expression": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dataset",
+     "name",
+     "expression"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "add_custom_plot",
+   "description": "A new plot from a spec (step 3 of reuse -> template -> new). See spec_help. options: the common plot options (legend, xtitle, ytitle, colormap); where: the tile's own filters.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "dataset": {
+      "type": "string"
+     },
+     "spec": {
+      "type": "object"
+     },
+     "title": {
+      "type": "string"
+     },
+     "x": {
+      "type": "integer"
+     },
+     "y": {
+      "type": "integer"
+     },
+     "w": {
+      "type": "integer"
+     },
+     "h": {
+      "type": "integer"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "frame": {
+      "type": "string"
+     },
+     "hide_title": {
+      "type": "boolean"
+     },
+     "limit": {
+      "type": "boolean"
+     },
+     "where": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "object"
+        }
+       }
+      ]
+     },
+     "options": {
+      "type": "object"
+     },
+     "subtitle": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dataset",
+     "spec"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "add_heading",
+   "description": "A page or section heading: large text, no card, no title bar.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "subtitle": {
+      "type": "string"
+     },
+     "size": {
+      "type": "string"
+     },
+     "x": {
+      "type": "integer"
+     },
+     "y": {
+      "type": "integer"
+     },
+     "w": {
+      "type": "integer"
+     },
+     "h": {
+      "type": "integer"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "text"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "add_page",
+   "description": "A new page (it becomes the current page).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "add_section",
+   "description": "A background panel; tiles placed fully on it move with it in the app. Place it first, then the tiles on it.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "x": {
+      "type": "integer"
+     },
+     "y": {
+      "type": "integer"
+     },
+     "w": {
+      "type": "integer"
+     },
+     "h": {
+      "type": "integer"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "frame": {
+      "type": "string"
+     }
+    },
+    "required": []
+   },
+   "mutates": true
+  },
+  {
+   "name": "add_widget",
+   "description": "Add a tile. kind plot (a library plot: plot, dataset, bind role -> column(s), options), text (markdown; live values {{sum(col)}} with dataset), kpi, table, crosstab, filter (dataset, bind), image (image: data URI, URL or file path) or section. Placed at x, y (grid cells, 24 columns) or in the first free spot; w, h in cells. frame card / flat / none, hide_title, locked. subtitle: a short line after the title in lighter ink (measure · unit · filter, e.g. \"Sm3/d · producers\"). where: the tile's own filters, e.g. {\"run\": \"base\"} (on top of the shared filters).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string"
+     },
+     "plot": {
+      "type": "string"
+     },
+     "dataset": {
+      "type": "string"
+     },
+     "bind": {
+      "type": "object"
+     },
+     "options": {
+      "type": "object"
+     },
+     "title": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "x": {
+      "type": "integer"
+     },
+     "y": {
+      "type": "integer"
+     },
+     "w": {
+      "type": "integer"
+     },
+     "h": {
+      "type": "integer"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "dataset2": {
+      "type": "string"
+     },
+     "bind2": {
+      "type": "object"
+     },
+     "limit": {
+      "type": "boolean"
+     },
+     "frame": {
+      "type": "string"
+     },
+     "hide_title": {
+      "type": "boolean"
+     },
+     "locked": {
+      "type": "boolean"
+     },
+     "image": {
+      "type": "string"
+     },
+     "origin": {
+      "type": "string"
+     },
+     "where": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "object"
+        }
+       }
+      ]
+     },
+     "subtitle": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "align_widgets",
+   "description": "left / right / top / bottom: to the outermost edge; width / height / size: match the LAST id;\nhspread: share the row's width equally, left to right.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "ids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "how": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ids",
+     "how"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "arrange",
+   "description": "Tidy a page: KPIs in a band on top, then the other tiles in rows of `columns` equal widths.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "columns": {
+      "type": "integer"
+     },
+     "order": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": []
+   },
+   "mutates": true
+  },
+  {
+   "name": "clear_filters",
+   "description": "Clear one column's filter, or every filter.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "column": {
+      "type": "string"
+     }
+    },
+    "required": []
+   },
+   "mutates": true
+  },
+  {
+   "name": "describe_dataset",
+   "description": "A dataset's columns: kind (num / cat / date), unit, range, category labels.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "dataset": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dataset"
+    ]
+   },
+   "mutates": false
+  },
+  {
+   "name": "describe_plot",
+   "description": "A library plot (its roles, options and sample binding), or a tile kind (kpi, table, crosstab, filter, text, image, section: its roles and options).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "plot": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "plot"
+    ]
+   },
+   "mutates": false
+  },
+  {
+   "name": "describe_widget",
+   "description": "One tile in full (a custom plot's spec included), with what its kind or plot can bind and set.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "mutates": false
+  },
+  {
+   "name": "find",
+   "description": "What to add for a need, in the order to use it: 1 reuse an app's visual, 2 a library plot as a\ntemplate (with a proposed binding), 3 a new custom plot. Each candidate carries the call to make.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "need": {
+      "type": "string"
+     },
+     "dataset": {
+      "type": "string"
+     },
+     "app": {
+      "type": "string"
+     },
+     "sample": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "need"
+    ]
+   },
+   "mutates": false
+  },
+  {
+   "name": "get_dashboard",
+   "description": "The whole dashboard: pages and their tiles (positions, bindings), filters, calculated columns, theme.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "mutates": false
+  },
+  {
+   "name": "list_app_sources",
+   "description": "Apps (LogAtlas, SimAtlas ...) whose projects / samples can supply data and ready-made visuals.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "mutates": false
+  },
+  {
+   "name": "list_app_visuals",
+   "description": "Open an app source and list its ready-made visuals (plot + binding on its datasets).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "app": {
+      "type": "string"
+     },
+     "sample": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "app"
+    ]
+   },
+   "mutates": false
+  },
+  {
+   "name": "list_datasets",
+   "description": "Every dataset with its columns (name, kind, unit). App sources add theirs once opened.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "mutates": false
+  },
+  {
+   "name": "list_plots",
+   "description": "The library's plot types with their roles (key:kind, * required, [] several columns).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "group": {
+      "type": "string"
+     }
+    },
+    "required": []
+   },
+   "mutates": false
+  },
+  {
+   "name": "move_widget",
+   "description": "Move a tile to x, y (cells), optionally to another page; tiles in the way move down (free / packed pages).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "x": {
+      "type": "integer"
+     },
+     "y": {
+      "type": "integer"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "x",
+     "y"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "order_widget",
+   "description": "front / back on a layered page",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "where": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "object"
+        }
+       }
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "where"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "peek",
+   "description": "Compute a number the way a KPI or a live value would, to check it: agg (sum, mean, max, min, count, distinct, median, last) of\nvalue over the rows that pass the dashboard's filters and `where`; with x (a date) and at last, at the latest step of x only;\nby a category column: the number per label (largest first). Reads stored columns, not calculated ones.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "dataset": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     },
+     "agg": {
+      "type": "string"
+     },
+     "x": {
+      "type": "string"
+     },
+     "at": {
+      "type": "string"
+     },
+     "where": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "object"
+        }
+       }
+      ]
+     },
+     "by": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dataset"
+    ]
+   },
+   "mutates": false
+  },
+  {
+   "name": "remove_calculated_column",
+   "description": "Remove a calculated column.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "dataset": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dataset",
+     "name"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "remove_page",
+   "description": "Remove a page and its tiles.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "page"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "remove_widget",
+   "description": "Remove a tile.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "rename_page",
+   "description": "Rename a page (the current one when page is left out).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "resize_widget",
+   "description": "Resize a tile to w x h cells (24 columns across; a row is 30 px).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "w": {
+      "type": "integer"
+     },
+     "h": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "w",
+     "h"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "set_category_color",
+   "description": "Fix the colour of one category label everywhere (hue name or #hex; null: automatic).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "column": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "color": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "column",
+     "label",
+     "color"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "set_dashboard_info",
+   "description": "The dashboard's name and description.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     }
+    },
+    "required": []
+   },
+   "mutates": true
+  },
+  {
+   "name": "set_filter",
+   "description": "Filters are shared by column name across every dataset that has the column.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "column": {
+      "type": "string"
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "min": {
+      "type": "number"
+     },
+     "max": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "column"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "set_page_layout",
+   "description": "free (tiles stay where put; gaps kept), packed (tiles float up) or layered (overlap allowed, z order);\nfit: the page scales its rows to fill the window height (a one-screen dashboard).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "layout": {
+      "type": "string"
+     },
+     "fit": {
+      "type": "boolean"
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": []
+   },
+   "mutates": true
+  },
+  {
+   "name": "set_theme",
+   "description": "The dashboard's colours: its palette theme (one per dashboard: basin, the default, warm;\njewel, cool; atlas, the old neutral look; or a re-order of atlas), and whether domain colours\napply (default on: gas red, oil green, water blue, producer / injector, lithology colours for\nfacies / lithology / rock-type columns; off = the palette only). Fixed category colours win.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "palette": {
+      "type": "string"
+     },
+     "domain_colors": {
+      "type": "boolean"
+     }
+    },
+    "required": []
+   },
+   "mutates": true
+  },
+  {
+   "name": "show_page",
+   "description": "Make a page the current one (ops without `page` act on it).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "page"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "spec_help",
+   "description": "The custom plot spec: marks, encodings, examples.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "mutates": false
+  },
+  {
+   "name": "summary",
+   "description": "compact text of the current state (prepended to each assistant turn)",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "mutates": false
+  },
+  {
+   "name": "update_widget",
+   "description": "Change a tile: title, subtitle (\"\" removes it), plot type, dataset, bind (merged; a role set to null is removed), options (merged; an option set to null goes back to its default), text, limit to marked rows, frame, hide_title, locked, image, where (the tile's own filters; replaces them, {} removes them).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "plot": {
+      "type": "string"
+     },
+     "dataset": {
+      "type": "string"
+     },
+     "bind": {
+      "type": "object"
+     },
+     "options": {
+      "type": "object"
+     },
+     "text": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "boolean"
+     },
+     "dataset2": {
+      "type": "string"
+     },
+     "bind2": {
+      "type": "object"
+     },
+     "frame": {
+      "type": "string"
+     },
+     "hide_title": {
+      "type": "boolean"
+     },
+     "locked": {
+      "type": "boolean"
+     },
+     "image": {
+      "type": "string"
+     },
+     "where": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "object"
+        }
+       }
+      ]
+     },
+     "subtitle": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "mutates": true
+  },
+  {
+   "name": "validate",
+   "description": "Problems the app would show: bad bindings, broken specs, live text on missing columns, overlapping tiles;\nnotes: things that may be intended (a page mixing data sources).",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "mutates": false
+  }
+ ],
+ "grid": {
+  "cols": 24,
+  "max_h": 80,
+  "size": {
+   "plot": [
+    8,
+    10
+   ],
+   "text": [
+    8,
+    3
+   ],
+   "kpi": [
+    4,
+    4
+   ],
+   "table": [
+    12,
+    9
+   ],
+   "crosstab": [
+    8,
+    8
+   ],
+   "filter": [
+    5,
+    10
+   ],
+   "image": [
+    6,
+    6
+   ],
+   "section": [
+    12,
+    12
+   ]
+  },
+  "find_samples": 8
+ },
+ "lists": {
+  "kinds": [
+   "plot",
+   "text",
+   "kpi",
+   "table",
+   "crosstab",
+   "filter",
+   "image",
+   "section"
+  ],
+  "layouts": [
+   "free",
+   "packed",
+   "layered"
+  ],
+  "frames": [
+   "card",
+   "flat",
+   "none"
+  ],
+  "aligns": [
+   "left",
+   "right",
+   "top",
+   "bottom",
+   "width",
+   "height",
+   "size",
+   "hspread"
+  ],
+  "live_funcs": [
+   "sum",
+   "mean",
+   "median",
+   "min",
+   "max",
+   "last",
+   "count",
+   "distinct",
+   "all",
+   "marked"
+  ],
+  "num_formats": [
+   "auto",
+   "int",
+   "dec1",
+   "dec2",
+   "pct",
+   "compact"
+  ],
+  "palettes": [
+   "basin",
+   "jewel",
+   "atlas",
+   "ember",
+   "forest",
+   "lagoon",
+   "dusk",
+   "bloom"
+  ],
+  "hues": [
+   "blue",
+   "orange",
+   "aqua",
+   "yellow",
+   "magenta",
+   "green",
+   "violet",
+   "red"
+  ],
+  "aggs": [
+   "sum",
+   "mean",
+   "max",
+   "min",
+   "count",
+   "distinct",
+   "median",
+   "last"
+  ],
+  "ref_stats": [
+   "average",
+   "avg",
+   "max",
+   "mean",
+   "median",
+   "min",
+   "p10",
+   "p50",
+   "p90"
+  ],
+  "expr_words": [
+   "abs",
+   "and",
+   "ceil",
+   "clamp",
+   "coalesce",
+   "day",
+   "e",
+   "exp",
+   "false",
+   "floor",
+   "if",
+   "isnan",
+   "ln",
+   "log",
+   "log10",
+   "max",
+   "min",
+   "month",
+   "nan",
+   "not",
+   "or",
+   "pi",
+   "pow",
+   "round",
+   "sqrt",
+   "true",
+   "year"
+  ],
+  "marks": [
+   "point",
+   "line",
+   "area",
+   "bar",
+   "rect",
+   "text",
+   "rule"
+  ],
+  "channels": [
+   "x",
+   "y",
+   "color",
+   "size",
+   "text",
+   "series"
+  ],
+  "spec_aggs": [
+   "sum",
+   "mean",
+   "count",
+   "min",
+   "max",
+   "median",
+   "p10",
+   "p90",
+   "first",
+   "last"
+  ],
+  "enc_keys": [
+   "agg",
+   "bin",
+   "field",
+   "scale",
+   "sort",
+   "title",
+   "value",
+   "zero"
+  ],
+  "layer_keys": [
+   "color",
+   "mark",
+   "opacity",
+   "series",
+   "size",
+   "stack",
+   "text",
+   "x",
+   "y"
+  ],
+  "spec_keys": [
+   "color",
+   "layers",
+   "legend",
+   "mark",
+   "opacity",
+   "rules",
+   "series",
+   "size",
+   "stack",
+   "text",
+   "x",
+   "y"
+  ]
+ },
+ "widget_roles": {
+  "kpi": [
+   {
+    "key": "value",
+    "kind": "any",
+    "required": false,
+    "multi": false
+   },
+   {
+    "key": "x",
+    "kind": "numdate",
+    "required": false,
+    "multi": false
+   }
+  ],
+  "table": [
+   {
+    "key": "columns",
+    "kind": "any",
+    "required": false,
+    "multi": true
+   }
+  ],
+  "filter": [
+   {
+    "key": "columns",
+    "kind": "any",
+    "required": false,
+    "multi": true
+   }
+  ],
+  "crosstab": [
+   {
+    "key": "rows",
+    "kind": "cat",
+    "required": true,
+    "multi": false
+   },
+   {
+    "key": "cols",
+    "kind": "cat",
+    "required": false,
+    "multi": false
+   },
+   {
+    "key": "value",
+    "kind": "num",
+    "required": false,
+    "multi": false
+   }
+  ]
+ },
+ "widget_options": {
+  "kpi": [
+   {
+    "key": "agg",
+    "type": "select",
+    "choices": [
+     "sum",
+     "mean",
+     "max",
+     "min",
+     "count",
+     "distinct",
+     "median",
+     "last"
+    ],
+    "default": "sum"
+   },
+   {
+    "key": "at",
+    "type": "select",
+    "choices": [
+     "last",
+     "all"
+    ],
+    "default": "last"
+   },
+   {
+    "key": "format",
+    "type": "select",
+    "choices": [
+     "auto",
+     "int",
+     "dec1",
+     "dec2",
+     "pct",
+     "compact"
+    ],
+    "default": "auto"
+   },
+   {
+    "key": "unit",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "key": "caption",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "key": "delta",
+    "type": "select",
+    "choices": [
+     "auto",
+     "off"
+    ],
+    "default": "auto"
+   }
+  ],
+  "crosstab": [
+   {
+    "key": "agg",
+    "type": "select",
+    "choices": [
+     "sum",
+     "mean",
+     "max",
+     "min",
+     "count",
+     "distinct",
+     "median",
+     "last"
+    ],
+    "default": "sum"
+   }
+  ],
+  "text": [
+   {
+    "key": "size",
+    "type": "select",
+    "choices": [
+     "s",
+     "m",
+     "l",
+     "xl"
+    ],
+    "default": "m"
+   },
+   {
+    "key": "align",
+    "type": "select",
+    "choices": [
+     "left",
+     "center",
+     "right"
+    ],
+    "default": "left"
+   },
+   {
+    "key": "valign",
+    "type": "select",
+    "choices": [
+     "top",
+     "middle",
+     "bottom"
+    ],
+    "default": "top"
+   }
+  ],
+  "image": [
+   {
+    "key": "fit",
+    "type": "select",
+    "choices": [
+     "contain",
+     "cover"
+    ],
+    "default": "contain"
+   }
+  ],
+  "table": [
+   {
+    "key": "bars",
+    "type": "json",
+    "default": []
+   },
+   {
+    "key": "spark",
+    "type": "json",
+    "default": null
+   }
+  ]
+ },
+ "help": {
+  "table": "bars: numeric columns of the table drawn as in-cell bars (scaled to the largest value in view), e.g. [\"cum_oil\"]; spark: a trend column per row from another dataset joined on a category column both have, {\"dataset\": \"production\", \"key\": \"well\", \"x\": \"date\", \"y\": \"oil_rate\"}.",
+  "look": "highlight: categories to bring forward, comma separated (wells, platforms: labels of a category column the tile binds, or y column names on a line chart); the rest goes grey and the highlighted ones are named. refs: reference lines and bands on the axes, a list of {\"y\" or \"x\": value, label?, color?}; the value is a number, a date on a time axis (\"2030-01-01\"), a statistic of what the axis shows (mean, median, p10, p50, p90, min, max; P10 is the high case, as on S-curves) or a [from, to] band of those, e.g. [{\"y\": 0.15, \"label\": \"Cut-off\"}, {\"y\": \"mean\"}, {\"x\": [\"2030-01-01\", \"2032-01-01\"], \"label\": \"Plateau\"}]. A value outside the data widens the axis to show it.",
+  "kpi": "value: a number column (sum / mean / ...) or a category column (agg count or distinct: how many wells ...); x: a date or number column gives a sparkline and, with at last, the latest step; format auto / int / dec1 / dec2 / pct (a fraction shown as %) / compact; unit and caption replace the column's unit and the 'sum of column' line. With x and at last, a chip shows the change from the previous step (a percentage; for count / distinct the difference); delta off hides it. peek computes the same number.",
+  "text": "markdown (# heading, **bold**, - lists); live values {{fn(column)}} with fn in ['sum', 'mean', 'median', 'min', 'max', 'last', 'count', 'distinct', 'all', 'marked'] on the text's dataset follow the filters (and the tile's `where`); a format after a bar, {{mean(PHIE) | pct}}, one of ['auto', 'int', 'dec1', 'dec2', 'pct', 'compact']; add_heading makes a title tile",
+  "spec": {
+   "what": "A custom plot draws layers of marks from one dataset. Use it only when no app visual and no library plot shows what is needed.",
+   "marks": {
+    "point": "one dot per row (or per group): x, y, optional color, size",
+    "line": "lines along x, one per series (series field, or a category color); sorted by x",
+    "area": "a line filled down to zero",
+    "bar": "bars on a category or binned axis; the other axis aggregates (agg). Vertical when x is the category, horizontal when y is. color splits bars side by side; stack: true stacks them",
+    "rect": "heat map cells: x and y categories or binned, color aggregates (agg mean / count ...)",
+    "text": "labels at x, y from the text field",
+    "rule": "a line across the plot at each row's x (x only) or y (y only)"
+   },
+   "encoding": {
+    "field": "column name",
+    "agg": [
+     "sum",
+     "mean",
+     "count",
+     "min",
+     "max",
+     "median",
+     "p10",
+     "p90",
+     "first",
+     "last"
+    ],
+    "bin": "x / y, numeric: true (20 bins), a bin count (12), or {\"step\": 15} for bins of that width with edges on its multiples (the last bin includes its upper edge; the axis ticks sit on the edges); {\"step\": 15, \"anchor\": 1} puts the edges at 1, 16, 31 ... (blocks of 15 cells of a 1-based index: 1-15, 16-30 ...). Groups rows into bins (histograms, binned medians, heat-map blocks)",
+    "scale": "linear | log (x / y)",
+    "sort": "asc | desc: order a category axis by the other axis's value",
+    "zero": "include zero in the axis (default for bars and areas)",
+    "title": "axis or legend title",
+    "value": "a constant: color hue name (blue, orange, aqua, yellow, magenta, green, violet, red) or #hex; size in px"
+   },
+   "grouping": "When any encoding has agg or bin, rows group by the plain fields (category x, color category, series ...) and each group is one mark.",
+   "top_level": {
+    "layers": "list of layers; each inherits the top-level encodings",
+    "rules": "[{x: 0.1, label: 'Cut-off'}, {y: 50}] dashed reference lines",
+    "legend": "false hides it"
+   },
+   "examples": [
+    {
+     "mark": "bar",
+     "x": {
+      "field": "zone"
+     },
+     "y": {
+      "field": "PHIE",
+      "agg": "mean"
+     }
+    },
+    {
+     "mark": "bar",
+     "x": {
+      "field": "zone",
+      "sort": "desc"
+     },
+     "y": {
+      "agg": "count"
+     },
+     "color": {
+      "field": "facies"
+     },
+     "stack": true
+    },
+    {
+     "mark": "bar",
+     "x": {
+      "field": "PHIE",
+      "bin": 25
+     },
+     "color": {
+      "field": "facies"
+     },
+     "stack": true
+    },
+    {
+     "layers": [
+      {
+       "mark": "point",
+       "x": {
+        "field": "PHIE"
+       },
+       "y": {
+        "field": "PERM",
+        "scale": "log"
+       },
+       "color": {
+        "field": "facies"
+       },
+       "opacity": 0.6
+      },
+      {
+       "mark": "line",
+       "x": {
+        "field": "PHIE",
+        "bin": 12
+       },
+       "y": {
+        "field": "PERM",
+        "agg": "median"
+       },
+       "color": {
+        "value": "red"
+       }
+      }
+     ],
+     "rules": [
+      {
+       "x": 0.08,
+       "label": "Cut-off"
+      }
+     ]
+    },
+    {
+     "mark": "rect",
+     "x": {
+      "field": "zone"
+     },
+     "y": {
+      "field": "well"
+     },
+     "color": {
+      "field": "PHIE",
+      "agg": "mean"
+     }
+    },
+    {
+     "mark": "line",
+     "x": {
+      "field": "date"
+     },
+     "y": {
+      "field": "oil_rate",
+      "agg": "sum"
+     },
+     "color": {
+      "field": "well"
+     }
+    }
+   ]
+  }
+ },
+ "find": {
+  "stop": [
+   "a",
+   "all",
+   "an",
+   "and",
+   "are",
+   "as",
+   "at",
+   "by",
+   "chart",
+   "data",
+   "display",
+   "each",
+   "for",
+   "from",
+   "graph",
+   "how",
+   "i",
+   "in",
+   "is",
+   "it",
+   "its",
+   "me",
+   "my",
+   "need",
+   "of",
+   "on",
+   "or",
+   "our",
+   "over",
+   "panel",
+   "per",
+   "plot",
+   "see",
+   "show",
+   "that",
+   "the",
+   "this",
+   "tile",
+   "to",
+   "value",
+   "values",
+   "versus",
+   "view",
+   "visual",
+   "visualization",
+   "vs",
+   "want",
+   "what",
+   "with"
+  ],
+  "synonyms": {
+   "rate": [
+    "rate",
+    "wopr",
+    "fopr",
+    "opr",
+    "oil_rate",
+    "qo"
+   ],
+   "average": [
+    "mean",
+    "bar",
+    "aggregate"
+   ],
+   "mean": [
+    "average",
+    "bar"
+   ],
+   "total": [
+    "sum",
+    "bar",
+    "aggregate"
+   ],
+   "sum": [
+    "total",
+    "bar"
+   ],
+   "count": [
+    "bar",
+    "histogram"
+   ],
+   "share": [
+    "bar",
+    "treemap",
+    "pareto"
+   ],
+   "production": [
+    "rate",
+    "wopr",
+    "fopr",
+    "wopt",
+    "fopt",
+    "cum",
+    "decline"
+   ],
+   "oil": [
+    "oil",
+    "soil",
+    "wopr",
+    "fopr",
+    "fopt",
+    "wopt",
+    "cum_oil",
+    "stoiip"
+   ],
+   "water": [
+    "water",
+    "wct",
+    "wwct",
+    "fwct",
+    "swat",
+    "sw",
+    "wwpr",
+    "wor"
+   ],
+   "watercut": [
+    "wct",
+    "wwct",
+    "fwct",
+    "wctcum"
+   ],
+   "cut": [
+    "wct",
+    "wwct",
+    "fwct"
+   ],
+   "pressure": [
+    "pressure",
+    "bhp",
+    "wbhp",
+    "fpr"
+   ],
+   "cumulative": [
+    "cum",
+    "fopt",
+    "wopt",
+    "cum_oil",
+    "ratecum"
+   ],
+   "cum": [
+    "cumulative",
+    "fopt",
+    "wopt"
+   ],
+   "porosity": [
+    "poro",
+    "phi",
+    "phie",
+    "phit"
+   ],
+   "permeability": [
+    "perm",
+    "permx",
+    "poroperm"
+   ],
+   "perm": [
+    "permeability",
+    "permx"
+   ],
+   "poro": [
+    "porosity",
+    "phie",
+    "phi"
+   ],
+   "saturation": [
+    "soil",
+    "swat",
+    "sw",
+    "saturation"
+   ],
+   "map": [
+    "map",
+    "spatial",
+    "x",
+    "y"
+   ],
+   "spatial": [
+    "map"
+   ],
+   "time": [
+    "date",
+    "time",
+    "line"
+   ],
+   "trend": [
+    "line",
+    "date"
+   ],
+   "history": [
+    "date",
+    "line"
+   ],
+   "decline": [
+    "decline",
+    "arps"
+   ],
+   "forecast": [
+    "decline",
+    "fan"
+   ],
+   "uncertainty": [
+    "fan",
+    "realization",
+    "p10",
+    "p90",
+    "cdf",
+    "tornado",
+    "run",
+    "range",
+    "spread"
+   ],
+   "range": [
+    "fan",
+    "spread",
+    "p10",
+    "p90"
+   ],
+   "spread": [
+    "fan",
+    "range"
+   ],
+   "run": [
+    "run",
+    "realization",
+    "ensemble"
+   ],
+   "ensemble": [
+    "run",
+    "realization",
+    "fan"
+   ],
+   "scenario": [
+    "run",
+    "realization"
+   ],
+   "log": [
+    "logtrack",
+    "gr",
+    "rhob",
+    "nphi",
+    "track"
+   ],
+   "track": [
+    "logtrack",
+    "log"
+   ],
+   "distribution": [
+    "histogram",
+    "box",
+    "violin",
+    "cdf",
+    "ridgeline"
+   ],
+   "histogram": [
+    "distribution"
+   ],
+   "compare": [
+    "bar",
+    "box"
+   ],
+   "crossplot": [
+    "scatter",
+    "crossplot"
+   ],
+   "scatter": [
+    "crossplot"
+   ],
+   "correlation": [
+    "correlation",
+    "corrmatrix",
+    "scatter"
+   ],
+   "depth": [
+    "depth",
+    "md",
+    "tvdss"
+   ],
+   "3d": [
+    "scatter3d"
+   ],
+   "gas": [
+    "gas",
+    "fgor",
+    "gor"
+   ],
+   "gor": [
+    "fgor",
+    "gas"
+   ],
+   "kpi": [
+    "kpi"
+   ],
+   "zone": [
+    "zone",
+    "zones"
+   ],
+   "facies": [
+    "facies"
+   ],
+   "net": [
+    "ntg"
+   ],
+   "volume": [
+    "stoiip",
+    "grv",
+    "volumetrics"
+   ],
+   "volumetric": [
+    "stoiip",
+    "grv"
+   ],
+   "economics": [
+    "npv",
+    "waterfall",
+    "cashflow"
+   ],
+   "npv": [
+    "waterfall",
+    "economics",
+    "cashflow"
+   ],
+   "top": [
+    "tops",
+    "surface",
+    "bar"
+   ],
+   "well": [
+    "well",
+    "wells"
+   ],
+   "field": [
+    "field"
+   ],
+   "neutron": [
+    "nphi",
+    "ndx"
+   ],
+   "density": [
+    "rhob",
+    "ndx"
+   ],
+   "gamma": [
+    "gr"
+   ],
+   "resistivity": [
+    "rt",
+    "pickett"
+   ],
+   "shale": [
+    "vsh",
+    "gr"
+   ],
+   "rank": [
+    "bar"
+   ],
+   "ranked": [
+    "bar"
+   ],
+   "ranking": [
+    "bar"
+   ],
+   "largest": [
+    "bar"
+   ],
+   "biggest": [
+    "bar"
+   ],
+   "highest": [
+    "bar"
+   ],
+   "best": [
+    "bar"
+   ],
+   "lowest": [
+    "bar"
+   ],
+   "worst": [
+    "bar"
+   ],
+   "contributor": [
+    "bar",
+    "pareto"
+   ],
+   "pareto": [
+    "pareto"
+   ],
+   "80": [
+    "pareto"
+   ],
+   "most": [
+    "pareto"
+   ],
+   "contribution": [
+    "pareto",
+    "bar"
+   ],
+   "cause": [
+    "pareto"
+   ],
+   "npt": [
+    "pareto"
+   ],
+   "downtime": [
+    "pareto"
+   ],
+   "target": [
+    "bullet",
+    "plan"
+   ],
+   "plan": [
+    "bullet",
+    "dumbbell",
+    "plan"
+   ],
+   "actual": [
+    "bullet",
+    "dumbbell",
+    "actual"
+   ],
+   "goal": [
+    "bullet"
+   ],
+   "gauge": [
+    "bullet"
+   ],
+   "budget": [
+    "bullet"
+   ],
+   "before": [
+    "dumbbell"
+   ],
+   "after": [
+    "dumbbell"
+   ],
+   "change": [
+    "dumbbell",
+    "waterfall"
+   ],
+   "delta": [
+    "dumbbell"
+   ],
+   "slope": [
+    "dumbbell"
+   ],
+   "eur": [
+    "dumbbell",
+    "eur",
+    "decline"
+   ],
+   "ridgeline": [
+    "ridgeline"
+   ],
+   "joyplot": [
+    "ridgeline"
+   ],
+   "shift": [
+    "ridgeline"
+   ],
+   "cash": [
+    "cashflow"
+   ],
+   "cashflow": [
+    "cashflow"
+   ],
+   "payback": [
+    "cashflow"
+   ],
+   "breakeven": [
+    "cashflow"
+   ],
+   "exposure": [
+    "cashflow"
+   ],
+   "typewell": [
+    "typewell"
+   ],
+   "typical": [
+    "typewell"
+   ],
+   "percentile": [
+    "typewell",
+    "fan"
+   ],
+   "p50": [
+    "typewell",
+    "fan"
+   ],
+   "drilling": [
+    "daysdepth",
+    "drilling"
+   ],
+   "days": [
+    "daysdepth",
+    "day"
+   ],
+   "rop": [
+    "daysdepth"
+   ],
+   "offset": [
+    "daysdepth"
+   ],
+   "benchmark": [
+    "daysdepth",
+    "bullet"
+   ],
+   "proportion": [
+    "vpc",
+    "facies"
+   ],
+   "vertical": [
+    "vpc"
+   ],
+   "vpc": [
+    "vpc"
+   ],
+   "capillary": [
+    "shf",
+    "pc"
+   ],
+   "height": [
+    "shf"
+   ],
+   "fwl": [
+    "shf"
+   ],
+   "scal": [
+    "shf",
+    "relperm"
+   ],
+   "section": [
+    "section"
+   ],
+   "barrel": [
+    "section"
+   ],
+   "gun": [
+    "section"
+   ],
+   "spacing": [
+    "section"
+   ],
+   "profile": [
+    "section",
+    "depthprofile"
+   ],
+   "injector": [
+    "hall",
+    "inj"
+   ],
+   "injectivity": [
+    "hall"
+   ],
+   "injection": [
+    "hall",
+    "inj"
+   ],
+   "inj": [
+    "hall"
+   ],
+   "coning": [
+    "chan",
+    "wor"
+   ],
+   "channelling": [
+    "chan",
+    "wor"
+   ],
+   "channeling": [
+    "chan",
+    "wor"
+   ],
+   "breakthrough": [
+    "chan",
+    "wor",
+    "wctcum"
+   ],
+   "fracture": [
+    "rose",
+    "stereonet"
+   ],
+   "orientation": [
+    "rose",
+    "stereonet"
+   ],
+   "strike": [
+    "rose",
+    "stereonet"
+   ],
+   "azimuth": [
+    "rose"
+   ],
+   "dip": [
+    "stereonet"
+   ],
+   "pole": [
+    "stereonet"
+   ],
+   "lithology": [
+    "ndx",
+    "mn"
+   ],
+   "mineral": [
+    "mn"
+   ],
+   "mineralogy": [
+    "mn",
+    "ternary"
+   ],
+   "composition": [
+    "ternary"
+   ],
+   "thin": [
+    "ternary"
+   ],
+   "qfl": [
+    "ternary"
+   ],
+   "petrography": [
+    "ternary"
+   ],
+   "relative": [
+    "relperm"
+   ],
+   "kr": [
+    "relperm"
+   ],
+   "krw": [
+    "relperm"
+   ],
+   "kro": [
+    "relperm"
+   ],
+   "contact": [
+    "pressuredepth"
+   ],
+   "rft": [
+    "pressuredepth"
+   ],
+   "mdt": [
+    "pressuredepth"
+   ],
+   "gradient": [
+    "pressuredepth"
+   ],
+   "owc": [
+    "pressuredepth"
+   ],
+   "gwc": [
+    "pressuredepth"
+   ],
+   "giip": [
+    "pz"
+   ],
+   "material": [
+    "pz"
+   ],
+   "schedule": [
+    "timeline"
+   ],
+   "rig": [
+    "timeline"
+   ],
+   "gantt": [
+    "timeline"
+   ],
+   "window": [
+    "depthprofile"
+   ],
+   "mud": [
+    "depthprofile"
+   ],
+   "sensitivity": [
+    "tornado",
+    "spider"
+   ],
+   "bridge": [
+    "waterfall"
+   ],
+   "archie": [
+    "pickett"
+   ],
+   "heterogeneity": [
+    "lorenz"
+   ],
+   "lorenz": [
+    "lorenz"
+   ],
+   "capacity": [
+    "lorenz"
+   ]
+  },
+  "rank": [
+   "best",
+   "biggest",
+   "contributor",
+   "highest",
+   "largest",
+   "leader",
+   "leading",
+   "lowest",
+   "rank",
+   "ranked",
+   "ranking",
+   "top",
+   "worst"
+  ],
+  "headline": [
+   "big",
+   "count",
+   "current",
+   "figure",
+   "headline",
+   "kpi",
+   "latest",
+   "many",
+   "number",
+   "overall",
+   "today",
+   "total"
+  ],
+  "roles": {
+   "depth": [
+    "md",
+    "tvdss",
+    "tvd",
+    "depth"
+   ],
+   "time": [
+    "date",
+    "time"
+   ],
+   "start": [
+    "start",
+    "date"
+   ],
+   "end": [
+    "end",
+    "date"
+   ],
+   "well": [
+    "well"
+   ],
+   "realization": [
+    "run",
+    "realization",
+    "real"
+   ],
+   "cum": [
+    "cum",
+    "cumulative",
+    "wopt",
+    "fopt"
+   ],
+   "rate": [
+    "rate",
+    "wopr",
+    "fopr"
+   ],
+   "pressure": [
+    "pressure",
+    "bhp",
+    "fpr",
+    "wbhp"
+   ],
+   "phi": [
+    "phie",
+    "phit",
+    "poro",
+    "phi"
+   ],
+   "perm": [
+    "perm",
+    "permx",
+    "klogh"
+   ],
+   "sw": [
+    "sw",
+    "swat",
+    "swe"
+   ],
+   "nphi": [
+    "nphi",
+    "tnph"
+   ],
+   "rhob": [
+    "rhob",
+    "rhoz"
+   ],
+   "rt": [
+    "rt",
+    "rdep",
+    "ild"
+   ],
+   "dt": [
+    "dt",
+    "dtc"
+   ],
+   "facies": [
+    "facies"
+   ],
+   "lane": [
+    "lane",
+    "rig",
+    "well"
+   ],
+   "parameter": [
+    "parameter",
+    "param"
+   ],
+   "low": [
+    "low"
+   ],
+   "high": [
+    "high"
+   ],
+   "base": [
+    "base"
+   ],
+   "step": [
+    "step"
+   ],
+   "azimuth": [
+    "azimuth",
+    "azi",
+    "strike"
+   ],
+   "dip": [
+    "dip"
+   ],
+   "gp": [
+    "gp",
+    "cum_gas",
+    "fgpt"
+   ],
+   "pz": [
+    "pz",
+    "p_z"
+   ]
+  },
+  "generic": [
+   "axes",
+   "category",
+   "color",
+   "columns",
+   "curve",
+   "curves",
+   "fields",
+   "fitby",
+   "group",
+   "inputs",
+   "label",
+   "output",
+   "path",
+   "series",
+   "size",
+   "subgroup",
+   "tracks",
+   "value",
+   "x",
+   "y",
+   "z"
+  ],
+  "axis": {
+   "x": [
+    "easting"
+   ],
+   "y": [
+    "northing"
+   ],
+   "z": [
+    "depth",
+    "tvdss"
+   ]
+  },
+  "label_stop": [
+   "axe",
+   "by",
+   "category",
+   "colour",
+   "column",
+   "curve",
+   "group",
+   "label",
+   "mean",
+   "per",
+   "series",
+   "size",
+   "split",
+   "stack",
+   "value",
+   "x",
+   "y",
+   "z"
+  ]
+ },
+ "arg_words": {
+  "integer": "a whole number",
+  "number": "a number",
+  "boolean": "true or false",
+  "string": "text",
+  "array": "a list",
+  "object": "an object"
+ }
+}

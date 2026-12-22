@@ -34,13 +34,33 @@ def ai_ask(api, prompt: str, doc: dict, page: int = 0):
         out = _svc(api).ask(prompt, doc, int(page or 0))
     except ProviderUnavailable as exc:
         raise ApiError(f"The assistant is not available: {exc}") from exc
-    # the agent knows sources from cached listings; open them in the engine so their datasets draw
+    return _open_sources(api, out)
+
+
+def _open_sources(api, out: dict) -> dict:
+    """the agent knows sources from their listings; open those the dashboard uses in the engine, so their datasets draw"""
     for s in out["doc"].get("sources", []):
+        if s.get("app") == "file":
+            continue
         try:
             api.invoke("source_open", app=s.get("app"), sample=s.get("sample"), path=s.get("path"))
         except Exception as exc:  # noqa: BLE001 - the editor shows the tiles' own messages
             out.setdefault("problems", []).append(f"source {s} could not be opened: {exc}")
     return out
+
+
+@endpoint(lock=False)
+def canvas_ops(api, doc: dict, ops: list, page: int = 0, keep_going: bool = False):
+    """Run validated canvas operations ([{op, args}]) on a dashboard document: {doc, page, ok, results}. All or nothing
+    unless keep_going. What a script, a test or another agent uses instead of ai_ask."""
+    from ..ai.sources import canvas_for
+    from ..ai.tools import run_ops
+
+    cv = canvas_for(api, doc, int(page or 0))
+    results, failed = run_ops(cv, ops, keep_going)
+    if failed is not None and not keep_going:
+        return {"doc": doc, "page": page, "ok": False, "results": results}
+    return _open_sources(api, {"doc": cv.doc, "page": cv.page, "ok": failed is None, "results": results})
 
 
 @endpoint(lock=False)

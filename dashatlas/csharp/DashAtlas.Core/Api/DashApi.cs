@@ -42,7 +42,8 @@ public sealed partial class DashApi : IDisposable
         Dashboards = new Dashboards(Options.Samples ? Path.Combine(samples, "dashboards") : Options.ExamplesFolder, Path.Combine(Options.Home, "dashboards"));
         AddDataEndpoints();
         AddSourceEndpoints();
-        AddAiEndpoints();
+        _agentTools = new(() => new AgentTools(Options.Assets));
+        AddAgentEndpoints();
     }
 
     public DashOptions Options { get; }
@@ -146,5 +147,6 @@ public sealed partial class DashApi : IDisposable
     public void Dispose()
     {
         foreach (var s in Options.Sources) (s as IDisposable)?.Dispose();
+        Options.Assistant?.Dispose();
     }
 }

@@ -26,6 +26,7 @@ public sealed class ProcessChannel(string fileName, IReadOnlyList<string> argume
         public required Process Process;
         public readonly ConcurrentDictionary<int, TaskCompletionSource<string>> Waiting = new();
         public readonly StringBuilder Errors = new();
+        public Task ErrorsRead = Task.CompletedTask;
         public volatile bool Stopped;
 
         public void Stop(string why)
@@ -49,15 +50,17 @@ public sealed class ProcessChannel(string fileName, IReadOnlyList<string> argume
             await run.Process.StandardInput.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
             await run.Process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
         }
-        catch (IOException) { run.Stop(Why(run)); }
+        catch (IOException) { run.Stop(await WhyAsync(run).ConfigureAwait(false)); }
         finally { _write.Release(); }
-        if (run.Stopped) run.Stop(Why(run)); // it ended between the start and the registration
+        if (run.Stopped) run.Stop(await WhyAsync(run).ConfigureAwait(false)); // it ended between the start and the registration
         await using var _ = ct.Register(() => { if (run.Waiting.TryRemove(id, out var w)) w.TrySetCanceled(ct); }).ConfigureAwait(false);
         return await done.Task.ConfigureAwait(false);
     }
 
-    private string Why(Running run)
+    /// <summary>Why it stopped: its last error line. That line can arrive after the end of the output, so wait for it a moment.</summary>
+    private async Task<string> WhyAsync(Running run)
     {
+        await Task.WhenAny(run.ErrorsRead, Task.Delay(1000)).ConfigureAwait(false);
         string err;
         lock (run.Errors) err = run.Errors.ToString().Trim();
         string last = err.Length == 0 ? "" : ": " + err.Split('\n')[^1].Trim();
@@ -83,7 +86,7 @@ public sealed class ProcessChannel(string fileName, IReadOnlyList<string> argume
             try { p = Process.Start(psi)!; }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { throw new DashException($"could not start {fileName} ({e.Message})", e); }
             var run = new Running { Process = p };
-            _ = Task.Run(async () =>
+            run.ErrorsRead = Task.Run(async () =>
             {
                 while (await p.StandardError.ReadLineAsync().ConfigureAwait(false) is { } l)
                     lock (run.Errors)
@@ -99,7 +102,7 @@ public sealed class ProcessChannel(string fileName, IReadOnlyList<string> argume
                     while (await p.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } l)
                         if (IdOf(l) is { } id && run.Waiting.TryRemove(id, out var w)) w.TrySetResult(l);
                 }
-                finally { run.Stop(Why(run)); }
+                finally { run.Stop(await WhyAsync(run).ConfigureAwait(false)); }
             });
             return _run = run;
         }

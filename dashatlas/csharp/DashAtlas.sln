@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DashAtlas.Demo", "DashAtlas
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DashAtlas.Tests", "DashAtlas.Tests\DashAtlas.Tests.csproj", "{E586D2E1-D735-4F03-95D0-2DAAAD771587}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DashAtlas.Copilot", "DashAtlas.Copilot\DashAtlas.Copilot.csproj", "{F9B1BD4B-EA04-40B6-89EB-28436924628F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -42,5 +44,9 @@ Global
 		{E586D2E1-D735-4F03-95D0-2DAAAD771587}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E586D2E1-D735-4F03-95D0-2DAAAD771587}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E586D2E1-D735-4F03-95D0-2DAAAD771587}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F9B1BD4B-EA04-40B6-89EB-28436924628F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F9B1BD4B-EA04-40B6-89EB-28436924628F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F9B1BD4B-EA04-40B6-89EB-28436924628F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F9B1BD4B-EA04-40B6-89EB-28436924628F}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

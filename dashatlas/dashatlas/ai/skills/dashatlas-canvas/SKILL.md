@@ -1,6 +1,6 @@
 ---
 name: dashatlas-canvas
-description: Build or change DashAtlas dashboards (subsurface data: wells, logs, production, simulation results) by running validated canvas operations from a shell. Use when asked to create a dashboard, add or rearrange plots, text, KPIs, tables or filters, or to visualise data from LogAtlas / SimAtlas projects.
+description: Build or change DashAtlas dashboards (wells, logs, production, simulation results) by running validated canvas operations from a shell. Use when asked to create a dashboard, add or rearrange plots, text, KPIs, tables or filters, or to visualise data from LogAtlas / SimAtlas projects.
 ---
 
 # Building DashAtlas dashboards
