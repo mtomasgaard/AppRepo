@@ -164,14 +164,18 @@ Standing rules:
    - The skill is `ai/skills/dashatlas-canvas/SKILL.md`, the only guide the blind-test agents get.
    - In-app assistant:
      - `ai/tools.py` (op -> tool schema).
-     - `ai/providers/copilot.py` (untested here: no runtime on this machine) and `scripted.py`.
+     - `ai/providers/copilot.py` and `scripted.py`. The Copilot one is tested with the real SDK and runtime and a scripted stand-in
+       for the model (`tests/test_copilot.py`); no real model has answered it yet. The SDK is `microsoft-copilot-sdk` 2.0.x (extra
+       `assistant`). Never install `github-copilot-sdk` beside it: the old package overwrites the same `copilot` folder.
      - `ai/service.py`, `api/endpoints_ai.py`, and `views/dashboard/AiPanel.svelte` (chat, op chips, one undo step).
      - Env: `DASHATLAS_AI=off|auto|copilot|scripted`, `DASHATLAS_AI_MODEL`, `DASHATLAS_COPILOT_CLI`, BYOK `DASHATLAS_AI_BYOK_*`.
    - Blind tests: an agent gets only the skill and a task, builds a dashboard, and reports. Two runs on two different models, one at a time.
      Work dirs: `/tmp/claude-0/s/658808543028/scratchpad/blind-*` (temporary). Findings and fixes are in "Blind tests" below.
-2. **C# version (task 11).** Built 2026-12-22, see `docs/CSHARP.md`: Core, Stdio, Wpf, Demo, Tests in `dashatlas/csharp`.
+2. **C# version (task 11).** Built 2026-12-22, see `docs/CSHARP.md`: Core, Copilot, Stdio, Wpf, Demo, Tests in `dashatlas/csharp`.
    - Done and tested here: the engine (parity test against Python), the page on it (all e2e suites), sub-app adapters,
-     host events, shared buffers.
+     host events, shared buffers; the agent operations (`Core/Agent`, `canvas_ops`, the `canvas` command line) and the
+     assistant over the Copilot SDK (`DashAtlas.Copilot`, real runtime, stand-in model).
+   - Not in C#: `render` on the command line (it needs a browser; a WPF host could use `CapturePreviewAsync`).
    - Compiled but never run: `DashAtlas.Wpf` and `DashAtlas.Demo` (Windows only). The checklist is at the end of `CSHARP.md`.
    - The user has not said how their host talks to its sub-apps. The adapters are generic; ask before tailoring them.
    - .NET 8 SDK is at `/root/.dotnet` (in this container; otherwise `apt-get install dotnet-sdk-8.0`).
@@ -301,7 +305,8 @@ dashatlas/
     api/                core.py (endpoint registry), endpoints_data.py, endpoints_sources.py
     ai/                 canvas.py (validated ops, find, custom specs), cli.py (dashatlas canvas), sources.py,
                         tools.py, config.py, service.py, providers/ (copilot.py, scripted.py), skills/dashatlas-canvas/SKILL.md
-    api/endpoints_ai.py ai_status, ai_ask, ai_reset
+    api/endpoints_ai.py ai_status, ai_ask, ai_reset, canvas_ops
+    agent.json          GENERATED: python -m dashatlas.ai.export (texts, tables and tool schemas the C# engine reads)
     store.py synth.py dashboards.py encoding.py bridge_stdio.py app.py __main__.py
     plots.json          GENERATED from the TS registry: cd frontend && npm run catalog
     samples/datasets/   19 synthetic datasets (column store)

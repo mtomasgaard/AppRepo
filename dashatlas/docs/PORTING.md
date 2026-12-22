@@ -40,7 +40,7 @@ become Int32, with -1 for missing.
 `dataset_columns(id, columns)`, `dataset_import`, `dataset_remove`, `dashboards_list`,
 `dashboard_load`, `dashboard_save`, `dashboard_delete`, `pick_path`,
 `source_apps(app?)` (the projects of an app), `source_open(app, sample|path)`, `source_visuals(app, sample|path)`, and `ai_status`, `ai_ask`,
-`ai_reset` (assistant, behind a flag). A C# or subapp host must answer these. `datasets` and
+`ai_reset` (assistant, behind a flag), `canvas_ops(doc, ops, page, keep_going)` (the agent operations without a model). A C# or subapp host must answer these. `datasets` and
 `dataset_columns` are the minimum for plots.
 
 **Dataset meta** (`lib/data/types.ts` `DatasetMeta`): `{id, name, description, kind: table|grid,
@@ -79,7 +79,7 @@ metadata marks an import. What cannot be opened is listed in `missingSources`. B
 The engine exists in Python and C#: `tests/test_csharp_parity.py` asks both the same questions. Table import rules are
 in `dashatlas/tabletext.py` and `csharp/DashAtlas.Core/Import/`.
 
-The agent layer (Python) checks what the UI (TS) will draw. These must match:
+The agent layer (Python and C#) checks what the UI (TS) will draw. These must match:
 
 | What | TS | Python | Guard |
 |---|---|---|---|
@@ -90,8 +90,13 @@ The agent layer (Python) checks what the UI (TS) will draw. These must match:
 | Expressions (calculated columns) | `data/expr.ts` | `canvas.py` `EXPR_WORDS` | `test_filters_calc_and_colours` |
 | Colour hues and aggregations | `charts/colors.ts` `HUES` | `canvas.py` `HUES`, `AGGS` | none: check by hand |
 
-A C# port of the agent layer should generate its checks from `plots.json` too, not copy them by
-hand.
+And between Python and C#:
+
+| What | Python | C# | Guard |
+|---|---|---|---|
+| Tool names, descriptions, schemas, system prompt, word lists, options of tile kinds | `ai/*.py`, exported to `dashatlas/agent.json` (GENERATED: `python -m dashatlas.ai.export`) | reads `agent.json` | `test_agent_json_is_current` |
+| What each operation does and says | `ai/canvas.py` | `DashAtlas.Core/Agent/Canvas*.cs` | `tests/test_csharp_parity.py`, "alike" tests |
+| Copilot set-up | `ai/providers/copilot.py` | `DashAtlas.Copilot/CopilotAssistant.cs` | `test_copilot.py`, `CopilotTests.cs` |
 
 ## Seams to cut when refitting
 
@@ -118,10 +123,11 @@ hand.
 - **AI provider.** `dashatlas/ai/providers/__init__.py` `Provider`
   (`turn(prompt, system, tools, execute)`, `reset`, `close`). `copilot.py` is one implementation
   and `scripted.py` is for tests. The tools the model sees come from the canvas ops
-  (`ai/tools.py`), so the provider can change without touching the ops. BYOK keys are named by
+  (`ai/tools.py`; in C# `IAssistant` and `AgentTools`), so the provider can change without touching the ops. BYOK keys are named by
   env var only (`DASHATLAS_AI_BYOK_KEY_ENV`); never write a key to a file.
 - **Skill.** `ai/skills/dashatlas-canvas/SKILL.md` is the agent's manual for the CLI ops. If the
-  op names or the document shape change, update it; blind tests showed agents follow it closely.
+  op names or the document shape change, update it; blind tests showed agents follow it closely. Keep its header plain
+  YAML: with a colon and a space inside an unquoted value the runtime drops the skill without a word.
 
 ## Using a plot without the data engine
 

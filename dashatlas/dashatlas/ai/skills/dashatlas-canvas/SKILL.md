@@ -21,6 +21,9 @@ does the same, but not from the repository root, where the `dashatlas/` folder h
 package. FILE is your working dashboard; it is created on the first change. Every call prints
 `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}` (exit code 1).
 
+In a Windows host without Python the same command is `DashAtlas.Stdio canvas FILE OP 'JSON-ARGS'`; it has everything
+below but `render`.
+
 | Command | What it does |
 |---|---|
 | `ops` | every operation with its arguments |

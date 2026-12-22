@@ -75,11 +75,11 @@ public class CopilotTests : EngineTest
             n = _model.Requests.Count;
             await Ask(api, "Once more", r["doc"]);
             Assert.DoesNotContain("Review the field", _model.Requests.ElementAt(n).Body["messages"]!.ToJsonString());
-            runtime = Process.GetProcessesByName("copilot-runtime").Length;
+            runtime = Runtimes().Length;
             Assert.True(runtime > 0);
         }
-        for (int i = 0; i < 50 && Process.GetProcessesByName("copilot-runtime").Length >= runtime; i++) await Task.Delay(100);
-        Assert.True(Process.GetProcessesByName("copilot-runtime").Length < runtime); // its process ends with the engine
+        for (int i = 0; i < 50 && Runtimes().Length >= runtime; i++) await Task.Delay(100);
+        Assert.True(Runtimes().Length < runtime); // its process ends with the engine
     }
 
     [RuntimeFact]
@@ -107,12 +107,14 @@ public class CopilotTests : EngineTest
     {
         using var api = Api();
         await Ask(api, "Review the field");
-        foreach (var p in Process.GetProcessesByName("copilot-runtime").Where(p => Parent(p.Id) == Environment.ProcessId)) p.Kill();
+        foreach (var p in Runtimes().Where(p => Parent(p.Id) == Environment.ProcessId)) p.Kill();
         await Task.Delay(300);
         try { await Ask(api, "Review the field"); }
         catch (DashException) { /* the first request may be the one that finds out */ }
         Assert.StartsWith("Done", (await Ask(api, "Review the field"))["reply"]!.ToString());
     }
+
+    private static Process[] Runtimes() => Process.GetProcessesByName(Path.GetFileNameWithoutExtension(RuntimeFactAttribute.Runtime));
 
     private static int Parent(int pid)
     {
