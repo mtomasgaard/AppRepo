@@ -80,8 +80,14 @@ public sealed class Dataset
     public Dataset With(string? id = null, string? name = null, string? source = null, string? path = null) =>
         new(id ?? Id, name ?? Name, Columns, _load, Rows)
         {
-            Description = Description, Grid = (JsonObject?)Grid?.DeepClone(), Source = source ?? Source, Path = path ?? Path,
+            Description = Description, Grid = (JsonObject?)Grid?.DeepClone(), Source = source ?? Source, Path = path ?? Path, Case = Case,
         };
+
+    /// <summary>
+    /// The category column whose every label holds a full set of rows (a simulation run). A tile that does not use it shows one
+    /// label, so that runs are never added together by accident.
+    /// </summary>
+    public string? Case { get; init; }
 
     // ------------------------------------------------------------------ meta
     /// <summary>What the page and the agent see: no values.</summary>
@@ -93,6 +99,7 @@ public sealed class Dataset
             ["rows"] = Rows, ["grid"] = Grid?.DeepClone(), ["source"] = Source,
         };
         if (Source == "import" && Path is not null) o["path"] = Path;
+        if (Case is not null) o["case"] = Case;
         var cols = new JsonArray();
         foreach (var c in Columns)
         {
@@ -132,9 +139,13 @@ public sealed class Dataset
         }
         return new Dataset(id, Str(m, "name") ?? id, cols, load, (int)(Num(m, "rows") ?? 0))
         {
-            Description = Str(m, "description") ?? "", Grid = m["grid"]?.DeepClone() as JsonObject, Source = source,
+            Description = Str(m, "description") ?? "", Grid = m["grid"]?.DeepClone() as JsonObject, Source = source, Case = CaseOf(m, cols),
         };
     }
+
+    private static string? CaseOf(JsonObject m, List<Column> cols) =>
+        Str(m, "case") is not { } name ? null
+        : cols.Any(c => c.Name == name && c.Kind == ColumnKind.Cat) ? name : throw new DashException($"dataset '{Str(m, "id")}': case '{name}' is not one of its category columns");
 
     // ------------------------------------------------------------------ disk
     /// <summary>Open a dataset folder. Column files are read when their values are asked for.</summary>

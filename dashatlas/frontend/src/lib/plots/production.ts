@@ -63,8 +63,13 @@ function buildDecline(ctx: PlotCtx): Model {
   let ip = 0;
   s.ys.forEach((v, i) => v > s.ys[ip] && (ip = i));
   const from = ctx.opt<number>('fromPeak') === 0 ? 0 : ip;
-  const ft = s.xs.slice(from).map((x) => (x - s.xs[from]) / unit);
-  const fq = s.ys.slice(from);
+  // three or more dates without production at the end: the well has stopped, so there is nothing to forecast
+  let last = s.ys.length - 1;
+  while (last > from && !(s.ys[last] > 0)) last--;
+  const stopped = s.ys.length - 1 - last >= 3;
+  if (!stopped) last = s.ys.length - 1;
+  const ft = s.xs.slice(from, last + 1).map((x) => (x - s.xs[from]) / unit);
+  const fq = s.ys.slice(from, last + 1);
   const fit = arpsFit(ft, fq);
   const c0 = catColor(th, 0), c1 = catColor(th, 1);
   // the fit drawn from the peak to the horizon or the economic limit
@@ -75,7 +80,7 @@ function buildDecline(ctx: PlotCtx): Model {
   let np = 0, remaining = 0;
   for (let i = 1; i < s.xs.length; i++) np += ((s.ys[i - 1] + s.ys[i]) / 2) * ((s.xs[i] - s.xs[i - 1]) / unit) * perDay;
   if (fit) {
-    const tH = ft[ft.length - 1], tEnd = tH + years, steps = 200;
+    const tH = ft[ft.length - 1], tEnd = tH + (stopped ? 0 : years), steps = 200;
     for (let k = 0; k <= steps; k++) {
       const tt = (tEnd * k) / steps, v = arpsRate(fit, tt);
       if (limit > 0 && v < limit) {
@@ -86,7 +91,7 @@ function buildDecline(ctx: PlotCtx): Model {
       fc.y.push(v);
     }
     let prev = arpsRate(fit, tH);
-    for (let k = 1; k <= steps && !(limit > 0 && prev < limit); k++) {
+    for (let k = 1; !stopped && k <= steps && !(limit > 0 && prev < limit); k++) {
       const v = arpsRate(fit, tH + (years * k) / steps);
       if (limit > 0 && v < limit) break;
       remaining += ((prev + v) / 2) * (years / steps) * perDay;
@@ -95,7 +100,10 @@ function buildDecline(ctx: PlotCtx): Model {
   }
   const eur = np + remaining;
   const kind = !fit ? '' : fit.b < 0.05 ? 'Exponential' : fit.b > 0.95 ? 'Harmonic' : 'Hyperbolic';
-  const histEnd = s.xs[s.xs.length - 1];
+  const histEnd = s.xs[last];
+  // the axis covers the producing life: not the dates before first production, nor the idle years after a well stopped
+  const first = Math.max(0, s.ys.findIndex((v) => v > 0));
+  const xEnd = stopped ? Math.min(s.xs[s.xs.length - 1], histEnd + (histEnd - s.xs[first]) * 0.25) : s.xs[s.xs.length - 1];
   const pts = new Points(s.xs.length);
   let fr: Frame | null = null;
   return {
@@ -104,12 +112,12 @@ function buildDecline(ctx: PlotCtx): Model {
       if (!s.xs.length) return message(g, w, h, th, 'No production');
       const ally = [...s.ys, ...fc.y, ...(limit > 0 ? [limit * 0.8] : [])].filter((v) => v > 0);
       fr = frame(g, w, h, th, {
-        x: { type: axisType(t), domain: extentOf([...s.xs, ...fc.x]), label: label(t) },
+        x: { type: axisType(t), domain: extentOf([s.xs[first], xEnd, ...fc.x]), label: label(t) },
         y: { type: logy ? 'log' : 'linear', domain: logy ? extentOf(ally) : [0, Math.max(...ally) * 1.05], label: label(q) },
         legend: [
           { label: pick.name ? `${pick.name} history` : 'History', color: c0 },
           { label: 'Arps fit', color: c1, kind: 'line' },
-          { label: 'Forecast', color: c1, kind: 'dash' },
+          ...(stopped ? [] : [{ label: 'Forecast', color: c1, kind: 'dash' as const }]),
         ],
       });
       const f = fr;
@@ -119,7 +127,7 @@ function buildDecline(ctx: PlotCtx): Model {
       g.clip();
       s.xs.forEach((x, i) => {
         const v = s.ys[i];
-        if (logy && v <= 0) return;
+        if ((logy && v <= 0) || i < first || x > xEnd) return;
         const px = f.sx(x), py = f.sy(v);
         pts.push(px, py, s.rows[i][0]);
         const m = ctx.marked && s.rows[i].some((r) => ctx.marked![r]);
@@ -133,12 +141,39 @@ function buildDecline(ctx: PlotCtx): Model {
       polyline(g, hx, hy, c1, 2);
       polyline(g, px, py, c1, 2, [6, 4]);
       g.restore();
-      // history | forecast, named under the reading: rates have fallen by the end of history, so the divide's top is empty
-      const xh = f.sx(histEnd);
+      // the reading: the total first, then what made it. Top right, where rates have fallen; in a narrow tile the corner with fewest marks
+      const vu = q.unit ? ` ${q.unit.split('/')[0]}` : '';
+      const reading = !fit ? [] : [
+        `${stopped ? 'Np' : 'EUR'} ${fnum(eur)}${vu}`,
+        ...(stopped ? [`Stopped ${t.kind === 'date' ? fdate(histEnd) : fnum(histEnd)}`] : [`Np ${fnum(np)} · remaining ${fnum(remaining)}`]),
+        `${kind} · b ${fit.b.toFixed(2)} · Di ${(fit.di * 100).toFixed(0)} %/yr`,
+      ];
+      let right = true, readTop = f.top + 6;
+      if (reading.length) {
+        g.font = FONT_B;
+        const rw = Math.max(...reading.map((r) => g.measureText(r).width)) + 12, rh = 50;
+        const marks = (x0: number, y0: number) => {
+          let n = 0;
+          for (let i = 0; i < pts.xs.length; i++) if (pts.xs[i] > x0 - 4 && pts.xs[i] < x0 + rw + 4 && pts.ys[i] > y0 - 4 && pts.ys[i] < y0 + rh + 4) n++;
+          for (let i = 0; i < hx.length; i++) if (hx[i] > x0 && hx[i] < x0 + rw && hy[i] > y0 && hy[i] < y0 + rh) n++;
+          for (let i = 0; i < px.length; i++) if (px[i] > x0 && px[i] < x0 + rw && py[i] > y0 && py[i] < y0 + rh) n++;
+          return n;
+        };
+        const spots = [
+          { right: true, top: f.top + 6 }, { right: false, top: f.bottom - rh - 4 }, { right: true, top: f.bottom - rh - 4 }, { right: false, top: f.top + 6 },
+        ].map((p) => ({ ...p, n: marks(p.right ? f.right - rw : f.left, p.top) }));
+        const best = spots.reduce((a, b) => (b.n < a.n ? b : a));
+        ({ right, top: readTop } = best);
+      }
+      const above = right && readTop === f.top + 6;
+      // history | forecast, named at the top of the divide (under the reading when it stands there)
+      const xh = f.sx(histEnd), yh = f.top + (above ? 58 : 8);
       if (fc.x.length && xh < f.right - 30) {
-        polyline(g, [xh, xh], [f.top + 66, f.bottom], th.ink3, 1, [2, 3]);
-        callout(g, th, 'History', xh - 5, f.top + 58, 'right');
-        callout(g, th, 'Forecast', xh + 5, f.top + 58, 'left');
+        polyline(g, [xh, xh], [yh + 8, f.bottom], th.ink3, 1, [2, 3]);
+        if (!stopped) {
+          callout(g, th, 'History', xh - 5, yh, 'right');
+          if (xh + 60 < f.right) callout(g, th, 'Forecast', xh + 5, yh, 'left');
+        }
       }
       // the economic limit, and where the forecast reaches it
       if (limit > 0) {
@@ -151,17 +186,12 @@ function buildDecline(ctx: PlotCtx): Model {
           callout(g, th, `Abandon ${t.kind === 'date' ? fdate(abandon) : fnum(abandon)}`, xa, yl + 12, xa > f.right - 60 ? 'right' : 'center');
         }
       }
-      // the reading, top right: EUR first, then what made it
-      if (fit) {
-        const vu = q.unit ? ` ${q.unit.split('/')[0]}` : '';
-        g.textAlign = 'right';
+      reading.forEach((r, i) => {
+        g.textAlign = right ? 'right' : 'left';
         g.textBaseline = 'top';
-        g.font = FONT_B;
-        haloText(g, `EUR ${fnum(eur)}${vu}`, f.right - 6, f.top + 6, th.ink, th.surface);
-        g.font = FONT;
-        haloText(g, `Np ${fnum(np)} · remaining ${fnum(remaining)}`, f.right - 6, f.top + 21, th.ink2, th.surface);
-        haloText(g, `${kind} · b ${fit.b.toFixed(2)} · Di ${(fit.di * 100).toFixed(0)} %/yr`, f.right - 6, f.top + 35, th.ink2, th.surface);
-      }
+        g.font = i ? FONT : FONT_B;
+        haloText(g, r, right ? f.right - 6 : f.left + 6, readTop + (i ? 1 + i * 14 : 0), i ? th.ink2 : th.ink, th.surface);
+      });
     },
     hit(x, y) {
       const i = pts.nearest(x, y, 10);

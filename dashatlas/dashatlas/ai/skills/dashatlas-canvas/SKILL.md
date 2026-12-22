@@ -152,7 +152,7 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   - `text`: markdown. Live values such as `{{sum(cum_oil)}}`, `{{count()}}`, `{{last(date)}}` or
     `{{mean(PHIE)}}` need `dataset`. Options `size` (s / m / l / xl), `align`, `valign`.
     A live value aggregates every row in view: `sum` of a cumulative column adds up all its
-    time steps (and all runs). Use `last(...)` for "to date" values, with `where` on one run;
+    time steps. Use `last(...)` for "to date" values;
     check the number with `peek`. A format after a bar, the KPI format names:
     `{{mean(PHIE) | pct}}`, `{{sum(cum_oil) | compact}}`, `int`, `dec1`, `dec2`. `where` works on
     text tiles too (`"where": {"platform": "A"}`: the live values of platform A only);
@@ -174,8 +174,12 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   `update_widget` keeps only some rows in that tile, on top of the shared filters:
   `{"run": "base"}`, `{"well": ["A-01", "A-02"]}`, `{"PHIE": {"min": 0.1}}`. Use it for one run of
   a multi-run simulation, one well, or a cut-off. The visuals of a multi-run project already
-  show its first run this way; pass `"where": {"run": "..."}` for another, or `{}` for all runs.
+  show its first run this way; pass `"where": {"run": "..."}` for another.
   `update_widget '{"id": "...", "where": {}}'` removes it.
+- **Several simulation runs:** every run holds a full set of rows (`describe_dataset` says so under
+  `case`), so runs are never added together: a tile that does not use the run column shows the
+  first run and names it beside its title. To compare runs, give the run column a role (`series`,
+  `color`, `realization`, a table column) or `trellis`; for another run, use `where` or `set_filter`.
 - **Reading a tile back:** `describe_widget '{"id": "..."}'` shows one tile in full (a custom
   spec included) with what it can bind and set. An option set to `null` goes back to its default.
 - **Many series:** a line or bar coloured by a column with more than 8 labels colours the first 8

@@ -287,7 +287,7 @@ def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:
             if v.size == nrow:
                 cols.append(num(n, v, _unit(units.get(n)), title=title(n)))
         out.append(Dataset(f"{tag}_field", f"{label}: field vectors", cols, f"Field summary vectors of every run in {p}",
-                           source="simatlas"))
+                           source="simatlas", case="run"))
     if wells["date"]:
         nrow = sum(len(a) for a in wells["date"])
         cols = [cat("run", wells["run"], run_ids), cat("well", wells["well"]), date("date", np.concatenate(wells["date"]))]
@@ -307,7 +307,7 @@ def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:
             kind[w] = "producer" if prod or not inj else "injector"
         cols.insert(2, cat("type", [kind[w] for w in wells["well"]], ["producer", "injector"]))
         out.append(Dataset(f"{tag}_wells", f"{label}: well vectors", cols, f"Well summary vectors of every run in {p}",
-                           source="simatlas"))
+                           source="simatlas", case="run"))
     g = pr.grid
     i, j, k = g.ijk()
     top = k == k.min()

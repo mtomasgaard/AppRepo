@@ -759,9 +759,18 @@ function legendRows(g: CanvasRenderingContext2D, maxW: number, items: LegendItem
   return rows;
 }
 
+/** items beside a colour ramp need room for two rows of them; in a narrow tile they go under the ramp, over the full width */
+function underRamp(g: CanvasRenderingContext2D, w: number, grad: Gradient, items: LegendItem[]): boolean {
+  const beside = rampBox(g, w, grad).left - 12;
+  g.font = FONT;
+  return beside < Math.max(...items.map((it) => itemW(g, it))) || legendRows(g, beside, items) > 2;
+}
+const RAMP_H = 30;
+
 export function legendHeight(g: CanvasRenderingContext2D, w: number, items?: LegendItem[], grad?: Gradient | null): number {
   const many = !!items && items.length >= 2;
-  if (grad) return many ? Math.max(30, Math.min(legendRows(g, rampBox(g, w, grad).left - 12, items!), 2) * LEG_ROW + 4) : 30;
+  if (grad && many && underRamp(g, w, grad, items!)) return RAMP_H + Math.min(legendRows(g, w - 16, items!), 2) * LEG_ROW + 2;
+  if (grad) return many ? Math.max(RAMP_H, Math.min(legendRows(g, rampBox(g, w, grad).left - 12, items!), 2) * LEG_ROW + 4) : RAMP_H;
   if (!many) return 0;
   return Math.min(legendRows(g, w - 16, items!), 3) * LEG_ROW + 4;
 }
@@ -782,12 +791,15 @@ export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartThem
   g.font = FONT;
   g.textBaseline = 'middle';
   g.textAlign = 'left';
-  let maxX = w - 4, maxRows = 3;
+  let maxX = w - 4, maxRows = 3, y0 = top + 7;
   if (grad) {
     // a rounded ramp, title at its left, low and high values under its ends; category items (well symbols) to its left
     const { x0, gw, left } = rampBox(g, w, grad);
-    maxX = left;
+    const under = !!items && items.length >= 2 && underRamp(g, w, grad, items);
+    if (under) y0 = top + RAMP_H + 4;
+    else maxX = left;
     maxRows = 2;
+    g.textBaseline = 'middle';
     const y = top + 5;
     const lut = colormap(grad.map);
     const gr = g.createLinearGradient(x0, 0, x0 + gw, 0);
@@ -812,7 +824,7 @@ export function drawLegend(g: CanvasRenderingContext2D, w: number, th: ChartThem
     g.textAlign = 'left';
   }
   if (!items || items.length < 2) return;
-  let x = 12, y = top + 7, rows = 1;
+  let x = 12, y = y0, rows = 1;
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     const iw = itemW(g, it);

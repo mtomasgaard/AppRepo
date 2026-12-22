@@ -171,6 +171,32 @@ def test_sources_persist_and_find_extras(api):
     assert {c["dataset"] for c in f["2_template"]} <= {"app_wells"}
 
 
+def test_runs_are_never_added_together(api):
+    """every simulation run holds a full set of rows: a number that does not tell runs apart is that of one run"""
+    pytest.importorskip("simatlas")
+    import numpy as np
+
+    from dashatlas.ai.sources import canvas_for
+    from dashatlas.store import Dataset, StoreError
+
+    api.invoke("source_open", app="simatlas", sample="synthetic")
+    cv = canvas_for(api, None)
+    ds = api.catalog.get("sim_synthetic_field")
+    runs = ds.column("run").labels
+    assert ds.meta()["case"] == "run" and len(runs) == 3 and "'run'" in cv.describe_dataset("sim_synthetic_field")["case"]
+    fopr, code = np.asarray(ds.column("FOPR").data, dtype=np.float64), np.asarray(ds.column("run").data)
+    one = cv.peek("sim_synthetic_field", value="FOPR")
+    assert one["case"] == {"run": runs[0]} and one["value"] == pytest.approx(fopr[code == 0].sum())
+    # the shared filter picks the run; naming the column, or a filter of the tile's own, leaves the choice to the caller
+    assert cv.peek("sim_synthetic_field", value="FOPR", where={"run": runs})["value"] == pytest.approx(fopr.sum())
+    assert list(cv.peek("sim_synthetic_field", value="FOPR", by="run")["by"]) and "case" not in cv.peek("sim_synthetic_field", value="FOPR", by="run")
+    cv.set_filter("run", values=runs[1:])
+    assert cv.peek("sim_synthetic_field", value="FOPR")["value"] == pytest.approx(fopr[code == 1].sum())
+    assert "case" not in api.catalog.get("production").meta()
+    with pytest.raises(StoreError, match="case"):
+        Dataset("x", "x", ds.columns, case="FOPR")
+
+
 def test_peek_bins_and_pages(api):
     from dashatlas.ai.sources import canvas_for
 

@@ -36,6 +36,8 @@ export interface DatasetMeta {
   source: string;
   /** an imported file's path */
   path?: string;
+  /** the category column whose every label holds a full set of rows (a simulation run): a tile that does not use it shows one label */
+  case?: string;
   columns: ColumnMeta[];
 }
 

@@ -332,6 +332,17 @@ dashatlas/
   `column.name` is only a key. The options `xtitle` / `ytitle` still win.
 - Plain `<select>`s take their look from the `select` rule in `app.css`.
 
+## Several simulation runs in one dataset (2026-12-22)
+
+- A decline curve of a SimAtlas well used to add its three runs together. A dataset now names its run
+  column as `case` (`Dataset.case` in `store.py` and `Dataset.cs`; the SimAtlas source sets it).
+- A tile that neither uses nor filters that column shows the first run and names it beside its title
+  (`data-case`). A table without chosen columns still lists all runs. `peek` and `describe_dataset` follow.
+- A second dataset on a plot (`dataset2`) is not reduced to one run by its own `case`.
+- `decline`: the axis covers the producing life; a well with three or more idle dates at the end reads
+  "Stopped" with no forecast; the reading takes the corner with the fewest marks.
+- Legends: items that do not fit beside a colour bar go under it (`underRamp` in `kit.ts`).
+
 ## Commands
 
 Run Python from `/tmp` or `dashatlas/`, not the repo root (the logatlas namespace shadows it).

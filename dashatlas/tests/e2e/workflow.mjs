@@ -186,6 +186,16 @@ try {
   await app.idle();
   ok("an app's visual becomes a tile", (await app.state()).widgets.length === n0 + 1);
   await app.run(() => window.__dashatlas.undo());
+  // ---- several simulation runs in one dataset: a tile that does not tell them apart shows one, and says which
+  const kpi = await app.run(() => window.__dashatlas.addKind('kpi'));
+  const set = async (patch) => (await app.run(([id, pt]) => window.__dashatlas.update(id, pt), [kpi, patch]), await app.idle());
+  const said = async () => (await p.locator(`[data-widget="${kpi}"]`).innerText()).replace(/\s+/g, ' ');
+  const run = p.locator(`[data-widget="${kpi}"] [data-case]`);
+  await set({ dataset: 'sim_synthetic_field', bind: { value: 'FOPR' }, opts: { agg: 'count', at: 'all' } });
+  ok('a tile that does not tell runs apart shows one run', (await run.count()) === 1 && (await run.innerText()) === 'base' && /\b121\b/.test(await said()), await said());
+  await set({ where: [{ col: 'run', kind: 'set', values: ['base', 'lowaq'] }] });
+  ok('a filter of its own on the run takes over', (await run.count()) === 0 && /\b242\b/.test(await said()), await said());
+  for (let i = 0; i < 6 && (await app.state()).widgets.length > n0; i++) await app.run(() => window.__dashatlas.undo());
   await btn('View').click();
   await app.idle();
 

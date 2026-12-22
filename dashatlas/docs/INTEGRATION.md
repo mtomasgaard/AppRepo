@@ -28,6 +28,9 @@ questions.
   tables. Without one the UI makes it from the name (`oil_rate` → "Oil rate", `wct` → "Water cut",
   `cum_oil` → "Cumulative oil"; names with a capital such as `GR` or `WOPR` stay as they are). Give a
   title where the name alone would be read wrongly. Bindings, formulas and filters use `name`.
+- If the rows repeat for several cases, such as the runs of a simulation project, name that category
+  column in `"case": "run"`. A tile that does not use the column then shows one case and says which, so
+  runs are never added together. Leave it out when the rows can be added up.
 - Values are served column by column (`dash_columns` below). Nothing is copied into the dashboard
   file.
 

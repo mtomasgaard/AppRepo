@@ -605,7 +605,12 @@ class Canvas:
             if c.get("labels"):
                 e["labels"] = c["labels"][:30] + (["…"] if len(c["labels"]) > 30 else [])
             cols.append(e)
-        return {"id": m["id"], "name": m.get("name"), "rows": m.get("rows"), "kind": m.get("kind"), "grid": m.get("grid"), "description": m.get("description"), "columns": cols}
+        return {"id": m["id"], "name": m.get("name"), "rows": m.get("rows"), "kind": m.get("kind"), "grid": m.get("grid"), "description": m.get("description"),
+                **({"case": f"every label of {m['case']!r} holds a full set of rows: a tile that does not use it shows {self._labels(dataset, m['case'])[0]!r} only"}
+                   if m.get("case") and len(self._labels(dataset, m["case"])) > 1 else {}), "columns": cols}
+
+    def _labels(self, dataset: str, column: str) -> list[str]:
+        return self.columns(dataset).get(column, {}).get("labels") or []
 
     def list_plots(self, group: str | None = None) -> list[dict]:
         """The library's plot types with their roles (key:kind, * required, [] several columns)."""
@@ -1790,6 +1795,14 @@ class Canvas:
         keep = np.ones(n_rows, dtype=bool)
         own = self._check_where({"dataset": dataset}, where) if where else []
         shared = [f for f in self.doc.get("filters", []) if f["col"] in cols and not cols[f["col"]].get("calculated")]
+        # a number that does not tell the cases (simulation runs) apart is that of the first one the filters leave, as in a tile
+        case, shown = self._dataset(dataset).get("case"), None
+        if case and case not in (value, x, by) and not any(f["col"] == case for f in own):
+            labels = self._labels(dataset, case)
+            left = [v for v in labels if all(v in f["values"] for f in shared if f["col"] == case)]
+            if len(labels) > 1 and left:
+                shown = left[0]
+                own = [*own, {"col": case, "kind": "set", "values": [shown]}]
         for f in shared + own:
             c = ds.column(f["col"])
             if f["kind"] == "set":
@@ -1833,6 +1846,8 @@ class Canvas:
             import datetime as _dt
 
             out["at"] = _dt.datetime.fromtimestamp(when / 1000, _dt.timezone.utc).date().isoformat() if cols[x].get("kind") == "date" else when
+        if shown is not None:
+            out["case"] = {case: shown}
         if shared:
             out["shared_filters"] = [f["col"] for f in shared]
         if by:

@@ -342,7 +342,12 @@ public sealed partial class Canvas
         if (by is not null && cols.Kind(by) != "cat") throw new DashException($"by takes a category column; {Js.Show(by)} is {cols.Kind(by)}");
         var own = a["where"].IsBlank() ? [] : CheckWhere(new JsonObject { ["dataset"] = dataset }, a["where"]);
         var shared = Filters.OfType<JsonObject>().Where(f => cols.Has(f.Str("col")) && !cols[f.Str("col")].Is("calculated")).ToArray();
+        // a number that does not tell the cases (simulation runs) apart is that of the first one the filters leave, as in a tile
+        string? @case = DatasetOf(dataset).Str("case"), one = null;
+        if (@case is not null && cols.Labels(@case) is { Length: > 1 } cases && @case != value && @case != x && @case != by && !own.OfType<JsonObject>().Any(f => f.Str("col") == @case))
+            one = cases.FirstOrDefault(v => shared.Where(f => f.Str("col") == @case).All(f => f["values"].Names().Contains(v)));
         JsonObject[] filters = [.. shared, .. own.OfType<JsonObject>()];
+        if (one is not null) filters = [.. filters, new JsonObject { ["col"] = @case, ["kind"] = "set", ["values"] = new JsonArray(one) }];
 
         var ds = await _sources.DataAsync(dataset, _origin.GetValueOrDefault(dataset), ct).ConfigureAwait(false);
         string[] names = [.. new[] { value, x, by }.Concat(filters.Select(f => f.Str("col"))).OfType<string>().Distinct()];
@@ -406,6 +411,7 @@ public sealed partial class Canvas
 
         var o = new JsonObject { ["value"] = One(rows), ["rows"] = rows.Length, ["agg"] = agg, ["column"] = value };
         if (when is { } w) o["at"] = cols.Kind(x) == "date" ? DateTime.UnixEpoch.AddMilliseconds(w).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : w;
+        if (one is not null) o["case"] = new JsonObject { [@case!] = one };
         if (shared.Length > 0) o["shared_filters"] = Js.List(shared.Select(f => f.Str("col")!));
         if (by is not null)
         {

@@ -228,6 +228,11 @@ def test_app_visuals_alike(ops):
             + [("add_app_visual", {"app": "simatlas", "sample": "synthetic", "visual": "zz"}), ("add_app_visual", {"app": "zz", "sample": "a", "visual": "b"})])
     ds = r["doc"]["pages"][0]["widgets"][0]["dataset"]
     ops([("list_app_sources", {}), ("add_widget", {"kind": "kpi", "dataset": "wells"}), ("validate", {}), ("find", {"need": "oil rate"}), ("peek", {"dataset": ds})], r["doc"])
+    # several simulation runs: one run at a time unless the call tells them apart
+    f = {"dataset": "sim_synthetic_field", "value": "FOPR"}
+    same = ops([("describe_dataset", {"dataset": f["dataset"]}), ("peek", f), ("peek", {**f, "by": "run"}), ("peek", {**f, "where": {"run": ["base", "hm2"]}}), ("peek", {**f, "x": "date"}),
+                ("set_filter", {"column": "run", "values": ["hm2", "lowaq"]}), ("peek", f)], r["doc"])["results"]
+    assert same[0]["result"]["case"] and same[1]["result"]["case"] == {"run": "base"} and same[6]["result"]["case"] == {"run": "hm2"}
 
 
 SPECS = [

@@ -35,6 +35,12 @@
   let markDrag = $state(false);
   /** a marked-only tile with nothing marked yet says how to mark */
   const waiting = $derived(!!w.limit && !data.marking);
+  /** the one run a tile shows when it does not tell runs apart; a table without chosen columns lists them all */
+  const one = $derived(
+    w.kind === 'filter' || (w.kind === 'table' && !(w.bind?.columns as string[] | undefined)?.length) ? null : data.oneCase(w.dataset, [w.bind, w.opts], w.where),
+  );
+  /** the tile as drawn: with that run as one of its own filters */
+  const shown = $derived<Widget>(one ? { ...w, where: [...(w.where ?? []), one] } : w);
   /** the tile's own filters as short text: run = base, PHIE 0.1–0.3 */
   const whereText = $derived(
     (w.where ?? [])
@@ -62,7 +68,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="tile f-{frame}" class:floating class:section class:limited={w.limit} class:locked={w.locked} onpointerdowncapture={pick}>
   <div class="bar" onpointerdown={down} class:movable={!!onmovestart && dash.edit}>
-    <span class="title" title={w.subtitle ? `${w.title ?? ''} · ${w.subtitle}` : w.title}>{w.title ?? ''}{#if w.subtitle}<span class="sub">{w.subtitle}</span>{/if}{#if w.limit}<em> · marked rows</em>{/if}{#if w.where?.length}<span class="own" title={'This tile only: ' + whereText} data-where-chip><Icon name="filter" size={11} /></span>{/if}</span>
+    <span class="title" title={w.subtitle ? `${w.title ?? ''} · ${w.subtitle}` : w.title}>{w.title ?? ''}{#if w.subtitle}<span class="sub">{w.subtitle}</span>{/if}{#if one?.kind === 'set'}<span class="sub" title="{data.title(one.col, w.dataset)} {one.values[0]} only. Filter on it, or give it a role, to see others" data-case>{one.values[0]}</span>{/if}{#if w.limit}<em> · marked rows</em>{/if}{#if w.where?.length}<span class="own" title={'This tile only: ' + whereText} data-where-chip><Icon name="filter" size={11} /></span>{/if}</span>
     <span class="acts">
       {#if w.locked && dash.edit}<span class="lock" title="Locked in place"><Icon name="lock" size={13} /></span>{/if}
       {#if views}
@@ -83,19 +89,19 @@
   <div class="body">
     {#if w.kind === 'plot'}
       {#if def && w.dataset}
-        <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} {markDrag} palette={dash.doc.palette} colors={dash.doc.colors} semantic={dash.doc.semantic !== false} where={w.where} />
+        <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} {markDrag} palette={dash.doc.palette} colors={dash.doc.colors} semantic={dash.doc.semantic !== false} where={shown.where} />
       {:else}
         {@const m = !w.plot ? 'Choose a plot type' : !def ? `Unknown plot “${w.plot}”` : 'No dataset'}
         <div class="msg" data-msg={m}>{m}</div>
       {/if}
     {:else if w.kind === 'text'}
-      <TextWidget {w} />
+      <TextWidget w={shown} />
     {:else if w.kind === 'kpi'}
-      <KpiWidget {w} />
+      <KpiWidget w={shown} />
     {:else if w.kind === 'table'}
-      <TableWidget {w} />
+      <TableWidget w={shown} />
     {:else if w.kind === 'crosstab'}
-      <CrosstabWidget {w} />
+      <CrosstabWidget w={shown} />
     {:else if w.kind === 'filter'}
       <FilterWidget {w} />
     {:else if w.kind === 'image'}

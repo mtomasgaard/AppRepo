@@ -130,6 +130,8 @@ class Dataset:
     grid: dict | None = None
     source: str = "sample"  # sample | import | simatlas | logatlas
     path: str | None = None
+    # the category column whose every label holds a full set of rows (a simulation run): a tile that does not use it shows one
+    case: str | None = None
     _index: dict[str, Column] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
@@ -140,6 +142,8 @@ class Dataset:
         if len(set(names)) != len(names):
             raise StoreError(f"dataset {self.id!r}: duplicate column names")
         self._index = {c.name: c for c in self.columns}
+        if self.case is not None and (self.case not in self._index or self._index[self.case].kind != "cat"):
+            raise StoreError(f"dataset {self.id!r}: case {self.case!r} is not one of its category columns")
         if self.kind == "grid":
             g = self.grid or {}
             if int(g.get("nx", 0)) * int(g.get("ny", 0)) != self.rows:
@@ -160,6 +164,7 @@ class Dataset:
                 "rows": self.rows, "grid": self.grid, "source": self.source,
                 # an imported file: dashboards record it, so it is read again when they open
                 **({"path": self.path} if self.source == "import" and self.path else {}),
+                **({"case": self.case} if self.case else {}),
                 "columns": [c.meta() for c in self.columns]}
 
     # ----------------------------------------------------------------- disk
@@ -181,7 +186,8 @@ class Dataset:
                 m["labels"] = c.labels or []
             cols.append(m)
         doc = {"format": FORMAT, "id": self.id, "name": self.name, "description": self.description,
-               "kind": self.kind, "rows": self.rows, "grid": self.grid, "source": self.source, "columns": cols}
+               "kind": self.kind, "rows": self.rows, "grid": self.grid, "source": self.source,
+               **({"case": self.case} if self.case else {}), "columns": cols}
         (out / "dataset.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
         return out
 
@@ -205,7 +211,7 @@ class Dataset:
                 raise StoreError(f"{folder}: column {m['name']!r} has {data.size} values, expected {rows}")
             cols.append(Column(m["name"], m["kind"], data, m.get("unit"), m.get("labels"), m.get("title")))
         return cls(doc["id"], doc.get("name") or doc["id"], cols, doc.get("description", ""), doc.get("kind", "table"),
-                   doc.get("grid"), doc.get("source", "sample"), str(folder))
+                   doc.get("grid"), doc.get("source", "sample"), str(folder), doc.get("case"))
 
 
 # --------------------------------------------------------------------- import

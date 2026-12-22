@@ -44,8 +44,11 @@ become Int32, with -1 for missing.
 `dataset_columns` are the minimum for plots.
 
 **Dataset meta** (`lib/data/types.ts` `DatasetMeta`): `{id, name, description, kind: table|grid,
-rows, grid, source, columns: [{name, title?, kind: num|cat|date, unit, labels, min, max}]}`. Dates
-are epoch ms. `title` is what people read; when the host gives none, `lib/data/names.ts` makes one from
+rows, grid, source, case?, columns: [{name, title?, kind: num|cat|date, unit, labels, min, max}]}`. Dates
+are epoch ms. Set `case` to the category column whose every label holds a full set of rows, such as the
+simulation run: a tile that does not use that column then shows one run (the first that the shared filters
+leave) and names it beside its title, so runs are never added together (`data.oneCase`, `Tile.svelte`;
+`peek` in the agent layer does the same). `title` is what people read; when the host gives none, `lib/data/names.ts` makes one from
 the name. Plot code writes `column.title` (or `label(column)`, with the unit) and uses `column.name`
 only as a key: fixed colours, calculated columns, agent operations and saved documents.
 

@@ -23,7 +23,7 @@ public sealed partial class Canvas
         string id = a.Str("dataset")!;
         var m = DatasetOf(id);
         var cols = ColumnsOf(id);
-        return new JsonObject
+        var about = new JsonObject
         {
             ["id"] = id, ["name"] = m["name"].Copy(), ["rows"] = m["rows"].Copy(), ["kind"] = m["kind"].Copy(), ["grid"] = m["grid"].Copy(), ["description"] = m["description"].Copy(),
             ["columns"] = Js.List(cols.Names.Select(n =>
@@ -35,6 +35,9 @@ public sealed partial class Canvas
                 return (JsonNode?)o;
             })),
         };
+        if (m.Str("case") is { } c && cols.Labels(c) is { Length: > 1 } cases)
+            about["case"] = $"every label of {Js.Show(c)} holds a full set of rows: a tile that does not use it shows {Js.Show(cases[0])} only";
+        return about;
     }
 
     private JsonNode ListPlots(JsonObject a)

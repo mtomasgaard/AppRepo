@@ -225,6 +225,21 @@ class DataStore {
     return where.filter((f) => cols.some((c) => c.name === f.col) || this.calc.some((d) => d.dataset === id && d.name === f.col));
   }
 
+  /**
+   * The filter that keeps a tile to one case (a simulation run) when it does not tell cases apart, so that runs are never added
+   * together: the first case the shared filters leave. None when a role or option names the case column, or the tile filters it.
+   */
+  oneCase(id: string | undefined, uses: unknown, where: Filter[] | undefined): Filter | null {
+    const m = id ? this.meta(id) : undefined;
+    const col = m?.case;
+    const labels = m?.columns.find((c) => c.name === col)?.labels;
+    if (!m || !col || !labels || labels.length < 2) return null;
+    if (where?.some((f) => f.col === col) || JSON.stringify(uses ?? null).includes(JSON.stringify(col))) return null;
+    const shared = this.filtersFor(m.id).flatMap((f) => (f.col === col && f.kind === 'set' ? [f.values] : []));
+    const left = labels.find((l) => shared.every((v) => v.includes(l)));
+    return left === undefined ? null : { col, kind: 'set', values: [left] };
+  }
+
   /** rows of `id` that pass the shared filters and a tile's own filters (`where`) */
   rowsWhere(id: string, where: Filter[] | undefined): Int32Array {
     const own = this.whereFor(id, where);
