@@ -10,7 +10,7 @@
   import type { GridCode, GridLayer } from '$lib/api/types.grid';
   import type { ModelingData, ModelingDescription, ModelingParams, ModelingPreview, SimBoxInfo } from '$lib/api/types.modeling';
   import type { ApiCallError } from '$lib/api/client';
-  import { chartTheme, sequential, withAlpha, type Interpolator } from '$lib/charts/colors';
+  import { chartTheme, lithoColor, propertyScale, sequential, withAlpha, type Interpolator } from '$lib/charts/colors';
   import { setupCanvas } from '$lib/charts/canvas';
   import { resize } from '$lib/charts/resize';
   import { fmt } from '$lib/charts/fmt';
@@ -69,8 +69,7 @@
   const scale = $derived.by<Scale | null>(() => {
     void ui.theme;
     if (ntgFromFacies) {
-      const seq = sequential('blue');
-      return { kind: 'net', palette: [seq(0.12), seq(0.85)], label: 'N/G from facies' };
+      return { kind: 'net', palette: [lithoColor('nonnet'), lithoColor('net')], label: 'N/G from facies' };
     }
     if (layerMode) {
       if (!layer) return null;
@@ -108,7 +107,7 @@
     let hi = range[1] ?? 1;
     const log = (logHint || !!info?.log) && lo > 0 && hi > 0;
     if (hi <= lo) hi = lo + (Math.abs(lo) || 1) * 0.01;
-    const interp = sequential('blue');
+    const interp = propertyScale(c ?? label);
     if (log && lo <= 0) lo = hi / 1000;
     return { kind: 'continuous', domain: [lo, hi], log, interp, palette: ramp(interp), label, unit: info?.unit ?? '' };
   }

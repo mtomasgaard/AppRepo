@@ -29,7 +29,7 @@
   import { ui } from '$lib/state/ui.svelte';
   import { marking, MAP_KEY, WELLS_KEY, type BrushMode } from '$lib/state/marking.svelte';
   import { maskByRuns, mergeRuns } from '$lib/link/runs';
-  import { chartTheme, codeColorAt, diverging, sequential, zoneColor, colouredZones } from '$lib/charts/colors';
+  import { chartTheme, codeColorIn, diverging, propertyScale, sequential, zoneColor, colouredZones } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import { resize } from '$lib/charts/resize';
   import Colorbar from '$lib/ui/Colorbar.svelte';
@@ -379,6 +379,15 @@
   // ---------------------------------------------------------------- surfaces
   const surfShow = $derived(bg === 'interp' && settings.algorithm === 'kriging' && surf.data?.std ? settings.show : 'estimate');
   const stdRange = $derived(surf.data?.std ? finiteRange(surf.data.std) : null);
+  const gridKey = $derived(
+    gridLayer.data?.stat === 'top' ? 'depth' : gridLayer.data?.stat === 'isochore' ? null : (grid?.properties.find((p) => p.name === gridLayer.data?.property)?.curve ?? gridLayer.data?.property ?? null),
+  );
+  /** the colour map of what the map shows: the curve's own (porosity, Sw, ...), N/G's, or the plain ramp (thickness) */
+  const mapScale = $derived(
+    propertyScale(
+      bg === 'grid' && gridLayer.data && !gridComparable ? gridKey : def.curve ? settings.curve : settings.variable === 'ntg' ? 'ntg' : /_depth$/.test(settings.variable) ? 'depth' : null,
+    ),
+  );
   /** the field drawn as the background raster, with its colour mapping */
   const field = $derived.by(() => {
     if (bg === 'interp' && surf.data) {
@@ -387,11 +396,11 @@
         const mx = stdRange[1] || 1;
         return { values: d.std, grid: d.grid, interp: sequential('orange'), toT: (v: number) => v / mx, lo: 0, hi: mx, isStd: true };
       }
-      return { values: d.estimate, grid: d.grid, interp: sequential('blue'), toT, lo: domain?.[0] ?? 0, hi: domain?.[1] ?? 1, isStd: false };
+      return { values: d.estimate, grid: d.grid, interp: mapScale, toT, lo: domain?.[0] ?? 0, hi: domain?.[1] ?? 1, isStd: false };
     }
     if (bg === 'trend' && trend.data) {
       const d = trend.data;
-      return { values: d.surface, grid: d.grid, interp: sequential('blue'), toT, lo: domain?.[0] ?? 0, hi: domain?.[1] ?? 1, isStd: false };
+      return { values: d.surface, grid: d.grid, interp: mapScale, toT, lo: domain?.[0] ?? 0, hi: domain?.[1] ?? 1, isStd: false };
     }
     return null;
   });
@@ -439,13 +448,13 @@
     let palette: string[];
     if (L.kind === 'discrete') {
       const codes = L.codes.map((c) => c.code);
-      palette = codes.map((_, i) => codeColorAt(i));
+      palette = codes.map((c) => codeColorIn(L.codes, c));
       for (let i = 0; i < L.n; i++) {
         const k = codes.indexOf(L.values[i]);
         color[i] = k < 0 ? 255 : k;
       }
     } else {
-      const seq = sequential('blue');
+      const seq = mapScale;
       palette = Array.from({ length: GRID_BINS }, (_, b) => seq((b + 0.5) / GRID_BINS));
       for (let i = 0; i < L.n; i++) {
         const v = L.values[i];
@@ -469,7 +478,7 @@
   const markersNeutral = $derived(bg === 'grid' && !!gridLayer.data && !gridComparable);
   const markers = $derived.by<Marker[]>(() => {
     const t = chartTheme();
-    const seq = sequential('blue');
+    const seq = mapScale;
     const div = diverging();
     return wellValues.filter((v) => Number.isFinite(v.x) && Number.isFinite(v.y)).map((v) => {
       let fill: string | null = null;
@@ -536,7 +545,7 @@
   /** curve values along the zone part of each path, coloured on the shared scale */
   const laterals = $derived.by<Lateral[]>(() => {
     if (!showAlongHole || !alongHole.data || markersNeutral) return [];
-    const seq = sequential('blue');
+    const seq = mapScale;
     return alongHole.data.wells
       .filter((w) => activeWells.has(w.name) && w.md.length > 1)
       .map((w) => {
@@ -738,7 +747,7 @@
       const d = surf.data;
       const est = sampleGrid(d.estimate, d.grid, origin, hit.wx, hit.wy);
       if (!Number.isFinite(est)) return null;
-      const rows: TipContent['rows'] = [{ label: 'estimate', value: fv(est), color: sequential('blue')(toT(est)), key: 'rect' }];
+      const rows: TipContent['rows'] = [{ label: 'estimate', value: fv(est), color: mapScale(toT(est)), key: 'rect' }];
       if (d.std) rows.push({ label: d.stdCalibrated === false ? 'kriging std (not calibrated)' : 'kriging std', value: fe(sampleGrid(d.std, d.grid, origin, hit.wx, hit.wy)) });
       return { title, subtitle: at, rows };
     }
@@ -746,7 +755,7 @@
       const d = trend.data;
       const est = sampleGrid(d.surface, d.grid, origin, hit.wx, hit.wy);
       if (!Number.isFinite(est)) return null;
-      return { title: `${title} trend`, subtitle: at, rows: [{ label: 'trend', value: fv(est), color: sequential('blue')(toT(est)), key: 'rect' }] };
+      return { title: `${title} trend`, subtitle: at, rows: [{ label: 'trend', value: fv(est), color: mapScale(toT(est)), key: 'rect' }] };
     }
     return null;
   }
@@ -921,7 +930,7 @@
 
       <div class="legend" bind:clientWidth={legendW} bind:clientHeight={legendH}>
         {#if colourbar && domain}
-          <Colorbar label={colourbar.unit ? `${colourbar.label} (${colourbar.unit})` : colourbar.label} domain={domain} interpolator={sequential('blue')}
+          <Colorbar label={colourbar.unit ? `${colourbar.label} (${colourbar.unit})` : colourbar.label} domain={domain} interpolator={mapScale}
             scale={logScale ? 'log' : 'linear'} length={170} format={shortFmt} />
         {/if}
         {#if residualMode}
@@ -932,19 +941,19 @@
         {/if}
         {#if bg === 'grid' && gridLayer.data?.kind === 'discrete'}
           <div class="keys">
-            {#each gridLayer.data.codes.slice(0, 8) as c, i (c.code)}
-              <span class="key"><span class="sw rect" style:background={codeColorAt(i)}></span>{c.name}</span>
+            {#each gridLayer.data.codes.slice(0, 8) as c (c.code)}
+              <span class="key"><span class="sw rect" style:background={codeColorIn(gridLayer.data.codes, c.code)}></span>{c.name}</span>
             {/each}
           </div>
         {/if}
         <div class="keys">
           {#if !short}
-            <span class="key"><span class="sw dot filled"></span>value</span>
+            <span class="key"><span class="sw dot" style:background={mapScale(0.55)}></span>value</span>
             <span class="key"><span class="sw dot hollow"></span>no value (see tooltip)</span>
           {/if}
           {#if hiddenWells.length}<span class="key note">{fmt.plural(hiddenWells.length, 'well')} outside the selected zones hidden</span>{/if}
           {#if anyExcluded}<span class="key"><span class="sw line excl"></span>excluded by data-quality filter</span>{/if}
-          {#if showAlongHole && laterals.length}<span class="key"><span class="sw line grad"></span>{settings.curve} along hole</span>{/if}
+          {#if showAlongHole && laterals.length}<span class="key"><span class="sw line grad" style:background="linear-gradient(to right, {mapScale(0.1)}, {mapScale(0.5)}, {mapScale(0.9)})"></span>{settings.curve} along hole</span>{/if}
           {#if markersNeutral}<span class="key note">markers not on the grid's scale</span>{/if}
         </div>
         {#if marking.active}
@@ -1133,9 +1142,6 @@
     height: 10px;
     border-radius: 50%;
   }
-  .sw.filled {
-    background: var(--seq-450);
-  }
   .sw.hollow {
     width: 7px;
     height: 7px;
@@ -1153,7 +1159,6 @@
   }
   .sw.line.grad {
     height: 4px;
-    background: linear-gradient(to right, var(--seq-200), var(--seq-650));
   }
   .sw.rect {
     width: 10px;

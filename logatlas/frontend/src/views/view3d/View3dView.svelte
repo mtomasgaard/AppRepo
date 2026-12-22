@@ -24,10 +24,12 @@
   import ZoneChips from '$lib/ui/ZoneChips.svelte';
   import { createMeshLoader } from './gridmesh.svelte';
   import {
-    codeColorAt,
+    codeColorIn,
     chartTheme,
     codeColor,
     colouredZones,
+    propertyMap,
+    propertyScale,
     sequential,
     withAlpha,
     zoneColorByCode,
@@ -243,21 +245,26 @@
     return [lo, gridProp.max];
   });
   /**
-   * Sequential ramps without their palest end: thin tubes in the lightest step vanish
-   * against the background. The Colorbar gets the same interpolator, so they agree.
+   * The property's colour map without its two extremes: thin tubes in the palest or darkest step
+   * vanish against the background. The Colorbar gets the same interpolator, so they agree.
    */
-  const trimmed = (f: Interpolator): Interpolator => (t) => f(0.15 + 0.85 * t);
-  const logInterp = $derived<Interpolator>(trimmed(sequential('blue')));
-  // a second, independent magnitude scale on screen gets the orange ramp
+  const trimmed = (f: Interpolator): Interpolator => (t) => f(0.08 + 0.86 * t);
+  const logInterp = $derived<Interpolator>(trimmed(propertyScale(curveName)));
+  // two scales on screen that would share one map: the grid's takes the amber ramp
+  const gridKey = $derived(gridProp ? (gridProp.curve ?? gridProp.name) : null);
   const gridInterp = $derived<Interpolator>(
-    trimmed(curveMode && curveInfo?.kind === 'continuous' && !sharedScale ? sequential('orange') : sequential('blue')),
+    trimmed(
+      curveMode && curveInfo?.kind === 'continuous' && !sharedScale && propertyMap(gridKey) === propertyMap(curveName)
+        ? sequential('orange')
+        : propertyScale(gridKey),
+    ),
   );
 
   function gridCodeCss(code: number): string {
     if (!gridProp) return theme.other;
     const linked = gridProp.curve ? project.curve(gridProp.curve) : undefined;
     if (linked?.kind === 'discrete' && linked.codes.some((c) => c.code === code)) return codeColor(linked.name, code);
-    return codeColorAt(gridProp.codes.findIndex((c) => c.code === code));
+    return codeColorIn(gridProp.codes, code);
   }
 
   // ------------------------------------------------------------- geometry data
@@ -870,7 +877,10 @@
       Y0: sy(f, extent.ymin), Y1: sy(f, extent.ymax),
       Zt: sz(f, extent.ztop), Zb: sz(f, extent.zbase),
     };
-    const c = core ?? extent;
+    // the camera frames the whole box, so its axes stay on screen, unless far-off wells make it much
+    // wider than the part of interest
+    const span = (e: { xmin: number; xmax: number; ymin: number; ymax: number }) => Math.max(e.xmax - e.xmin, e.ymax - e.ymin);
+    const c = core && span(extent) > 1.6 * span(core) ? core : extent;
     scene.setBox(
       new THREE.Box3(new THREE.Vector3(box.X0, box.Y0, box.Zb), new THREE.Vector3(box.X1, box.Y1, box.Zt)),
       new THREE.Box3(
@@ -1211,6 +1221,10 @@
       g.font = `${bold ? 600 : 400} 12px ${theme.fontFamily}`;
       g.fillStyle = color;
       g.textAlign = 'center';
+      g.strokeStyle = theme.surface;
+      g.lineWidth = 3;
+      g.lineJoin = 'round';
+      g.strokeText(l.text + (l.more ? ` +${l.more}` : ''), l.x + l.w / 2, l.y + l.h / 2);
       g.fillText(l.text + (l.more ? ` +${l.more}` : ''), l.x + l.w / 2, l.y + l.h / 2);
     };
     for (const l of axisLabels.ticks) draw(l, false, theme.ink2);
@@ -1531,6 +1545,8 @@
     text-align: center;
     color: var(--ink-2);
     white-space: nowrap;
+    /* readable where the label falls on a surface or the grid */
+    text-shadow: 0 0 2px var(--surface), 0 0 2px var(--surface), 0 0 3px var(--surface), 0 0 4px var(--surface);
   }
   .axis-title {
     font-weight: 600;

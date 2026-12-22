@@ -1,11 +1,11 @@
 <!--
   Grid preview on canvas: a K layer in map view (equal x / y scale, like the Map view's grid
   layers) or an I / J section as a depth section (distance along the slice vs TVDSS) with the
-  contacts drawn as lines. Values coloured on a one-hue sequential scale with a colour bar.
+  contacts drawn as lines. Values coloured by the property's own colour map, with a colour bar.
 -->
 <script lang="ts">
   import type { SatGridPreview } from '$lib/api/types.saturation';
-  import { chartTheme, colorLUT, sequential } from '$lib/charts/colors';
+  import { chartTheme, colorLUT, propertyScale } from '$lib/charts/colors';
   import { setupCanvas } from '$lib/charts/canvas';
   import { fmt } from '$lib/charts/fmt';
   import Colorbar from '$lib/ui/Colorbar.svelte';
@@ -15,18 +15,21 @@
     data: SatGridPreview;
     domain: [number, number];
     label: string;
+    /** key of the property (sw, so, height ...): picks the colour map */
+    property: string;
     unit: string;
     contacts: { kind: 'fwl' | 'owc' | 'goc'; depth: number; label: string }[];
     height?: number;
     stale?: boolean;
   }
-  let { data, domain, label, unit, contacts, height = 420, stale = false }: Props = $props();
+  let { data, domain, label, property, unit, contacts, height = 420, stale = false }: Props = $props();
 
   let width = $state(0);
   let canvas = $state<HTMLCanvasElement>();
   let hover = $state<{ i: number; x: number; y: number } | null>(null);
   const M = $derived(data.kind === 'section' ? { l: 58, r: 96, t: 10, b: 34 } : { l: 8, r: 8, t: 8, b: 8 });
-  const lut = $derived(colorLUT(sequential()));
+  const interp = $derived(propertyScale(property));
+  const lut = $derived(colorLUT(interp));
 
   const geo = $derived.by(() => {
     const q = data.quads;
@@ -94,7 +97,7 @@
       for (const c of contacts) {
         const y = py(c.depth);
         if (y < M.t || y > M.t + geo.ih) continue;
-        ctx.strokeStyle = c.kind === 'fwl' ? t.ink : c.kind === 'owc' ? t.cat[0] : t.cat[7];
+        ctx.strokeStyle = c.kind === 'fwl' ? t.ink : c.kind === 'owc' ? t.fluid.water : t.fluid.gas;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(M.l, Math.round(y) + 0.5);
@@ -148,7 +151,7 @@
   <Tooltip open={!!tip} x={hover?.x} y={hover?.y} title={tip?.title} rows={tip?.rows ?? []} />
 </div>
 <div class="foot">
-  <Colorbar {domain} interpolator={sequential()} label={label} {unit} length={200} />
+  <Colorbar {domain} interpolator={interp} label={label} {unit} length={200} />
 </div>
 
 <style>

@@ -3,13 +3,13 @@
  * code order (the same colour as in the log viewer and Grid QC), populations are drawn in inks.
  */
 import type { GridCode } from '$lib/api/types.grid';
-import { chartTheme, codeColor, codeColorAt } from '$lib/charts/colors';
+import { chartTheme, codeColor, codeColorIn } from '$lib/charts/colors';
 import { project } from '$lib/state/project.svelte';
 
-/** Colour of a facies code: by the linked log curve's codes when known, else by position in `codes`. */
+/** Colour of a facies code: by the linked log curve's codes when known, else by the names in `codes`. */
 export function faciesColor(curve: string | null | undefined, codes: GridCode[], code: number): string {
   if (curve && project.curve(curve)?.codes.some((c) => c.code === code)) return codeColor(curve, code);
-  return codeColorAt(codes.findIndex((c) => c.code === code));
+  return codeColorIn(codes, code);
 }
 
 /** Populations of the distribution QC: same slots and names as Grid QC (logs, blocked, model). */

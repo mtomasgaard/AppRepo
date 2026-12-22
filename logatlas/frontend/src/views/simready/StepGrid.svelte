@@ -222,7 +222,7 @@
       {:else if preview.error}
         <ErrorNotice error={preview.error} compact onretry={preview.refetch} />
       {:else if preview.data}
-        <GridPreviewCanvas data={preview.data} {domain} label={OUT[output].label} unit={OUT[output].unit} contacts={contactLines} stale={preview.loading} />
+        <GridPreviewCanvas data={preview.data} {domain} label={OUT[output].label} property={output} unit={OUT[output].unit} contacts={contactLines} stale={preview.loading} />
       {:else}
         <div class="ph"><LoadingVeil show={true} /></div>
       {/if}

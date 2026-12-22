@@ -88,7 +88,7 @@
   });
 
   function lineColor(kind: ContactLine['kind']) {
-    return kind === 'fwl' ? t.ink : kind === 'owc' ? t.cat[0] : t.cat[7];
+    return kind === 'fwl' ? t.ink : kind === 'owc' ? t.fluid.water : t.fluid.gas;
   }
   const LABEL = { fwl: 'FWL', owc: 'OWC', goc: 'GOC' } as const;
 

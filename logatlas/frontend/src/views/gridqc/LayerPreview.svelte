@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
   import type { GridLayer, GridPropertyInfo, GridSummary } from '$lib/api/types.grid';
-  import { chartTheme, codeColor, codeColorAt, colorLUT, sequential } from '$lib/charts/colors';
+  import { chartTheme, codeColor, codeColorIn, colorLUT, propertyScale } from '$lib/charts/colors';
   import { setupCanvas } from '$lib/charts/canvas';
   import { fmt } from '$lib/charts/fmt';
   import { ui } from '$lib/state/ui.svelte';
@@ -31,10 +31,11 @@
   const discrete = $derived(layer.kind === 'discrete');
   // stable colour domain: the property's range over the whole grid
   const domain = $derived<[number, number]>([prop.min ?? 0, prop.max ?? 1]);
-  const lut = $derived(colorLUT(sequential()));
+  const interp = $derived(propertyScale(prop.curve ?? layer.property));
+  const lut = $derived(colorLUT(interp));
   function codeFill(code: number): string {
     if (prop.curve) return codeColor(prop.curve, code);
-    return codeColorAt(prop.codes.findIndex((c) => c.code === code));
+    return codeColorIn(prop.codes, code);
   }
 
   // equal-scale fit of the grid bounds (offsets from origin)
@@ -171,7 +172,7 @@
   {#if discrete}
     <Legend items={legendItems} />
   {:else}
-    <Colorbar domain={domain} interpolator={sequential()} label={layer.property ?? ''} length={160} />
+    <Colorbar domain={domain} interpolator={interp} label={layer.property ?? ''} length={160} />
   {/if}
 </div>
 

@@ -6,7 +6,7 @@
 <script lang="ts">
   import { call, toApiError, type ApiCallError } from '$lib/api/client';
   import type { GridCode, GridLayer } from '$lib/api/types.grid';
-  import { chartTheme, sequential } from '$lib/charts/colors';
+  import { chartTheme, propertyScale, sequential } from '$lib/charts/colors';
   import { setupCanvas } from '$lib/charts/canvas';
   import { fmt } from '$lib/charts/fmt';
   import { ui } from '$lib/state/ui.svelte';
@@ -26,10 +26,12 @@
     items: Item[];
     k: number;
     unit?: string;
+    /** curve the shared maps show: picks their colour map */
+    property?: string | null;
     codeColor?: (codes: GridCode[], code: number) => string;
     height?: number;
   }
-  let { items, k, unit = '', codeColor, height = 150 }: Props = $props();
+  let { items, k, unit = '', property = null, codeColor, height = 150 }: Props = $props();
 
   let layers = $state.raw<Record<string, GridLayer>>({});
   let error = $state.raw<ApiCallError | null>(null);
@@ -72,7 +74,8 @@
   $effect(() => {
     void ui.theme;
     const t = chartTheme();
-    const blue = sequential('blue');
+    const blue = propertyScale(property);
+    const prob = sequential();
     const orange = sequential('orange');
     const NB = 48;
     const pal = (f: (x: number) => string) => Array.from({ length: NB }, (_, b) => f((b + 0.5) / NB));
@@ -101,7 +104,7 @@
         }
       } else {
         const [a, b] = it.scale === 'shared' ? shared : it.scale === 'prob' ? [0, 1] : [0, ownMax];
-        palette = pal(it.scale === 'own' ? orange : blue);
+        palette = pal(it.scale === 'own' ? orange : it.scale === 'prob' ? prob : blue);
         for (let j = 0; j < l.n; j++) {
           const x = l.values[j];
           ci[j] = Number.isFinite(x) ? Math.max(0, Math.min(NB - 1, Math.floor(((x - a) / (b - a || 1)) * NB))) : 255;
@@ -129,13 +132,13 @@
   </div>
   <div class="bars">
     {#if items.some((i) => i.scale === 'shared')}
-      <Colorbar domain={shared} interpolator={sequential('blue')} label={items.filter((i) => i.scale === 'shared').map((i) => i.label).join(' / ')} {unit} length={150} />
+      <Colorbar domain={shared} interpolator={propertyScale(property)} label={items.filter((i) => i.scale === 'shared').map((i) => i.label).join(' / ')} {unit} length={150} />
     {/if}
     {#if items.some((i) => i.scale === 'own')}
       <Colorbar domain={[0, ownMax]} interpolator={sequential('orange')} label="Std" {unit} length={120} />
     {/if}
     {#if items.some((i) => i.scale === 'prob')}
-      <Colorbar domain={[0, 1]} interpolator={sequential('blue')} label="Probability" length={120} format={(v) => fmt.pct(v)} />
+      <Colorbar domain={[0, 1]} interpolator={sequential()} label="Probability" length={120} format={(v) => fmt.pct(v)} />
     {/if}
     {#if codeItems.length}<Legend items={codeItems} />{/if}
   </div>

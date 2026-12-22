@@ -128,21 +128,21 @@
         <div class="scale-row"><span class="muted">{missing ? 'not logged' : 'discrete codes'}</span></div>
       {:else}
         <div class="name-row">
-          <svg class="key" width="18" height="6" aria-hidden="true">
-            <line
-              x1="1"
-              x2="17"
-              y1="3"
-              y2="3"
-              stroke={curveColor(ci ?? tc.curve)}
-              stroke-width="2"
-              stroke-dasharray={i > 0 && sameScale(track.curves[0], tc) ? '4 2' : undefined}
-            />
-          </svg>
           <span class="cname">{tc.curve}</span>
           {#if ci?.unit}<span class="unit" title={ci.unit}>{shortUnit(ci.unit)}</span>{/if}
           {#if cutoffCurves.has(tc.curve)}<span class="badge" title="A global-filter cutoff applies to this curve (dashed line)">cut</span>{/if}
         </div>
+        <svg class="key" width="100%" height="4" aria-hidden="true">
+          <line
+            x1="0"
+            x2="100%"
+            y1="2"
+            y2="2"
+            stroke={curveColor(ci ?? tc.curve)}
+            stroke-width="2"
+            stroke-dasharray={i > 0 && sameScale(track.curves[0], tc) ? '5 2' : undefined}
+          />
+        </svg>
         <div class="scale-row num">
           {#if missing}
             <span class="muted wide" title="This curve is not logged in the selected well">not logged</span>
@@ -273,22 +273,22 @@
     background: var(--surface-hover);
   }
   .curve {
-    border-bottom: 1px solid var(--grid);
-    padding-bottom: 2px;
+    padding-bottom: 1px;
   }
   .curve.missing {
     opacity: 0.6;
   }
   .name-row {
     display: flex;
-    align-items: center;
+    align-items: baseline;
+    justify-content: center;
     gap: 4px;
     min-width: 0;
     font-size: var(--fs-sm);
     line-height: 16px;
   }
   .key {
-    flex: none;
+    display: block;
   }
   .cname {
     font-weight: 600;
@@ -311,7 +311,6 @@
     white-space: nowrap;
   }
   .badge {
-    margin-left: auto;
     padding: 0 4px;
     border: 1px dashed var(--ink-2);
     border-radius: 3px;
@@ -354,7 +353,7 @@
     font-size: var(--fs-xs);
   }
   .xover i {
-    background: color-mix(in srgb, var(--cat-4) 45%, transparent);
+    background: color-mix(in srgb, #e0a800 55%, transparent);
   }
   .edit {
     position: absolute;

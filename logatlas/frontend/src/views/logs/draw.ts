@@ -5,7 +5,8 @@
  */
 import type { CurveInfo, TopInfo, ZoneInterval } from '$lib/api/types';
 import { crisp, strokeGappedLine } from '$lib/charts/canvas';
-import { codeColor, curveColor, labelHalo, labelInk, withAlpha, type ChartTheme } from '$lib/charts/colors';
+import { interpolateLab } from 'd3-interpolate';
+import { codeColor, curveColor, labelHalo, lithoColor, labelInk, withAlpha, type ChartTheme } from '$lib/charts/colors';
 import { fmt } from '$lib/charts/fmt';
 import type { DepthMap } from './axis';
 import { GEOMETRY_ID, gridFractions, valueToFrac, type Track, type TrackCurve } from './tracks';
@@ -536,7 +537,7 @@ export function drawCurveTrack(
   const xsAll = placed.map(xsOf);
   const finite = (xs: Float32Array) => (i: number) => Number.isFinite(xs[i]) && Number.isFinite(ys[i]);
 
-  // density-neutron crossover: shade where density plots left of neutron
+  // density-neutron crossover: shade between the two curves, by which one plots left
   if (pt.track.crossover) {
     const di = placed.findIndex((c) => curveInfo(c.tc.curve)?.family === 'density');
     const ni = placed.findIndex((c) => curveInfo(c.tc.curve)?.family === 'neutron');
@@ -545,15 +546,20 @@ export function drawCurveTrack(
       const xn = xsAll[ni];
       const both = (i: number) => finite(xd)(i) && finite(xn)(i);
       const rs = runs(n, both);
-      ctx.save();
-      ctx.beginPath();
-      for (const [a, b] of rs) polygonToEdge(ctx, xn, ys, a, b, pt.x - 1);
-      ctx.clip();
-      ctx.beginPath();
-      for (const [a, b] of rs) polygonToEdge(ctx, xd, ys, a, b, pt.x + pt.w + 1);
-      ctx.fillStyle = withAlpha(t.cat[3], 0.32);
-      ctx.fill();
-      ctx.restore();
+      const shade = (left: Float32Array, right: Float32Array, color: string) => {
+        ctx.save();
+        ctx.beginPath();
+        for (const [a, b] of rs) polygonToEdge(ctx, right, ys, a, b, pt.x - 1);
+        ctx.clip();
+        ctx.beginPath();
+        for (const [a, b] of rs) polygonToEdge(ctx, left, ys, a, b, pt.x + pt.w + 1);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.restore();
+      };
+      // density left of neutron: clean reservoir or gas, sand yellow; the other way: shaly, grey-green
+      shade(xd, xn, withAlpha(lithoColor('sand'), 0.55));
+      shade(xn, xd, withAlpha(lithoColor('shale'), 0.28));
     }
   }
 
@@ -562,6 +568,7 @@ export function drawCurveTrack(
     const { tc } = c;
     if (tc.fill === 'none') return;
     const xs = xsAll[k];
+    if (tc.fill === 'auto') return conventionFill(ctx, pt, c, xs, ys, data, t, curveInfo);
     const rs = runs(n, finite(xs));
     ctx.save();
     if (tc.fill === 'cutLow' || tc.fill === 'cutHigh') {
@@ -596,6 +603,85 @@ export function drawCurveTrack(
     strokeGappedLine(ctx, n, (i) => xs[i], (i) => ys[i]);
     ctx.setLineDash([]);
   });
+}
+
+/** Fill by the curve family's composite-log convention (FillMode 'auto'). */
+function conventionFill(
+  ctx: CanvasRenderingContext2D,
+  pt: PlacedTrack,
+  c: { tc: TrackCurve; v: Float32Array; f: (v: number) => number; color: string },
+  xs: Float32Array,
+  ys: Float32Array,
+  data: LogArrays,
+  t: ChartTheme,
+  curveInfo: (name: string) => CurveInfo | undefined,
+) {
+  const n = ys.length;
+  const family = curveInfo(c.tc.curve)?.family;
+  const ok = (i: number) => Number.isFinite(xs[i]) && Number.isFinite(ys[i]);
+  /** area between two x per row, over the runs where both exist */
+  const between = (x0: (i: number) => number, x1: (i: number) => number, color: string) => {
+    ctx.beginPath();
+    for (const [a, b] of runs(n, (i) => ok(i) && Number.isFinite(x0(i)) && Number.isFinite(x1(i)))) {
+      for (let i = a; i <= b; i++) i === a ? ctx.moveTo(x0(i), ys[i]) : ctx.lineTo(x0(i), ys[i]);
+      for (let i = b; i >= a; i--) ctx.lineTo(x1(i), ys[i]);
+      ctx.closePath();
+    }
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
+  const at = (v: number) => {
+    const x = pt.x + Math.max(-0.01, Math.min(1.01, c.f(v))) * pt.w;
+    return () => x;
+  };
+  const x = (i: number) => xs[i];
+  if (family === 'gr') {
+    // left edge to the curve, sand yellow at the clean end to shale grey-green at the shaly end
+    const NB = 12;
+    const mix = interpolateLab(lithoColor('sand'), lithoColor('shale'));
+    const lo = Math.min(c.tc.left, c.tc.right);
+    const span = Math.abs(c.tc.right - c.tc.left) || 1;
+    const bin = (i: number) => Math.max(0, Math.min(NB - 1, Math.floor(((c.v[i] - lo) / span) * NB)));
+    const paths = Array.from({ length: NB }, () => new Path2D());
+    for (const [a, b] of runs(n, ok)) {
+      for (let i = a; i <= b; ) {
+        const k = bin(i);
+        let j = i;
+        while (j < b && bin(j + 1) === k) j++;
+        const top = i > a ? (ys[i - 1] + ys[i]) / 2 : ys[i];
+        const bot = j < b ? (ys[j] + ys[j + 1]) / 2 : ys[j];
+        const p = paths[k];
+        p.moveTo(pt.x, top);
+        p.lineTo(i > a ? (xs[i - 1] + xs[i]) / 2 : xs[i], top);
+        for (let q = i; q <= j; q++) p.lineTo(xs[q], ys[q]);
+        p.lineTo(j < b ? (xs[j] + xs[j + 1]) / 2 : xs[j], bot);
+        p.lineTo(pt.x, bot);
+        p.closePath();
+        i = j + 1;
+      }
+    }
+    paths.forEach((p, k) => {
+      ctx.fillStyle = withAlpha(mix(k / (NB - 1)), 0.55);
+      ctx.fill(p);
+    });
+  } else if (family === 'vsh') {
+    between(at(0), x, withAlpha(lithoColor('shale'), 0.45));
+    between(x, at(1), withAlpha(lithoColor('sand'), 0.28));
+  } else if (family === 'porosity') {
+    // the pore space: water (bulk volume water, porosity x Sw) next to the matrix, hydrocarbon above it
+    const swName = Object.keys(data.curves).find((k) => curveInfo(k)?.family === 'sw');
+    const sw = swName ? data.curves[swName] : null;
+    const zero = at(0);
+    if (sw) {
+      const bvw = (i: number) => pt.x + c.f(c.v[i] * Math.min(1, Math.max(0, sw[i]))) * pt.w;
+      between(x, bvw, withAlpha(t.fluid.oil, 0.42));
+      between(bvw, zero, withAlpha(t.fluid.water, 0.28));
+      between(x, (i) => (Number.isFinite(sw[i]) ? NaN : zero()), withAlpha(t.ink2, 0.14));
+    } else between(x, zero, withAlpha(t.ink2, 0.14));
+  } else if (family === 'sw') {
+    between(at(1), x, withAlpha(t.fluid.oil, 0.42));
+    between(x, at(0), withAlpha(t.fluid.water, 0.2));
+  } else between(at(c.tc.left), x, withAlpha(c.color, 0.16));
 }
 
 /** Curves sharing a scale in one track are told apart by dash (the second and third are dashed). */

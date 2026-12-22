@@ -470,7 +470,7 @@
     if (grid) drawGrid(ctx, v, grid);
 
     // contour lines (their labels go on last, clear of wells and well labels)
-    if (contours.length) drawContourLines(ctx, v, t.ink);
+    if (contours.length) drawContourLines(ctx, v, t.ink, t.surface);
 
     // grid outline
     if (gridOutline.length) {
@@ -967,9 +967,7 @@
     });
   }
 
-  function drawContourLines(ctx: CanvasRenderingContext2D, v: View, ink: string) {
-    ctx.strokeStyle = withAlpha(ink, 0.38);
-    ctx.lineWidth = 0.75;
+  function drawContourLines(ctx: CanvasRenderingContext2D, v: View, ink: string, surface: string) {
     ctx.beginPath();
     for (const c of contours) {
       const s = c.segs;
@@ -978,6 +976,12 @@
         ctx.lineTo(toX(v, s[i + 2]), toY(v, s[i + 3]));
       }
     }
+    // a faint halo first: the line reads on the dark and on the pale end of the colour map
+    ctx.strokeStyle = withAlpha(surface, 0.3);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.strokeStyle = withAlpha(ink, 0.5);
+    ctx.lineWidth = 0.75;
     ctx.stroke();
   }
 

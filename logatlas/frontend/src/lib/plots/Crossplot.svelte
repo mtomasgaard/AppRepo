@@ -19,7 +19,7 @@
   import type { MarkClause } from '$lib/api/types.marking';
   import type { CrossplotResult } from '$lib/api/types.stats';
   import { setupCanvas } from '$lib/charts/canvas';
-  import { chartTheme, codeColor, colorLUT, sequential, withAlpha, zoneColorByCode } from '$lib/charts/colors';
+  import { chartTheme, codeColor, colorLUT, propertyScale, sequential, withAlpha, zoneColorByCode } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import { inRuns } from '$lib/link/runs';
   import { brushMode, marking, xyKey, type BrushMode, type LiveBrush } from '$lib/state/marking.svelte';
@@ -111,7 +111,7 @@
       for (let i = 0; i < n; i++) idx[i] = map.get(vals[i]) ?? missing;
       return { idx, palette };
     }
-    const interp = sequential();
+    const interp = propertyScale(c.name);
     for (let k = 0; k < NBIN; k++) palette.push(interp(k / (NBIN - 1)));
     palette.push(theme.other);
     const [lo, hi] = contDomain ?? [0, 1];

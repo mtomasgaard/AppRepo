@@ -136,7 +136,7 @@
           }),
           Plot.lineX(bins.filter((b) => b.mean != null), { y: 'centre', x: 'mean', stroke: color, strokeWidth: 2, curve: 'step' }),
           Plot.lineX(lines.linear, { x: 'v', y: 'z', stroke: ctx.theme.cat[1], strokeWidth: 2, clip: true }),
-          Plot.lineX(lines.exponential, { x: 'v', y: 'z', stroke: ctx.theme.cat[6], strokeWidth: 2, clip: true }),
+          Plot.lineX(lines.exponential, { x: 'v', y: 'z', stroke: ctx.theme.cat[2], strokeWidth: 2, clip: true }),
           Plot.dot(wellPts, {
             x: 'mean',
             y: 'tvdss',
@@ -163,7 +163,7 @@
         items={[
           { label: 'Binned mean', color },
           ...(lines.linear.length ? [{ label: 'Linear fit', color: 'var(--cat-2)' }] : []),
-          ...(lines.exponential.length ? [{ label: 'Exponential fit', color: 'var(--cat-7)' }] : []),
+          ...(lines.exponential.length ? [{ label: 'Exponential fit', color: 'var(--cat-3)' }] : []),
         ]}
       />
       <span class="key"><i class="band" style:background={withAlpha(color, 0.2)}></i>P10 – P90</span>

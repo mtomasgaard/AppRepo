@@ -86,7 +86,7 @@
     if (!data?.facies) return [];
     const zone = distSource === 'zone' && runMatches && run?.facies;
     return [
-      { label: 'Wells (declustered)', color: popColor('blocked'), values: data.facies.declusteredFraction },
+      { label: 'Wells (declustered)', color: t.ink3, values: data.facies.declusteredFraction },
       zone
         ? { label: 'Target (zone)', color: t.ink2, values: run!.facies!.targetFraction }
         : { label: `Target (K ${preview?.axis === 'k' ? preview.index : '–'})`, color: t.ink2, values: preview?.axis === 'k' ? (preview.fractions?.target ?? null) : null },
@@ -461,7 +461,7 @@
             {/if}
           </div>
           {#if sliceIndex !== null && modeling.axis === 'k'}
-            <SummaryMaps items={summaryItems} k={sliceIndex} {unit} height={H - 50} codeColor={(codes, code) => faciesColor(job?.curve, codes, code)} />
+            <SummaryMaps items={summaryItems} k={sliceIndex} {unit} property={job?.curve} height={H - 50} codeColor={(codes, code) => faciesColor(job?.curve, codes, code)} />
           {:else}
             <p class="hint">Switch the canvas to a K layer to see the summary maps.</p>
           {/if}

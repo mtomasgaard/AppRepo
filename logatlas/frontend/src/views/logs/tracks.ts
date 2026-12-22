@@ -10,10 +10,13 @@ import type { CurveInfo } from '$lib/api/types';
 /**
  * Area fill of one curve:
  *  left / right   between the curve and the left / right track edge
+ *  auto           by the curve's family, the composite-log convention: GR sand yellow to shale
+ *                 grey-green by value, Vsh shale and sand, porosity split into water (φ·Sw) and
+ *                 hydrocarbon, Sw hydrocarbon and water
  *  cutLow / cutHigh  between the curve and a cutoff value, where the curve is below / above it
  *                 (e.g. GR below the sand line)
  */
-export type FillMode = 'none' | 'left' | 'right' | 'cutLow' | 'cutHigh';
+export type FillMode = 'auto' | 'none' | 'left' | 'right' | 'cutLow' | 'cutHigh';
 
 export interface TrackCurve {
   curve: string;
@@ -45,6 +48,9 @@ export const MIN_TRACK_W = 96;
 let seq = 0;
 export const trackId = () => `t${Date.now().toString(36)}${(seq++).toString(36)}`;
 
+/** Families with a conventional fill of their own. */
+export const AUTO_FILL = new Set(['gr', 'vsh', 'porosity', 'sw']);
+
 /** Default scale of a curve, from the curve's display hints with petrophysical conventions. */
 export function defaultCurve(info: CurveInfo): TrackCurve {
   const log = info.scale === 'log';
@@ -61,7 +67,7 @@ export function defaultCurve(info: CurveInfo): TrackCurve {
     lo = info.min;
     hi = info.max;
   }
-  const tc: TrackCurve = { curve: info.name, left: lo, right: hi, log, fill: 'none', cut: null };
+  const tc: TrackCurve = { curve: info.name, left: lo, right: hi, log, fill: AUTO_FILL.has(info.family) ? 'auto' : 'none', cut: null };
   // Conventions: porosity and neutron increase to the left; Sw is shown 1 -> 0 so that the
   // area between the left edge and the curve is the hydrocarbon fraction (1 - Sw).
   if (info.family === 'porosity' || info.family === 'neutron' || info.family === 'sw') {
@@ -103,8 +109,6 @@ export function autoLayout(curves: CurveInfo[]): Track[] {
     // One scale per track: further members borrow the first member's scale.
     const first = defaultCurve(members[0]);
     const tc = members.slice(0, 3).map((c, i) => (i === 0 ? first : { ...first, curve: c.name, fill: 'none' as FillMode }));
-    if (g.key === 'sw') tc[0].fill = 'left';
-    if (g.key === 'porosity') tc[0].fill = 'right';
     tracks.push({ id: trackId(), kind: 'curves', curves: tc, crossover: false, weight: 1 });
   }
   for (const c of curves.filter((c) => c.kind === 'discrete')) {
@@ -160,6 +164,7 @@ export function gridFractions(tc: TrackCurve | undefined): { major: number[]; mi
 }
 
 export const FILL_LABEL: Record<FillMode, string> = {
+  auto: 'By convention',
   none: 'No fill',
   left: 'To left edge',
   right: 'To right edge',

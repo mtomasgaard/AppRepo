@@ -1,7 +1,7 @@
 /*
  * LogAtlas design tokens + base styles.
  *
- * Colour values are the data-viz reference palette (palette.md). Light is the
+ * Colour values: the Basin palette and warm neutrals (as DashAtlas and SimAtlas), fluid colours by meaning. Light is the
  * default; dark applies when the OS prefers it (unless the user stamped
  * data-theme="light") or when <html data-theme="dark">. Everything else in the
  * app - components, charts, canvases - reads these custom properties (charts via
@@ -13,38 +13,48 @@
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   /* surfaces + ink */
-  --page: #f9f9f9;
+  --page: #f6f5f1;
   --surface: #ffffff;
-  --surface-2: #f4f4f4; /* inset wells: table header, segmented track, inputs */
-  --surface-hover: rgba(11, 11, 11, 0.04);
-  --surface-active: rgba(11, 11, 11, 0.07);
-  --ink: #191919;
-  --ink-2: #666666;
-  --ink-3: #8a8a8a; /* placeholders and disabled only - never for content */
-  --border: rgba(11, 11, 11, 0.1);
-  --border-strong: rgba(11, 11, 11, 0.2);
-  --grid: #e7e7e7;
-  --axis: #c2c2c2;
-  --accent: #257de0; /* UI accent: selection, focus, active nav */
-  --accent-ink: #1b64be; /* accent used as text (links, active labels) */
-  --accent-wash: rgba(37, 125, 224, 0.1);
+  --surface-2: #f3f1ec; /* inset wells: table header, segmented track, inputs */
+  --surface-hover: rgba(60, 45, 20, 0.045);
+  --surface-active: rgba(60, 45, 20, 0.08);
+  --ink: #1d1b18;
+  --ink-2: #5f5a52;
+  --ink-3: #8c857a; /* placeholders and disabled only - never for content */
+  --border: rgba(60, 45, 20, 0.11);
+  --border-strong: rgba(60, 45, 20, 0.2);
+  --grid: #efebe5;
+  --axis: #cbc4b7;
+  --accent: #08799b; /* UI accent: selection, focus, active nav */
+  --accent-ink: #06637f; /* accent used as text (links, active labels) */
+  --accent-wash: rgba(8, 121, 155, 0.1);
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
   --success-ink: #006c10;
   --on-fill: #ffffff; /* label inside a categorical/status fill */
   --on-fill-dark: #0b0b0b;
   --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
-  --veil: rgba(249, 249, 249, 0.6);
+  --veil: rgba(246, 245, 241, 0.6);
 
-  /* categorical slots - fixed order, never more than 8 */
-  --cat-1: #257de0; /* blue */
-  --cat-2: #f47230; /* orange */
-  --cat-3: #00b894; /* aqua */
-  --cat-4: #f2a600; /* yellow */
-  --cat-5: #ee7fac; /* magenta */
-  --cat-6: #008a17; /* green */
-  --cat-7: #6a4ce2; /* violet */
-  --cat-8: #ec4647; /* red */
-  --cat-other: #a3a3a3; /* neutral "other" (folded tail, non-focus zones) */
+  /* categorical slots (Basin) - fixed order, never more than 8; validated with the dataviz checks */
+  --cat-1: #08799b; /* petrol */
+  --cat-2: #e2762a; /* amber */
+  --cat-3: #6a4bd4; /* indigo */
+  --cat-4: #4c9a2a; /* moss */
+  --cat-5: #c2478f; /* berry */
+  --cat-6: #c79a00; /* ochre */
+  --cat-7: #2d8fd9; /* sky */
+  --cat-8: #c0412f; /* brick */
+  --cat-other: #b3ada3; /* neutral "other" (folded tail, non-focus zones) */
+
+  /*
+   * fluid colours by meaning (never a palette slot): oil green, water blue, gas red, water
+   * injection light blue, gas injection = gas. Used for phase rates and well symbols.
+   */
+  --fl-oil: #1f6b2a;
+  --fl-water: #2a6fd6;
+  --fl-gas: #f0614f;
+  --fl-inj: #5aa9e6;
+  --fl-liquid: #8a8f96;
 
   /*
    * marking (linked views): the "marker pen" for brush shapes, casings, bands and flags -
@@ -54,11 +64,11 @@
   --mark: #901674;
   --mark-wash: rgba(144, 22, 116, 0.12);
 
-  /* sequential blue ramp (100 = near zero) */
-  --seq-100: #cce3fd; --seq-150: #b6d5f8; --seq-200: #9dc8f7; --seq-250: #84b9f3;
-  --seq-300: #6aabf1; --seq-350: #519ced; --seq-400: #338ced; --seq-450: #257de0;
-  --seq-500: #2370cd; --seq-550: #1b64be; --seq-600: #1757ac; --seq-650: #0f4a96;
-  --seq-700: #0e3d7e;
+  /* sequential petrol ramp, the accent's hue (100 = near zero): counts, densities, probabilities */
+  --seq-100: #c4e9fb; --seq-150: #abdbf2; --seq-200: #92cde9; --seq-250: #79bfde;
+  --seq-300: #61b1d3; --seq-350: #4aa2c6; --seq-400: #3494b8; --seq-450: #1e86a9;
+  --seq-500: #077799; --seq-550: #006988; --seq-600: #005b76; --seq-650: #024d63;
+  --seq-700: #0a3f51;
 
   /* diverging blue <-> red, neutral gray midpoint */
   --div-neg: #1757ac;
@@ -95,27 +105,28 @@
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme='light'])) {
     color-scheme: dark;
-    --page: #0b0b0b;
-    --surface: #191919;
-    --surface-2: #212121;
-    --surface-hover: rgba(255, 255, 255, 0.05);
-    --surface-active: rgba(255, 255, 255, 0.09);
-    --ink: #efefef;
-    --ink-2: #9c9c9c;
-    --ink-3: #6f6f6f;
-    --border: rgba(255, 255, 255, 0.1);
-    --border-strong: rgba(255, 255, 255, 0.2);
-    --grid: #303030;
-    --axis: #474747;
-    --accent: #338ced;
-    --accent-ink: #6aabf1;
-    --accent-wash: rgba(51, 140, 237, 0.16);
+    --page: #12110f;
+    --surface: #1a1917;
+    --surface-2: #22201d;
+    --surface-hover: rgba(255, 240, 220, 0.05);
+    --surface-active: rgba(255, 240, 220, 0.09);
+    --ink: #eeebe6;
+    --ink-2: #a39d93;
+    --ink-3: #746e65;
+    --border: rgba(255, 240, 220, 0.09);
+    --border-strong: rgba(255, 240, 220, 0.18);
+    --grid: #2e2b27;
+    --axis: #47423b;
+    --accent: #1a96bb;
+    --accent-ink: #4fb6d6;
+    --accent-wash: rgba(26, 150, 187, 0.16);
     --success-ink: #53c556;
     --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
-    --veil: rgba(11, 11, 11, 0.55);
-    --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
-    --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
-    --cat-other: #5c5c5c;
+    --veil: rgba(18, 17, 15, 0.6);
+    --cat-1: #1a96bb; --cat-2: #dc7330; --cat-3: #8a76ea; --cat-4: #55a832;
+    --cat-5: #d95c9f; --cat-6: #c09210; --cat-7: #4a9ee4; --cat-8: #df5e4c;
+    --cat-other: #6d675e;
+    --fl-oil: #277a2e; --fl-water: #4b8bee; --fl-gas: #ec7260; --fl-inj: #6fb8ec; --fl-liquid: #7d838b;
     --mark: #ffa3e2;
     --mark-wash: rgba(255, 163, 226, 0.16);
     --div-neg: #6aabf1;
@@ -125,27 +136,28 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --page: #0b0b0b;
-  --surface: #191919;
-  --surface-2: #212121;
-  --surface-hover: rgba(255, 255, 255, 0.05);
-  --surface-active: rgba(255, 255, 255, 0.09);
-  --ink: #efefef;
-  --ink-2: #9c9c9c;
-  --ink-3: #6f6f6f;
-  --border: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.2);
-  --grid: #303030;
-  --axis: #474747;
-  --accent: #338ced;
-  --accent-ink: #6aabf1;
-  --accent-wash: rgba(51, 140, 237, 0.16);
+  --page: #12110f;
+  --surface: #1a1917;
+  --surface-2: #22201d;
+  --surface-hover: rgba(255, 240, 220, 0.05);
+  --surface-active: rgba(255, 240, 220, 0.09);
+  --ink: #eeebe6;
+  --ink-2: #a39d93;
+  --ink-3: #746e65;
+  --border: rgba(255, 240, 220, 0.09);
+  --border-strong: rgba(255, 240, 220, 0.18);
+  --grid: #2e2b27;
+  --axis: #47423b;
+  --accent: #1a96bb;
+  --accent-ink: #4fb6d6;
+  --accent-wash: rgba(26, 150, 187, 0.16);
   --success-ink: #53c556;
   --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
-  --veil: rgba(11, 11, 11, 0.55);
-  --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
-  --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
-  --cat-other: #5c5c5c;
+  --veil: rgba(18, 17, 15, 0.6);
+  --cat-1: #1a96bb; --cat-2: #dc7330; --cat-3: #8a76ea; --cat-4: #55a832;
+    --cat-5: #d95c9f; --cat-6: #c09210; --cat-7: #4a9ee4; --cat-8: #df5e4c;
+    --cat-other: #6d675e;
+    --fl-oil: #277a2e; --fl-water: #4b8bee; --fl-gas: #ec7260; --fl-inj: #6fb8ec; --fl-liquid: #7d838b;
   --mark: #ffa3e2;
   --mark-wash: rgba(255, 163, 226, 0.16);
   --div-neg: #6aabf1;

@@ -235,7 +235,14 @@ try {
     const marks = await chart.locator('svg .mark').count();
     const fill = await chart.locator('svg .mark').first().evaluate((el) => getComputedStyle(el).fill);
     check(marks === 90, `the chart is in the chat with its data marks (${marks} class="mark")`);
-    const theFill = { light: 'rgb(37, 125, 224)', dark: 'rgb(51, 140, 237)' }[theme];
+    // the app's first palette colour as the page resolves it (per theme), not a copy that can go stale
+    const theFill = await page.evaluate(() => {
+      const e = document.body.appendChild(document.createElement('i'));
+      e.style.color = 'var(--cat-1)';
+      const c = getComputedStyle(e).color;
+      e.remove();
+      return c;
+    });
     check(fill === theFill, `the chart uses the app's colours in ${theme} (first mark ${fill})`);
     await chart.locator('[data-chart-expand]').click();
     check((await page.locator('[data-assistant-viewer] svg .mark').count()) === 90, 'the chart opens larger');

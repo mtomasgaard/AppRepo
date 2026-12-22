@@ -7,7 +7,7 @@
 <script lang="ts">
   import { createQuery } from '$lib/api/query.svelte';
   import type { CrossplotResult } from '$lib/api/types.stats';
-  import { chartTheme, codeColor, sequential, withAlpha, zoneColorByCode } from '$lib/charts/colors';
+  import { chartTheme, codeColor, propertyScale, sequential, withAlpha, zoneColorByCode } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
   import Crossplot from '$lib/plots/Crossplot.svelte';
   import { filter } from '$lib/state/filter.svelte';
@@ -164,7 +164,7 @@
       <div class="legend-row">
         {#if colors.legend.length && st.cloud === 'points'}<Legend items={colors.legend} shape="dot" />{/if}
         {#if d.color?.kind === 'continuous' && colors.domain}
-          <Colorbar domain={colors.domain} interpolator={sequential()} label={d.color.name} unit={d.color.unit} scale={d.color.log ? 'log' : 'linear'} length={160} ticks={3} />
+          <Colorbar domain={colors.domain} interpolator={propertyScale(d.color.name)} label={d.color.name} unit={d.color.unit} scale={d.color.log ? 'log' : 'linear'} length={160} ticks={3} />
         {/if}
         {#if st.cloud === 'density' || d.decimated}
           <span class="dens"><span class="dens-sw" style:background={st.cloud === 'density' ? sequential()(0.7) : withAlpha(theme.ink2, 0.25)}></span>{st.cloud === 'density' ? 'samples per cell (log scale)' : 'gray shading: all samples per cell'}</span>

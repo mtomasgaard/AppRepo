@@ -102,6 +102,20 @@ the user typed "Do it": the views get the window.
 
 Checked: `npm run check`, `npm run e2e` (smoke, linked, chain, perf checks, assistant) all pass.
 
+## Plot design like DashAtlas (2026-12-22)
+
+Same look as DashAtlas and SimAtlas: the Basin palette, warm neutrals, petrol accent.
+- `lib/charts/colors.ts` is the one place for colour: `fluid` (oil green, water blue, gas red),
+  curve family colours, lithology by name (`lithoColor`, `codeColorIn`: sand yellow, shale
+  grey-green, coal near-black, calcite blue), property colour maps (`propertyScale(name)`:
+  porosity viridis, Sw water, permeability magma, Vsh shale, depth ramp). `sequential()` stays for
+  counts, densities and probabilities.
+- Zones skip ochre while there are 7 or fewer (`ZONE_SLOTS`), so no zone reads as sand.
+- Log tracks: `FillMode 'auto'` ("By convention") is the default fill: GR sand to shale by value,
+  Vsh shale / sand, porosity split into water (phi x Sw) and hydrocarbon, Sw, density-neutron
+  shaded both ways. The other fill modes still work. Headers carry the curve's line across the track.
+- 3D: the home view keeps the whole axis box on screen; axis labels have a halo.
+
 ## State when this note was last updated
 
 Finished and merged: both engines (`logatlas/modeling/`, `logatlas/saturation/`, `logatlas/simready/`)

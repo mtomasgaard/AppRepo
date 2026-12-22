@@ -268,7 +268,7 @@
             />
             <div class="legend">
               <span><i class="sq gray"></i>log Sw ({setup.defaults.curves.sw ?? 'Sw'})</span>
-              {#if showPredicted}<span><i class="sq aqua"></i>function Sw, refitted at these contacts</span>{/if}
+              {#if showPredicted}<span><i class="sq fn"></i>function Sw, refitted at these contacts</span>{/if}
               <span><i class="ln ink"></i>FWL</span><span><i class="ln owc"></i>OWC</span><span><i class="ln goc"></i>GOC</span>
               <span class="muted">click a sample to highlight its well</span>
             </div>
@@ -500,8 +500,8 @@
   .sq.gray {
     background: var(--ink-3);
   }
-  .sq.aqua {
-    background: var(--cat-3);
+  .sq.fn {
+    background: var(--fl-water);
   }
   .ln {
     width: 16px;
@@ -512,10 +512,10 @@
     background: var(--ink);
   }
   .ln.owc {
-    background: var(--cat-1);
+    background: var(--fl-water);
   }
   .ln.goc {
-    background: var(--cat-8);
+    background: var(--fl-gas);
   }
   @container view (max-width: 972px) {
     .pair {
