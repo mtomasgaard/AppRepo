@@ -72,6 +72,9 @@ try {
   ok('data of a web sub-app is drawn', bo.length === 5000 && Math.abs(bo[0] - 1.575) < 1e-9, String(bo[0]));
 
   // ------------------------------------------------------------ the host speaks to the page
+  await app.host({ host: 'demo' });
+  const demo = await app.state();
+  ok('the demo dashboard opens with its data', demo.dashboard === 'Reservoir demo' && demo.widgets.length === 3 && !(await app.page.locator('.canvas, [data-canvas]').first().innerText()).includes('No dataset'));
   await app.host({ host: 'put', id: 'host_table', values: [1, 2, 3] });
   ok('a table of the host appears', (await values('host_table', 'value')).join() === '1,2,3');
   await app.host({ host: 'put', id: 'host_table', values: [4, 5] });

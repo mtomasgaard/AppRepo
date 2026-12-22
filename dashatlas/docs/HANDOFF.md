@@ -169,14 +169,12 @@ Standing rules:
      - Env: `DASHATLAS_AI=off|auto|copilot|scripted`, `DASHATLAS_AI_MODEL`, `DASHATLAS_COPILOT_CLI`, BYOK `DASHATLAS_AI_BYOK_*`.
    - Blind tests: an agent gets only the skill and a task, builds a dashboard, and reports. Two runs on two different models, one at a time.
      Work dirs: `/tmp/claude-0/s/658808543028/scratchpad/blind-*` (temporary). Findings and fixes are in "Blind tests" below.
-2. **C# version (task 11).** `dashatlas/csharp`:
-   - `DashAtlas.Core`: the same API and envelopes. `IDashSource` implemented by Folder,
-     JsonApi and a StdioProcess subapp. Dashboards, CSV and nd encoding.
-   - `DashAtlas.Stdio`: the harness already expects `csharp/DashAtlas.Stdio/bin/Release/net8.0/DashAtlas.Stdio.dll`.
-   - `DashAtlas.Wpf`: `DashboardControl` and `DashHost.Attach(CoreWebView2)`.
-   - xunit tests.
-   - An `IAiProvider` mirroring the Python one (NuGet `GitHub.Copilot.SDK`).
-   - .NET 8 SDK is at `/root/.dotnet`.
+2. **C# version (task 11).** Built 2026-12-22, see `docs/CSHARP.md`: Core, Stdio, Wpf, Demo, Tests in `dashatlas/csharp`.
+   - Done and tested here: the engine (parity test against Python), the page on it (all e2e suites), sub-app adapters,
+     host events, shared buffers.
+   - Compiled but never run: `DashAtlas.Wpf` and `DashAtlas.Demo` (Windows only). The checklist is at the end of `CSHARP.md`.
+   - The user has not said how their host talks to its sub-apps. The adapters are generic; ask before tailoring them.
+   - .NET 8 SDK is at `/root/.dotnet` (in this container; otherwise `apt-get install dotnet-sdk-8.0`).
 3. **Integration docs and wiring.**
    - `docs/INTEGRATION.md`: the subapp contract is `dash_manifest` returning
      `{datasets, visuals: [plot specs]}` plus `dash_columns`. No subapp UI is loaded.

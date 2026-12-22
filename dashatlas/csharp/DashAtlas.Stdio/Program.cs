@@ -92,6 +92,7 @@ return 0;
 // Lines that are not from the page stand for things the host does:
 //   {"host": "send", "event", "data"}    a message to the page (DashHost.Open, SetTheme, Show)
 //   {"host": "put", "id", "values"}      a table of the host itself (DashApi.PutDataset)
+//   {"host": "demo"}                     the demo window's first button: save the example dashboard and open it
 //   {"host": "refresh"}                  the example sub-app has new values (DashApi.RefreshSourceAsync)
 //   {"host": "evaluated", "id", "json"}  what the sub-app's web view answered to {"evaluate"} (WebViewSource)
 async Task Host(string line, PageBridge bridge)
@@ -101,6 +102,10 @@ async Task Host(string line, PageBridge bridge)
     {
         case "send":
             bridge.Send((string)o["event"]!, o["data"] as JsonObject);
+            break;
+        case "demo":
+            api.Dashboards.Save(ReservoirApp.Dashboard(), "reservoir-demo");
+            bridge.Send("dashboard", new JsonObject { ["id"] = "reservoir-demo" });
             break;
         case "refresh":
             example.Seed++;

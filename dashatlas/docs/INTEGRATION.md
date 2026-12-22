@@ -53,7 +53,19 @@ questions.
 | Python, in process (LogAtlas, SimAtlas) | `endpoints_sources._simatlas` / `_logatlas` build `Dataset` objects | `_sim_visuals` / `_log_visuals` |
 | Engine API | `source_open(app, sample \| path)` returns the metas | `source_visuals(app, sample \| path)` returns `{source, datasets, visuals}` |
 | Agent (CLI and assistant) | `list_app_sources`, `list_app_visuals` | `find`, `add_app_visual` |
-| Windows host (planned, C#) | sub-app endpoint `dash_manifest` returns `{datasets, visuals}` | `dash_columns(dataset, columns)` returns the values |
+| Windows host (C#) | `IDashSource.OpenAsync`: in code, or by calls (below) | the same answer |
+
+**The contract as calls.** A sub-app that is reached by calls (its web page, another process, a Python package)
+answers three, each with the usual envelope:
+
+| Call | Result |
+|---|---|
+| `dash_info()` | `{name, description, samples: [{id, name}]}`: the projects to choose from |
+| `dash_manifest(sample \| path)` | `{datasets: [meta], visuals: [spec]}`: no values |
+| `dash_columns(dataset, columns, sample \| path)` | `{rows, columns: {name: {"$nd": ...}}}` |
+
+`python -m dashatlas --stdio` answers them for LogAtlas and SimAtlas (with `app`). `subapp/dashSource.js` answers them for a
+web sub-app. The C# side is in `CSHARP.md`, "Let sub-apps feed it".
 
 A dashboard records the sources it uses in `doc.sources`, for example
 `[{"app": "simatlas", "sample": "synthetic"}]`.

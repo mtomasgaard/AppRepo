@@ -22,8 +22,7 @@ A port can stop at any layer. Typical cuts:
 - **Plots only, inside a subapp**: take layers 1-2, and feed `PlotView` from the subapp's own
   data (see "Using a plot without the data engine" below).
 - **Dashboard inside the WPF host**: take layers 1-5 (the single-file `web/index.html`) and
-  answer the endpoints of layer 6 from C#. The same envelopes and the same UI. The WebView2
-  branch of `client.ts` already exists.
+  answer the endpoints of layer 6 from C#. This exists: `csharp/`, described in `CSHARP.md`.
 - **Python subapp with a Dashboard view**: embed the `dashatlas` package and register its
   endpoints in the subapp's own endpoint registry (both use `@endpoint` and the same envelope).
 
@@ -33,14 +32,14 @@ A port can stop at any layer. Typical cuts:
 `{"ok": false, "error": {"kind": "user"|"internal"|"protocol", "message", "trace"}}`. A message
 of kind `user` is shown as is.
 
-**Binary arrays.** `{"$nd": {"dtype", "shape", "b64"}}` (little-endian, row-major). `client.ts`
-decodes these into typed arrays. Float NaN means missing. Category codes arrive as u1 or i2 and
+**Binary arrays.** `{"$nd": {"dtype", "shape", "b64"}}` (little-endian, row-major). In WebView2 large ones come in a shared
+buffer, with `at` (byte offset) in place of `b64`. `client.ts` decodes both into typed arrays. Float NaN means missing. Category codes arrive as u1 or i2 and
 become Int32, with -1 for missing.
 
 **Endpoints the UI calls** (`dashatlas/api/`): `app_info`, `datasets`,
 `dataset_columns(id, columns)`, `dataset_import`, `dataset_remove`, `dashboards_list`,
 `dashboard_load`, `dashboard_save`, `dashboard_delete`, `pick_path`,
-`source_open(app, sample|path)`, `source_visuals(app, sample|path)`, and `ai_status`, `ai_ask`,
+`source_apps(app?)` (the projects of an app), `source_open(app, sample|path)`, `source_visuals(app, sample|path)`, and `ai_status`, `ai_ask`,
 `ai_reset` (assistant, behind a flag). A C# or subapp host must answer these. `datasets` and
 `dataset_columns` are the minimum for plots.
 
@@ -69,14 +68,16 @@ prints after a panel's title). A plot never fetches data. It gets
 
 **File sources**: `doc.sources` also lists imported files as `{app: "file", path, id, name}`. The
 engine reads them under `id` when the dashboard opens (`ensure_file`); a dataset's `path` in its
-metadata marks an import. A C# engine has to do the same, and list what it cannot open in
-`missingSources`.
+metadata marks an import. What cannot be opened is listed in `missingSources`. Both engines do this.
 
 **App sources** (`INTEGRATION.md`): a subapp offers `{datasets, visuals}`, where each visual is
-`{id, name, plot, dataset, bind, opts, w, h}`. For the WPF host this is planned as the endpoints
-`dash_manifest` and `dash_columns`.
+`{id, name, plot, dataset, bind, opts, w, h}`. Reached by calls, it answers `dash_info`, `dash_manifest` and
+`dash_columns`.
 
 ## Logic that exists twice (keep both copies in step)
+
+The engine exists in Python and C#: `tests/test_csharp_parity.py` asks both the same questions. Table import rules are
+in `dashatlas/tabletext.py` and `csharp/DashAtlas.Core/Import/`.
 
 The agent layer (Python) checks what the UI (TS) will draw. These must match:
 
