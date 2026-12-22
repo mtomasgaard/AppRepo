@@ -23,7 +23,7 @@ layout and colours changed, and at SimAtlas and DashAtlas, which had none.
 |---|---|---|
 | blocker | 2 | a promised task cannot be done |
 | major | 12 | work is lost, misread or hard to find |
-| minor | 13 | slows down or looks unfinished |
+| minor | 15 | slows down or looks unfinished |
 
 What already works: every control has a name, the keyboard focus ring is visible, tab order follows
 the screen, no page overflows, and views open in 0.2-1.5 s.
@@ -47,9 +47,9 @@ Status: `fixed`, or `open` with the reason. IDs: X = all apps, D = DashAtlas, S 
 | D-4 | Edit mode, undo | The Undo button stays grey after an edit (Ctrl+Z works); Redo is always enabled | Both follow the history | fixed |
 | D-5 | Edit mode at 1100 px | The two side panels take 500 px, tiles shrink until names and values are cut | Panels fold away; the canvas keeps a usable width | fixed |
 | D-6 | "Marked wells" and other marked-only tiles | An empty table. Nothing says how to mark; on a map a drag pans and only Shift+drag marks | Say how in the empty tile and in the tile's tooltip | fixed |
-| S-1 | Overview | Three coloured lines per chart and no key to which run is which | A run legend with the colours, one row | open |
-| S-2 | Compare runs | "A - B" is plotted but B is not marked in the table; B is set only by an unwritten Shift+click | Always mark B; A and B buttons on the row | open |
-| S-3 | Compare runs | Regions use the run colours on the same page: teal is both "Base case" and "Main" | Neutral bars, regions told apart by name | open |
+| S-1 | Overview | Three coloured lines per chart and no key to which run is which | A run legend with the colours, one row | fixed |
+| S-2 | Compare runs | "A - B" is plotted but B is not marked in the table; B is set only by an unwritten Shift+click | Always mark B; A and B buttons on the row | fixed |
+| S-3 | Compare runs | Regions use the run colours on the same page: teal is both "Base case" and "Main" | Regions take the palette colours no run uses | fixed |
 | L-1 | Filter bar at 1100 px | The dominance warning is drawn over the well count; neither can be read | The warning shrinks to its icon, counts give way first | open |
 | L-2 | Facies in the dark theme | Floodplain, coal and offshore are three near-equal greys | Coal gets its own dark brown | open |
 | X-1 | SimAtlas and LogAtlas panels, DashAtlas open menu | Esc does not close the map options, the cell inspector, the map settings or the menu | Esc closes the topmost open panel | open |
@@ -73,10 +73,12 @@ Found while fixing (both lose work):
 | D-12 | Plot options, reference lines | A raw JSON box with a stray circle drawn round it | Rows: axis, value, label | fixed |
 | D-13 | Tables | Years read "2,025"; number headers sit left, their values right | Plain years, aligned headers | fixed |
 | D-9 | Dashboard properties | "Domain colours (gas red, oil green, wat" is cut at the panel edge | Shorter label, the rest in a tooltip | fixed |
-| S-4 | Map at 1100 px | All well names disappear | Place the names that fit | open |
-| S-5 | Time bar in Δt | "40/40 · ref 2010-01-01" breaks over three lines | One line | open |
-| S-6 | Wells | The number on each tile is not explained; injectors give empty tiles for oil rate | Tooltip; show only wells that have the vector | open |
-| S-7 | Layer slider | Jammed against the top edge of the bar | Value beside the slider | open |
+| S-4 | Map at 1100 px | All well names disappear | Place the names that fit | fixed |
+| S-5 | Time bar in Δt | "40/40 · ref 2010-01-01" breaks over three lines | One line | fixed |
+| S-6 | Wells | The number on each tile is not explained; injectors give empty tiles for oil rate | Tooltip; show only wells that have the vector | fixed |
+| S-7 | Layer slider | Jammed against the top edge of the bar | Value beside the slider | fixed |
+| S-8 | Overview, history | The history dots used a CSS variable the canvas cannot read, so they kept the last colour set | A real colour from the theme | fixed |
+| S-9 | Wells and Overview | The lower half of the window stayed empty | Charts and tiles grow to fill it | fixed |
 | L-3 | Simulation model, FWL scan | The depth axis has no numbers and the dots are cut at the left | Depth labels and a margin | open |
 
 ## Choices for you

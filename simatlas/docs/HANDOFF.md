@@ -94,6 +94,7 @@ Everything is `.npy` (np.load(mmap_mode="r")) or Arrow IPC: nothing is parsed on
 | 12d | WebGL2 fast path for 3D (CPU renderer stays: fallback + context loss) | todo |
 | 12e | Saved views (bookmarks of app state) and report export (PNG per view) | todo |
 | 13 | Design review from DashAtlas (`dashatlas/docs/plot-review-proposal.md`): Basin palette and warm neutrals in `app.css`; fluid colours `--fl-oil/water/gas/inj/liquid` (oil green, water blue, gas red) in `colors.ts` (`vectorFluid`, `fluidColor`, `wellTypeColor`, `vectorColor`); wells on map / section / 3D / mini-map by type; PLT and injection scenario by fluid; one run shown → the line takes the vector's fluid colour, several runs → run colours; `LineChart`: neutral date cursor behind the data, value dots at the cursor (≤ 4 lines), lighter history dots, unit in ink-2, `refs` reference lines (A − B has `A = B`) | done |
+| 14 | UI/UX review fixes (`../docs/ui-ux-review.md`, ids S-1 to S-9, X-1 to X-4): run key on the overview, A / B buttons in Compare (picking the other's run swaps them), regions in colours no run uses, Esc closes the top panel, `placeLabels` in `views/map/mapDraw.ts` (names that fit, stable while panning), time bar hover with values, wells tiles only for wells with the vector, charts and tiles fill the window, quiet text and accent buttons at 4.5:1 (`--ink-3`, `--on-accent`). Test: `tests/e2e/workflow.mjs` | done |
 | 13b | Next: tile subtitles, last-value labels, a WCT limit line on water-cut charts, focus + context when many runs | todo |
 
 ## How to verify
@@ -105,6 +106,7 @@ cd simatlas
 ../.venv/bin/python scripts/fetch_reek.py         # downloads + converts Reek into ~/.cache/simatlas
 cd frontend && npm ci && npm run check && npm run build && cd ..   # bundle -> simatlas/web/index.html (committed)
 node tests/e2e/smoke.mjs [--sample synthetic-m] [--shots /tmp/shots]   # all views; fails on errors or a listening port
+node tests/e2e/workflow.mjs [--shots dir]      # everyday work with real clicks and keys
 node tests/e2e/shot.mjs --sample synthetic --view map --out /tmp/map.png \
      [--set '{"prop":"PRESSURE","compare":"run","runB":"lowaq","step":30}'] [--click 780,480] \
      [--eval "Object.assign(window.__simatlasSection,{mode:'wells',wells:['P001','P002']})"]   # section / 3D state: __simatlasSection, __simatlas3d

@@ -11,7 +11,8 @@
   import { fmt } from '$lib/charts/fmt';
   import Tooltip, { type TipRow } from '$lib/ui/Tooltip.svelte';
   import Icon from '$lib/ui/Icon.svelte';
-  import { valueImage, quadPaths, setAffine, setLocal, toScreen, toLocal, locate, niceLength, type View } from './mapDraw';
+  import Toggle from '$lib/ui/Toggle.svelte';
+  import { placeLabels, valueImage, quadPaths, setAffine, setLocal, toScreen, toLocal, locate, niceLength, type View } from './mapDraw';
   import Inspector from './Inspector.svelte';
   import ColorBar from '$lib/charts/ColorBar.svelte';
 
@@ -213,6 +214,7 @@
       const bf = bubbles === 'none' ? null : vectorFluid(bubbles);
       const bcol = bf ? th.fluid[bf] : null;
       ctx.font = `11px ${th.fontFamily}`;
+      const named: { name: string; x: number; y: number; r: number; sel: boolean }[] = [];
       for (const w of wells) {
         const exists = w.exists[app.step] === 1;
         if (!exists && app.step < w.first) continue;
@@ -271,14 +273,19 @@
           ctx.strokeStyle = col;
           ctx.stroke();
         }
-        if (showLabels && (v.s * 1000 > 60 || sel)) {
-          ctx.fillStyle = th.ink;
-          ctx.strokeStyle = th.surface;
-          ctx.lineWidth = 3;
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.strokeText(w.name, hx + r + 4, hy);
-          ctx.fillText(w.name, hx + r + 4, hy);
+        if (hx > -40 && hx < W + 10 && hy > -10 && hy < H + 10) named.push({ name: w.name, x: hx, y: hy, r, sel });
+      }
+      if (showLabels) {
+        // the names that fit without covering another name or well; the picked well always
+        ctx.strokeStyle = th.surface;
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = th.ink;
+        for (const l of placeLabels(named, (t) => ctx.measureText(t).width)) {
+          ctx.strokeText(l.name, l.x, l.y);
+          ctx.fillText(l.name, l.x, l.y);
         }
       }
     }
@@ -383,6 +390,9 @@
   const dateLabel = $derived(app.isDynamic ? app.date : null);
 </script>
 
+<svelte:window onkeydowncapture={(e) => menu !== 'none' && e.key === 'Escape' && (e.preventDefault(), (menu = 'none'))} />
+<svelte:document onpointerdown={(e) => menu !== 'none' && !(e.target as HTMLElement).closest('.tools') && (menu = 'none')} />
+
 <div class="mapview">
   <div class="stage" bind:this={wrap} bind:clientWidth={W} bind:clientHeight={H}>
     <canvas bind:this={canvas} onwheel={wheel} onpointerdown={down} onpointermove={move} onpointerup={up}
@@ -400,15 +410,15 @@
     {/if}
 
     <div class="tools">
-      <button class="tbtn" title="Map options" aria-label="Map options" onclick={() => (menu = menu === 'opts' ? 'none' : 'opts')}>
+      <button class="tbtn" title="Map options" aria-label="Map options" aria-expanded={menu === 'opts'} onclick={() => (menu = menu === 'opts' ? 'none' : 'opts')}>
         <Icon name="layers" size={16} />
       </button>
       <button class="tbtn" title="Fit (double-click)" aria-label="Fit" onclick={fit}><Icon name="expand" size={16} /></button>
       {#if menu === 'opts'}
         <div class="pop opts">
-          <label><input type="checkbox" bind:checked={showWells} /> Wells</label>
-          <label><input type="checkbox" bind:checked={showLabels} /> Names</label>
-          <label><input type="checkbox" bind:checked={showGrid} /> Cell edges</label>
+          <Toggle label="Wells" bind:checked={showWells} />
+          <Toggle label="Names" bind:checked={showLabels} disabled={!showWells} />
+          <Toggle label="Cell edges" bind:checked={showGrid} />
           <div class="sep"></div>
           <span class="h">Bubbles</span>
           {#each [['none', 'None'], ['WOPT', 'Cum. oil'], ['WOPR', 'Oil rate'], ['WWCT', 'Water cut'], ['WGOR', 'GOR'], ['WWIR', 'Water inj. rate']] as [v, l] (v)}
@@ -476,8 +486,8 @@
     z-index: 20;
     font-size: 12px;
   }
-  .opts { top: 36px; right: 0; width: 190px; display: flex; flex-direction: column; gap: 4px; }
-  .opts label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .opts { top: 36px; right: 0; width: 190px; display: flex; flex-direction: column; gap: 5px; }
+  .opts > label:not(:global(.tg)) { display: flex; gap: 6px; align-items: center; cursor: pointer; min-height: 22px; }
   .opts .h { color: var(--ink-2); font-size: 11px; margin-top: 2px; }
   .opts select { font: inherit; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; }
   .sep { height: 1px; background: var(--border); margin: 4px 0; }

@@ -87,13 +87,31 @@
       }),
     ),
   );
-  function pickRun(e: MouseEvent, id: string) {
-    if (e.shiftKey || e.ctrlKey || e.metaKey) {
-      if (id === app.runA) return;
+  /** A or B for a run; picking the other one's run swaps the two */
+  function setRun(which: 'A' | 'B', id: string) {
+    const a = app.runA;
+    const b = app.runB;
+    if (which === 'A') {
+      if (id === a) return;
+      if (id === b) app.runB = a;
+      app.setRunA(id);
+    } else {
+      if (id === b) return;
+      if (id === a && b) app.setRunA(b);
       app.runB = id;
-      app.compare = 'run';
-    } else app.setRunA(id);
+    }
   }
+  function pickRun(e: MouseEvent, id: string) {
+    setRun(e.shiftKey || e.ctrlKey || e.metaKey ? 'B' : 'A', id);
+  }
+  /** regions take the palette colours no run on this page uses, so a colour means one thing */
+  const regionPool = $derived.by(() => {
+    const c = chartTheme().cat;
+    const runs = Math.min(ensembles.length ? regRuns.length : allIds.length, 4);
+    const free = c.filter((_, i) => i >= runs && !(ens && i === 6));
+    return free;
+  });
+  const regionColor = (r: number) => regionPool[r % regionPool.length];
 
   // ---- field vectors ------------------------------------------------------------------------
   const VECS = ['FOPT', 'FOPR', 'FPR', 'FWCT', 'FGOR', 'FWIT', 'FWPT'];
@@ -148,7 +166,7 @@
       else y = vb[j] + ((vb[j + 1] - vb[j]) * (t - tb[j])) / (tb[j + 1] - tb[j] || 1);
       out[i] = va[i] - y;
     }
-    return [{ t: ta, v: out, color: chartTheme().accent, label: 'A − B', width: 1.8 }];
+    return [{ t: ta, v: out, color: chartTheme().ink2, label: 'A − B', width: 1.8 }];
   });
 
   // ---- regions ---------------------------------------------------------------------------
@@ -197,7 +215,7 @@
         out.push({
           t: x.t,
           v: x.v.subarray(r * nt, (r + 1) * nt),
-          color: th.cat[r % th.cat.length],
+          color: regionColor(r),
           label: `${d.labels[r]}${regRuns.length > 1 ? (ri ? ' (B)' : ' (A)') : ''}`,
           width: ri ? 1.3 : 1.8,
           dash: ri ? [5, 3] : undefined,
@@ -210,7 +228,8 @@
   let rowH = $state(500);
   const leftH = $derived(Math.max(180, (rowH - 70) * (diffSeries.length ? 0.6 : 0.92)));
   const diffH = $derived(Math.max(120, (rowH - 70) * 0.4 - 8));
-  const barsH = $derived(Math.min(bars.length * 44 + 8, Math.max(120, (rowH - 60) * 0.42)));
+  // up to five regions are shown whole in any window; more of them scroll
+  const barsH = $derived(Math.min(bars.length * 44 + 8, Math.max(Math.min(bars.length, 5) * 40 + 4, (rowH - 60) * 0.42)));
   const regH = $derived(Math.max(160, rowH - 70 - barsH));
   const PHASES = [
     { value: 'oil', label: 'Oil' },
@@ -230,15 +249,20 @@
       </thead>
       <tbody>
         {#each kq.data?.runs ?? [] as r (r.id)}
-          <tr class:a={r.id === app.runA} class:b={r.id === app.runB && app.compare === 'run'} onclick={(e) => pickRun(e, r.id)}
-            title="Click: run A · Shift-click: run B">
+          <tr class:a={r.id === app.runA} class:b={r.id === app.runB} onclick={(e) => pickRun(e, r.id)}>
             <td class="rn">
+              <span class="ab" role="group" aria-label="Compare {r.name} as">
+                {#each ['A', 'B'] as const as w (w)}
+                  {@const on = r.id === (w === 'A' ? app.runA : app.runB)}
+                  <button class:on aria-pressed={on} title="{r.name} is run {w}" disabled={runIds.length < 2 && w === 'B'}
+                    onclick={(e) => (e.stopPropagation(), setRun(w, r.id))}>{w}</button>
+                {/each}
+              </span>
               <span class="sw" style:background={colorOf(r.id)}></span>{r.name}
-              {#if r.id === app.runA}<span class="tag">A</span>{:else if r.id === app.runB && app.compare === 'run'}<span class="tag tb">B</span>{/if}
             </td>
             {#each cols as c (c.key)}
               {@const v = r.kpis[c.key]}
-              <td class:best={v !== null && v !== undefined && colBest[c.key] === v}>
+              <td class:best={v !== null && v !== undefined && colBest[c.key] === v} title={v !== null && v !== undefined && colBest[c.key] === v ? 'Best of these runs' : undefined}>
                 {#if v !== null && v !== undefined}
                   <span class="bar" style:width="{(Math.abs(v) / colMax[c.key]) * 100}%"></span>
                   <span class="val">{c.fmt(v)}</span>
@@ -290,11 +314,11 @@
       <LineChart series={runSeries} height={leftH} title={sq.data?.labels[vec] ?? vec} unit={sq.data?.units[vec] ?? ''} cursorMs={app.dateMs}
         xDomain={zoom} onpick={(ms) => pickStep(ms)} onzoom={(z) => (zoom = z)} />
       {#if diffSeries.length}
-        <LineChart series={diffSeries} height={diffH} title="A − B" unit={sq.data?.units[vec] ?? ''} cursorMs={app.dateMs} xDomain={zoom}
+        <LineChart series={diffSeries} height={diffH} title="{s.runs.find((r) => r.id === app.runA)?.name} − {s.runs.find((r) => r.id === app.runB)?.name}" unit={sq.data?.units[vec] ?? ''} cursorMs={app.dateMs} xDomain={zoom}
           refs={[{ v: 0, label: 'A = B' }]}
           onpick={(ms) => pickStep(ms)} onzoom={(z) => (zoom = z)} />
       {:else if runIds.length > 1}
-        <p class="hint">Shift-click a second run in the table to see A − B.</p>
+        <p class="hint">Pick a run as B in the table to see A − B.</p>
       {/if}
     </section>
 
@@ -315,7 +339,7 @@
                 {#if p}
                   <span class="lane" class:thin={i > 0}>
                     <span class="init" style:width="{(p.init / barMax) * 100}%"></span>
-                    <span class="now" style:width="{(p.now / barMax) * 100}%" style:background={th.cat[(bars.indexOf(b)) % th.cat.length]}
+                    <span class="now" style:width="{(p.now / barMax) * 100}%" style:background={regionColor(bars.indexOf(b))}
                       style:opacity={i ? 0.55 : 1}></span>
                   </span>
                 {/if}
@@ -347,14 +371,20 @@
   td { position: relative; text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
   tbody tr { cursor: pointer; }
   tbody tr:hover { background: var(--surface-hover); }
+  tr.b td { background: color-mix(in srgb, var(--ink) 4%, transparent); }
   tr.a td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
   td .bar { position: absolute; right: 8px; bottom: 3px; height: 3px; border-radius: 2px; background: var(--ink-3); opacity: 0.45; max-width: calc(100% - 16px); }
   td.best .val { color: var(--accent-ink); font-weight: 600; }
   td .val { position: relative; }
   .muted { color: var(--ink-3); }
   .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; vertical-align: -1px; }
-  .tag { margin-left: 6px; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 3px; background: var(--accent); color: var(--page); }
-  .tag.tb { background: var(--ink-2); }
+  .ab { display: inline-flex; gap: 2px; margin-right: 10px; vertical-align: 1px; }
+  .ab button { font: inherit; font-size: 11px; font-weight: 600; width: 24px; height: 20px; padding: 0; border: 1px solid var(--border-strong); border-radius: 4px; background: transparent; color: var(--ink-2); cursor: pointer; }
+  .ab button:hover:not(:disabled):not(.on) { background: var(--surface-hover); color: var(--ink); }
+  .ab button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .ab button.on + button.on, .ab button.on:last-child { background: var(--ink-2); border-color: var(--ink-2); color: var(--surface); }
+  .ab button:disabled { opacity: 0.4; cursor: default; }
+  .ab button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
   tr.ens { cursor: default; }
   tr.ens:hover { background: transparent; }
   tr.ens td { padding-bottom: 20px; }

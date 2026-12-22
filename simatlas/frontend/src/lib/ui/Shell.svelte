@@ -61,7 +61,8 @@
   <nav class="side" aria-label="Views">
     <div class="logo" title="SimAtlas">S</div>
     {#each VIEWS as v (v.id)}
-      <button class="nav" class:on={v.id === view.id} title={v.label} aria-label={v.label} aria-current={v.id === view.id}
+      <button class="nav" class:on={v.id === view.id} title={v.label} aria-label={v.label} aria-current={v.id === view.id ? 'page' : undefined}
+        disabled={!s && v.id !== 'overview'}
         onclick={() => (app.view = v.id)}>
         <Icon name={v.icon} size={18} />
       </button>
@@ -137,7 +138,7 @@
               <button class="chip" class:on={zoneActive(z)} onclick={() => ((app.k0 = z.k0), (app.k1 = z.k1))}>{z.name}</button>
             {/each}
             <button class="chip" class:on={app.k0 === 0 && app.k1 === s.grid.nz - 1} onclick={() => ((app.k0 = 0), (app.k1 = s.grid.nz - 1))}>All</button>
-            <RangeSlider label="Layers" hideLabel min={0} max={s.grid.nz - 1} step={1} width="150px"
+            <RangeSlider label="Layers" inline min={0} max={s.grid.nz - 1} step={1} width="150px"
               value={[app.k0, app.k1]} format={(v) => `K${v + 1}`}
               onchange={(v) => ((app.k0 = v[0]), (app.k1 = v[1]))} />
           </div>
@@ -175,8 +176,8 @@
     place-items: center;
     font-weight: 700;
     font-size: 15px;
-    color: var(--on-fill);
-    background: linear-gradient(135deg, var(--cat-1), var(--cat-3));
+    color: var(--on-accent);
+    background: var(--accent);
     margin-bottom: 10px;
   }
   .nav {
@@ -190,7 +191,8 @@
     color: var(--ink-2);
     cursor: pointer;
   }
-  .nav:hover { background: var(--surface-hover); color: var(--ink); }
+  .nav:disabled { opacity: 0.35; cursor: default; }
+  .nav:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
   .nav.on { background: var(--accent-wash); color: var(--accent-ink); }
   .grow { flex: 1; }
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }

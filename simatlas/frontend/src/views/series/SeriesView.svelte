@@ -24,6 +24,7 @@
   import LineChart, { type Series } from '$lib/charts/LineChart.svelte';
   import { runColor, vectorColor, chartTheme } from '$lib/charts/colors';
   import { pickStep } from '$lib/state/time';
+  import Toggle from '$lib/ui/Toggle.svelte';
 
   const s = $derived(app.summary!);
   const cat = createQuery<Catalogue>(() => ({ method: 'vector_catalogue', params: { run: app.runA } }));
@@ -141,7 +142,7 @@
         {/each}
       </div>
       {#if ens}
-        <label><input type="checkbox" bind:checked={st.members} /> Realisations</label>
+        <Toggle label="Realisations" bind:checked={st.members} />
       {/if}
     </div>
     <div class="sec">
@@ -164,8 +165,8 @@
       </div>
     {/if}
     <div class="sec">
-      <label><input type="checkbox" bind:checked={st.history} /> History</label>
-      <label><input type="checkbox" bind:checked={st.log} /> Log scale</label>
+      <Toggle label="History" bind:checked={st.history} />
+      <Toggle label="Log scale" bind:checked={st.log} />
     </div>
   </aside>
   <div class="panels">
@@ -242,7 +243,6 @@
   .list button.on { background: var(--accent-wash); color: var(--ink); }
   .list button:hover { background: var(--surface-hover); }
   .hint { font-size: 10px; color: var(--ink-3); }
-  label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
   .panels { flex: 1; min-width: 0; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
   .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; }
   .empty { color: var(--ink-3); margin: auto; }

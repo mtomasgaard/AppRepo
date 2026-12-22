@@ -9,6 +9,7 @@
   import { createQuery } from '$lib/api/query.svelte';
   import type { SeriesResponse } from '$lib/api/types';
   import { chartTheme } from '$lib/charts/colors';
+  import { fmt } from '$lib/charts/fmt';
   import { setupCanvas } from '$lib/charts/canvas';
   import IconButton from './IconButton.svelte';
 
@@ -16,6 +17,7 @@
   let width = $state(600);
   const H = 34;
   let hover = $state<number | null>(null);
+  let hovW = $state(90);
   let dragging = false;
 
   const run = $derived(app.run);
@@ -121,6 +123,23 @@
     if (dragging) app.step = s;
   }
 
+  /** field rate and pressure under the pointer: what the two shapes of the strip are */
+  const hoverVals = $derived.by(() => {
+    const d = run ? q.data?.runs[run.id] : undefined;
+    if (hover === null || !d) return '';
+    const ms = reportMs[hover];
+    const at = (name: string) => {
+      const x = d.vectors[name];
+      if (!x?.t?.length) return null;
+      let best = 0;
+      for (let i = 1; i < x.t.length; i++) if (Math.abs(x.t[i] - ms) < Math.abs(x.t[best] - ms)) best = i;
+      return `${fmt.compact(x.v[best])} ${q.data?.units[name] ?? ''}`.trim();
+    };
+    const o = at('FOPR');
+    const p = at('FPR');
+    return [o && `oil rate ${o}`, p && `pressure ${p}`].filter(Boolean).join(' · ');
+  });
+
   let timer: ReturnType<typeof setTimeout> | null = null;
   $effect(() => {
     if (!app.playing) return;
@@ -171,12 +190,12 @@
     onpointerdown={onDown} onpointermove={onMove} onpointerup={() => (dragging = false)} onpointerleave={() => (hover = null)}>
     <canvas bind:this={strip}></canvas>
     {#if hover !== null && run}
-      <span class="hov" style:left="{Math.min(width - 90, Math.max(0, xOf(reportMs[hover]) - 40))}px">{run.dates[hover]}</span>
+      <span class="hov" bind:clientWidth={hovW} style:left="{Math.min(width - hovW, Math.max(0, xOf(reportMs[hover]) - hovW / 2))}px">{run.dates[hover]}{#if hoverVals}{` · ${hoverVals}`}{/if}</span>
     {/if}
   </div>
   <div class="date">
     <strong>{fmtDate(app.date)}</strong>
-    <span>{app.step + 1}/{app.nsteps}{#if app.compare === 'step'} · ref {run?.dates[app.refStep]}{/if}</span>
+    <span>{app.step + 1}/{app.nsteps}{#if app.compare === 'step'}{` · ref ${run?.dates[app.refStep] ?? ''}`}{/if}</span>
   </div>
   <select class="speed" aria-label="Playback speed" bind:value={app.speed}>
     <option value={1}>1×</option>
@@ -205,14 +224,16 @@
     font-size: 11px;
     padding: 1px 6px;
     border-radius: 4px;
-    background: var(--surface-2);
-    color: var(--ink-2);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    color: var(--ink);
     pointer-events: none;
+    z-index: 6;
     white-space: nowrap;
   }
   .date { display: flex; flex-direction: column; align-items: flex-end; min-width: 108px; line-height: 1.15; }
   .date strong { font-size: 14px; font-variant-numeric: tabular-nums; }
-  .date span { font-size: 11px; color: var(--ink-2); }
+  .date span { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
   .speed {
     font: inherit;
     font-size: 12px;

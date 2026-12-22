@@ -171,3 +171,55 @@ export function niceLength(target: number): number {
   for (const m of [5, 2, 1]) if (m * p <= target) return m * p;
   return p;
 }
+
+export interface LabelAt {
+  name: string;
+  x: number;
+  y: number;
+}
+/**
+ * Names beside their markers, only where they fit: right, left, below, above, else left out.
+ * Boxes are relative to the markers, so panning never changes which names show. `sel` wins and is
+ * always drawn.
+ */
+export function placeLabels(pts: { name: string; x: number; y: number; r: number; sel: boolean }[], measure: (t: string) => number): LabelAt[] {
+  const HH = 6.5;
+  const boxes: [number, number, number, number][] = pts.map((p) => [p.x - p.r - 1, p.y - p.r - 1, p.x + p.r + 1, p.y + p.r + 1]);
+  // markers and names by row, so a field with hundreds of wells stays cheap to lay out
+  const ROW = 32;
+  const rows = new Map<number, [number, number, number, number, number][]>();
+  const add = (b: [number, number, number, number], own: number) => {
+    for (let r = Math.floor(b[1] / ROW); r <= Math.floor(b[3] / ROW); r++) {
+      const a = rows.get(r);
+      if (a) a.push([...b, own]);
+      else rows.set(r, [[...b, own]]);
+    }
+  };
+  boxes.forEach((b, i) => add(b, i));
+  const free = (b: [number, number, number, number], own: number) => {
+    for (let r = Math.floor(b[1] / ROW); r <= Math.floor(b[3] / ROW); r++)
+      for (const o of rows.get(r) ?? []) if (o[4] !== own && b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) return false;
+    return true;
+  };
+  const out: LabelAt[] = [];
+  const order = pts.map((_, i) => i).sort((a, b) => Number(pts[b].sel) - Number(pts[a].sel) || a - b);
+  for (const i of order) {
+    const p = pts[i];
+    const w = measure(p.name);
+    const d = p.r + 4;
+    const spots: [number, number][] = [
+      [p.x + d, p.y],
+      [p.x - d - w, p.y],
+      [p.x - w / 2, p.y + d + HH],
+      [p.x - w / 2, p.y - d - HH],
+    ];
+    for (const [k, [x, y]] of spots.entries()) {
+      const b: [number, number, number, number] = [x - 2, y - HH, x + w + 2, y + HH];
+      if (!free(b, i) && !(p.sel && k === 0)) continue;
+      add(b, -1);
+      out.push({ name: p.name, x, y });
+      break;
+    }
+  }
+  return out;
+}

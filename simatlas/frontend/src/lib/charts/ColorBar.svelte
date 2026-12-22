@@ -18,6 +18,9 @@
   let open = $state(false);
 </script>
 
+<svelte:window onkeydowncapture={(e) => open && e.key === 'Escape' && (e.preventDefault(), (open = false))} />
+<svelte:document onpointerdown={(e) => open && !(e.target as HTMLElement).closest('.cbar') && (open = false)} />
+
 <div class="cbar" class:tr={place === 'top-right'}>
   <div class="cbtitle">
     <span>{title}</span>
@@ -25,7 +28,7 @@
     {#if stale}<span class="dot" title="updating"></span>{/if}
   </div>
   {#if !integer}
-    <button class="grad" style:background={gradientCss(cmap)} title="Colour map" aria-label="Colour map" onclick={() => (open = !open)}></button>
+    <button class="grad" title="Colour map" aria-label="Colour map" aria-expanded={open} onclick={() => (open = !open)}><span style:background={gradientCss(cmap)}></span></button>
     <div class="cblab">
       <span>{fmt.num(dom[0])}</span>
       <button class="lock" class:on={!!app.lockedRange} title={app.lockedRange ? 'Range locked (click to release)' : 'Lock this range'}
@@ -67,9 +70,14 @@
   .cbtitle { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; font-weight: 600; }
   .agg { font-weight: 400; color: var(--ink-2); }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-  .grad { display: block; width: 100%; height: 10px; border-radius: 3px; border: 0; padding: 0; cursor: pointer; }
+  .grad { display: block; width: 100%; height: 24px; margin: -5px 0; border: 0; padding: 7px 0; background: none; cursor: pointer; }
+  .grad span { display: block; height: 10px; border-radius: 3px; }
+  .grad:focus-visible { outline: none; box-shadow: none; }
+  .grad:focus-visible span { box-shadow: var(--focus-ring); }
+  .lock:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 3px; }
   .cblab { display: flex; justify-content: space-between; align-items: center; color: var(--ink-2); margin-top: 3px; font-variant-numeric: tabular-nums; }
-  .lock { border: 0; background: transparent; color: var(--ink-3); cursor: pointer; padding: 0 2px; display: grid; }
+  .lock { border: 0; background: transparent; color: var(--ink-2); cursor: pointer; width: 24px; height: 24px; margin: -4px 0; padding: 0; display: grid; place-items: center; }
+  .lock:hover { color: var(--ink); }
   .lock.on { color: var(--accent-ink); }
   .pop {
     position: absolute;

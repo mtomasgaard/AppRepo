@@ -275,7 +275,7 @@
     place-items: center;
     border: 1px solid var(--axis);
     border-radius: 3px;
-    color: #fff;
+    color: var(--on-accent);
   }
   li[aria-selected='true'] .box {
     background: var(--accent);

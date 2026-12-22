@@ -32,6 +32,7 @@
 
   const s = $derived(app.summary!);
   const KWS = ['WOPR', 'WWPR', 'WGPR', 'WBHP', 'WWIR'];
+  const KWNAME: Record<string, string> = { WOPR: 'Oil rate', WWPR: 'Water rate', WGPR: 'Gas rate', WBHP: 'Bottom-hole pressure', WWIR: 'Water injection rate' };
   const mis = createQuery<Misfit>(() => ({ method: 'hm_misfit', params: { run: app.runA, keywords: KWS } }));
   const wq = createQuery<WellsResponse>(() => ({ method: 'wells', params: { run: app.runA } }));
   const typeOf = $derived(new Map((wq.data?.wells ?? []).map((w) => [w.name, w.type])));
@@ -149,9 +150,24 @@
   let smH = $state(400);
   let smScroll = $state(0);
   const CW = 200;
-  const CH = 86;
   const ncol = $derived(Math.max(1, Math.floor((smW - 8) / CW)));
-  const smRows = $derived(Math.ceil(rows.length / ncol));
+  /** the wells that have the vector (an injector has no oil rate): simulated or measured above zero */
+  const tiles = $derived.by(() => {
+    const d = mis.data;
+    const sp = sparkQ.data;
+    if (!d || !sp || !d.wells.some((w) => sp.runs[runIds[0]]?.vectors[`${st.kw}:${w}`])) return rows;
+    const some = (v?: ArrayLike<number>) => {
+      for (let i = 0; v && i < v.length; i++) if (v[i] > 0) return true;
+      return false;
+    };
+    return rows.filter((wi) => {
+      const n = `${st.kw}:${d.wells[wi]}`;
+      return runIds.some((r) => some(sp.runs[r]?.vectors[n]?.v)) || some(sp.history[n]?.v);
+    });
+  });
+  const smRows = $derived(Math.ceil(tiles.length / ncol));
+  /** few wells: the tiles grow to fill the window instead of leaving it empty */
+  const CH = $derived(Math.max(86, Math.min(190, Math.floor(smH / Math.max(1, smRows)))));
   $effect(() => {
     const c = smCanvas;
     const d = mis.data;
@@ -172,8 +188,8 @@
     for (let rr = first; rr < last; rr++) {
       for (let cc = 0; cc < ncol; cc++) {
         const n = rr * ncol + cc;
-        if (n >= rows.length) break;
-        const wi = rows[n];
+        if (n >= tiles.length) break;
+        const wi = tiles[n];
         const name = d.wells[wi];
         const x0 = 4 + cc * cw;
         const y0 = rr * CH - smScroll;
@@ -193,7 +209,7 @@
         if (sc >= 0) {
           ctx.fillStyle = th.ink2;
           ctx.textAlign = 'right';
-          ctx.fillText(fmt.num(sc), x0 + cw - 9, y0 + 7);
+          ctx.fillText(`misfit ${fmt.fixed(sc, 2)}`, x0 + cw - 9, y0 + 7);
         }
         if (!sp) continue;
         const vname = `${st.kw}:${name}`;
@@ -253,7 +269,7 @@
     const y = e.clientY - r.top + smScroll;
     const cw = (smW - 8) / ncol;
     const n = Math.floor(y / CH) * ncol + Math.floor((x - 4) / cw);
-    if (n >= 0 && n < rows.length) app.well = mis.data!.wells[rows[n]];
+    if (n >= 0 && n < tiles.length) app.well = mis.data!.wells[tiles[n]];
   }
 
   // ---- detail ----
@@ -335,8 +351,9 @@
   <section class="sm">
     <div class="tools">
       {#each KWS as k (k)}
-        <button class="chip" class:on={st.kw === k} onclick={() => (st.kw = k)}>{k}</button>
+        <button class="chip" class:on={st.kw === k} title={KWNAME[k]} onclick={() => (st.kw = k)}>{k}</button>
       {/each}
+      {#if tiles.length < rows.length}<span class="left">{fmt.plural(tiles.length, 'well')} of {rows.length}</span>{/if}
     </div>
     <div class="scroll" bind:this={smBox} bind:clientWidth={smW} bind:clientHeight={smH} onscroll={() => (smScroll = smBox!.scrollTop)}>
       <canvas bind:this={smCanvas} class="sticky" onpointerdown={smClick}></canvas>
@@ -396,6 +413,7 @@
 </div>
 
 <style>
+  .left { margin-left: auto; font-size: 11px; color: var(--ink-2); }
   .wv { display: flex; height: 100%; }
   section { display: flex; flex-direction: column; min-height: 0; }
   .hm { width: 330px; flex: none; border-right: 1px solid var(--border); background: var(--surface); }

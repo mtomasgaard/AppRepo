@@ -65,6 +65,15 @@
   });
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    // an open menu takes Esc first; a field keeps it
+    if (e.key !== 'Escape' || e.defaultPrevented || (e.target as HTMLElement).closest?.('input, textarea, select')) return;
+    app.well = null;
+    app.cell = null;
+  }}
+/>
+
 <aside class="insp">
   {#if app.cell}
     <section>
