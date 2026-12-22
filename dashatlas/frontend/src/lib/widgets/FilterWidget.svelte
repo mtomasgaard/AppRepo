@@ -65,15 +65,16 @@
   {#each cols as n (n)}
     {@const c = (void data.version, data.col(ds, n))}
     {@const f = filterOf(n)}
+    {@const t = data.title(n, ds)}
     <section>
-      <header><b>{n}</b>{#if f}<button onclick={() => data.setFilter(null, n)}>Reset</button>{/if}</header>
+      <header><b>{t}</b>{#if f}<button onclick={() => data.setFilter(null, n)}>Reset</button>{/if}</header>
       {#if !c}
         <div class="muted">Loading</div>
       {:else if c.kind === 'cat'}
         {@const cnt = counts(c)}
         {@const sel = f?.kind === 'set' ? new Set(f.values) : null}
         {#if c.labels!.length > 10}
-          <input class="q" type="search" placeholder="Find" aria-label="Find {n}" bind:value={q[n]} />
+          <input class="q" type="search" placeholder="Find" aria-label="Find {t}" bind:value={q[n]} />
         {/if}
         <ul>
           {#each c.labels! as lab, k (lab)}
@@ -92,7 +93,7 @@
       {:else}
         {@const [lo, hi] = extent(c)}
         {@const v = f?.kind === 'range' ? ([f.min, f.max] as [number, number]) : ([lo, hi] as [number, number])}
-        <RangeSlider label={n} hideLabel min={lo} max={hi} step={c.kind === 'date' ? 86_400_000 : (hi - lo) / 200 || 1} value={v} width="100%" format={c.kind === 'date' ? fdate : fnum} onchange={(r) => range(c, r)} />
+        <RangeSlider label={t} hideLabel min={lo} max={hi} step={c.kind === 'date' ? 86_400_000 : (hi - lo) / 200 || 1} value={v} width="100%" format={c.kind === 'date' ? fdate : fnum} onchange={(r) => range(c, r)} />
       {/if}
     </section>
   {/each}

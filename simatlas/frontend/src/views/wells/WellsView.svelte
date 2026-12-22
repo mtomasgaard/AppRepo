@@ -419,7 +419,7 @@
   .hm { width: 330px; flex: none; border-right: 1px solid var(--border); background: var(--surface); }
   .sm { flex: 1; min-width: 0; }
   .tools { display: flex; gap: 6px; padding: 8px 10px; flex-wrap: wrap; align-items: center; font-size: 12px; }
-  .tools select { font: inherit; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 6px; }
+  .tools select { min-width: 0; }
   .scroll { position: relative; flex: 1; overflow-y: auto; overflow-x: hidden; }
   .sticky { position: sticky; top: 0; display: block; }
   .legend { display: flex; gap: 6px; align-items: center; padding: 6px 10px; font-size: 10px; color: var(--ink-2); }

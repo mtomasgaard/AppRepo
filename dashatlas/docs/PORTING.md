@@ -45,8 +45,10 @@ become Int32, with -1 for missing.
 `dataset_columns` are the minimum for plots.
 
 **Dataset meta** (`lib/data/types.ts` `DatasetMeta`): `{id, name, description, kind: table|grid,
-rows, grid, source, columns: [{name, kind: num|cat|date, unit, labels, min, max}]}`. Dates are
-epoch ms.
+rows, grid, source, columns: [{name, title?, kind: num|cat|date, unit, labels, min, max}]}`. Dates
+are epoch ms. `title` is what people read; when the host gives none, `lib/data/names.ts` makes one from
+the name. Plot code writes `column.title` (or `label(column)`, with the unit) and uses `column.name`
+only as a key: fixed colours, calculated columns, agent operations and saved documents.
 
 **Dashboard document** (`lib/dash/model.svelte.ts` `DashDoc`; files in `samples/dashboards/`):
 `{name, pages: [{id, name, layout: free|packed|layered, fit, widgets: [Widget]}], calc, filters,

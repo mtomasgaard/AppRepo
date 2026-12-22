@@ -210,15 +210,7 @@
   .pname { font-weight: 600; font-size: 13px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctl { display: flex; align-items: center; gap: 6px; }
   .lab { color: var(--ink-2); }
-  select {
-    font: inherit;
-    background: var(--surface-2);
-    color: var(--ink);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 3px 6px;
-    max-width: 220px;
-  }
+  select { max-width: 220px; }
   .seg { display: flex; background: var(--surface-2); border-radius: var(--radius-sm); padding: 2px; }
   .seg button {
     font: inherit;

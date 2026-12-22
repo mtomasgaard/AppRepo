@@ -127,10 +127,10 @@
           {#each cols as n, j (n)}
             {@const c = columns[j]}
             <th class:num={c && c.kind !== 'cat'} aria-sort={sort?.col === n ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
-              <button onclick={() => sortBy(n)}>{n}{#if c?.unit}<small> {c.unit}</small>{/if}{#if sort?.col === n}<i>{sort.dir === 1 ? '▲' : '▼'}</i>{/if}</button>
+              <button onclick={() => sortBy(n)}>{data.title(n, ds)}{#if c?.unit}<small> {c.unit}</small>{/if}{#if sort?.col === n}<i>{sort.dir === 1 ? '▲' : '▼'}</i>{/if}</button>
             </th>
           {/each}
-          {#if spark}<th class="sp"><span>{spark.y} trend</span></th>{/if}
+          {#if spark}<th class="sp"><span>{data.title(spark.y, spark.dataset)} trend</span></th>{/if}
         </tr>
       </thead>
       <tbody>
@@ -146,7 +146,7 @@
             {/each}
             {#if spark}
               {@const p = keyCol && keyCol.data[r] >= 0 ? sparkPaths?.get(keyCol.labels![keyCol.data[r]]) : undefined}
-              <td class="sp">{#if p}<svg width={SW} height={SH} role="img" aria-label={`${spark.y} trend, last ${p.last.toFixed(0)}`}><path d={p.d} /><circle cx={p.ex} cy={p.ey} r="2" /></svg>{/if}</td>
+              <td class="sp">{#if p}<svg width={SW} height={SH} role="img" aria-label={`${data.title(spark.y, spark.dataset)} trend, last ${p.last.toFixed(0)}`}><path d={p.d} /><circle cx={p.ex} cy={p.ey} r="2" /></svg>{/if}</td>
             {/if}
           </tr>
         {/each}

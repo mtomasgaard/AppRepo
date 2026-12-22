@@ -1,4 +1,5 @@
 /** Basic and statistical plots. */
+import { midTitle } from '$lib/data/names';
 import { aggregate, AGGS, binEdges, binIndex, groupBy, isNum, kde, linfit, pearson, probit, qSorted, rowsBy, values, type Agg } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import { fluidSeriesColors } from '$lib/charts/colors';
@@ -98,7 +99,7 @@ function buildBar(ctx: PlotCtx): Model {
   }
   const boxes = new Boxes();
   const names = codes.map((k) => cat.labels![k]);
-  const vLabel = val ? `${AGGS.find((a) => a[0] === agg)![1]} of ${label(val)}` : 'Count';
+  const vLabel = val ? `${AGGS.find((a) => a[0] === agg)![1]} of ${label({ ...val, title: midTitle(val) })}` : 'Count';
   // highlight on the categories: those bars keep their colour and show their value, the rest go grey
   const fc = split ? null : focusCodes(th, cat);
   const barVals = Float64Array.from(codes.map((k) => totals.get(k)!));
@@ -183,6 +184,8 @@ interface Series {
   dash?: number[];
   /** the tile highlights some series: is this one of them (undefined: no highlight) */
   focus?: boolean;
+  /** the y column it came from (its name) */
+  col?: string;
 }
 
 function lineSeries(ctx: PlotCtx, x: Column, ys: Column[], by: Column | undefined, agg: string): Series[] {
@@ -221,10 +224,10 @@ function lineSeries(ctx: PlotCtx, x: Column, ys: Column[], by: Column | undefine
           rr.push(bucket);
         }
       }
-      const name = [code >= 0 ? by!.labels![code] : '', ys.length > 1 || code < 0 ? yc.name : ''].filter(Boolean).join(' · ');
+      const name = [code >= 0 ? by!.labels![code] : '', ys.length > 1 || code < 0 ? yc.title : ''].filter(Boolean).join(' · ');
       const focus = col.focus ? col.focus(rs[0]) : byName ? byName(yc.name) : undefined;
       const color = focus === false ? th.other : code >= 0 && ys.length === 1 ? col.of(rs[0]) : fluid && code < 0 ? fluid[yi] : catColor(th, code >= 0 ? gi * ys.length + yi : yi);
-      out.push({ name, color, xs, ys: vs, rows: rr, focus });
+      out.push({ name, color, xs, ys: vs, rows: rr, focus, col: yc.name });
     });
   });
   return out;
@@ -306,7 +309,7 @@ function buildLine(ctx: PlotCtx, area = false, nameUpTo = 4): Model {
       return m;
     });
   }
-  const panelSeries = panels.map((names) => series.filter((s) => names.some((n) => s.name === n || s.name.endsWith(` · ${n}`) || (ys.length === 1))));
+  const panelSeries = panels.map((names) => series.filter((s) => names.includes(s.col!)));
   // highlight: grey context first, the named series over it; the named ones are labelled at their ends
   const hl = series.some((s) => s.focus !== undefined);
   if (hl) panelSeries.forEach((ss) => ss.sort((a, b) => Number(!!a.focus) - Number(!!b.focus)));
@@ -597,9 +600,9 @@ export function buildScatter(ctx: PlotCtx, opts: ScatterOpts = {}): Model {
       const i = pts.nearest(px, py, 10);
       if (i < 0) return null;
       const r = pts.rows[i];
-      const lines: [string, string][] = [[x.name, fval(x, r)], [y.name, fval(y, r)]];
-      if (cc) lines.push([cc.name, fval(cc, r)]);
-      if (sc) lines.push([sc.name, fval(sc, r)]);
+      const lines: [string, string][] = [[x.title, fval(x, r)], [y.title, fval(y, r)]];
+      if (cc) lines.push([cc.title, fval(cc, r)]);
+      if (sc) lines.push([sc.title, fval(sc, r)]);
       if (opts.extra) lines.push(...opts.extra(r));
       for (const ft of fits) if (ft.name === 'All' || (cc && fval(cc, r) === ft.name)) lines.push([`Fit r²${fits.length > 1 ? ` (${ft.name})` : ''}`, fnum(ft.f.r2)]);
       return { x: pts.xs[i], y: pts.ys[i], title: lab ? fval(lab, r) : undefined, lines, rows: [r], color: col.of(r) };
@@ -638,7 +641,7 @@ function buildHexbin(ctx: PlotCtx): Model {
       boxes.reset();
       const f = frame(g, w, h, th, {
         x: { domain: [x0, x1], label: label(x), nice: false }, y: { domain: [y0, y1], label: label(y), nice: false },
-        gradient: { title: v ? `Mean ${v.name}` : 'Count', lo, hi, map: seqMap(ctx, 'blues', v) },
+        gradient: { title: v ? `Mean ${midTitle(v)}` : 'Count', lo, hi, map: seqMap(ctx, 'blues', v) },
       });
       const cw = (f.right - f.left) / nb, ch = (f.bottom - f.top) / nb;
       for (let k = 0; k < cnt.length; k++) {
@@ -653,7 +656,7 @@ function buildHexbin(ctx: PlotCtx): Model {
           g.lineWidth = 1.5;
           g.strokeRect(px + 0.75, py + 0.75, cw - 2, ch - 2);
         }
-        boxes.add(px, py, cw, ch, cellRows[k], () => ({ x: px + cw / 2, y: py, lines: [['Count', String(cnt[k])], ...(v ? ([[`Mean ${v.name}`, fnum(vals[k])]] as [string, string][]) : [])] }));
+        boxes.add(px, py, cw, ch, cellRows[k], () => ({ x: px + cw / 2, y: py, lines: [['Count', String(cnt[k])], ...(v ? ([[`Mean ${midTitle(v)}`, fnum(vals[k])]] as [string, string][]) : [])] }));
       }
     },
     hit(px, py) {
@@ -757,7 +760,7 @@ function buildBox(ctx: PlotCtx, violin = false): Model {
       uw = s[i];
       break;
     }
-    return { code, rs, s, q1, q3, med: qSorted(s, 0.5), lw, uw, name: code >= 0 ? c!.labels![code] : v.name, color: code >= 0 ? col.of(rs[0]) : th.cat[0] };
+    return { code, rs, s, q1, q3, med: qSorted(s, 0.5), lw, uw, name: code >= 0 ? c!.labels![code] : v.title, color: code >= 0 ? col.of(rs[0]) : th.cat[0] };
   });
   const pts = new Points(rows.length);
   const boxes = new Boxes();
@@ -856,7 +859,7 @@ function buildHeatmap(ctx: PlotCtx): Model {
       const f = frame(g, w, h, th, {
         x: { domain: [0, 0], bands: xs.map((k) => cx.labels![k]) },
         y: { domain: [0, 0], bands: ys.map((k) => cy.labels![k]), reverse: true },
-        gradient: { title: v ? `${agg} ${v.name}` : 'Count', lo, hi, map: seqMap(ctx, 'blues', v) },
+        gradient: { title: v ? `${agg} ${midTitle(v)}` : 'Count', lo, hi, map: seqMap(ctx, 'blues', v) },
       });
       const cw = Math.abs(f.sx(1) - f.sx(0)), ch = Math.abs(f.sy(1) - f.sy(0));
       g.font = FONT;
@@ -884,7 +887,7 @@ function buildHeatmap(ctx: PlotCtx): Model {
           g.fillStyle = lutInk(map, 0.08 + 0.92 * t);
           g.fillText(cellText(val.get(k)!), px + cw / 2 - 1, py + ch / 2 - 1);
         }
-        boxes.add(px, py, cw - 2, ch - 2, rs, () => ({ x: px + cw / 2, y: py, title: `${cx.labels![a]} · ${cy.labels![b]}`, lines: [[v ? `${agg} ${v.name}` : 'Count', fnum(val.get(k)!)], ['Rows', String(rs.length)]] }));
+        boxes.add(px, py, cw - 2, ch - 2, rs, () => ({ x: px + cw / 2, y: py, title: `${cx.labels![a]} · ${cy.labels![b]}`, lines: [[v ? `${agg} ${midTitle(v)}` : 'Count', fnum(val.get(k)!)], ['Rows', String(rs.length)]] }));
       }));
     },
     hit(px, py) {
@@ -977,7 +980,7 @@ function buildTreemap(ctx: PlotCtx): Model {
             g.font = FONT;
             g.fillText(fnum(total(rr)), sx + 5, sy + 18, sw - 10);
           }
-          boxes.add(sx, sy, sw, sh, rr, () => ({ x: sx + sw / 2, y: sy, title: name, color, lines: [[g1.name, g1.labels![k]], [sz ? `Sum ${sz.name}` : 'Rows', fnum(total(rr))]] }));
+          boxes.add(sx, sy, sw, sh, rr, () => ({ x: sx + sw / 2, y: sy, title: name, color, lines: [[g1.title, g1.labels![k]], [sz ? `Sum ${midTitle(sz)}` : 'Rows', fnum(total(rr))]] }));
         }
         g.strokeStyle = th.surface;
         g.lineWidth = 2;
@@ -1046,7 +1049,7 @@ function buildParallel(ctx: PlotCtx): Model {
         g.fillStyle = th.ink;
         g.textAlign = 'center';
         g.textBaseline = 'bottom';
-        g.fillText(a.name, xs[i], top - 12);
+        g.fillText(a.title, xs[i], top - 12);
         g.fillStyle = th.ink2;
         g.fillText(fnum(ext[i][1]), xs[i], top - 1);
         g.textBaseline = 'top';
@@ -1058,7 +1061,7 @@ function buildParallel(ctx: PlotCtx): Model {
       const i = layout.x.findIndex((x) => Math.abs(x - px) < 12);
       if (i < 0) return null;
       const v = ext[i][0] + ((layout.bottom - py) / (layout.bottom - layout.top)) * (ext[i][1] - ext[i][0]);
-      return { x: px, y: py, title: axes[i].name, lines: [['Value', fnum(v)], ['Drag', 'over an axis to mark a range']] };
+      return { x: px, y: py, title: axes[i].title, lines: [['Value', fnum(v)], ['Drag', 'over an axis to mark a range']] };
     },
     pick(sel) {
       if (!layout || sel.kind !== 'rect') return null;
@@ -1087,7 +1090,7 @@ function buildCorr(ctx: PlotCtx): Model {
   return {
     draw(g, w, h) {
       boxes.reset();
-      const names = cs.map((c) => c.name);
+      const names = cs.map((c) => c.title);
       const f = frame(g, w, h, th, {
         x: { domain: [0, 0], bands: names }, y: { domain: [0, 0], bands: names, reverse: true },
         gradient: { title: 'Pearson r', lo: -1, hi: 1, map: 'diverging' },
@@ -1155,7 +1158,7 @@ function buildSplom(ctx: PlotCtx): Model {
           g.fillStyle = th.ink;
           g.textAlign = 'left';
           g.textBaseline = 'top';
-          g.fillText(a.name, x0 + 6, y0 + 5);
+          g.fillText(a.title, x0 + 6, y0 + 5);
           return;
         }
         const step = Math.max(1, Math.floor(rows.length / 3000));
@@ -1172,7 +1175,7 @@ function buildSplom(ctx: PlotCtx): Model {
       const i = pts.nearest(px, py, 6);
       if (i < 0) return null;
       const r = pts.rows[i];
-      return { x: px, y: py, lines: cs.map((c) => [c.name, fval(c, r)] as [string, string]), rows: [r] };
+      return { x: px, y: py, lines: cs.map((c) => [c.title, fval(c, r)] as [string, string]), rows: [r] };
     },
     pick: (sel) => pts.select(sel),
   };
@@ -1229,7 +1232,7 @@ function buildWaterfall(ctx: PlotCtx): Model {
         g.textAlign = 'center';
         g.textBaseline = 'bottom';
         g.fillText(fnum(b.v), x + bw / 2, y0 - 3);
-        boxes.add(x, y0, bw, y1 - y0, b.rows, () => ({ x: x + bw / 2, y: y0, title: b.name, color, lines: [[v.name, fnum(b.v)], ['Running total', fnum(b.to)]] }));
+        boxes.add(x, y0, bw, y1 - y0, b.rows, () => ({ x: x + bw / 2, y: y0, title: b.name, color, lines: [[v.title, fnum(b.v)], ['Running total', fnum(b.to)]] }));
       });
     },
     hit(px, py) {
@@ -1253,7 +1256,7 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
   const col = colorer(ctx, by?.kind === 'cat' ? by : undefined);
   const curves = groups.map(([code, rs]) => {
     const srt = Int32Array.from(rs).sort((a, b) => v.data[a] - v.data[b]);
-    return { name: code >= 0 ? by!.labels![code] : v.name, color: code >= 0 ? col.of(rs[0]) : th.cat[0], rows: srt, vals: Array.from(srt, (r) => v.data[r]) };
+    return { name: code >= 0 ? by!.labels![code] : v.title, color: code >= 0 ? col.of(rs[0]) : th.cat[0], rows: srt, vals: Array.from(srt, (r) => v.data[r]) };
   });
   const pts = new Points(rows.length);
   // probability paper reaches the data's own tails (the plotting positions of the largest series), up to 0.01% / 99.99%
@@ -1378,7 +1381,7 @@ function buildCdf(ctx: PlotCtx, prob = false): Model {
       const c = curves.find((cc) => cc.rows.includes(r))!;
       const k = c.rows.indexOf(r);
       const p = (k + 0.5) / c.rows.length;
-      return { x: pts.xs[i], y: pts.ys[i], title: c.name, color: c.color, rows: [r], lines: [[v.name, fval(v, r)], [exceed ? 'P(exceed)' : 'P(≤)', `${((exceed ? 1 - p : p) * 100).toFixed(1)}%`]] };
+      return { x: pts.xs[i], y: pts.ys[i], title: c.name, color: c.color, rows: [r], lines: [[v.title, fval(v, r)], [exceed ? 'P(exceed)' : 'P(≤)', `${((exceed ? 1 - p : p) * 100).toFixed(1)}%`]] };
     },
     pick: (sel) => pts.select(sel),
   };
@@ -1432,7 +1435,7 @@ function buildTimeline(ctx: PlotCtx): Model {
           g.stroke();
           if (lab) haloText(g, fval(lab, r), x0 + d + 4, cy2, th.ink2, th.surface);
           boxes.add(x0 - d, cy2 - d, 2 * d, 2 * d, [r], () => ({
-            x: x0, y: cy2 - d, title: lab ? fval(lab, r) : lane.labels![lane.data[r]], color: col.of(r), lines: [['Date', fval(s, r)], ...(cc ? ([[cc.name, fval(cc, r)]] as [string, string][]) : [])],
+            x: x0, y: cy2 - d, title: lab ? fval(lab, r) : lane.labels![lane.data[r]], color: col.of(r), lines: [['Date', fval(s, r)], ...(cc ? ([[cc.title, fval(cc, r)]] as [string, string][]) : [])],
           }));
           continue;
         }
@@ -1446,7 +1449,7 @@ function buildTimeline(ctx: PlotCtx): Model {
         }
         boxes.add(x0, y, x1 - x0, bh, [r], () => ({
           x: (x0 + x1) / 2, y, title: lab ? fval(lab, r) : lane.labels![lane.data[r]], color: col.of(r),
-          lines: [['Start', fval(s, r)], ['End', fval(e, r)], ...(cc ? ([[cc.name, fval(cc, r)]] as [string, string][]) : []), ...(s.kind === 'date' ? ([['Days', fnum((e.data[r] - s.data[r]) / 864e5)]] as [string, string][]) : [])],
+          lines: [['Start', fval(s, r)], ['End', fval(e, r)], ...(cc ? ([[cc.title, fval(cc, r)]] as [string, string][]) : []), ...(s.kind === 'date' ? ([['Days', fnum((e.data[r] - s.data[r]) / 864e5)]] as [string, string][]) : [])],
         }));
       }
       // today (or the date the tile names), over the bars

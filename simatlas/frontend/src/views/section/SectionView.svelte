@@ -558,7 +558,6 @@
   .chip.clear { color: var(--ink-2); background: transparent; }
   .opts { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
   .ve { display: flex; justify-content: space-between; align-items: center; color: var(--ink-2); }
-  .ve select { font: inherit; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; }
   .stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--page); }
   canvas { display: block; touch-action: none; cursor: grab; }
   canvas:active { cursor: grabbing; }

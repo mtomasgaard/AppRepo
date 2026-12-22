@@ -64,7 +64,7 @@ export function fval(c: Column | undefined, row: number): string {
 
 export function label(c: Column | undefined, fallback = ''): string {
   if (!c) return fallback;
-  return c.unit ? `${c.name} (${c.unit})` : c.name;
+  return c.unit ? `${c.title} (${c.unit})` : c.title;
 }
 
 // ------------------------------------------------------------------- scales
@@ -416,7 +416,7 @@ function resolveRefs(th: ChartTheme, spec: FrameSpec): Ref[] {
         let sorted: Float64Array | null = null;
         if (vals) sorted = sortedOf(vals as object, '', () => vals);
         else if (th.refData && ax.label) {
-          const c = th.refData.cols.find((cc) => cc.kind !== 'cat' && (label(cc) === ax.label || cc.name === ax.label));
+          const c = th.refData.cols.find((cc) => cc.kind !== 'cat' && (label(cc) === ax.label || cc.title === ax.label));
           if (c) {
             const rows = th.refData.rows;
             sorted = sortedOf(rows, c.name, () => Array.from(rows, (row) => c.data[row]));
@@ -1309,7 +1309,7 @@ export function colorer(ctx: PlotCtx, c: Column | undefined, fallback?: string, 
       return isNum(v) ? lutColor(map, t(v)) : th.other;
     },
     legend: [],
-    gradient: { title: c.name, lo, hi, map, fmt: c.kind === 'date' ? fmonth : fnum },
+    gradient: { title: c.title, lo, hi, map, fmt: c.kind === 'date' ? fmonth : fnum },
     code: () => -1,
     focus: null,
   };

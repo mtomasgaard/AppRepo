@@ -3,6 +3,7 @@
  * 3D scene (trajectories over a surface mesh), 3D scatter, rose diagram, stereonet and
  * variogram. 3D is projected on the CPU into a 2D canvas: no view depends on a GPU.
  */
+import { midTitle } from '$lib/data/names';
 import { contours } from 'd3-contour';
 import { colormap } from '$lib/charts/colors';
 import { isNum } from '$lib/data/stats';
@@ -250,7 +251,7 @@ function buildMap(ctx: PlotCtx): Model {
   const cellRows = new Map<number, number[]>();
   if (lat) for (const c of lat.cells) cellRows.set(c.rows[0], c.rows);
   let tf: ReturnType<typeof mapTransform> | null = null;
-  const grad: Gradient | null = grid ? { title: `${gv!.name}${gv!.unit ? ` (${gv!.unit})` : ''}`, lo: grid.lo, hi: grid.hi, map: gmap } : col.gradient;
+  const grad: Gradient | null = grid ? { title: `${gv!.title}${gv!.unit ? ` (${gv!.unit})` : ''}`, lo: grid.lo, hi: grid.hi, map: gmap } : col.gradient;
   return {
     draw(g, w, h, view) {
       pts.reset();
@@ -355,27 +356,27 @@ function buildMap(ctx: PlotCtx): Model {
       if (i >= 0) {
         const r = pts.rows[i];
         const lines: [string, string][] = [];
-        if (cc) lines.push([cc.name, fval(cc, r)]);
+        if (cc) lines.push([cc.title, fval(cc, r)]);
         const symCol = ctx.col('symbol');
-        if (symCol && symCol !== cc) lines.push([symCol.name, fval(symCol, r)]);
-        if (sc) lines.push([sc.name, fval(sc, r)]);
+        if (symCol && symCol !== cc) lines.push([symCol.title, fval(symCol, r)]);
+        if (sc) lines.push([sc.title, fval(sc, r)]);
         lines.push(['X', fnum(x!.data[r])], ['Y', fnum(y!.data[r])]);
         if (grid && tf) {
           const z = cellAt(grid, x!.data[r], y!.data[r]);
-          if (isNum(z)) lines.push([gv!.name, fnum(z)]);
+          if (isNum(z)) lines.push([gv!.title, fnum(z)]);
         }
         const title = lab ? fval(lab, r) : path ? fval(path, r) : undefined;
         const cr = cellRows.get(r);
         if (cr && cc && cr.length > 1) {
           const vs = cr.map((k) => cc.data[k]).filter(isNum);
-          lines[0] = [`${cc.name} (mean of ${cr.length})`, vs.length ? fnum(vs.reduce((a, b) => a + b, 0) / vs.length) : '–'];
+          lines[0] = [`${cc.title} (mean of ${cr.length})`, vs.length ? fnum(vs.reduce((a, b) => a + b, 0) / vs.length) : '–'];
         }
         return { x: pts.xs[i], y: pts.ys[i], title, lines, rows: cr ?? [r], color: col.of(r) };
       }
       if (grid && tf) {
         const wx = tf.ix(px), wy = tf.iy(py);
         const z = cellAt(grid, wx, wy);
-        if (isNum(z)) return { x: px, y: py, lines: [[gv!.name, fnum(z)], ['X', fnum(wx)], ['Y', fnum(wy)]] } as Hit;
+        if (isNum(z)) return { x: px, y: py, lines: [[gv!.title, fnum(z)], ['X', fnum(wx)], ['Y', fnum(wy)]] } as Hit;
       }
       return null;
     },
@@ -406,7 +407,7 @@ function buildContour(ctx: PlotCtx): Model {
   };
   let tf: ReturnType<typeof mapTransform> | null = null;
   const x0 = grid.xs[0] - grid.dx / 2, x1 = grid.xs[grid.nx - 1] + grid.dx / 2, y0 = grid.ys[0] - grid.dy / 2, y1 = grid.ys[grid.ny - 1] + grid.dy / 2;
-  const grad: Gradient = { title: `${v.name}${v.unit ? ` (${v.unit})` : ''}`, lo: grid.lo, hi: grid.hi, map };
+  const grad: Gradient = { title: `${v.title}${v.unit ? ` (${v.unit})` : ''}`, lo: grid.lo, hi: grid.hi, map };
   return {
     draw(g, w, h, view) {
       const top = (th.look?.legend === false ? 0 : legendHeight(g, w, undefined, grad)) + 8;
@@ -467,7 +468,7 @@ function buildContour(ctx: PlotCtx): Model {
       const z = grid.v[j * grid.nx + i];
       if (!isNum(z)) return null;
       const r = grid.row[j * grid.nx + i];
-      return { x: px, y: py, lines: [[v.name, fnum(z)], ['X', fnum(grid.xs[i])], ['Y', fnum(grid.ys[j])]], rows: r >= 0 ? [r] : undefined };
+      return { x: px, y: py, lines: [[v.title, fnum(z)], ['X', fnum(grid.xs[i])], ['Y', fnum(grid.ys[j])]], rows: r >= 0 ? [r] : undefined };
     },
     pick(sel) {
       if (!tf) return null;
@@ -585,14 +586,14 @@ function buildScene3D(ctx: PlotCtx): Model {
   const b = [extentOf(bx), extentOf(by), extentOf(bz)];
   const pts = new Points(rows.length);
   const step = grid ? Math.max(1, Math.ceil(Math.max(grid.nx, grid.ny) / 90)) : 1;
-  const grad: Gradient | null = gcol ? { title: (gc ?? gz)!.name, lo: gcol.lo, hi: gcol.hi, map } : col.gradient;
+  const grad: Gradient | null = gcol ? { title: (gc ?? gz)!.title, lo: gcol.lo, hi: gcol.hi, map } : col.gradient;
   return {
     draw(g, w, h, view) {
       pts.reset();
       const legend = col.legend.length || sym?.legend.length ? [...col.legend, ...(sym?.legend ?? [])] : undefined;
       const top = (th.look?.legend === false ? 0 : legendHeight(g, w, legend, grad)) + 8;
       const cam = camera(b, w, h, top, view, vex);
-      box3d(g, cam, b, th, [x?.name ?? gx!.name, y?.name ?? gy!.name, z?.name ?? gz!.name]);
+      box3d(g, cam, b, th, [x?.title ?? gx!.title, y?.title ?? gy!.title, z?.title ?? gz!.title]);
       // primitives sorted far to near (painter's algorithm)
       const prims: { d: number; f: () => void }[] = [];
       if (grid && gcol) {
@@ -674,8 +675,8 @@ function buildScene3D(ctx: PlotCtx): Model {
       const i = pts.nearest(px, py, 8);
       if (i < 0) return null;
       const r = pts.rows[i];
-      const lines: [string, string][] = [[x!.name, fnum(x!.data[r])], [y!.name, fnum(y!.data[r])], [z!.name, fnum(z!.data[r])]];
-      if (cc) lines.push([cc.name, fval(cc, r)]);
+      const lines: [string, string][] = [[x!.title, fnum(x!.data[r])], [y!.title, fnum(y!.data[r])], [z!.title, fnum(z!.data[r])]];
+      if (cc) lines.push([cc.title, fval(cc, r)]);
       return { x: pts.xs[i], y: pts.ys[i], title: path ? fval(path, r) : undefined, lines, rows: [r] };
     },
     pick: (sel) => pts.select(sel),
@@ -1036,7 +1037,7 @@ function buildStereonet(ctx: PlotCtx): Model {
       if (i < 0) return null;
       const r = pts.rows[i];
       const lines: [string, string][] = [['Dip direction', `${fnum(dd.data[r])}°`], ['Dip', `${fnum(dip.data[r])}°`]];
-      if (cc) lines.push([cc.name, fval(cc, r)]);
+      if (cc) lines.push([cc.title, fval(cc, r)]);
       return { x: pts.xs[i], y: pts.ys[i], rows: [r], color: col.of(r), lines, title: 'Pole' };
     },
     pick: (sel) => pts.select(sel),
@@ -1100,7 +1101,7 @@ function buildVariogram(ctx: PlotCtx): Model {
       if (!exp.length) return message(g, w, h, th, 'Too few samples');
       const f = frame(g, w, h, th, {
         x: { domain: [0, maxLag], label: `Lag distance${x.unit ? ` (${x.unit})` : ''}` },
-        y: { domain: [0, Math.max(gmax, best.c0 + best.c) * 1.1], label: `Semivariance of ${v.name}` },
+        y: { domain: [0, Math.max(gmax, best.c0 + best.c) * 1.1], label: `Semivariance of ${midTitle(v)}` },
         legend: [{ label: 'Experimental (size: pairs)', color: c0 }, { label: 'Spherical model', color: c1, kind: 'line' }],
       });
       const xs = Array.from({ length: 80 }, (_, i) => (maxLag * i) / 79);

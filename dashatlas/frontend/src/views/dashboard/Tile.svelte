@@ -40,8 +40,8 @@
     (w.where ?? [])
       .map((f) =>
         f.kind === 'set'
-          ? `${f.col} = ${f.values.length > 3 ? `${f.values.length} values` : f.values.join(', ')}`
-          : f.max >= 1e299 ? `${f.col} ≥ ${fnum(f.min)}` : f.min <= -1e299 ? `${f.col} ≤ ${fnum(f.max)}` : `${f.col} ${fnum(f.min)}–${fnum(f.max)}`,
+          ? `${data.title(f.col, w.dataset)} = ${f.values.length > 3 ? `${f.values.length} values` : f.values.join(', ')}`
+          : f.max >= 1e299 ? `${data.title(f.col, w.dataset)} ≥ ${fnum(f.min)}` : f.min <= -1e299 ? `${data.title(f.col, w.dataset)} ≤ ${fnum(f.max)}` : `${data.title(f.col, w.dataset)} ${fnum(f.min)}–${fnum(f.max)}`,
       )
       .join('; '),
   );

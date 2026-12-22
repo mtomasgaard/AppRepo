@@ -26,7 +26,7 @@ function computed(name: string, n: number, f: (row: number) => number, unit: str
     data[r] = v;
     if (isNum(v)) (min = Math.min(min, v)), (max = Math.max(max, v));
   }
-  return { name, kind: 'num', unit, data, labels: null, min, max };
+  return { name, title: name, kind: 'num', unit, data, labels: null, min, max };
 }
 
 /** the well to show: the option, else the first marked well, else the first well in the rows */
@@ -357,7 +357,7 @@ function buildLogTrack(ctx: PlotCtx): Model {
           g.fillStyle = th.ink;
           g.textAlign = 'center';
           g.textBaseline = 'bottom';
-          g.fillText(clip(g, d.name.toUpperCase(), cw - 4), cx + cw / 2, head - 16);
+          g.fillText(clip(g, d.title.toUpperCase(), cw - 4), cx + cw / 2, head - 16);
           g.font = FONT_TICK;
           g.fillStyle = th.ink3;
           if (d.unit) g.fillText(clip(g, d.unit, cw - 4), cx + cw / 2, head - 4);
@@ -394,7 +394,7 @@ function buildLogTrack(ctx: PlotCtx): Model {
           g.fillStyle = th.ink2;
           g.textAlign = 'left';
           g.textBaseline = 'middle';
-          g.fillText(clip(g, fac.name, head - 26), 0, 0);
+          g.fillText(clip(g, fac.title, head - 26), 0, 0);
           g.restore();
         } else if (col.kind === 'tops') {
           g.font = FONT_TICK;
@@ -411,7 +411,7 @@ function buildLogTrack(ctx: PlotCtx): Model {
             g.font = FONT_B;
             g.textAlign = 'center';
             g.textBaseline = 'top';
-            const nm = cv.c.name, un = cv.c.unit ? ` ${cv.c.unit}` : '';
+            const nm = cv.c.title, un = cv.c.unit ? ` ${cv.c.unit}` : '';
             const wn = g.measureText(nm).width;
             g.font = FONT_TICK;
             const wu = g.measureText(un).width;
@@ -583,8 +583,8 @@ function buildLogTrack(ctx: PlotCtx): Model {
       if (!geo || pyy < geo.top || pyy > geo.bottom || px < geo.x0 || px > geo.x1) return null;
       const r = nearestByDepth(rows, d, geo.y.invert(pyy));
       if (r < 0) return null;
-      const lines: [string, string][] = curves.map((cv) => [cv.c.name, fval(cv.c, r)]);
-      if (fac) lines.unshift([fac.name, fval(fac, r)]);
+      const lines: [string, string][] = curves.map((cv) => [cv.c.title, fval(cv.c, r)]);
+      if (fac) lines.unshift([fac.title, fval(fac, r)]);
       const t = [...tops].reverse().find((tt) => tt.depth <= d.data[r]);
       if (t) lines.push(['Below', t.name]);
       return { x: px, y: geo.y(d.data[r]), title: `${wellName} · ${fnum(d.data[r])} ${d.unit ?? ''}`, lines, rows: [r] };
@@ -690,7 +690,7 @@ function buildCorrelation(ctx: PlotCtx): Model {
       g.rotate(-Math.PI / 2);
       g.textAlign = 'center';
       g.font = FONT;
-      g.fillText(clip(g, flatOn ? `${d.name} below ${flatten}` : `${d.name}${d.unit ? ` (${d.unit})` : ''}`, bottom - top), 0, 0);
+      g.fillText(clip(g, flatOn ? `${d.title} below ${flatten}` : `${d.title}${d.unit ? ` (${d.unit})` : ''}`, bottom - top), 0, 0);
       g.restore();
 
       // zones: tinted from each top to the next, inside the wells and across the gaps between them
@@ -755,7 +755,7 @@ function buildCorrelation(ctx: PlotCtx): Model {
         haloText(g, clip(g, wl.name, cw + gap - 6), x0 + cw / 2, 5, th.ink, th.surface2);
         g.font = FONT_TICK;
         g.fillStyle = th.ink3;
-        g.fillText(clip(g, `${curve.name}${curve.unit ? ` ${curve.unit}` : ''}`, cw - 6), x0 + cw / 2, 21);
+        g.fillText(clip(g, `${curve.title}${curve.unit ? ` ${curve.unit}` : ''}`, cw - 6), x0 + cw / 2, 21);
         polyline(g, [x0 + 4, x0 + cw - 4], [head - 15.5, head - 15.5], cColor, 2);
         const e0 = fnum(cs.dom[0]), e1 = fnum(cs.dom[1]);
         if (g.measureText(e0).width + g.measureText(e1).width + 10 < cw) {
@@ -877,7 +877,7 @@ function buildCorrelation(ctx: PlotCtx): Model {
       const wl = wells[i];
       const r = nearestByDepth(wl.rows, d, geo.y.invert(py) + wl.shift);
       if (r < 0) return null;
-      return { x: px, y: geo.y(sd(i, d.data[r])), title: `${wl.name} · ${fnum(d.data[r])} ${d.unit ?? ''}`, lines: [[curve.name, fval(curve, r)]], rows: [r] };
+      return { x: px, y: geo.y(sd(i, d.data[r])), title: `${wl.name} · ${fnum(d.data[r])} ${d.unit ?? ''}`, lines: [[curve.title, fval(curve, r)]], rows: [r] };
     },
     pick(sel) {
       if (!geo) return null;
@@ -1191,12 +1191,12 @@ function buildTernary(ctx: PlotCtx): Model {
       g.font = FONT_B;
       g.textAlign = 'center';
       g.textBaseline = 'bottom';
-      g.fillText(A.name, ta[0], ta[1] - 4);
+      g.fillText(A.title, ta[0], ta[1] - 4);
       g.textBaseline = 'top';
       g.textAlign = 'left';
-      g.fillText(B.name, tl[0] - 6, tl[1] + 5);
+      g.fillText(B.title, tl[0] - 6, tl[1] + 5);
       g.textAlign = 'right';
-      g.fillText(C.name, tr[0] + 6, tr[1] + 5);
+      g.fillText(C.title, tr[0] + 6, tr[1] + 5);
       const marked = ctx.marked;
       for (const r of rows) {
         const [px, py] = P(...tri(A.data[r], B.data[r], C.data[r]));
@@ -1212,9 +1212,9 @@ function buildTernary(ctx: PlotCtx): Model {
       const r = pts.rows[i];
       const s = A.data[r] + B.data[r] + C.data[r];
       const pc = (v: number) => `${((100 * v) / s).toFixed(1)}%`;
-      const lines: [string, string][] = [[A.name, pc(A.data[r])], [B.name, pc(B.data[r])], [C.name, pc(C.data[r])]];
+      const lines: [string, string][] = [[A.title, pc(A.data[r])], [B.title, pc(B.data[r])], [C.title, pc(C.data[r])]];
       if (folk) lines.push(['Folk class', folkClass(A.data[r] / s, B.data[r] / s, C.data[r] / s)]);
-      if (cc) lines.push([cc.name, fval(cc, r)]);
+      if (cc) lines.push([cc.title, fval(cc, r)]);
       return { x: pts.xs[i], y: pts.ys[i], title: lab ? fval(lab, r) : undefined, lines, rows: [r], color: col.of(r) };
     },
     pick: (sel) => pts.select(sel),
@@ -1301,8 +1301,8 @@ function buildLorenz(ctx: PlotCtx): Model {
       const i = pts.nearest(px, py, 8);
       if (i < 0) return null;
       const r = pts.rows[i];
-      const lines: [string, string][] = [[d.name, fval(d, r)], [phi.name, fval(phi, r)], [k.name, fval(k, r)]];
-      if (by) lines.unshift([by.name, fval(by, r)]);
+      const lines: [string, string][] = [[d.title, fval(d, r)], [phi.title, fval(phi, r)], [k.title, fval(k, r)]];
+      if (by) lines.unshift([by.title, fval(by, r)]);
       return { x: pts.xs[i], y: pts.ys[i], lines, rows: [r] } as Hit;
     },
     pick: (sel) => pts.select(sel),

@@ -103,8 +103,8 @@
   .refs { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
   .h { font-size: var(--fs-sm); color: var(--ink-2); }
   .row { display: grid; grid-template-columns: 48px 1fr 1fr 24px; gap: 4px; width: 100%; align-items: center; }
-  input, select { width: 100%; min-width: 0; box-sizing: border-box; height: 28px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); padding: 0 8px; font: inherit; font-size: var(--fs-sm); }
-  select { padding: 0 4px; }
+  select { width: 100%; min-width: 0; }
+  input { width: 100%; min-width: 0; box-sizing: border-box; height: 28px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); padding: 0 8px; font: inherit; font-size: var(--fs-sm); }
   input.bad { border-color: var(--status-critical); }
   p { margin: 0; font-size: var(--fs-xs); color: var(--ink-2); line-height: 1.45; }
 </style>

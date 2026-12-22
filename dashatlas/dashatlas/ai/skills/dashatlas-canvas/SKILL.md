@@ -105,10 +105,12 @@ add_custom_plot '{"dataset": "logs", "title": "Mean porosity by zone",
   `add_calculated_column '{"dataset": "...", "name": "dsoil", "expression": "[SOIL_first] - [SOIL_last]"}'`.
   An expression that yields text (`if([PHIE] > 0.1, 'pay', 'non-pay')`) makes a category column;
   its labels are in natural order (P2 before P10).
-- **Axis titles and legend:** every plot, custom ones too, takes the options `xtitle` / `ytitle`
-  (your text; `"none"` hides the title) and `legend: "off"`. Use them instead of technical
-  column names: `"options": {"xtitle": "Oil rate, Sm3/d"}`. On `add_custom_plot` pass them in
-  `options`; a spec encoding's `title` works as well.
+- **Axis titles and legend:** plots write column names the way people read them, with the unit:
+  `oil_rate` shows as "Oil rate (Sm3/d)", `wct` as "Water cut". So set the options `xtitle` /
+  `ytitle` only to say something else (your text; `"none"` hides the title), for example
+  `"options": {"xtitle": "Oil rate, all producers"}`. `legend: "off"` hides the legend. On
+  `add_custom_plot` pass them in `options`; a spec encoding's `title` works as well. Bindings,
+  filters and formulas always take the column's own name (`oil_rate`).
 - **Trellis:** every 2D plot takes `"options": {"trellis": "zone"}` (a category column of its
   dataset): the plot once per category, small multiples with one shared legend, up to 24 panels.
   Each panel scales to its own data.

@@ -113,14 +113,14 @@
    "kind": "num",
    "dtype": "f4",
    "file": "c009.bin",
-   "unit": "km3"
+   "unit": "1000 m3"
   },
   {
    "name": "inj_cum",
    "kind": "num",
    "dtype": "f4",
    "file": "c010.bin",
-   "unit": "km3"
+   "unit": "1000 m3"
   },
   {
    "name": "wct",

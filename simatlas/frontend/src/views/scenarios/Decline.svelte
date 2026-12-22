@@ -180,7 +180,7 @@
   .dca { display: flex; height: 100%; min-height: 0; }
   .side { width: 250px; flex: none; padding: 12px; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--border); overflow-y: auto; font-size: 12px; }
   .fl { display: flex; flex-direction: column; gap: 4px; color: var(--ink-2); }
-  .fl select, .num { font: inherit; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; padding: 3px 5px; }
+  .num { font: inherit; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; padding: 3px 5px; }
   .fl input[type='range'] { accent-color: var(--accent); }
   .grp { display: flex; flex-direction: column; gap: 4px; }
   .h { color: var(--ink-2); }

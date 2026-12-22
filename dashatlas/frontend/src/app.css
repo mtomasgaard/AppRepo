@@ -291,6 +291,26 @@ textarea {
   font: inherit;
   color: inherit;
 }
+/* plain dropdowns look like lib/ui/Select.svelte; the grey chevron reads on light and dark */
+select {
+  appearance: none;
+  height: var(--control-h);
+  max-width: 100%;
+  padding: 0 24px 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23857f76' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 7px center;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+select:hover:not(:disabled) {
+  border-color: var(--axis);
+}
+select:disabled {
+  opacity: 0.5;
+}
 :focus {
   outline: none;
 }

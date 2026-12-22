@@ -169,12 +169,6 @@
   select {
     flex: 1;
     min-width: 0;
-    height: 28px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink);
-    font-size: 12px;
   }
   .connect {
     margin-top: 6px;

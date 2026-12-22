@@ -489,6 +489,5 @@
   .opts { top: 36px; right: 0; width: 190px; display: flex; flex-direction: column; gap: 5px; }
   .opts > label:not(:global(.tg)) { display: flex; gap: 6px; align-items: center; cursor: pointer; min-height: 22px; }
   .opts .h { color: var(--ink-2); font-size: 11px; margin-top: 2px; }
-  .opts select { font: inherit; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; }
   .sep { height: 1px; background: var(--border); margin: 4px 0; }
 </style>

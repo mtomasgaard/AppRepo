@@ -47,6 +47,7 @@ class Column:
     data: np.ndarray
     unit: str | None = None
     labels: list[str] | None = None  # cat only
+    title: str | None = None  # the name people read; without it the UI makes one (lib/data/names.ts)
 
     @property
     def dtype(self) -> str:
@@ -58,6 +59,8 @@ class Column:
 
     def meta(self) -> dict:
         out: dict[str, Any] = {"name": self.name, "kind": self.kind, "dtype": self.dtype, "unit": self.unit}
+        if self.title:
+            out["title"] = self.title
         if self.kind == "cat":
             out["labels"] = self.labels or []
         else:
@@ -69,13 +72,13 @@ class Column:
         return out
 
 
-def num(name: str, values, unit: str | None = None, precise: bool | None = None) -> Column:
+def num(name: str, values, unit: str | None = None, precise: bool | None = None, title: str | None = None) -> Column:
     """A numeric column; f8 when ``precise`` or the values exceed what f4 keeps to ~0.1."""
     v = np.asarray(values, dtype=np.float64)
     if precise is None:
         fin = v[np.isfinite(v)]
         precise = bool(fin.size and np.abs(fin).max() >= 1e6)
-    return Column(name, "num", v.astype("<f8" if precise else "<f4"), unit)
+    return Column(name, "num", v.astype("<f8" if precise else "<f4"), unit, title=title)
 
 
 def cat(name: str, values, order: Iterable[str] | None = None) -> Column:
@@ -170,6 +173,8 @@ class Dataset:
             m = {"name": c.name, "kind": c.kind, "dtype": c.dtype, "file": fname}
             if c.unit:
                 m["unit"] = c.unit
+            if c.title:
+                m["title"] = c.title
             if c.kind == "cat":
                 m["labels"] = c.labels or []
             cols.append(m)
@@ -196,7 +201,7 @@ class Dataset:
             data = np.fromfile(folder / m["file"], dtype=dt)
             if data.size != rows:
                 raise StoreError(f"{folder}: column {m['name']!r} has {data.size} values, expected {rows}")
-            cols.append(Column(m["name"], m["kind"], data, m.get("unit"), m.get("labels")))
+            cols.append(Column(m["name"], m["kind"], data, m.get("unit"), m.get("labels"), m.get("title")))
         return cls(doc["id"], doc.get("name") or doc["id"], cols, doc.get("description", ""), doc.get("kind", "table"),
                    doc.get("grid"), doc.get("source", "sample"), str(folder))
 

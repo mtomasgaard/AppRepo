@@ -120,12 +120,4 @@
     font-size: var(--fs-sm);
     color: var(--ink-2);
   }
-  select {
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--ink);
-    padding: 4px 6px;
-    font: inherit;
-  }
 </style>

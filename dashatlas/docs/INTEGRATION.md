@@ -24,6 +24,10 @@ questions.
 ```
 
 - Column kinds are `num`, `cat` (with `labels`) and `date` (epoch ms).
+- A column may carry a `title`, the name people read on axes, legends, tooltips, filters and
+  tables. Without one the UI makes it from the name (`oil_rate` → "Oil rate", `wct` → "Water cut",
+  `cum_oil` → "Cumulative oil"; names with a capital such as `GR` or `WOPR` stay as they are). Give a
+  title where the name alone would be read wrongly. Bindings, formulas and filters use `name`.
 - Values are served column by column (`dash_columns` below). Nothing is copied into the dashboard
   file.
 

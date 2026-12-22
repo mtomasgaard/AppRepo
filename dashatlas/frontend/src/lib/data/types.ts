@@ -4,6 +4,8 @@ export type ColKind = 'num' | 'cat' | 'date';
 
 export interface ColumnMeta {
   name: string;
+  /** the name people read (axes, legends, tooltips); the store fills it in when the dataset has none */
+  title?: string;
   kind: ColKind;
   dtype?: string;
   unit?: string | null;
@@ -43,6 +45,8 @@ export interface DatasetMeta {
  */
 export interface Column {
   name: string;
+  /** the name people read: write this on a plot, never `name` */
+  title: string;
   kind: ColKind;
   unit: string | null;
   data: Float32Array | Float64Array | Int32Array;

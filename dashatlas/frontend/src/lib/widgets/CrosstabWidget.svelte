@@ -7,6 +7,7 @@
   import type { Widget } from '$lib/dash/model.svelte';
   import { data, markMode } from '$lib/data/store.svelte';
   import { colormap, lutCss } from '$lib/charts/colors';
+  import { midTitle } from '$lib/data/names';
   import { fnum } from '$lib/plots/kit';
   import { app } from '$lib/state/app.svelte';
   import { aggregate, ensureFor, rowsOf, type Agg } from './common';
@@ -82,9 +83,9 @@
       <table>
         <thead>
           <tr>
-            <th class="corner">{rName}{cName ? ` / ${cName}` : ''}</th>
+            <th class="corner">{data.title(rName, ds)}{cName ? ` / ${data.title(cName, ds)}` : ''}</th>
             {#each table.ci as j (j)}
-              <th class="col"><button onclick={(e) => markRows(colAll(j), e)}>{table.cc ? table.cc.labels![j] : `${agg}${vName ? ` ${vName}` : ''}`}</button></th>
+              <th class="col"><button onclick={(e) => markRows(colAll(j), e)}>{table.cc ? table.cc.labels![j] : `${agg}${vName ? ` ${midTitle({ name: vName, title: data.title(vName, ds) })}` : ''}`}</button></th>
             {/each}
           </tr>
         </thead>

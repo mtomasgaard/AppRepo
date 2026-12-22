@@ -11,6 +11,7 @@
  * coalesce year month day. Column names are bare identifiers or [in brackets].
  */
 
+import { readable } from './names';
 import type { Column } from './types';
 
 /** natural label order: P2 before P10 */
@@ -292,7 +293,7 @@ export function compile(src: string): Compiled {
         order.forEach((k, i) => (remap[k] = i));
         for (let i = 0; i < n; i++) if (codes[i] >= 0) codes[i] = remap[codes[i]];
         const sorted = order.map((k) => labels[k]);
-        return { name, kind: 'cat', unit: null, data: codes, labels: sorted, min: 0, max: sorted.length - 1 };
+        return { name, title: readable(name), kind: 'cat', unit: null, data: codes, labels: sorted, min: 0, max: sorted.length - 1 };
       }
       const data = new Float64Array(n);
       let lo = Infinity, hi = -Infinity;
@@ -302,7 +303,7 @@ export function compile(src: string): Compiled {
         if (v < lo) lo = v;
         if (v > hi) hi = v;
       }
-      return { name, kind: 'num', unit: null, data, labels: null, min: lo, max: hi };
+      return { name, title: readable(name), kind: 'num', unit: null, data, labels: null, min: lo, max: hi };
     },
   };
 }

@@ -14,6 +14,7 @@
  * plain (non-aggregated) fields. The fields used are bound to the widget's `fields` role so the
  * engine loads them; `specFields` lists them.
  */
+import { midTitle } from '$lib/data/names';
 import { chartTheme, fixedCss } from '$lib/charts/colors';
 import { aggregate, AGGS, isNum, values, type Agg } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
@@ -310,7 +311,8 @@ export function buildCustom(ctx: PlotCtx): Model {
     const l = p?.layer[ch];
     if (!l) return '';
     const c = p!.cols[ch];
-    const name = c ? (c.unit ? `${c.name} (${c.unit})` : c.name) : '';
+    const t = c ? (l.agg ? midTitle(c) : c.title) : '';
+    const name = c?.unit ? `${t} (${c.unit})` : t;
     return l.agg ? (l.agg === 'count' ? 'Count' : `${AGG_NAME[l.agg] ?? l.agg} of ${name}`) : name;
   };
   const axis = (ch: 'x' | 'y', k: AxisKind, b: typeof bx): AxisSpec => {
@@ -378,7 +380,7 @@ export function buildCustom(ctx: PlotCtx): Model {
     const [p, r] = [...numRange.entries()][0] ?? [];
     if (p && r && isFinite(r[0])) {
       const e = p.layer.color!;
-      gradient = { title: e.title ?? (e.agg === 'count' ? 'Count' : `${e.agg ? `${AGG_NAME[e.agg]} of ` : ''}${p.cols.color?.name ?? ''}`), lo: r[0], hi: r[1], map };
+      gradient = { title: e.title ?? (e.agg === 'count' ? 'Count' : `${e.agg ? `${AGG_NAME[e.agg]} of ` : ''}${p.cols.color ? (e.agg ? midTitle(p.cols.color) : p.cols.color.title) : ''}`), lo: r[0], hi: r[1], map };
     }
   }
   if (legend.length > 9) legend.splice(9);
@@ -409,7 +411,7 @@ export function buildCustom(ctx: PlotCtx): Model {
       const e = p.layer[ch];
       if (!e || (!e.field && !e.agg)) continue;
       const v = ch === 'x' ? it.x : ch === 'y' ? it.y : ch === 'color' ? Number(it.c) : it.s;
-      const name = e.agg === 'count' ? 'Count' : `${e.agg ? `${AGG_NAME[e.agg]} ` : ''}${p.cols[ch]?.name ?? ''}`;
+      const name = e.agg === 'count' ? 'Count' : `${e.agg ? `${AGG_NAME[e.agg]} ` : ''}${p.cols[ch] ? (e.agg ? midTitle(p.cols[ch]!) : p.cols[ch]!.title) : ''}`;
       const bins = ch === 'x' ? it.x1 : ch === 'y' ? it.y1 : undefined;
       lines.push([name, bins !== undefined ? `${fnum(v)} – ${fnum(bins)}` : fmt(ch, v)]);
     }

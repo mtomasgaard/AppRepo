@@ -472,7 +472,6 @@
   .note { font-size: 11px; color: var(--ink-3); }
   .sep { height: 1px; background: var(--border); margin: 2px 0; }
   .ve { display: flex; justify-content: space-between; align-items: center; color: var(--ink-2); }
-  .ve select { font: inherit; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; }
   .tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 4px; }
   .tbtn {
     width: 30px;

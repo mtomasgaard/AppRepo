@@ -94,7 +94,7 @@
   <fieldset>
     <legend>Category colours</legend>
     {#if catCols.length}
-      <Select label="Column" value={colorCol} options={catCols.map((c) => ({ value: c.name, label: `${c.name}${dash.doc.colors?.[c.name] ? ' •' : ''}` }))} onchange={(v) => ((colorCol = v), (picking = null))} />
+      <Select label="Column" value={colorCol} options={catCols.map((c) => ({ value: c.name, label: `${data.title(c.name)}${dash.doc.colors?.[c.name] ? ' •' : ''}` }))} onchange={(v) => ((colorCol = v), (picking = null))} />
       <ul class="labs">
         {#each labels as l (l)}
           {@const fixed = dash.doc.colors?.[colorCol]?.[l]}
@@ -136,8 +136,8 @@
       <legend>Active filters</legend>
       {#each data.filters as f (f.col)}
         <div class="flt">
-          <span><b>{f.col}</b> {f.kind === 'set' ? f.values.join(', ') : isDate(f.col) ? `${fdate(f.min)} – ${fdate(f.max)}` : `${fnum(f.min)} – ${fnum(f.max)}`}</span>
-          <IconButton icon="x" size="sm" label="Remove filter on {f.col}" onclick={() => data.setFilter(null, f.col)} />
+          <span><b>{data.title(f.col)}</b> {f.kind === 'set' ? f.values.join(', ') : isDate(f.col) ? `${fdate(f.min)} – ${fdate(f.max)}` : `${fnum(f.min)} – ${fnum(f.max)}`}</span>
+          <IconButton icon="x" size="sm" label="Remove filter on {data.title(f.col)}" onclick={() => data.setFilter(null, f.col)} />
         </div>
       {/each}
     </fieldset>

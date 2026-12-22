@@ -1,4 +1,5 @@
 /** Uncertainty and sensitivity: tornado (one-at-a-time and Monte Carlo), spider and fan charts. */
+import { midTitle } from '$lib/data/names';
 import { isNum, pearson, qSorted, spearman } from '$lib/data/stats';
 import {
   bar, Boxes, catColor, clip, extentOf, fnum, FONT, frame, fval, haloText, label, lutColor, message, need, Points,
@@ -117,7 +118,7 @@ function buildTornadoMC(ctx: PlotCtx): Model {
   let items = ins.filter((c) => c.name !== out.name).map((c) => {
     const xs = Array.from(rows, (r) => c.data[r]);
     const r = method === 'pearson' ? pearson(xs, ys) : spearman(xs, ys);
-    return { name: c.name, r: isNum(r) ? r : 0 };
+    return { name: c.title, r: isNum(r) ? r : 0 };
   });
   if (method === 'variance') {
     const tot = items.reduce((s, it) => s + it.r * it.r, 0) || 1;
@@ -126,7 +127,7 @@ function buildTornadoMC(ctx: PlotCtx): Model {
   items.sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
   const neg = lutColor('diverging', 0.2), pos = lutColor('diverging', 0.8);
   const boxes = new Boxes();
-  const xLab = method === 'variance' ? `Share of variance of ${out.name}` : `${method === 'pearson' ? 'Pearson' : 'Rank'} correlation with ${out.name}`;
+  const xLab = method === 'variance' ? `Share of variance of ${midTitle(out)}` : `${method === 'pearson' ? 'Pearson' : 'Rank'} correlation with ${midTitle(out)}`;
   return {
     draw(g, w, h) {
       boxes.reset();

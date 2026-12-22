@@ -34,7 +34,7 @@
     const by = new Map<string, DatasetMeta[]>();
     const want = q.trim().toLowerCase();
     for (const m of data.metas) {
-      if (want && !`${m.name} ${m.id} ${m.columns.map((c) => c.name).join(' ')}`.toLowerCase().includes(want)) continue;
+      if (want && !`${m.name} ${m.id} ${m.columns.map((c) => `${c.name} ${c.title ?? ''}`).join(' ')}`.toLowerCase().includes(want)) continue;
       const g = groupOf(m);
       by.set(g, [...(by.get(g) ?? []), m]);
     }
@@ -153,7 +153,7 @@
             <tbody>
               {#each data.columns(cur.id) as c (c.name)}
                 <tr>
-                  <td><b>{c.name}</b>{#if c.expr}<small> = {c.expr}</small>{/if}</td>
+                  <td><b>{c.title ?? c.name}</b>{#if c.title && c.title !== c.name}{' '}<code>{c.name}</code>{/if}{#if c.expr}<small> = {c.expr}</small>{/if}</td>
                   <td>{KIND[c.kind] ?? c.kind}</td>
                   <td>{c.unit ?? ''}</td>
                   <td class="val" title={c.kind === 'cat' ? (c.labels ?? []).slice(0, 60).join(', ') : undefined}>{range(c)}</td>
@@ -210,6 +210,7 @@
   th { position: sticky; top: 0; background: var(--surface); text-align: left; font-weight: 600; color: var(--ink-2); padding: 8px 12px; box-shadow: inset 0 -1px var(--border); }
   td { padding: 5px 12px; border-bottom: 1px solid var(--grid); }
   td small { color: var(--ink-2); }
+  td code { margin-left: 8px; color: var(--ink-2); font-size: var(--fs-xs); }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .val { color: var(--ink-2); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .big { display: grid; place-items: center; height: 100%; }

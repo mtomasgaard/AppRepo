@@ -592,7 +592,7 @@ class Canvas:
         cols = []
         for n, c in self.columns(dataset).items():
             e = {"name": n, "kind": c.get("kind")}
-            for k in ("unit", "min", "max", "expr"):
+            for k in ("title", "unit", "min", "max", "expr"):
                 if c.get(k) is not None:
                     e[k] = c[k]
             if c.get("labels"):

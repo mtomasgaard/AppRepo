@@ -319,6 +319,16 @@ dashatlas/
   docs/                 HANDOFF.md (this), PORTING.md (refit into another host), INTEGRATION.md (app sources), plot-library.md (research)
 ```
 
+## Column names people read (2026-12-22)
+
+- `lib/data/names.ts` turns a column name into a title: `oil_rate` → "Oil rate", `cum_oil` → "Cumulative
+  oil", `hcpv` → "HCPV". Names with a capital (`GR`, `WOPR`) stay. Add words to `WHOLE`, `WORD` or `LEAD`.
+- A dataset can set its own: `Column.title` in `store.py` (`num(..., title=)`), `title` in the metadata.
+  The SimAtlas source does this from SimAtlas's own vector labels and also writes units as `Sm3/d`.
+- In plot code write `column.title` or `label(column)`; inside a sentence use `midTitle(column)`.
+  `column.name` is only a key. The options `xtitle` / `ytitle` still win.
+- Plain `<select>`s take their look from the `select` rule in `app.css`.
+
 ## Commands
 
 Run Python from `/tmp` or `dashatlas/`, not the repo root (the logatlas namespace shadows it).
@@ -330,8 +340,8 @@ cd dashatlas/frontend && npm run check && npm run build     # svelte-check --fai
 cd dashatlas/frontend && npm run catalog                     # regenerate dashatlas/plots.json after plot changes
 cd /tmp && /home/user/AppRepo/.venv/bin/python -m pytest -q /home/user/AppRepo/dashatlas/tests
 cd dashatlas && node tests/e2e/smoke.mjs                     # examples render, drag/resize, palette, undo, marking
-cd dashatlas && node tests/e2e/canvas.mjs
-node tests/e2e/workflow.mjs     # everyday work with real clicks: data, undo, unsaved, marking, narrow window                    # layouts, multi-select, align, copy/paste, sections, live text, images
+cd dashatlas && node tests/e2e/canvas.mjs                    # layouts, multi-select, align, copy/paste, sections, live text, images
+cd dashatlas && node tests/e2e/workflow.mjs                  # everyday work with real clicks: data, undo, unsaved, marking, narrow window
 .venv/bin/dashatlas canvas /tmp/w.json find '{"need": "oil rate per well"}'   # agent CLI (see the skill); works from any folder
 .venv/bin/dashatlas canvas /tmp/w.json render /tmp/w.png
 cd dashatlas && node tests/e2e/shot.mjs --dashboard field-overview --size 1600x1000 --out tests/e2e/out/x.png

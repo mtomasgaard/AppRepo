@@ -8,6 +8,7 @@
   import { data } from '$lib/data/store.svelte';
   import { chartTheme, themed } from '$lib/charts/colors';
   import { fmt } from '$lib/charts/fmt';
+  import { midTitle } from '$lib/data/names';
   import { fdate, fnum } from '$lib/plots/kit';
   import { app } from '$lib/state/app.svelte';
   import { aggregate, ensureFor, formatNum, rowsOf, type Agg } from './common';
@@ -92,7 +93,7 @@
       {#if caption}
         <span class="cap">{caption}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ''}</span>
       {:else}
-        <span class="cap">{agg}{vName ? ` of ${vName}` : ''}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ` · ${fmt.plural(stat.n, 'row')}`}</span>
+        <span class="cap">{agg}{vName ? ` of ${midTitle({ name: vName, title: data.title(vName, ds) })}` : ''}{stat.when !== null ? ` · ${stat.xDate ? fdate(stat.when) : fnum(stat.when)}` : ` · ${fmt.plural(stat.n, 'row')}`}</span>
       {/if}
     </div>
     {#if spark}

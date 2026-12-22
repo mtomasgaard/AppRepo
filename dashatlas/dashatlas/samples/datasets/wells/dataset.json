@@ -218,14 +218,14 @@
    "kind": "num",
    "dtype": "f4",
    "file": "c022.bin",
-   "unit": "km3"
+   "unit": "1000 m3"
   },
   {
    "name": "cum_inj",
    "kind": "num",
    "dtype": "f4",
    "file": "c023.bin",
-   "unit": "km3"
+   "unit": "1000 m3"
   },
   {
    "name": "ip_oil",

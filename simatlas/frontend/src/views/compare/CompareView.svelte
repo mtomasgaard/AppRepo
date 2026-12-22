@@ -401,7 +401,6 @@
   .chip.on { border-color: var(--accent); color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 12%, transparent); }
   .hint { font-size: 11.5px; color: var(--ink-3); margin: 8px 0 0; }
   .rhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-  .rhead select { font: inherit; font-size: 12px; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; }
   .src { margin-left: auto; font-size: 11px; color: var(--ink-3); }
   .bars { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; overflow-y: auto; }
   .brow { display: grid; grid-template-columns: 110px 1fr 86px; align-items: center; gap: 8px; font: inherit; font-size: 12px; color: var(--ink); background: transparent; border: 0; padding: 3px 4px; border-radius: 4px; cursor: pointer; text-align: left; }

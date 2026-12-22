@@ -37,6 +37,10 @@ try {
   await app.idle();
   ok('the data page lists the datasets', (await p.locator('[data-dataset]').count()) === (await app.state()).datasets);
   ok('columns and rows are shown', (await p.locator('.columns tbody tr').count()) > 2 && (await p.locator('.rows [data-table] tbody tr').count()) > 3);
+  await p.locator('[data-dataset="production"]').click();
+  await app.idle();
+  const colText = async (n) => (await p.locator('.columns tbody tr', { has: p.locator(`code:text-is("${n}")`) }).locator('td').first().innerText()).replace(/\s+/g, ' ');
+  ok('columns show a readable name and their own', /^Oil rate oil_rate$/.test(await colText('oil_rate')) && /^Water cut wct$/.test(await colText('wct')), await colText('oil_rate'));
   await shot('data');
   const before = (await app.state()).datasets;
   await p.locator('[data-import]').click();

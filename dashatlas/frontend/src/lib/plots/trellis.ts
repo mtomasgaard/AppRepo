@@ -4,6 +4,7 @@
  * one legend at the top (frame() hands its items over through `theme.legendSink`), hover and
  * marking go to the panel under the pointer. Each panel scales to its own data.
  */
+import { midTitle } from '$lib/data/names';
 import { rowsBy } from '$lib/data/stats';
 import type { Column } from '$lib/data/types';
 import { codesOf } from './basic';
@@ -61,7 +62,7 @@ export function trellis(def: PlotDef, ctx: PlotCtx, by: Column): Model {
   const at = (px: number, py: number) => panels.find((p) => px >= p.x && px <= p.x + p.w && py >= p.y && py <= p.y + p.h);
   return {
     draw(g, w, h, view) {
-      if (!panels.length) return message(g, w, h, th, `No ${by.name} in view`);
+      if (!panels.length) return message(g, w, h, th, `No ${midTitle(by)} in view`);
       // the legend items are known once the panels have drawn: measure them once, off screen
       if (!measured) {
         const off = document.createElement('canvas').getContext('2d');
@@ -109,7 +110,7 @@ export function trellis(def: PlotDef, ctx: PlotCtx, by: Column): Model {
         g.fillStyle = th.ink3;
         g.textAlign = 'right';
         g.textBaseline = 'bottom';
-        g.fillText(`+${more} more ${by.name} not shown (filter to choose)`, w - 4, h - 2);
+        g.fillText(`+${more} more in ${midTitle(by)} not shown (filter to choose)`, w - 4, h - 2);
       }
     },
     hit(px, py): Hit | null {

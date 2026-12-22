@@ -82,7 +82,7 @@ function buildTypewell(ctx: PlotCtx): Model {
       const yd: [number, number] = logy ? [Math.min(...pos), Math.max(...pos) * 1.1] : [0, Math.max(...all) * 1.05];
       const xd: [number, number] = [0, months[months.length - 1]];
       const f = frame(g, w, h, th, {
-        x: { domain: xd, label: unit === MONTH ? 'Months on production' : `${t.name} since first rate` },
+        x: { domain: xd, label: unit === MONTH ? 'Months on production' : `${t.title} since first rate` },
         y: { domain: yd, type: logy ? 'log' : 'linear', label: label(q) },
         legend: [
           ...(showWells ? [{ label: 'Wells', color: withAlpha(th.ink3, 0.6), kind: 'line' as const }] : []),
@@ -137,7 +137,7 @@ function buildTypewell(ctx: PlotCtx): Model {
       const i = pts.nearest(px, py, 6);
       if (i >= 0) {
         const r = pts.rows[i];
-        return { x: pts.xs[i], y: pts.ys[i], title: well.labels![well.data[r]], lines: [[q.name, fnum(q.data[r])]], rows: [r] };
+        return { x: pts.xs[i], y: pts.ys[i], title: well.labels![well.data[r]], lines: [[q.title, fnum(q.data[r])]], rows: [r] };
       }
       return null;
     },
@@ -261,7 +261,7 @@ function buildDaysDepth(ctx: PlotCtx): Model {
       const r = pts.rows[i];
       return {
         x: pts.xs[i], y: pts.ys[i], title: well.labels![well.data[r]],
-        lines: [[day.name, fnum(day.data[r])], [md.name, fnum(md.data[r])], ...(ph?.kind === 'cat' ? [[ph.name, ph.labels![ph.data[r]] ?? '']] as [string, string][] : [])], rows: [r],
+        lines: [[day.title, fnum(day.data[r])], [md.title, fnum(md.data[r])], ...(ph?.kind === 'cat' ? [[ph.title, ph.labels![ph.data[r]] ?? '']] as [string, string][] : [])], rows: [r],
       };
     },
     pick: (sel) => pts.select(sel),
@@ -313,7 +313,7 @@ function buildVpc(ctx: PlotCtx): Model {
       if (!rows.length) return message(g, w, h, th, 'No rows');
       const f = frame(g, w, h, th, {
         x: { domain: [0, 100], at: [0, 25, 50, 75, 100], fmt: (t) => `${t}%`, label: 'Proportion' },
-        y: rel ? { domain: [0, 1], reverse: true, at: [0, 0.25, 0.5, 0.75, 1], fmt: (t) => (t === 0 ? 'Top' : t === 1 ? 'Base' : `${t * 100}%`), label: `Position in ${zone!.name}` }
+        y: rel ? { domain: [0, 1], reverse: true, at: [0, 0.25, 0.5, 0.75, 1], fmt: (t) => (t === 0 ? 'Top' : t === 1 ? 'Base' : `${t * 100}%`), label: `Position in ${zone!.title}` }
           : { domain: [lo, hi], reverse: true, label: label(d) },
         legend: col.legend, grid: 'none',
       });
@@ -452,11 +452,11 @@ function buildShf(ctx: PlotCtx): Model {
       const r = pts.rows[i];
       if (r < 0) {
         const lr = -1 - r;
-        return { x: pts.xs[i], y: pts.ys[i], title: 'Log Sw', lines: [['Sw', fnum(lsw!.data[lr])], [ldep!.name, fnum(ldep!.data[lr])]] };
+        return { x: pts.xs[i], y: pts.ys[i], title: 'Log Sw', lines: [['Sw', fnum(lsw!.data[lr])], [ldep!.title, fnum(ldep!.data[lr])]] };
       }
       return {
         x: pts.xs[i], y: pts.ys[i], title: rt?.kind === 'cat' ? rt.labels![rt.data[r]] : 'Sample', color: col.of(r),
-        lines: [[sw.name, fnum(sw.data[r])], [pc.name, fnum(pc.data[r])], ...(asHeight ? [['Height', `${fnum(toH(pc.data[r]))} m`]] as [string, string][] : [])], rows: [r],
+        lines: [[sw.title, fnum(sw.data[r])], [pc.title, fnum(pc.data[r])], ...(asHeight ? [['Height', `${fnum(toH(pc.data[r]))} m`]] as [string, string][] : [])], rows: [r],
       };
     },
     pick: (sel) => pts.select(sel).filter((r) => r >= 0),
@@ -520,7 +520,7 @@ function buildSection(ctx: PlotCtx): Model {
       const f = frame(g, w, h, th, {
         x: { domain: [d0 - d0, d1 - d0], label: `Distance along ${az.toFixed(0)}° (m)` },
         y: { domain: [z0, z1], reverse: true, label: label(z) },
-        legend: [...col.legend, ...(sym?.legend ?? []), ...(prof.length ? [{ label: gv!.name, color: th.ink2, kind: 'line' as const }] : [])],
+        legend: [...col.legend, ...(sym?.legend ?? []), ...(prof.length ? [{ label: gv!.title, color: th.ink2, kind: 'line' as const }] : [])],
       });
       // the symbols sit in a row along the top of the plot (the depth axis is padded clear of the wells)
       const head = f.top + 7;
@@ -578,7 +578,7 @@ function buildSection(ctx: PlotCtx): Model {
       const r = pts.rows[i];
       return {
         x: pts.xs[i], y: pts.ys[i], title: lab?.kind === 'cat' ? lab.labels![lab.data[r]] : 'Well', color: col.of(r),
-        lines: [[z.name, fnum(z.data[r])], ...(ctx.col('symbol') ? [[ctx.col('symbol')!.name, fval(ctx.col('symbol'), r)] as [string, string]] : []), ['Along line', `${fnum(along(r) - d0)} m`], ['Off line', `${fnum(off(r))} m`]], rows: [r],
+        lines: [[z.title, fnum(z.data[r])], ...(ctx.col('symbol') ? [[ctx.col('symbol')!.title, fval(ctx.col('symbol'), r)] as [string, string]] : []), ['Along line', `${fnum(along(r) - d0)} m`], ['Off line', `${fnum(off(r))} m`]], rows: [r],
       };
     },
     pick: (sel) => pts.select(sel),

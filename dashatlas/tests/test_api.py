@@ -217,6 +217,18 @@ def test_simatlas_source(api):
     assert {"run", "date", "FOPR"} <= {c["name"] for c in field["columns"]}
     assert {"run", "well", "date", "WOPR"} <= {c["name"] for c in by["sim_synthetic_wells"]["columns"]}
     assert by["sim_synthetic_cells"]["rows"] > 100
+    # vectors say what people read, with the unit people write; the name stays the key
+    wells = {c["name"]: c for c in by["sim_synthetic_wells"]["columns"]}
+    assert (wells["WOPR"]["title"], wells["WOPR"]["unit"]) == ("Oil rate", "Sm3/d")
+    assert wells["WOPT"]["title"] == "Cumulative oil" and "title" not in wells["well"]
+
+
+def test_column_title_is_kept(tmp_path):
+    from dashatlas.store import Dataset, cat, num
+
+    ds = Dataset("t", "T", [cat("well", ["A", "B"]), num("q", [1, 2], "Sm3/d", title="Oil rate, test")])
+    back = Dataset.read(ds.write(tmp_path / "t"))
+    assert [c.get("title") for c in back.meta()["columns"]] == [None, "Oil rate, test"]
 
 
 def test_cli_install_updates_its_own_dashboard(tmp_path, monkeypatch, capsys):

@@ -155,8 +155,8 @@ function buildBullet(ctx: PlotCtx): Model {
         y: { domain: [0, 0], bands: names, reverse: true },
         legend: [
           { label: label(v), color: th.cat[0], kind: 'box' },
-          ...(tg ? [{ label: tg.name, color: th.ink, kind: 'line' as const }] : []),
-          ...(lo || hi ? [{ label: [lo?.name, hi?.name].filter(Boolean).join('–'), color: withAlpha(th.ink, 0.14), kind: 'box' as const }] : []),
+          ...(tg ? [{ label: tg.title, color: th.ink, kind: 'line' as const }] : []),
+          ...(lo || hi ? [{ label: [lo?.title, hi?.title].filter(Boolean).join('–'), color: withAlpha(th.ink, 0.14), kind: 'box' as const }] : []),
         ],
         right, grid: 'x',
       });
@@ -190,7 +190,7 @@ function buildBullet(ctx: PlotCtx): Model {
           x: f.sx(isNum(it.v) ? it.v : 0), y: yc - bh / 2, title: it.name, color: th.cat[0],
           lines: [
             [label(v), fnum(it.v)],
-            ...(tg ? [[tg.name, fnum(it.t)] as [string, string], ['Of target', `${((it.v / it.t) * 100).toFixed(1)}%`] as [string, string]] : []),
+            ...(tg ? [[tg.title, fnum(it.t)] as [string, string], ['Of target', `${((it.v / it.t) * 100).toFixed(1)}%`] as [string, string]] : []),
             ...(lo || hi ? [['Range', `${fnum(it.lo)} – ${fnum(it.hi)}`] as [string, string]] : []),
           ],
         }));
@@ -225,9 +225,9 @@ function buildDumbbell(ctx: PlotCtx): Model {
       if (!items.length) return message(g, w, h, th, 'No rows');
       const [lo, hi] = extentOf(items.flatMap((it) => [it.a, it.b]), 0.04);
       const f = frame(g, w, h, th, {
-        x: { domain: [Math.min(lo, ctx.opt<boolean>('zero') ? 0 : lo), hi], label: label(b) === label(a) ? label(a) : `${a.name} → ${b.name}` },
+        x: { domain: [Math.min(lo, ctx.opt<boolean>('zero') ? 0 : lo), hi], label: label(b) === label(a) ? label(a) : `${a.title} → ${b.title}` },
         y: { domain: [0, 0], bands: items.map((it) => it.name), reverse: true },
-        legend: [{ label: a.name, color: th.ink3, kind: 'dot' }, { label: `${b.name}, up`, color: up, kind: 'dot' }, { label: `${b.name}, down`, color: down, kind: 'dot' }],
+        legend: [{ label: a.title, color: th.ink3, kind: 'dot' }, { label: `${b.title}, up`, color: up, kind: 'dot' }, { label: `${b.title}, down`, color: down, kind: 'dot' }],
         right: 44, grid: 'x',
       });
       const band = Math.abs(f.sy(1) - f.sy(0));
@@ -261,7 +261,7 @@ function buildDumbbell(ctx: PlotCtx): Model {
         }
         boxes.add(f.left, y - band / 2, f.right - f.left, band, it.rows, () => ({
           x: isNum(xb) ? xb : xa, y: y - r, title: it.name, color: col,
-          lines: [[a.name, fnum(it.a)], [b.name, fnum(it.b)], ['Change', `${fnum(it.b - it.a)} (${pct.toFixed(1)}%)`]],
+          lines: [[a.title, fnum(it.a)], [b.title, fnum(it.b)], ['Change', `${fnum(it.b - it.a)} (${pct.toFixed(1)}%)`]],
         }));
       });
     },

@@ -311,7 +311,7 @@ def build(seed: int = 7) -> list[Dataset]:
         hdr.update(cum_oil=oc[-1], cum_gas=gc[-1], cum_water=wc[-1], cum_inj=ic[-1], ip_oil=float(oil_m.max()),
                    wct_last=float(wct[-1]) if wtype == "Producer" else np.nan, first=MONTHS[hdr["start"]])
     punits = {"oil_rate": "Sm3/d", "gas_rate": "kSm3/d", "water_rate": "m3/d", "inj_rate": "m3/d", "oil_cum": "kSm3",
-              "gas_cum": "MSm3", "water_cum": "km3", "inj_cum": "km3", "wct": "v/v", "gor": "Sm3/Sm3", "wor": "m3/Sm3",
+              "gas_cum": "MSm3", "water_cum": "1000 m3", "inj_cum": "1000 m3", "wct": "v/v", "gor": "Sm3/Sm3", "wor": "m3/Sm3",
               "bhp": "bar", "whp": "bar", "days_on": "d"}
     out.append(Dataset("production", "Monthly production", [
         date("date", np.concatenate(P["date"]).astype("datetime64[ms]")), cat("well", P["well"], names),
@@ -370,7 +370,7 @@ def build(seed: int = 7) -> list[Dataset]:
             H["perm_avg"].append(float(10 ** (13.5 * trend - 1.4 + rng.normal(0, 0.2))))
     hunits = {"x": "m", "y": "m", "surface_x": "m", "surface_y": "m", "kb": "m", "td_md": "m", "azimuth": "deg",
               "max_incl": "deg", "top_res": "m TVDSS", "net_pay": "m", "phi_avg": "v/v", "sw_avg": "v/v",
-              "perm_avg": "mD", "cum_oil": "kSm3", "cum_gas": "MSm3", "cum_water": "km3", "cum_inj": "km3",
+              "perm_avg": "mD", "cum_oil": "kSm3", "cum_gas": "MSm3", "cum_water": "1000 m3", "cum_inj": "1000 m3",
               "ip_oil": "Sm3/d", "wct_last": "v/v"}
     out.insert(1, Dataset("wells", "Well header", [
         cat("well", H["well"], names), cat("platform", H["platform"], ["A", "B", "Exploration"]),

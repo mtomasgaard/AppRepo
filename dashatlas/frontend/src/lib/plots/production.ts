@@ -170,7 +170,7 @@ function buildDecline(ctx: PlotCtx): Model {
       const k = s.rows.findIndex((rs) => rs[0] === r);
       return {
         x: pts.xs[i], y: pts.ys[i], title: t.kind === 'date' ? fdate(s.xs[k]) : fnum(s.xs[k]), color: c0,
-        lines: [[q.name, fnum(s.ys[k])], ...(fit ? [['Fit', fnum(arpsRate(fit, (s.xs[k] - s.xs[from]) / unit))] as [string, string]] : [])],
+        lines: [[q.title, fnum(s.ys[k])], ...(fit ? [['Fit', fnum(arpsRate(fit, (s.xs[k] - s.xs[from]) / unit))] as [string, string]] : [])],
         rows: s.rows[k],
       };
     },
@@ -268,7 +268,7 @@ function buildRateCum(ctx: PlotCtx): Model {
       const s = series.find((ss) => ss.rows.includes(r));
       return {
         x: pts.xs[i], y: pts.ys[i], title: s?.name, color: s?.color, rows: [r],
-        lines: [[cum.name, fval(cum, r)], [rate.name, fval(rate, r)], ...(s && isNum(s.eur) ? [['EUR (linear)', fnum(s.eur)] as [string, string]] : [])],
+        lines: [[cum.title, fval(cum, r)], [rate.title, fval(rate, r)], ...(s && isNum(s.eur) ? [['EUR (linear)', fnum(s.eur)] as [string, string]] : [])],
       };
     },
     pick: (sel) => pts.select(sel),
@@ -497,7 +497,7 @@ function buildPZ(ctx: PlotCtx): Model {
       const i = pts.nearest(x, y, 10);
       if (i < 0) return null;
       const r = pts.rows[i];
-      return { x: pts.xs[i], y: pts.ys[i], rows: [r], color: c0, lines: [[gp.name, fval(gp, r)], [pz.name, fval(pz, r)], ...(isNum(giip) ? [['GIIP', fnum(giip)] as [string, string]] : [])] };
+      return { x: pts.xs[i], y: pts.ys[i], rows: [r], color: c0, lines: [[gp.title, fval(gp, r)], [pz.title, fval(pz, r)], ...(isNum(giip) ? [['GIIP', fnum(giip)] as [string, string]] : [])] };
     },
     pick: (sel) => pts.select(sel),
   };
@@ -628,10 +628,10 @@ function buildPressureDepth(ctx: PlotCtx): Model {
       const i = pts.nearest(x, y, 10);
       if (i < 0) return null;
       const r = pts.rows[i];
-      const lines: [string, string][] = [[p.name, fval(p, r)], [d.name, fval(d, r)]];
-      if (fluid) lines.push([fluid.name, fval(fluid, r)]);
-      if (cc && cc !== fluid) lines.push([cc.name, fval(cc, r)]);
-      if (fitBy) lines.push([fitBy.name, `${fval(fitBy, r)}${used(r) ? ' (in fit)' : ''}`]);
+      const lines: [string, string][] = [[p.title, fval(p, r)], [d.title, fval(d, r)]];
+      if (fluid) lines.push([fluid.title, fval(fluid, r)]);
+      if (cc && cc !== fluid) lines.push([cc.title, fval(cc, r)]);
+      if (fitBy) lines.push([fitBy.title, `${fval(fitBy, r)}${used(r) ? ' (in fit)' : ''}`]);
       return { x: pts.xs[i], y: pts.ys[i], rows: [r], color: col.of(r), lines };
     },
     pick: (sel) => pts.select(sel),
@@ -690,7 +690,7 @@ function buildRelperm(ctx: PlotCtx): Model {
       const phaseCss = (ci: number) => (!grouped && phases[ci] && th.semantic ? fluidColor(th, phases[ci]!) : null);
       const legend: LegendItem[] = [
         ...(grouped ? col.legend.map((l) => ({ ...l, kind: 'line' as const })) : []),
-        ...curves.map((c, i) => ({ label: c.name, color: phaseCss(i) ?? th.ink2, kind: (grouped && i ? 'dash' : 'line') as LegendItem['kind'] })),
+        ...curves.map((c, i) => ({ label: c.title, color: phaseCss(i) ?? th.ink2, kind: (grouped && i ? 'dash' : 'line') as LegendItem['kind'] })),
       ];
       const f = frame(g, w, h, th, {
         x: { domain: [0, 1], label: label(sw), nice: false },
@@ -747,8 +747,8 @@ function buildRelperm(ctx: PlotCtx): Model {
       const i = pts.nearest(x, y, 8);
       if (i < 0) return null;
       const r = pts.rows[i];
-      const lines: [string, string][] = [[sw.name, fval(sw, r)], ...curves.map((c) => [c.name, fval(c, r)] as [string, string])];
-      if (by) lines.unshift([by.name, fval(by, r)]);
+      const lines: [string, string][] = [[sw.title, fval(sw, r)], ...curves.map((c) => [c.title, fval(c, r)] as [string, string])];
+      if (by) lines.unshift([by.title, fval(by, r)]);
       return { x: pts.xs[i], y: pts.ys[i], rows: [r], lines };
     },
     pick: (sel) => pts.select(sel),
@@ -804,11 +804,11 @@ function buildDepthProfile(ctx: PlotCtx): Model {
       pts.reset();
       if (!rows.length) return message(g, w, h, th, 'No rows');
       const xs = use.flatMap((c) => Array.from(rows, (r) => c.data[r]));
-      const legend = looks.map((l) => ({ label: l.c.name, color: l.color, kind: (l.dash.length ? 'dash' : 'line') as 'dash' | 'line' }));
+      const legend = looks.map((l) => ({ label: l.c.title, color: l.color, kind: (l.dash.length ? 'dash' : 'line') as 'dash' | 'line' }));
       const casingW = shoes.length ? 16 + shoes.length * 5 + g.measureText('0,000').width : 0;
-      const xName = emw ? 'Equivalent mud weight' : use.length === 1 ? use[0].name : 'Value';
+      const xName = emw ? 'Equivalent mud weight' : use.length === 1 ? use[0].title : 'Value';
       const f = frame(g, w, h, th, {
-        x: { domain: extentOf(xs, 0.04), label: unit ? `${xName} (${unit})` : use[0].name },
+        x: { domain: extentOf(xs, 0.04), label: unit ? `${xName} (${unit})` : use[0].title },
         y: { domain: extentOf(Array.from(rows, (r) => d.data[r])), label: label(d), reverse: true },
         legend: use.length > 4 ? legend : undefined,
         xTop: true,
@@ -836,7 +836,7 @@ function buildDepthProfile(ctx: PlotCtx): Model {
         rows.forEach((r, k) => isNum(px[k]) && pts.push(px[k], py[k], r));
         let k = rows.length - 1;
         while (k > 0 && !isNum(px[k])) k--;
-        ends.push({ x: px[k], y: py[k] - 9, text: l.c.name });
+        ends.push({ x: px[k], y: py[k] - 9, text: l.c.title });
       }
       if (use.length <= 4) {
         const ys = spread(ends.map((e) => e.y), 12, f.top + 6, f.bottom - 6);
@@ -873,7 +873,7 @@ function buildDepthProfile(ctx: PlotCtx): Model {
       const i = pts.nearest(x, y, 10);
       if (i < 0) return null;
       const r = pts.rows[i];
-      return { x: pts.xs[i], y: pts.ys[i], title: `${fnum(d.data[r])} ${d.unit ?? ''}`, rows: [r], lines: use.map((c) => [c.name, fval(c, r)] as [string, string]) };
+      return { x: pts.xs[i], y: pts.ys[i], title: `${fnum(d.data[r])} ${d.unit ?? ''}`, rows: [r], lines: use.map((c) => [c.title, fval(c, r)] as [string, string]) };
     },
     pick: (sel) => pts.select(sel),
   };

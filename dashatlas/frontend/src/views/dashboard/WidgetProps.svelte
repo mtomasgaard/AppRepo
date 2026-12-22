@@ -27,7 +27,7 @@
   const KPI_FORMATS = [{ value: 'auto', label: 'Automatic' }, { value: 'int', label: '1,234' }, { value: 'dec1', label: '1,234.5' }, { value: 'dec2', label: '1,234.56' }, { value: 'pct', label: 'Percent (of a fraction)' }, { value: 'compact', label: '12.3K' }];
 
   function colsFor(ds: string | undefined, kind: RoleDef['kind']) {
-    return data.columns(ds).filter((c) => roleFits(kind, c.kind)).map((c) => ({ value: c.name, label: c.unit ? `${c.name} (${c.unit})` : c.name }));
+    return data.columns(ds).filter((c) => roleFits(kind, c.kind)).map((c) => ({ value: c.name, label: c.unit ? `${c.title ?? c.name} (${c.unit})` : (c.title ?? c.name) }));
   }
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? (v[0] ?? '') : (v ?? ''));
   const optVal = (o: OptDef) => (w.opts && o.key in w.opts ? w.opts[o.key] : o.default);
@@ -240,10 +240,10 @@
         {@const meta = data.columns(w.dataset).find((c) => c.name === f.col)}
         <div class="where">
           {#if f.kind === 'set'}
-            <span class="wc">{f.col}</span>
-            <MultiSelect label={f.col} noun="values" width="100%" items={(meta?.labels ?? f.values).map((l) => ({ value: l, label: l }))} value={f.values} onchange={(v) => setWhere(i, v.length ? { ...f, values: v } : null)} />
+            <span class="wc">{data.title(f.col, w.dataset)}</span>
+            <MultiSelect label={data.title(f.col, w.dataset)} noun="values" width="100%" items={(meta?.labels ?? f.values).map((l) => ({ value: l, label: l }))} value={f.values} onchange={(v) => setWhere(i, v.length ? { ...f, values: v } : null)} />
           {:else}
-            <span class="wc">{f.col}</span>
+            <span class="wc">{data.title(f.col, w.dataset)}</span>
             <NumberField label="From" value={f.min <= -1e299 ? null : f.min} onchange={(v) => setWhere(i, { ...f, min: v ?? -1e300 })} />
             <NumberField label="To" value={f.max >= 1e299 ? null : f.max} onchange={(v) => setWhere(i, { ...f, max: v ?? 1e300 })} />
           {/if}

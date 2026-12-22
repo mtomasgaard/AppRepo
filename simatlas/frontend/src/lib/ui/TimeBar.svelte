@@ -234,13 +234,4 @@
   .date { display: flex; flex-direction: column; align-items: flex-end; min-width: 108px; line-height: 1.15; }
   .date strong { font-size: 14px; font-variant-numeric: tabular-nums; }
   .date span { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
-  .speed {
-    font: inherit;
-    font-size: 12px;
-    background: var(--surface-2);
-    color: var(--ink);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 2px 4px;
-  }
 </style>

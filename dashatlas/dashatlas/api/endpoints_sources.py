@@ -193,8 +193,24 @@ def _log_visuals(metas: list[dict]) -> list[dict]:
     return out
 
 
+_UNITS = {"SM3/DAY": "Sm3/d", "SM3": "Sm3", "RM3/DAY": "Rm3/d", "RM3": "Rm3", "SM3/SM3": "Sm3/Sm3", "BARSA": "bar", "BARS": "bar",
+          "STB/DAY": "stb/d", "STB": "stb", "RB/DAY": "rb/d", "MSCF/DAY": "Mscf/d", "MSCF": "Mscf", "MSCF/STB": "Mscf/stb",
+          "STB/STB": "stb/stb", "PSIA": "psi", "SM3/DAY/BARS": "Sm3/d/bar"}
+
+
+def _unit(u: str | None) -> str | None:
+    """a simulator's unit the way people write it (SM3/DAY -> Sm3/d)"""
+    return _UNITS.get((u or "").strip().upper(), u) or None
+
+
 def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:
     from simatlas import samples, store
+    from simatlas.analysis.summary import label as vector_label
+
+    def title(kw: str) -> str | None:
+        t = vector_label(kw)
+        return None if t == kw else t.replace("Cum. ", "Cumulative ")
+
 
     p = Path(path) if path else samples.sample_path(sample)
     pr = store.open_project(p)
@@ -212,6 +228,8 @@ def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:
         if t is None:
             continue
         units.update(r.units)
+        for k, u in r.units.items():  # per-well vectors: WOPR:P001 gives WOPR its unit
+            units.setdefault(k.split(":", 1)[0], u)
         d = t.column("DATE").to_numpy().astype("datetime64[ms]")
         names = r.vector_names()
         fields = [n for n in names if ":" not in n and n.startswith("F")]
@@ -243,7 +261,7 @@ def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:
         for n, parts in fvec.items():
             v = np.concatenate(parts)
             if v.size == nrow:
-                cols.append(num(n, v, units.get(n)))
+                cols.append(num(n, v, _unit(units.get(n)), title=title(n)))
         out.append(Dataset(f"{tag}_field", f"{label}: field vectors", cols, f"Field summary vectors of every run in {p}",
                            source="simatlas"))
     if wells["date"]:
@@ -253,7 +271,7 @@ def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:
         for k, parts in wvec.items():
             v = np.concatenate(parts)
             if v.size == nrow:
-                cols.append(num(k, v, units.get(k)))
+                cols.append(num(k, v, _unit(units.get(k)), title=title(k)))
                 full[k] = v
         # producer / injector per well (over every run): oil-rate views leave the injectors out
         names = np.asarray(wells["well"])
@@ -272,14 +290,14 @@ def _simatlas(sample: str | None, path: str | None) -> list[Dataset]:
     xyz = np.asarray(g.centres)[top]
     cols = [num("i", i[top] + 1), num("j", j[top] + 1), num("x", xyz[:, 0], "m", precise=True),
             num("y", xyz[:, 1], "m", precise=True), num("depth", xyz[:, 2], "m")]
-    for s in ("PORO", "PERMX", "NTG"):
+    for s, t in (("PORO", "Porosity"), ("PERMX", "Permeability X"), ("NTG", "N/G")):
         if s in pr.static_names():
-            cols.append(num(s, np.asarray(pr.static(s))[top]))
+            cols.append(num(s, np.asarray(pr.static(s))[top], title=t))
     base = pr.run()
-    for d in ("PRESSURE", "SOIL", "SWAT"):
+    for d, t in (("PRESSURE", "Pressure"), ("SOIL", "Oil saturation"), ("SWAT", "Water saturation")):
         if d in base.dynamic_names():
-            cols.append(num(f"{d}_first", np.asarray(base.dynamic(d, 0))[top]))
-            cols.append(num(f"{d}_last", np.asarray(base.dynamic(d, -1))[top]))
+            cols.append(num(f"{d}_first", np.asarray(base.dynamic(d, 0))[top], title=f"{t}, first step"))
+            cols.append(num(f"{d}_last", np.asarray(base.dynamic(d, -1))[top], title=f"{t}, last step"))
     out.append(Dataset(f"{tag}_cells", f"{label}: top-layer cells", cols,
                        f"Cell centres of the top layer with static and first/last dynamic values (run {base.id})",
                        source="simatlas"))

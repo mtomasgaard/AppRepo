@@ -16,6 +16,7 @@
 import { call } from '$lib/api/client';
 import { app } from '$lib/state/app.svelte';
 import { compile } from './expr';
+import { readable, titlesOf } from './names';
 import type { CalcDef, Column, ColumnMeta, DatasetMeta } from './types';
 
 export type Filter =
@@ -36,11 +37,11 @@ function fromWire(meta: ColumnMeta, arr: Wire['columns'][string]): Column {
     const codes = new Int32Array(n);
     const miss = arr instanceof Uint8Array ? 255 : -1;
     for (let i = 0; i < n; i++) codes[i] = arr[i] === miss ? -1 : arr[i];
-    return { name: meta.name, kind: 'cat', unit: null, data: codes, labels: meta.labels ?? [], min: 0, max: (meta.labels?.length ?? 1) - 1 };
+    return { name: meta.name, title: meta.title ?? meta.name, kind: 'cat', unit: null, data: codes, labels: meta.labels ?? [], min: 0, max: (meta.labels?.length ?? 1) - 1 };
   }
   const data = arr instanceof Float32Array || arr instanceof Float64Array ? arr : Float64Array.from(arr);
   return {
-    name: meta.name, kind: meta.kind, unit: meta.unit ?? null, data, labels: null,
+    name: meta.name, title: meta.title ?? meta.name, kind: meta.kind, unit: meta.unit ?? null, data, labels: null,
     min: meta.min ?? Number.NaN, max: meta.max ?? Number.NaN,
   };
 }
@@ -63,7 +64,12 @@ class DataStore {
   private markCache = new Map<string, { mk: object; v: number; mask: Uint8Array | null }>();
 
   async refresh(): Promise<void> {
-    this.metas = await call<DatasetMeta[]>('datasets');
+    const metas = await call<DatasetMeta[]>('datasets');
+    for (const m of metas) {
+      const t = titlesOf(m.columns);
+      for (const c of m.columns) c.title = t.get(c.name)!;
+    }
+    this.metas = metas;
     // drop columns of datasets that changed (re-imported) - keep the rest
     for (const id of [...this.cols.keys()]) if (!this.metas.some((m) => m.id === id)) this.cols.delete(id);
     app.generation++;
@@ -88,13 +94,19 @@ class DataStore {
       .filter((c) => c.dataset === id)
       .map((c) => {
         const col = this.cols.get(id!)?.get(c.name);
-        return { name: c.name, kind: col?.kind ?? 'num', unit: null, labels: col?.labels ?? undefined, expr: c.expr } as ColumnMeta;
+        return { name: c.name, title: readable(c.name), kind: col?.kind ?? 'num', unit: null, labels: col?.labels ?? undefined, expr: c.expr } as ColumnMeta;
       });
     return [...m.columns, ...calc];
   }
 
   columnMeta(id: string, name: string): ColumnMeta | undefined {
     return this.columns(id).find((c) => c.name === name);
+  }
+
+  /** the name people read for a column; without a dataset, the first one that has it (filters are shared by name) */
+  title(name: string, id?: string | null): string {
+    const m = id ? this.meta(id) : this.metas.find((d) => d.columns.some((c) => c.name === name));
+    return m?.columns.find((c) => c.name === name)?.title ?? readable(name);
   }
 
   calcError(id: string, name: string): string | undefined {
