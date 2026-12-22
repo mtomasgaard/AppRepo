@@ -862,8 +862,24 @@
    *  sits below the height of the view in a 1100x700 window with the dock closed (about 590 px). */
   const short = $derived(rootH > 0 && rootH < 570);
   const resultsOpen = $derived(settings.resultsOpen ?? false);
+  /** Esc closes one thing at a time: the opened warning, the results, then the settings drawer. It
+      runs before the marking bar's Esc, which would clear the marking (that is the next press). */
+  function onEsc(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, [role=dialog], [role=menu], [role=listbox]')) return;
+    if (document.querySelector('[role=menu]')) return; // an open menu closes first, by itself
+    if (marking.cancelLive()) return e.preventDefault(); // a brush being dragged
+    if (noticeOpen) noticeOpen = false;
+    else if (resultsOpen) settings.resultsOpen = false;
+    else if (settings.controlsOpen) settings.controlsOpen = false;
+    else return;
+    e.preventDefault();
+  }
   const highlight = (w: string | null) => (ui.highlightedWell = w);
 </script>
+
+<svelte:window onkeydowncapture={onEsc} />
 
 <div class="mapview" class:narrow class:controls={settings.controlsOpen} use:resize={(sz) => ((rootW = sz.width), (rootH = sz.height))}>
   {#if settings.controlsOpen}

@@ -109,7 +109,7 @@
       {/each}
       <rect class="frame" x={x0} y={M.top} width={side} height={side} />
       <line class="one" x1={sx(domain[0])} y1={sy(domain[0])} x2={sx(domain[1])} y2={sy(domain[1])} />
-      <text class="onelbl" x={sx(domain[1]) - 4} y={sy(domain[1]) + 14} text-anchor="end">1:1</text>
+      <text class="onelbl" x={sx(domain[1]) - 18} y={sy(domain[1]) + 12} text-anchor="end">1:1</text>
       <text class="axlabel" x={x0 + side / 2} y={M.top + side + 32} text-anchor="middle">Blocked {curveName}{unit ? ` (${unit})` : ''}</text>
       <text class="axlabel" transform="translate(12,{M.top + side / 2}) rotate(-90)" text-anchor="middle">Grid {property}{unit ? ` (${unit})` : ''}</text>
       <g>

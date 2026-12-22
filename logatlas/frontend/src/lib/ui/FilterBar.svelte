@@ -173,7 +173,7 @@
       </span>
     {/if}
     {#if dominance}
-      <button type="button" class="dominance" title={dominance.text} onclick={() => (filter.weighting = 'tvd')}>
+      <button type="button" class="dominance" title={dominance.text} aria-label="{dominance.short}: weight by vertical thickness" onclick={() => (filter.weighting = 'tvd')}>
         <Icon name="warning" size={14} />
         <span class="dt">{dominance.short}</span>
         <span class="act">TVD weight</span>
@@ -295,6 +295,19 @@
     justify-content: flex-end;
     gap: 8px;
     overflow: hidden;
+    container-type: inline-size;
+  }
+  /* little room: the warning keeps its icon and its short text, then the icon alone (the title and the
+     click stay), and the counts are never drawn over */
+  @container (max-width: 400px) {
+    .dominance .act {
+      display: none;
+    }
+  }
+  @container (max-width: 310px) {
+    .dominance .dt {
+      display: none;
+    }
   }
   .gridchip {
     display: inline-flex;
@@ -325,6 +338,7 @@
   .dominance {
     min-width: 0;
     flex: 0 1 auto;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: 6px;

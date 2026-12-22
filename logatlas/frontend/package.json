@@ -6,7 +6,7 @@
   "scripts": {
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "e2e": "node ../tests/e2e/smoke.mjs && node ../tests/e2e/linked.mjs && node ../tests/e2e/chain.mjs && node ../tests/e2e/perfchecks.mjs && node ../tests/e2e/assistant.mjs",
+    "e2e": "node ../tests/e2e/smoke.mjs && node ../tests/e2e/linked.mjs && node ../tests/e2e/chain.mjs && node ../tests/e2e/perfchecks.mjs && node ../tests/e2e/assistant.mjs && node ../tests/e2e/workflow.mjs",
     "shot": "node ../tests/e2e/shot.mjs"
   },
   "devDependencies": {

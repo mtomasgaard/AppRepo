@@ -24,7 +24,7 @@
   }
   let { scan, domain, current, height = 460, stale = false }: Props = $props();
 
-  const M = { top: 12, right: 16, bottom: 38, left: 12 };
+  const M = { top: 12, right: 16, bottom: 38, left: 52 };
   let width = $state(0);
   let hover = $state<{ u: number; x: number; y: number } | null>(null);
   const t = $derived(chartTheme());
@@ -107,6 +107,7 @@
       <g transform="translate({M.left},{M.top})">
         {#each y.ticks(8) as d (d)}
           <line class="grid" x1={0} x2={iw} y1={y(d)} y2={y(d)} />
+          <text class="tick" x={-6} y={y(d)} dy="0.32em" text-anchor="end">{fmt.num(d)}</text>
         {/each}
         {#each xTicks as r (r)}
           <line class="grid" x1={x(r)} x2={x(r)} y1={0} y2={ih} />
@@ -114,6 +115,7 @@
         {/each}
         <rect class="frame" x={0} y={0} width={iw} height={ih} />
         <text class="axl" x={iw / 2} y={ih + 32} text-anchor="middle">Sw RMSE (v/v)</text>
+        <text class="axl" transform="translate({-M.left + 10},{ih / 2}) rotate(-90)" text-anchor="middle">Trial FWL (m TVDSS)</text>
         {#if current != null}
           <line x1={0} x2={iw} y1={y(current)} y2={y(current)} stroke={t.ink} stroke-width="1" opacity="0.5" />
         {/if}

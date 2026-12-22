@@ -97,11 +97,7 @@
 <div class="shell" class:with-panel={showPanel && panelBeside} style:--panel-w="{panelW}px">
   <nav class="side" aria-label="Views">
     <div class="brand" title="LogAtlas">
-      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="10" fill="none" stroke="var(--accent)" stroke-width="1.6" />
-        <path d="M8 4.5v15M12 2.2v19.6M16 4.5v15" stroke="var(--ink-2)" stroke-width="1.2" fill="none" />
-        <path d="M5 9.5h14M3.5 14.5h17" stroke="var(--accent)" stroke-width="1.6" fill="none" />
-      </svg>
+      L
     </div>
 
     <ul>
@@ -235,11 +231,18 @@
     z-index: 30; /* the hover labels and pop-overs lie over the view */
   }
   .brand {
+    /* the same mark in all three apps: a petrol square with the app's letter */
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    margin-bottom: 10px;
+    width: 28px;
+    height: 28px;
+    margin: 0 0 12px;
+    border-radius: 7px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 14px;
+    font-weight: 700;
+    user-select: none;
   }
   ul {
     list-style: none;
@@ -302,8 +305,9 @@
     font-size: var(--fs-sm);
     font-weight: 600;
   }
-  li button:hover .tip,
-  li button:focus-visible .tip {
+  /* not on the open view: its label would lie over the view it names */
+  li button:not(.active):hover .tip,
+  li button:not(.active):focus-visible .tip {
     opacity: 1;
     visibility: visible;
     transition-delay: 0.25s;

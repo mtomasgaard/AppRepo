@@ -98,7 +98,7 @@ the user typed "Do it": the views get the window.
 * Log viewer: the well list folds to a 40 px strip with previous / next (`logs.listOpen`).
 * Statistics, Spatial, Grid QC, Modelling, Simulation model and the Overview keep their card
   pages (several cards each, so they scroll); they gain the rail's width.
-* README gallery (`docs/img/*.png`) re-shot except `linked.png` (needs a marked selection).
+* README gallery (`docs/img/*.png`): shoot it again with `node tests/e2e/gallery.mjs` after a change of look.
 
 Checked: `npm run check`, `npm run e2e` (smoke, linked, chain, perf checks, assistant) all pass.
 
@@ -115,6 +115,23 @@ Same look as DashAtlas and SimAtlas: the Basin palette, warm neutrals, petrol ac
   Vsh shale / sand, porosity split into water (phi x Sw) and hydrocarbon, Sw, density-neutron
   shaded both ways. The other fill modes still work. Headers carry the curve's line across the track.
 - 3D: the home view keeps the whole axis box on screen; axis labels have a halo.
+
+## UI/UX review fixes (2026-12-22)
+
+From `../docs/ui-ux-review.md` (ids L-1 to L-5, X-1 to X-4):
+- `lib/ui/FilterBar.svelte`: the dominance warning drops its action word, then its text, when the
+  bar is short (container query on `.right`); it is never drawn over the counts.
+- `views/map/MapView.svelte` `onEsc`: Esc closes one thing at a time - the opened warning, the
+  results, the settings. An open menu or a brush being dragged comes first, the marking last.
+- `lib/ui/AppShell.svelte`: petrol square with the app's letter, as in SimAtlas and DashAtlas; no
+  hover label over the open view.
+- `views/simready`: the FWL scan has depth numbers and starts level with the depth plot beside it
+  (shared grid rows, `.depth` / `.scan`).
+- `lib/charts/colors.ts`: dark shades of shale and coal that can be told apart (same in DashAtlas).
+- `app.css`: `--ink-3` at 4.5:1 on every surface, `--on-accent` for text on the accent.
+- `lib/assistant/store.svelte.ts`: undo snapshots are reactive. Before, the Undo button was
+  missing when an action arrived one poll after its row (seen on a busy machine only).
+Test: `tests/e2e/workflow.mjs` (real clicks and keys).
 
 ## State when this note was last updated
 

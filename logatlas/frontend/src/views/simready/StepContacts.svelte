@@ -257,6 +257,11 @@
       {:else}
         <div class="pair">
           <div class="depth">
+            <div class="legend">
+              <span><i class="sq gray"></i>log Sw ({setup.defaults.curves.sw ?? 'Sw'})</span>
+              {#if showPredicted}<span><i class="sq fn"></i>function Sw, refitted at these contacts</span>{/if}
+              <span><i class="ln ink"></i>FWL</span><span><i class="ln owc"></i>OWC</span><span><i class="ln goc"></i>GOC</span>
+            </div>
             <DepthSwPlot
               {points}
               {lines}
@@ -266,12 +271,6 @@
               onchange={setContact}
               ondrag={(a) => (sr.dragging = a)}
             />
-            <div class="legend">
-              <span><i class="sq gray"></i>log Sw ({setup.defaults.curves.sw ?? 'Sw'})</span>
-              {#if showPredicted}<span><i class="sq fn"></i>function Sw, refitted at these contacts</span>{/if}
-              <span><i class="ln ink"></i>FWL</span><span><i class="ln owc"></i>OWC</span><span><i class="ln goc"></i>GOC</span>
-              <span class="muted">click a sample to highlight its well</span>
-            </div>
           </div>
           <div class="scan">
             <div class="scanhead">
@@ -449,6 +448,19 @@
     grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr);
     gap: var(--space-4);
   }
+  /* head, plot and foot in shared rows: the two plots have one depth axis, so they start level */
+  .depth,
+  .scan {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-row: span 3;
+    row-gap: 0;
+    min-width: 0;
+  }
+  .depth .legend {
+    align-self: center;
+  }
   .scanhead {
     display: flex;
     gap: var(--space-2);
@@ -461,11 +473,6 @@
     font-weight: 500;
     font-size: var(--fs-sm);
     margin-right: auto;
-  }
-  .scan {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
   }
   .ph {
     position: relative;

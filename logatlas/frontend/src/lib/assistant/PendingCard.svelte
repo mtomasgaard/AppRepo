@@ -114,7 +114,7 @@
   .b.pri {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
   }
   .b:disabled {
     opacity: 0.55;

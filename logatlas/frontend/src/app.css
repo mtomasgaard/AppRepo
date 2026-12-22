@@ -20,12 +20,13 @@
   --surface-active: rgba(60, 45, 20, 0.08);
   --ink: #1d1b18;
   --ink-2: #5f5a52;
-  --ink-3: #8c857a; /* placeholders and disabled only - never for content */
+  --ink-3: #726d63; /* quiet text: units, counts, hints; at least 4.5:1 on every surface */
   --border: rgba(60, 45, 20, 0.11);
   --border-strong: rgba(60, 45, 20, 0.2);
   --grid: #efebe5;
   --axis: #cbc4b7;
   --accent: #08799b; /* UI accent: selection, focus, active nav */
+  --on-accent: #ffffff; /* text and marks on an accent fill */
   --accent-ink: #06637f; /* accent used as text (links, active labels) */
   --accent-wash: rgba(8, 121, 155, 0.1);
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
@@ -112,12 +113,13 @@
     --surface-active: rgba(255, 240, 220, 0.09);
     --ink: #eeebe6;
     --ink-2: #a39d93;
-    --ink-3: #746e65;
+    --ink-3: #8c877f;
     --border: rgba(255, 240, 220, 0.09);
     --border-strong: rgba(255, 240, 220, 0.18);
     --grid: #2e2b27;
     --axis: #47423b;
     --accent: #1a96bb;
+    --on-accent: #0d1417;
     --accent-ink: #4fb6d6;
     --accent-wash: rgba(26, 150, 187, 0.16);
     --success-ink: #53c556;
@@ -143,12 +145,13 @@
   --surface-active: rgba(255, 240, 220, 0.09);
   --ink: #eeebe6;
   --ink-2: #a39d93;
-  --ink-3: #746e65;
+  --ink-3: #8c877f;
   --border: rgba(255, 240, 220, 0.09);
   --border-strong: rgba(255, 240, 220, 0.18);
   --grid: #2e2b27;
   --axis: #47423b;
   --accent: #1a96bb;
+  --on-accent: #0d1417;
   --accent-ink: #4fb6d6;
   --accent-wash: rgba(26, 150, 187, 0.16);
   --success-ink: #53c556;

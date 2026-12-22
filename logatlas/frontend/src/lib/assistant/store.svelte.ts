@@ -15,6 +15,7 @@
  * e2e harness's "settled") neither waits for a running conversation nor flaps with its polls.
  * What a poll triggers in the app (view actions, refreshes) goes through ordinary tracked calls.
  */
+import { SvelteMap } from 'svelte/reactivity';
 import { call, toApiError, type ApiCallError } from '$lib/api/client';
 import type {
   AssistantEvent,
@@ -108,7 +109,8 @@ class AssistantStore {
   #historyLoaded = false;
   #looping = false;
   #nextId = 1;
-  #snapshots = new Map<number, Snapshot>();
+  /** reactive: the action can arrive a poll after its row was drawn, and the row then needs its Undo */
+  #snapshots = new SvelteMap<number, Snapshot>();
   #inited: Promise<void> | null = null;
 
   get busy(): boolean {
