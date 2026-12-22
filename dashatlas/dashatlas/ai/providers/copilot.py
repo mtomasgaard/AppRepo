@@ -39,7 +39,8 @@ class CopilotProvider(Provider):
         self.session = None
         self._execute: Execute | None = None
         self._reply: list[str] = []
-        self._done: asyncio.Event | None = None
+        self._done: asyncio.Event | None = None  # idle, or an error
+        self._idle: asyncio.Event | None = None
         self._error: str | None = None
         self._tool_names: tuple[str, ...] = ()
 
@@ -153,20 +154,36 @@ class CopilotProvider(Provider):
             if self._done is not None:
                 self.loop.call_soon_threadsafe(self._done.set)
         elif t == "session.idle" and self._done is not None:
+            self.loop.call_soon_threadsafe(self._idle.set)
             self.loop.call_soon_threadsafe(self._done.set)
+
+    async def _quiet(self) -> None:
+        """Wait until the session says it is idle after a turn that was stopped or failed. That word would otherwise reach the next
+        request and end it before it has begun. A session that does not say so is given up; the next request starts a new one."""
+        try:
+            await asyncio.wait_for(self._idle.wait(), 5)
+        except asyncio.TimeoutError:
+            s, self.session = self.session, None
+            try:
+                await asyncio.wait_for(s.disconnect(), 20)
+            except Exception:  # noqa: BLE001 - a new session starts either way
+                pass
 
     async def _turn(self, prompt: str, system: str, tools: list[ToolSpec]) -> str:
         await self._session(system, tools)
         self._reply, self._error = [], None
-        self._done = asyncio.Event()
+        self._done, self._idle = asyncio.Event(), asyncio.Event()
         try:
             await self.session.send(prompt)
             await asyncio.wait_for(self._done.wait(), self.settings.timeout)
+            if self._error:
+                await self._quiet()
         except asyncio.TimeoutError as exc:
             try:  # stop the model too: it must not go on calling tools for a turn that is over
                 await asyncio.wait_for(self.session.abort(), 5)
             except Exception:  # noqa: BLE001 - it has stopped already
                 pass
+            await self._quiet()
             raise ProviderUnavailable(f"the model did not finish within {self.settings.timeout:g} seconds") from exc
         finally:
             self._done = None

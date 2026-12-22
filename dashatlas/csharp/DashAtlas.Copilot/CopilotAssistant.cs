@@ -68,34 +68,47 @@ public sealed class CopilotAssistant(CopilotSettings settings, string home) : IA
         finally { _gate.Release(); }
     }
 
-    private static async Task<string> AskAsync(CopilotSession session, string prompt, CancellationToken ct)
+    private async Task<string> AskAsync(CopilotSession session, string prompt, CancellationToken ct)
     {
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         string reply = "";
-        string? error = null;
         using var events = session.On<SessionEvent>(e =>
         {
             if (e.AgentId is { Length: > 0 }) return; // a helper of the model, not its answer
             switch (e)
             {
                 case AssistantMessageEvent { Data.Content: { Length: > 0 } text }: reply = text; break;
-                case SessionErrorEvent bad: error = $"{bad.Data.ErrorType}: {bad.Data.Message}"; done.TrySetResult(); break;
-                case SessionIdleEvent: done.TrySetResult(); break;
+                case SessionErrorEvent bad: failed.TrySetResult($"{bad.Data.ErrorType}: {bad.Data.Message}"); break;
+                case SessionIdleEvent: idle.TrySetResult(); break;
             }
         });
         try
         {
             await session.SendAsync(new MessageOptions { Prompt = prompt }, ct).ConfigureAwait(false);
-            await done.Task.WaitAsync(ct).ConfigureAwait(false);
+            await Task.WhenAny(idle.Task, failed.Task).WaitAsync(ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             // stop the model too: it must not go on calling tools for a turn that is over
             using var brief = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try { await session.AbortAsync(brief.Token).ConfigureAwait(false); } catch (Exception) { /* it has stopped already */ }
+            await QuietAsync(idle.Task).ConfigureAwait(false);
             throw;
         }
-        return error is not null && reply.Length == 0 ? throw new DashException($"the model answered with an error: {error}") : reply;
+        if (!failed.Task.IsCompleted) return reply;
+        await QuietAsync(idle.Task).ConfigureAwait(false);
+        return reply.Length > 0 ? reply : throw new DashException($"the model answered with an error: {await failed.Task.ConfigureAwait(false)}");
+    }
+
+    /// <summary>
+    /// Wait until the session says it is idle after a turn that was stopped or failed. That word would otherwise reach the next
+    /// request and end it before it has begun. A session that does not say so is given up, and the next request starts a new one.
+    /// </summary>
+    private async Task QuietAsync(Task idle)
+    {
+        try { await idle.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+        catch (TimeoutException) { await EndSessionAsync().ConfigureAwait(false); }
     }
 
     private async Task<CopilotSession> SessionAsync(AssistantTurn turn, CancellationToken ct)

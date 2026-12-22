@@ -69,8 +69,13 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass  # a caller that gave up on "#slow" has closed its end
+
+
 def start() -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv = Server(("127.0.0.1", 0), Handler)
     srv.daemon_threads = True
     srv.requests, srv.n, srv.url = [], 0, f"http://127.0.0.1:{srv.server_address[1]}/v1"
     threading.Thread(target=srv.serve_forever, daemon=True).start()
