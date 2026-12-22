@@ -23,6 +23,11 @@ export function installTestHook(): void {
     setEdit: (on: boolean) => (dash.edit = on),
     page: (i: number) => (dash.page = i),
     mark: (ds: string, rows: number[]) => data.mark(ds, rows),
+    /** a column's values, loaded when needed (codes for categories) */
+    values: async (ds: string, col: string) => {
+      await data.ensure(ds, [col]);
+      return Array.from(data.col(ds, col)?.data ?? []);
+    },
     clearMarking: () => data.clearMarking(),
     filter: (f: Parameters<typeof data.setFilter>[0], col?: string) => data.setFilter(f, col),
     list: () => dash.list,

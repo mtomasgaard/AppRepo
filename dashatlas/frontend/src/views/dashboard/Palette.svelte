@@ -3,11 +3,12 @@
   first free spot; drag drops where you let go.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { dash, type Source, type Visual, type WidgetKind } from '$lib/dash/model.svelte';
   import { byGroup, PLOTS } from '$lib/plots/registry';
   import { call } from '$lib/api/client';
   import { data } from '$lib/data/store.svelte';
-  import type { SourceApp } from '$lib/state/app.svelte';
+  import { app, type SourceApp } from '$lib/state/app.svelte';
   import Glyph from '$lib/plots/Glyph.svelte';
   import Icon, { type IconName } from '$lib/ui/Icon.svelte';
 
@@ -34,20 +35,27 @@
       .filter(([, , l]) => l.length),
   );
   // visuals from LogAtlas / SimAtlas projects: plots of their data, drawn here
-  let apps = $state.raw<SourceApp[]>([]);
-  $effect(() => {
-    // asked when the palette opens: a sub-app may have to start before it can list its projects
-    void call<SourceApp[]>('source_apps').then((l) => (apps = l.filter((a) => a.available)), (e) => (srcError = (e as Error).message));
-  });
+  const apps = $derived((app.info?.apps ?? []).filter((a) => a.available));
+  // the projects of the chosen app, asked when it is chosen: a sub-app may have to start first
+  let listed = $state.raw<Record<string, SourceApp>>({});
+  function list(id: string) {
+    if (listed[id] && !listed[id].error) return;
+    const put = (a: Partial<SourceApp>) => (listed = { ...listed, [id]: { ...apps.find((x) => x.id === id)!, samples: [], ...a } });
+    call<SourceApp[]>('source_apps', { app: id }).then((l) => put(l[0]), (e) => put({ error: (e as Error).message }));
+  }
   let srcApp = $state('');
   let srcSample = $state('');
-  let visuals = $state<{ source: Source; list: Visual[] } | null>(null);
+  let visuals = $state.raw<{ source: Source; list: Visual[] } | null>(null); // raw: tiles copy the specs
   let srcBusy = $state(false);
   let srcError = $state<string | null>(null);
   $effect(() => {
     if (!srcApp && apps.length) srcApp = apps[0].id;
   });
-  const samples = $derived(apps.find((a) => a.id === srcApp)?.samples ?? []);
+  $effect(() => {
+    if (srcApp) untrack(() => list(srcApp));
+  });
+  const srcDown = $derived(listed[srcApp]?.error); // the app is there but cannot answer: say why
+  const samples = $derived(listed[srcApp]?.samples ?? []);
   $effect(() => {
     if (samples.length && !samples.some((s) => s.id === srcSample)) srcSample = samples[0].id;
   });
@@ -87,11 +95,18 @@
         <select aria-label="App" bind:value={srcApp} onchange={() => (visuals = null)}>
           {#each apps as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
         </select>
-        <select aria-label="Project" bind:value={srcSample} onchange={() => (visuals = null)}>
-          {#each samples as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
-        </select>
+        {#if !listed[srcApp]}
+          <select aria-label="Project" disabled><option>Reading…</option></select>
+        {:else if !srcDown}
+          <select aria-label="Project" bind:value={srcSample} onchange={() => (visuals = null)}>
+            {#each samples as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+          </select>
+        {/if}
       </div>
-      {#if !visuals || visuals.source.app !== srcApp || visuals.source.sample !== srcSample}
+      {#if srcDown}
+        <p class="err" data-app-down>{srcDown}</p>
+        <button class="connect" onclick={() => list(srcApp)}>Try again</button>
+      {:else if !visuals || visuals.source.app !== srcApp || visuals.source.sample !== srcSample}
         <button class="connect" onclick={connect} disabled={srcBusy || !srcSample} data-connect>{srcBusy ? 'Reading…' : 'Show visuals'}</button>
       {:else}
         <div class="vis">
@@ -103,7 +118,7 @@
           {/each}
         </div>
       {/if}
-      {#if srcError}<p class="err">{srcError}</p>{/if}
+      {#if srcError && !srcDown}<p class="err">{srcError}</p>{/if}
     </section>
   {/if}
   <input type="search" placeholder="Find a plot" aria-label="Find a plot" bind:value={q} />

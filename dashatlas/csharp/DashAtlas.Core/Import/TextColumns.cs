@@ -169,12 +169,8 @@ internal sealed class TextColumn
             }
         }
         if (numbers) return null;
-        bool flags = true, gaps = false;
-        for (int i = 0; i < texts.Length && flags; i++)
-        {
-            if (missing[i]) gaps |= counts[i] > 0;
-            else flags = texts[i] is "true" or "True" or "TRUE" or "false" or "False" or "FALSE";
-        }
+        bool flags = true;
+        for (int i = 0; i < texts.Length && flags; i++) flags = missing[i] || texts[i] is "true" or "True" or "TRUE" or "false" or "False" or "FALSE";
         // two texts can become one label (True and TRUE), so labels are made anew
         var labels = new List<string>();
         var index = new Dictionary<string, int>();
@@ -182,7 +178,7 @@ internal sealed class TextColumn
         for (int i = 0; i < texts.Length; i++)
         {
             if (missing[i]) { to[i] = -1; continue; }
-            string t = !flags ? texts[i] : texts[i][0] is 't' or 'T' ? gaps ? "True" : "true" : gaps ? "False" : "false";
+            string t = flags ? texts[i].ToLowerInvariant() : texts[i];
             if (!index.TryGetValue(t, out int c)) { c = labels.Count; index[t] = c; labels.Add(t); }
             to[i] = c;
         }

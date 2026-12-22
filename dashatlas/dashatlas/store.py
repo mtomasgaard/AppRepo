@@ -222,7 +222,7 @@ def from_frame(df, id: str, name: str | None = None, description: str = "", sour
         s = df[col]
         cname = str(col).strip() or f"col{len(cols)}"
         if pd.api.types.is_bool_dtype(s):
-            cols.append(cat(cname, s.map({True: "true", False: "false"}).tolist()))
+            cols.append(_cat_series(cname, s.map({True: "true", False: "false"})))
         elif pd.api.types.is_numeric_dtype(s):
             cols.append(num(cname, s.to_numpy(dtype=np.float64, na_value=np.nan)))
         elif pd.api.types.is_datetime64_any_dtype(s):
@@ -242,7 +242,7 @@ def from_frame(df, id: str, name: str | None = None, description: str = "", sour
                 if txt.notna().sum() and numeric.notna().sum() >= 0.98 * txt.notna().sum():
                     cols.append(num(cname, numeric.to_numpy(dtype=np.float64, na_value=np.nan)))
                 else:
-                    cols.append(cat(cname, txt.tolist()))
+                    cols.append(_cat_series(cname, txt))
     # unique names after stripping
     seen: dict[str, int] = {}
     for c in cols:
@@ -259,6 +259,19 @@ def import_types() -> list[str]:
 
     return ["csv", "tsv", "tab", "txt", *(["parquet", "feather", "arrow"] if find_spec("pyarrow") else []),
             *(["xlsx"] if find_spec("openpyxl") else [])]
+
+
+def _cat_series(name: str, s) -> Column:
+    """A category column from a pandas Series: only the distinct texts are handled one by one (missing cells stay missing)."""
+    import pandas as pd
+
+    codes, uniq = pd.factorize(s)
+    texts = [str(u) for u in uniq]
+    if texts and set(texts) <= {"True", "False"}:
+        texts = [t.lower() for t in texts]
+    small = cat(name, texts)  # one row per distinct text, "" as missing
+    to = np.append(small.data, 255 if small.dtype == "u1" else -1).astype(small.data.dtype)  # code -1 picks the last: missing
+    return Column(name, "cat", to[codes], None, small.labels)
 
 
 def read_table_file(path: str | Path):

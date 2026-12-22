@@ -92,7 +92,7 @@ def source_visuals(api, app: str, sample: str | None = None, path: str | None = 
 def dash_info(api, app: str):
     """{id, name, description, samples: [{id, name}]} of one app."""
     _require_app(app)
-    return next(a for a in api.invoke("source_apps") if a["id"] == app)
+    return api.invoke("source_apps", app=app)[0]
 
 
 @endpoint(mutates=True)

@@ -145,14 +145,25 @@ export async function launch({ width = 1560, height = 960, scale = 1, theme = 'l
     }
     return text;
   });
+  const app0 = {};
+  let evaluate = null;
   if (raw) {
     const sent = new Map();
+    // the C# host asks a sub-app's own page through DevTools "Runtime.evaluate"; here that page is another tab
+    app0.subApp = async (html) => {
+      const tab = await context.newPage();
+      await tab.setContent(html);
+      const cdp = await context.newCDPSession(tab);
+      evaluate = (request) => cdp.send('Runtime.evaluate', request);
+      return tab;
+    };
     await page.exposeFunction('__dashatlasPost', (msg) => {
       sent.set(msg.id, { method: msg.method, params: msg.params, t0: Date.now() });
       backend.send(JSON.stringify(msg));
     });
     backend.listen((line) => {
       const m = JSON.parse(line);
+      if (m.evaluate) return void (evaluate?.(m.request) ?? Promise.resolve({ exceptionDetails: { text: 'the app is not open' } })).then((json) => backend.send(JSON.stringify({ host: 'evaluated', id: m.evaluate, json: JSON.stringify(json) })));
       const reply = m.post ?? m.shared;
       const c = sent.get(reply.id);
       if (c) {
@@ -210,6 +221,7 @@ export async function launch({ width = 1560, height = 960, scale = 1, theme = 'l
   await page.waitForFunction(() => window.__dashatlas?.ready === true, null, { timeout: 30_000 });
   await page.evaluate((t) => window.__dashatlas.setTheme(t), theme);
   const app = {
+    ...app0,
     page,
     backend,
     calls,

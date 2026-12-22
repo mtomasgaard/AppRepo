@@ -174,6 +174,21 @@ try {
   ok('a drag on a map marks in marking mode', ((await app.state()).marking?.count ?? 0) > 0, JSON.stringify((await app.state()).marking));
   await app.run(() => window.__dashatlas.clearMarking());
 
+  // ---- a visual of an app, from the palette
+  await btn('Edit').click();
+  await app.idle();
+  const n0 = (await app.state()).widgets.length;
+  await p.locator('.pal .apps select').first().selectOption('simatlas');
+  await app.idle();
+  await p.locator('[data-connect]').click();
+  await app.idle();
+  await p.locator('[data-add-visual=field_fopr]').click();
+  await app.idle();
+  ok("an app's visual becomes a tile", (await app.state()).widgets.length === n0 + 1);
+  await app.run(() => window.__dashatlas.undo());
+  await btn('View').click();
+  await app.idle();
+
   // ---- narrow window
   await p.setViewportSize({ width: 1100, height: 700 });
   await btn('Edit').click();

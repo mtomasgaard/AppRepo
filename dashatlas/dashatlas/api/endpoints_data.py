@@ -33,9 +33,9 @@ def app_info(api):
 
 
 @endpoint
-def source_apps(api):
-    """The apps with the projects to choose from (apart from app_info: listing them imports the apps)."""
-    return [{**a, "samples": _app_samples(a["id"]) if a["available"] else []} for a in app_info(api)["apps"]]
+def source_apps(api, app: str | None = None):
+    """The apps (or the one named) with the projects to choose from. Not part of app_info: listing imports the apps."""
+    return [{**a, "samples": _app_samples(a["id"]) if a["available"] else []} for a in app_info(api)["apps"] if app in (None, a["id"])]
 
 
 def _app_samples(mod: str) -> list[dict]:

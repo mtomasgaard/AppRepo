@@ -89,7 +89,7 @@ function webview2Bridge(): Bridge | null {
   if (!wv) return null;
   if (wv2) return wv2;
   const waiting = new Map<number, (reply: string | PackedReply) => void>();
-  let next = 1;
+  let next = Math.floor(Math.random() * 1e9); // a page that is loaded again never takes an answer meant for the last one
   const take = (id: number | undefined) => {
     const done = typeof id === 'number' ? waiting.get(id) : undefined;
     if (done) waiting.delete(id!);

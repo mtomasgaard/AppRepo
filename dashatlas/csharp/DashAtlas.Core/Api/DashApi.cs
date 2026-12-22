@@ -8,7 +8,14 @@ namespace DashAtlas;
 public delegate Task<Action<PayloadWriter>> DashEndpoint(JsonObject args, CancellationToken ct);
 
 /// <summary>What the page asks for when it wants a file or a folder.</summary>
-public sealed record PickRequest(bool Folder, IReadOnlyList<string> FileTypes);
+/// <param name="Folder">A folder, not files.</param>
+/// <param name="FileTypes">"Tables (*.csv;*.xlsx)", as the page writes them.</param>
+public sealed record PickRequest(bool Folder, IReadOnlyList<string> FileTypes)
+{
+    /// <summary>The file types as a Windows dialog wants them: "Tables (*.csv;*.xlsx)|*.csv;*.xlsx|All files (*.*)|*.*".</summary>
+    public string Filter => string.Join('|', FileTypes.Select(t =>
+        t.LastIndexOf('(') is var a and >= 0 && t.LastIndexOf(')') is var b && b > a ? $"{t.Replace("|", " ")}|{t[(a + 1)..b]}" : null).Where(t => t is not null));
+}
 
 /// <summary>
 /// The engine behind the dashboard page: the same methods, envelopes and files as the Python one

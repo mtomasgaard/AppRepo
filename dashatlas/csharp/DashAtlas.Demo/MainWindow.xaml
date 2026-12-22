@@ -1,0 +1,14 @@
+<Window x:Class="DashAtlas.Demo.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:dash="clr-namespace:DashAtlas.Wpf;assembly=DashAtlas.Wpf"
+        Title="Host app with DashAtlas" Width="1560" Height="960">
+  <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+      <Button Content="Reservoir demo" Click="OnReservoir" Padding="10,4" Margin="0,0,8,0" />
+      <Button Content="New rates from the sub-app" Click="OnNewRates" Padding="10,4" Margin="0,0,8,0" />
+      <Button Content="Light / dark" Click="OnTheme" Padding="10,4" />
+      <TextBlock x:Name="Status" VerticalAlignment="Center" Margin="16,0,0,0" />
+    </StackPanel>
+    <dash:DashboardControl x:Name="Dash" DebugTools="True" />
+  </DockPanel>
+</Window>

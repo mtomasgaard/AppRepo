@@ -1,0 +1,46 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DashAtlas.Core", "DashAtlas.Core\DashAtlas.Core.csproj", "{8EF90193-CAE4-4923-B365-4BB635A1F887}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DashAtlas.Stdio", "DashAtlas.Stdio\DashAtlas.Stdio.csproj", "{F832B9D6-A27C-49BA-814F-2428AF05767F}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DashAtlas.Wpf", "DashAtlas.Wpf\DashAtlas.Wpf.csproj", "{7C59245A-BC01-4DD8-8844-2F5903F3E2CF}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DashAtlas.Demo", "DashAtlas.Demo\DashAtlas.Demo.csproj", "{25627C74-2055-471A-8EDA-832371D42C6C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DashAtlas.Tests", "DashAtlas.Tests\DashAtlas.Tests.csproj", "{E586D2E1-D735-4F03-95D0-2DAAAD771587}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{8EF90193-CAE4-4923-B365-4BB635A1F887}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8EF90193-CAE4-4923-B365-4BB635A1F887}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8EF90193-CAE4-4923-B365-4BB635A1F887}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8EF90193-CAE4-4923-B365-4BB635A1F887}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F832B9D6-A27C-49BA-814F-2428AF05767F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F832B9D6-A27C-49BA-814F-2428AF05767F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F832B9D6-A27C-49BA-814F-2428AF05767F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F832B9D6-A27C-49BA-814F-2428AF05767F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7C59245A-BC01-4DD8-8844-2F5903F3E2CF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7C59245A-BC01-4DD8-8844-2F5903F3E2CF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7C59245A-BC01-4DD8-8844-2F5903F3E2CF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7C59245A-BC01-4DD8-8844-2F5903F3E2CF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{25627C74-2055-471A-8EDA-832371D42C6C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{25627C74-2055-471A-8EDA-832371D42C6C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{25627C74-2055-471A-8EDA-832371D42C6C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{25627C74-2055-471A-8EDA-832371D42C6C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E586D2E1-D735-4F03-95D0-2DAAAD771587}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E586D2E1-D735-4F03-95D0-2DAAAD771587}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E586D2E1-D735-4F03-95D0-2DAAAD771587}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E586D2E1-D735-4F03-95D0-2DAAAD771587}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

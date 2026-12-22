@@ -44,8 +44,8 @@ public sealed class Column
         return Numeric(name, ColumnKind.Num, ColumnData.Of(f), unit, title);
     }
 
-    /// <summary>Numbers already in single precision: used as they are.</summary>
-    public static Column Num(string name, float[] values, string? unit = null, string? title = null) =>
+    /// <summary>Numbers already in single precision: used as they are, not copied.</summary>
+    public static Column NumFloat(string name, float[] values, string? unit = null, string? title = null) =>
         Numeric(name, ColumnKind.Num, ColumnData.Of(values), unit, title);
 
     /// <summary>Dates. Unspecified and local times are taken as they are written (no time-zone shift).</summary>

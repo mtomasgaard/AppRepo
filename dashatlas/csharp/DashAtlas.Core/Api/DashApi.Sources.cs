@@ -12,10 +12,11 @@ public sealed partial class DashApi
 
     private void AddSourceEndpoints()
     {
-        // samples are asked for here, not in app_info: a sub-app may have to start first
-        Register("source_apps", [], async (_, ct) =>
+        // samples are asked for here, not in app_info: a sub-app may have to start first. The page names the one it needs.
+        Register("source_apps", ["app"], async (a, ct) =>
         {
-            var list = await Task.WhenAll(Options.Sources.Select(async s =>
+            string? only = Text(a, "app");
+            var list = await Task.WhenAll(Options.Sources.Where(s => only is null || s.Id == only).Select(async s =>
             {
                 var o = new JsonObject { ["id"] = s.Id, ["name"] = s.Name, ["description"] = s.Description, ["available"] = true };
                 try
