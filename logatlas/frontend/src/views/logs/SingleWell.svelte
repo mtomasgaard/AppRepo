@@ -8,7 +8,7 @@
 
   Linked views: the samples of this well that are marked (lib/state/marking.svelte.ts) are
   drawn as bands in the marking colour with a flag strip, and ticked on the depth overview bar;
-  "Mark interval" (then drag) adds a depth interval of this well to the marking.
+  "Mark" in the bar (then drag) adds a depth interval of this well to the marking.
 -->
 <script lang="ts">
   import { dock } from '$lib/link/dock.svelte';
@@ -44,6 +44,7 @@
   import { logs, type DepthAxis } from './store.svelte';
   import TrackHeader from './TrackHeader.svelte';
   import { DEPTH_W, MIN_TRACK_W, ZONE_W, trackFor, type Track } from './tracks';
+  import ViewMenu from './ViewMenu.svelte';
   import WellPicker from './WellPicker.svelte';
 
   let { modeSwitch }: { modeSwitch: Snippet } = $props();
@@ -380,9 +381,11 @@
   let form = $state<{ initial: Exclusion; index: number | null } | null>(null);
   /** MD interval in the open form: drawn hatched while the form is open (UX-15) */
   let pending = $state<[number, number] | null>(null);
-  let excludeMode = $state(false);
-  /** "Mark interval" is armed: a drag marks that depth interval instead of panning */
-  let markMode = $state(false);
+  /** what a drag on the tracks does; Esc goes back to panning */
+  let dragTool = $state<'pan' | 'mark' | 'exclude'>('pan');
+  const excludeMode = $derived(dragTool === 'exclude');
+  /** "Mark" is picked: a drag marks that depth interval instead of panning */
+  const markMode = $derived(dragTool === 'mark');
   let selection = $state<[number, number] | null>(null);
   /** what the depth range being dragged is for */
   let selectionKind = $state<'exclude' | 'mark'>('exclude');
@@ -494,14 +497,14 @@
     if (!view || e.button !== 0) return;
     const p = local(e);
     capture(canvas!, e.pointerId);
-    // "Mark interval" mode: the range is added to the marking (Alt: taken out of it)
+    // Mark: the range is added to the marking (Alt: taken out of it)
     if (markMode) {
       selectionKind = 'mark';
       selectionAlt = e.altKey;
       selection = [p.y, p.y];
       return;
     }
-    // "Exclude interval" mode or shift-drag: select a depth range instead of panning
+    // Exclude, or shift-drag: select a depth range instead of panning
     if (excludeMode || e.shiftKey) {
       selectionKind = 'exclude';
       selection = [p.y, p.y];
@@ -526,7 +529,7 @@
           );
         } else if (mdr) {
           openNew(mdr[0], mdr[1]);
-          excludeMode = false;
+          dragTool = 'pan';
         }
       }
       return;
@@ -776,6 +779,11 @@
   ]);
   const zoneOptions = $derived([{ value: '', label: 'Fit zone…' }, ...wellZones.map((z) => ({ value: z, label: z }))]);
   let zonePick = $state('');
+  const dragTools = $derived([
+    { value: 'pan' as const, label: 'Pan', title: 'Drag to move, wheel to zoom' },
+    ...(hasLogs ? [{ value: 'mark' as const, label: 'Mark', title: 'Drag over a depth range to mark it: highlighted in the map, the 3D view and the plots (Alt-drag takes a range out again). Nothing is removed from the analyses.' }] : []),
+    ...(quality.available ? [{ value: 'exclude' as const, label: 'Exclude', title: 'Drag over a depth range to exclude it from the analyses (or shift-drag at any time)' }] : []),
+  ]);
 
   // ------------------------------------------------------------ CSV export (full resolution, visible window)
   let exportMsg = $state<string | null>(null);
@@ -825,11 +833,32 @@
     dock.overlayTop = toolbarH;
     return () => (dock.overlayTop = 0);
   });
+  /** Esc: back to panning (before the marking bar's Esc, which clears the marking) */
+  function onEsc(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || dragTool === 'pan' || form) return;
+    if ((e.target as HTMLElement | null)?.closest('input, select, textarea, [role=dialog], [role=menu], [role=listbox]')) return;
+    dragTool = 'pan';
+    selection = null;
+    e.preventDefault();
+  }
 </script>
+
+<svelte:window onkeydowncapture={onEsc} />
 
 <div class="single">
   <div class="toolbar" bind:clientHeight={toolbarH}>
     {@render modeSwitch()}
+    <span class="sep"></span>
+    <div class="nav">
+      <IconButton icon="table" label={logs.listOpen ? 'Hide the well list' : 'Show the well list'} pressed={logs.listOpen}
+        onclick={() => (logs.listOpen = !logs.listOpen)} data-logs-list />
+      <IconButton icon="chevronRight" size="sm" class="flip" label="Previous well" onclick={() => step(-1)} />
+      <span class="cur" title="{logs.well ?? ''}: well {wellIdx + 1} of {wells.length}{typeLabel(wellType) ? ` · ${typeLabel(wellType)}` : ''}">
+        <strong>{logs.well ?? '–'}</strong>
+        {#if wellType === 'highAngle' || wellType === 'horizontal'}<span class="wtype">{typeLabel(wellType)}</span>{/if}
+      </span>
+      <IconButton icon="chevronRight" size="sm" label="Next well" onclick={() => step(1)} />
+    </div>
     <span class="sep"></span>
     <Segmented
       label="Depth axis"
@@ -840,98 +869,34 @@
       ]}
       onchange={() => (win = null)}
     />
-    <Button size="sm" icon="refresh" onclick={fitAll} disabled={!extent}>Fit all</Button>
     <Select label="Fit zone" hideLabel bind:value={zonePick} options={zoneOptions} disabled={!wellZones.length}
-      onchange={(z) => z && fitZone(z)} width="150px" />
-    <Toggle
-      label="Selected zones only"
-      checked={zoneOnly}
-      onchange={(c) => (logs.zoneOnlyPref = c)}
-    />
-    <Toggle label="Picks" bind:checked={logs.showPicks} />
-    <Toggle
-      label="Show filter"
-      checked={showFilter}
-      onchange={(c) => (logs.showFilterPref = c)}
-    />
-    <Toggle label="Geometry" checked={showGeometry} onchange={(c) => (logs.showGeometryPref = c)} />
-    <Button
-      size="sm"
-      icon="minus"
-      variant={excludeMode ? 'primary' : 'default'}
-      aria-pressed={excludeMode}
-      title="Drag over a depth range to exclude it from the analyses (or shift-drag at any time)"
-      onclick={() => { excludeMode = !excludeMode; if (excludeMode) markMode = false; }}
-      disabled={!quality.available || !ov}
-    >{excludeMode ? 'Drag a depth range…' : 'Exclude interval'}</Button>
-  </div>
-
-  <div class="chiprow">
-    {#if wellZones.length}<ZoneChips zones={wellZones} compact label="Zones in this well" />{/if}
-    {#if zoneOnly && keptMap && keptMap.segs.length > 1}
-      <span class="muted segs">{keptMap.segs.length} intervals shown, {fmt.int(keptMap.gaps().reduce((a, g) => a + g.skipped, 0))} m between them not shown</span>
-    {/if}
+      onchange={(z) => z && fitZone(z)} width="116px" />
+    <IconButton icon="expand" label="Fit the whole well" onclick={fitAll} disabled={!extent} />
+    <ViewMenu>
+      <Toggle label="Picks" bind:checked={logs.showPicks} />
+      <Toggle label="Geometry track" checked={showGeometry} onchange={(c) => (logs.showGeometryPref = c)} />
+      <Toggle label="Dim what the filter drops" checked={showFilter} onchange={(c) => (logs.showFilterPref = c)} />
+      <Toggle label="Selected zones only" checked={zoneOnly} onchange={(c) => (logs.zoneOnlyPref = c)} />
+      {#if wellZones.length}<ZoneChips zones={wellZones} compact label="Zones in this well" />{/if}
+      <Button size="sm" variant="ghost" icon="undo" onclick={() => logs.resetLayout()}>Reset the tracks</Button>
+    </ViewMenu>
     <span class="grow"></span>
-    <Button
-      size="sm"
-      icon="plus"
-      variant={markMode ? 'primary' : 'default'}
-      aria-pressed={markMode}
-      title="Drag over a depth range to mark it: the marked samples are highlighted in the map, the 3D view and the plots (Alt-drag takes a range out again). Nothing is removed from the analyses."
-      onclick={() => { markMode = !markMode; if (markMode) excludeMode = false; }}
-      disabled={!ov || !hasLogs}
-    >{markMode ? 'Drag to mark…' : 'Mark interval'}</Button>
-    <Select label="Add track" hideLabel bind:value={addPick} options={addOptions} onchange={(v) => v && addTrack(v)} width="150px" />
-    <IconButton icon="layers" label="Reset track layout" onclick={() => logs.resetLayout()} />
+    {#if ov}
+      <Segmented label="A drag on the tracks" bind:value={dragTool} options={dragTools} />
+    {/if}
+    <Select label="Add track" hideLabel bind:value={addPick} options={addOptions} onchange={(v) => v && addTrack(v)} width="116px" />
     <IconButton icon="download" label="Export visible interval as CSV (full resolution)" onclick={exportCsv} disabled={!hasLogs || exporting} />
   </div>
 
   <div class="body">
-    {#if !logs.listOpen}
-    <aside class="side slim" aria-label="Wells">
-      <IconButton icon="chevronRight" label="Show the well list" onclick={() => (logs.listOpen = true)} data-logs-list />
-      <IconButton icon="chevronRight" class="up" label="Previous well" onclick={() => step(-1)} />
-      <IconButton icon="chevronRight" class="down" label="Next well" onclick={() => step(1)} />
-    </aside>
-    {:else}
+    {#if logs.listOpen}
     <aside class="side">
-      <div class="nav">
-        <IconButton icon="chevronRight" class="flip" label="Previous well" onclick={() => step(-1)} />
-        <div class="cur" title={logs.well ?? ''}>
-          <span class="lbl">Well {wellIdx + 1} of {wells.length}</span>
-          <strong>{logs.well ?? '–'}</strong>
-          {#if typeLabel(wellType)}<span class="wtype" class:steep={wellType === 'highAngle' || wellType === 'horizontal'}>{typeLabel(wellType)}</span>{/if}
-        </div>
-        <IconButton icon="chevronRight" label="Next well" onclick={() => step(1)} />
-      </div>
-      <button type="button" class="hide" onclick={() => (logs.listOpen = false)} title="Hide the well list (the tracks get the width)" data-logs-list>
-        Hide list
-      </button>
       <WellPicker {wells} selected={logs.well} {inFilter} onselect={choose} typeOf={(n) => quality.wellType(n)}
         markedOf={(n) => (marking.active ? marking.well(n)?.nMarked : undefined)} />
     </aside>
     {/if}
 
     <section class="plotcol">
-      <div class="status muted">
-        {#if info}
-          <span>{info.name}</span>
-          <span>·</span>
-          {#if hasLogs}
-            <span title="depth rows of the well's sampling inside the view, with or without a log value; the well has {fmt.int(info.nSamples)} samples with a log value (the count in the well list and the Overview)">{fmt.int(shown?.nTotal ?? info.nSamples)} depth rows in view</span>
-            {#if shown?.decimated}<span class="warn" title="Each depth bucket keeps its min and max, so spikes and thin beds survive. Zoom in for every sample.">· decimated for display</span>{/if}
-          {:else}
-            <span>picks only – no log curves</span>
-          {/if}
-          {#if visibleRange}<span>· {fmt.range(visibleRange[0], visibleRange[1], 'm')} {logs.axis === 'md' ? 'MD' : 'TVDSS'}{map.broken ? ' (selected zones only)' : ''}</span>{/if}
-          {#if passShare !== null && fiWell}<span title="Samples of this well used by the analyses under the global filter (zones, cutoffs, data-quality rules, exclusions); the rest is dimmed">· {fmt.pct(passShare)} of the well's samples pass the filter ({fmt.int(fiWell.nPass)} of {fmt.int(fiWell.nTotal)})</span>{/if}
-          {#if marking.active && markInfo}<span class="mkd" title="Samples of this well in the current marking (bands in the tracks, ticks on the depth bar)">· <i></i>{markInfo.nMarked ? `${fmt.int(markInfo.nMarked)} marked samples · ${fmt.metres(markInfo.mdMarked)}` : 'nothing marked in this well'}</span>{/if}
-          {#if info.maxInclination != null && info.maxInclination > 10}<span>· max incl. {fmt.deg(info.maxInclination)}</span>{/if}
-          {#if highAngle}<span class="warn"><Icon name="warning" size={12} /> high-angle well: a TVDSS axis folds the log</span>{/if}
-          {#if exportMsg}<span>· {exportMsg}</span>{/if}
-        {/if}
-      </div>
-
       <div class="area" use:resize={(sz) => ((areaW = sz.width), (areaH = sz.height))}>
         {#if overview.error && !ov}
           <ErrorNotice error={overview.error} onretry={overview.refetch} />
@@ -1055,7 +1020,7 @@
         {/if}
       </div>
       {#if quality.available && ov && wellExclusions.length}
-        <!-- only when the well has exclusions: how to make one is in the "Exclude interval" button's tooltip -->
+        <!-- only when the well has exclusions: how to make one is in the Exclude tool's tooltip -->
         <div class="exstrip">
           <span class="ltitle">Excluded</span>
           {#each wellExclusions as { ex, index } (index)}
@@ -1077,15 +1042,30 @@
           {#if !filter.applyExclusions && wellExclusions.length}<span class="muted">· not applied (Data quality setting)</span>{/if}
         </div>
       {/if}
-      {#if discreteLegends.length || detailError}
-        <div class="legends">
-          {#each discreteLegends as l (l.curve)}
-            <span class="ltitle">{l.curve}</span>
-            <Legend items={l.items} shape="rect" />
-          {/each}
-          {#if detailError}<ErrorNotice error={detailError} compact />{/if}
-        </div>
-      {/if}
+      <div class="legends">
+        {#each discreteLegends as l (l.curve)}
+          <span class="ltitle">{l.curve}</span>
+          <Legend items={l.items} shape="rect" />
+        {/each}
+        {#if detailError}<ErrorNotice error={detailError} compact />{/if}
+      <div class="status muted">
+        {#if info}
+          {#if hasLogs}
+            <span title="depth rows of the well's sampling inside the view, with or without a log value; the well has {fmt.int(info.nSamples)} samples with a log value (the count in the well list and the Overview)">{fmt.int(shown?.nTotal ?? info.nSamples)} depth rows in view</span>
+            {#if shown?.decimated}<span class="warn" title="Each depth bucket keeps its min and max, so spikes and thin beds survive. Zoom in for every sample.">· decimated for display</span>{/if}
+          {:else}
+            <span>picks only – no log curves</span>
+          {/if}
+          {#if visibleRange}<span>· {fmt.range(visibleRange[0], visibleRange[1], 'm')} {logs.axis === 'md' ? 'MD' : 'TVDSS'}{map.broken ? ' (selected zones only)' : ''}</span>{/if}
+          {#if passShare !== null && fiWell}<span title="Samples of this well used by the analyses under the global filter (zones, cutoffs, data-quality rules, exclusions); the rest is dimmed">· {fmt.pct(passShare)} of the well's samples pass the filter ({fmt.int(fiWell.nPass)} of {fmt.int(fiWell.nTotal)})</span>{/if}
+          {#if marking.active && markInfo}<span class="mkd" title="Samples of this well in the current marking (bands in the tracks, ticks on the depth bar)">· <i></i>{markInfo.nMarked ? `${fmt.int(markInfo.nMarked)} marked samples · ${fmt.metres(markInfo.mdMarked)}` : 'nothing marked in this well'}</span>{/if}
+          {#if info.maxInclination != null && info.maxInclination > 10}<span>· max incl. {fmt.deg(info.maxInclination)}</span>{/if}
+          {#if highAngle}<span class="warn"><Icon name="warning" size={12} /> high-angle well: a TVDSS axis folds the log</span>{/if}
+          {#if zoneOnly && keptMap && keptMap.segs.length > 1}<span title="{fmt.int(keptMap.gaps().reduce((a, g) => a + g.skipped, 0))} m between them not shown">· {keptMap.segs.length} intervals shown</span>{/if}
+          {#if exportMsg}<span>· {exportMsg}</span>{/if}
+        {/if}
+      </div>
+      </div>
     </section>
   </div>
 </div>
@@ -1100,8 +1080,8 @@
   .toolbar {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 16px;
+    gap: 8px;
+    padding: 6px 16px;
     border-bottom: 1px solid var(--border);
     flex-wrap: wrap;
   }
@@ -1130,51 +1110,21 @@
   .nav {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 6px 8px;
-  }
-  .side.slim {
-    width: 40px;
-    align-items: center;
-    gap: 4px;
-  }
-  .side.slim :global(.ibtn.up) {
-    transform: rotate(-90deg);
-  }
-  .side.slim :global(.ibtn.down) {
-    transform: rotate(90deg);
-  }
-  .hide {
-    align-self: flex-end;
-    margin: -4px 8px 4px 0;
-    padding: 0 4px;
-    border: 0;
-    background: transparent;
-    color: var(--ink-3);
-    font: inherit;
-    font-size: var(--fs-xs);
-    cursor: pointer;
-  }
-  .hide:hover {
-    color: var(--ink);
+    gap: 2px;
   }
   .cur {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
+    display: inline-flex;
     align-items: center;
-    line-height: 1.2;
-  }
-  .cur strong {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    justify-content: center;
+    gap: 6px;
+    min-width: 84px;
+    max-width: 210px;
     white-space: nowrap;
   }
-  .lbl {
-    color: var(--ink-2);
-    font-size: var(--fs-xs);
+  .cur strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .plotcol {
     flex: 1;
@@ -1189,6 +1139,8 @@
     gap: 6px;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
+    margin-left: auto;
     font-size: var(--fs-sm);
     min-height: 18px;
   }
@@ -1289,17 +1241,11 @@
     z-index: 20;
   }
   .wtype {
-    margin-top: 2px;
     padding: 0 6px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--ink-2);
     border-radius: 999px;
-    color: var(--ink-2);
     font-size: var(--fs-xs);
     line-height: 16px;
-  }
-  .wtype.steep {
-    border-color: var(--ink-2);
-    color: var(--ink);
   }
   .exstrip {
     display: flex;
@@ -1338,17 +1284,6 @@
   .canvaswrap canvas:focus-visible {
     box-shadow: inset 0 0 0 2px var(--accent);
     border-radius: 0;
-  }
-  .chiprow {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    padding: 6px 16px;
-    border-bottom: 1px solid var(--border);
-  }
-  .segs {
-    font-size: var(--fs-sm);
   }
   .nozone {
     position: absolute;
@@ -1436,5 +1371,15 @@
   }
   :global(.ibtn.flip) {
     transform: scaleX(-1);
+  }
+  /* the bar stays one row down to a 1100 px window */
+  @container view (max-width: 1080px) {
+    .toolbar {
+      gap: 5px;
+      padding: 6px 10px;
+    }
+    .sep {
+      display: none;
+    }
   }
 </style>

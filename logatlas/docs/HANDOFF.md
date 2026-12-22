@@ -133,6 +133,14 @@ From `../docs/ui-ux-review.md` (ids L-1 to L-5, X-1 to X-4):
   missing when an action arrived one poll after its row (seen on a busy machine only).
 Test: `tests/e2e/workflow.mjs` (real clicks and keys).
 
+Two choices of the same review, taken on the user's go-ahead:
+- `views/logs`: one bar above the tracks (was three rows of controls). What is drawn is in the
+  *Show* menu (`ViewMenu.svelte`: picks, geometry track, dimming, zones, reset); what a drag does is
+  one switch, *Pan / Mark / Exclude* (`dragTool`; Esc goes back to Pan); status text is in the legend
+  row. The tracks gained 72 px at 1480x940, 45 px at 1280x800 and 79 px at 1100x700.
+- `views/overview/CoverageMatrix.svelte`: opens on *Gaps*: only the curves that some wells lack or
+  log in part (under 90 % of the logged interval), with the wells named; *All* is the full matrix.
+
 ## State when this note was last updated
 
 Finished and merged: both engines (`logatlas/modeling/`, `logatlas/saturation/`, `logatlas/simready/`)

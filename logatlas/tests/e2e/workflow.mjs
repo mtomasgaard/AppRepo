@@ -86,6 +86,37 @@ try {
   ok('both depth plots start level', Math.abs(tops[0] - tops[1]) < 1.5, tops.join(' / '));
   await shot('fwl-scan');
 
+  // ---- log viewer: one bar at every width, the Show menu, and what a drag does
+  await app.view('logs');
+  const barH = () => p.locator('.toolbar').evaluate((e) => Math.round(e.getBoundingClientRect().height));
+  for (const [w, h] of [[1480, 940], [1280, 800], [1100, 700]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await settle();
+    const t = await barH();
+    ok(`log viewer at ${w} px: one row of controls`, t > 20 && t <= 48, `${t} px`);
+    if (w === 1280) await shot('logs-1280');
+  }
+  await p.setViewportSize({ width: 1560, height: 960 });
+  await p.locator('[data-logs-show]').click();
+  ok('Show lists what can be drawn', (await p.getByText('Geometry track').count()) === 1);
+  await p.keyboard.press('Escape');
+  ok('Esc closes it', (await p.getByText('Geometry track').count()) === 0);
+  const tool = (n) => p.getByRole('radio', { name: n, exact: true });
+  await tool('Mark').click();
+  ok('Mark is picked', (await tool('Mark').getAttribute('aria-checked')) === 'true');
+  await p.keyboard.press('Escape');
+  ok('Esc goes back to Pan', (await tool('Pan').getAttribute('aria-checked')) === 'true');
+
+  // ---- overview: the coverage card opens on what is missing
+  await app.view('overview');
+  await settle();
+  const cov = p.getByRole('radiogroup', { name: 'Coverage shown' });
+  ok('coverage opens on the gaps', (await cov.getByRole('radio', { name: 'Gaps' }).getAttribute('aria-checked')) === 'true');
+  ok('a complete field says so', (await p.getByText('Every curve is logged in every well').count()) === 1);
+  await cov.getByRole('radio', { name: 'All' }).click();
+  ok('All shows the matrix', (await p.getByText('Every curve is logged in every well').count()) === 0);
+  await shot('coverage-all');
+
   // ---- dark theme: the facies are told apart
   await app.theme('dark');
   await app.view('logs');

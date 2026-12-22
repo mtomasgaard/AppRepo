@@ -179,7 +179,7 @@ whose full text opens on a click and is listed under *Notes* in the results pane
 | 3D | Shift-drag | lasso: add the wells whose drawn path it touches |
 | Map, 3D | Alt-drag | subtract a lasso |
 | Map, 3D | *Mark* tool, then drag / click | the same without a modifier; a plain drag then replaces, a click on nothing clears |
-| Log viewer | *Mark interval*, then drag | add that depth interval of the well (Alt-drag takes one out) |
+| Log viewer | *Mark* in the bar, then drag | add that depth interval of the well (Alt-drag takes one out) |
 | Log viewer | Shift-drag | exclude interval (unchanged) |
 | Marking bar | chip x / Clear / Invert | edit the marking |
 | Marking bar | Keep only / Exclude / Exclude as intervals | make it durable (section 6), each with *Undo* |
@@ -275,7 +275,7 @@ Rules behind the table:
   (`linked: 'dock' | 'dock-right' | 'bar'`).
 * **Views**: Map (`MapCanvas` casing, rings, areas, lasso, *Mark* tool; `MapView` clauses),
   3D (`builders.ts` collar, `View3dView` runs, lasso, *Mark*), Log viewer (`draw.ts` bands,
-  `SingleWell` depth bar, list counts, *Mark interval*; `Correlation` bands), Statistics
+  `SingleWell` depth bar, list counts, the *Pan / Mark / Exclude* switch; `Correlation` bands), Statistics
   (marked subset in every chart and the summary table).
 * **Tests**: `tests/e2e/linked.mjs` drives all of it with real pointer gestures on a temporary
   copy of a sample; `window.__logatlas` gained `setMarking`, `markAction`, `setDock` and the

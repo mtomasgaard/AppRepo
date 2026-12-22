@@ -281,13 +281,13 @@ try {
   // ---------------------------------------------------------------- marking from the 3D view and the log viewer
   // (plots closed: in a narrow window they lie over the log viewer's right-hand controls)
   await hook(() => window.__logatlas.setDock({ open: false }));
-  await page.getByRole('button', { name: 'Mark interval' }).click();
+  await page.getByRole('radio', { name: 'Mark', exact: true }).click();
   const tracks = page.locator('.canvaswrap canvas');
   const tb = await tracks.boundingBox();
   // near the left edge of the tracks: in a narrow window the plots lie over their right part
   await drag([[tb.x + 150, tb.y + tb.height * 0.3], [tb.x + 150, tb.y + tb.height * 0.6]]);
   st = await state();
-  check(st.marking.active && st.marking.totals?.nWells === 1, `Mark interval + drag marks a depth interval of the well ("${st.marking.label}")`);
+  check(st.marking.active && st.marking.totals?.nWells === 1, `the Mark tool + drag marks a depth interval of the well ("${st.marking.label}")`);
   await act('clear');
   await hook(() => window.__logatlas.highlight(null));
   await hook(() => window.__logatlas.setDock({ open: true }));

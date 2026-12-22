@@ -37,8 +37,9 @@ Use it for: lateral trends, sparse areas, outliers per well, comparing a map wit
 ## view:logs | Log viewer
 Purpose: logs along the well. Multi-track log plot (zone track, GR, porosity, Sw, permeability,
 density-neutron, resistivity, facies), editable tracks, picks, cursor read-out; multi-well
-correlation flattened on a pick. Shift-drag (or Exclude interval) saves a manual exclusion of a
-stretch (all curves or chosen ones) with a reason; Mark interval marks a depth range.
+correlation flattened on a pick. Shift-drag (or a drag with Exclude picked in the bar) saves a manual exclusion of a
+stretch (all curves or chosen ones) with a reason; a drag with Mark picked marks a
+depth range. Picks, zones, the geometry track and dimming are in the Show menu.
 Use it for: QC of a well, spikes and washouts, checking zone picks, choosing exclusions.
 
 ## view:statistics | Statistics

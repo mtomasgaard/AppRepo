@@ -89,7 +89,7 @@ Log viewer and Spatial analysis opens a dock with a distribution, a crossplot an
   well paths on the map and in 3D, as bands in the log tracks, as solid points in the crossplot;
 * lasso a cluster on the poro-perm crossplot to see which wells and depths it comes from;
 * Shift-click wells, or Shift-drag a lasso, on the map or in 3D - the plots show those samples
-  against all the others; *Mark interval* in the Log viewer does the same for a depth range;
+  against all the others; *Mark* in the Log viewer does the same for a depth range;
 * brushes in different plots intersect (Shift adds to a brush, Alt subtracts); each is a chip
   in the marking bar.
 
@@ -132,7 +132,7 @@ their vertical placement are least reliable. LogAtlas lets you decide what is us
 * **Data quality** in the filter bar: well path type (vertical / deviated / high-angle /
   horizontal), a maximum inclination, a maximum position uncertainty, and the sample weighting
   (along-hole length, vertical thickness, or equal) so a long lateral need not dominate an average.
-* **Manual exclusions**: in the Log viewer, shift-drag (or use *Exclude interval*) to mark a stretch
+* **Manual exclusions**: in the Log viewer, shift-drag (or pick *Exclude* in the bar) to mark a stretch
   of a well as not to be used - for all curves or selected ones - with a reason. They are saved in
   `logatlas.edits.json` beside the project; source files are never modified.
 * What the filter removes stays visible but demoted: dimmed in the log viewer, dashed on the map,

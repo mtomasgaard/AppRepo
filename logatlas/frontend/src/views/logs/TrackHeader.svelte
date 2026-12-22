@@ -121,7 +121,7 @@
       {#if track.kind === 'discrete'}
         <div class="name-row">
           <span class="swatches">
-            {#each codesPresent(tc).slice(0, 8) as c (c.code)}<i style:background={codeColor(tc.curve, c.code)}></i>{/each}
+            {#each codesPresent(tc).slice(0, Math.max(0, Math.min(8, Math.floor((width - 20 - 8.5 * tc.curve.length) / 9)))) as c (c.code)}<i style:background={codeColor(tc.curve, c.code)}></i>{/each}
           </span>
           <span class="cname">{tc.curve}</span>
         </div>

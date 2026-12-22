@@ -6,7 +6,7 @@
 <script lang="ts" generics="T extends string | number">
   import Icon, { type IconName } from './Icon.svelte';
 
-  type Opt = { value: T; label: string; icon?: IconName; iconOnly?: boolean };
+  type Opt = { value: T; label: string; icon?: IconName; iconOnly?: boolean; title?: string };
   interface Props {
     label: string;
     value: T;
@@ -43,7 +43,7 @@
         aria-checked={o.value === value}
         tabindex={o.value === value ? 0 : -1}
         class:on={o.value === value}
-        title={o.iconOnly ? o.label : undefined}
+        title={o.title ?? (o.iconOnly ? o.label : undefined)}
         aria-label={o.iconOnly ? o.label : undefined}
         onclick={() => pick(o.value)}
       >

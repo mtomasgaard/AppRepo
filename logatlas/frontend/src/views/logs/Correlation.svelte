@@ -24,6 +24,7 @@
   import Button from '$lib/ui/Button.svelte';
   import DataTable from '$lib/ui/DataTable.svelte';
   import EmptyState from '$lib/ui/EmptyState.svelte';
+  import ViewMenu from './ViewMenu.svelte';
   import ZoneChips from '$lib/ui/ZoneChips.svelte';
   import ErrorNotice from '$lib/ui/ErrorNotice.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -32,7 +33,7 @@
   import LoadingVeil from '$lib/ui/LoadingVeil.svelte';
   import MultiSelect from '$lib/ui/MultiSelect.svelte';
   import Select from '$lib/ui/Select.svelte';
-  import { datumLabel, hangWells, orderWells, zoneExtents, type Hang } from './correlation';
+  import { hangWells, orderWells, zoneExtents, type Hang } from './correlation';
   import { capture, depthStep, drawCurveTrack, ellipsize, haloText, logValue, markRows, nearestRow, veilRows, yOf } from './draw';
   import { marking } from '$lib/state/marking.svelte';
   import { maskByRuns } from '$lib/link/runs';
@@ -649,28 +650,18 @@
     />
     <MultiSelect label="Curves" noun="curves" items={curveItems} value={curves} width="150px" onchange={setCurves} />
     <Select label="Order" hideLabel value={corr.order} options={orderOptions} width="170px" onchange={(v) => logs.setCorr({ order: v })} />
-    <Select label="Datum" hideLabel value={datum} options={datumOptions} width="200px" onchange={(v) => { logs.setCorr({ datum: v }); win = null; }} />
-    <Button size="sm" icon="refresh" onclick={fitAll} disabled={!extents}>Fit all</Button>
-    <Toggle label="Selected zones only" checked={zoneOnly} onchange={(c) => (logs.zoneOnlyPref = c)} />
-    <Toggle label="Show filter" checked={showFilter} onchange={(c) => (logs.showFilterPref = c)} />
+    <Select label="Datum" hideLabel value={datum} options={datumOptions} width="180px" onchange={(v) => { logs.setCorr({ datum: v }); win = null; }} />
+    <IconButton icon="expand" label="Fit the whole wells" onclick={fitAll} disabled={!extents} />
+    <ViewMenu>
+      <Toggle label="Dim what the filter drops" checked={showFilter} onchange={(c) => (logs.showFilterPref = c)} />
+      <Toggle label="Selected zones only" checked={zoneOnly} onchange={(c) => (logs.zoneOnlyPref = c)} />
+      {#if dataZones.length}<ZoneChips zones={dataZones} compact label="Zones" />{/if}
+    </ViewMenu>
     <span class="grow"></span>
     {#if corr.wells}
       <Button size="sm" variant="ghost" onclick={() => logs.setCorr({ wells: null })}>Use filter wells</Button>
     {/if}
     <IconButton icon="table" label="Show zone tops as a table" pressed={showTable} onclick={() => (showTable = !showTable)} />
-  </div>
-
-  {#if dataZones.length}
-    <div class="chiprow"><ZoneChips zones={dataZones} compact label="Zones" /></div>
-  {/if}
-  <div class="status muted">
-    <span>{fmt.plural(shownWells.length, 'well')}</span>
-    {#if !corr.wells && nLoggedInFilter > MAX_DEFAULT}<span>· first {MAX_DEFAULT} of {nLoggedInFilter} logged wells in the filter (choose others in Wells)</span>{/if}
-    <span>· {flattened ? `flattened on ${datumLabel(datum)} – depth in m below the datum (TVDSS)` : 'TVDSS, m'}</span>
-    {#if skippedWells.length}<span class="warn" title={skippedWells.join(', ')}><Icon name="info" size={12} /> skipped (no selected zone): {skippedWells.length <= 3 ? skippedWells.join(', ') : `${skippedWells.length} wells`}</span>{/if}
-    {#if nInferred}<span class="warn"><Icon name="warning" size={12} /> {nInferred} hung at an inferred datum (dashed amber line; hover the well name)</span>{/if}
-    {#if showFilter && intervalsQ.data}<span title="Samples of these wells used by the analyses under the global filter; the rest is dimmed">· {fmt.pct(intervalsQ.data.nTotal ? intervalsQ.data.nPass / intervalsQ.data.nTotal : NaN)} of samples pass the filter</span>{/if}
-    {#if [...data.values()].some((d) => d.decimated)}<span>· curves decimated to ≤ {fmt.int(MAX_SAMPLES)} rows per well (min/max kept)</span>{/if}
   </div>
 
   <div class="area" use:resize={(sz) => ((areaW = sz.width), (areaH = sz.height))}>
@@ -744,8 +735,8 @@
       <LoadingVeil show={loading && !data.size} />
     {/if}
   </div>
-  {#if zoneLegend.length && !showTable}
-    <div class="legend">
+  <div class="legend">
+    {#if zoneLegend.length && !showTable}
       {#each curves as c (c)}
         {@const tc = scales.get(c)}
         {#if tc}
@@ -757,8 +748,16 @@
       {/each}
       <span class="sep"></span>
       <Legend items={zoneLegend} shape="rect" />
+    {/if}
+    <div class="status muted">
+      <span>{fmt.plural(shownWells.length, 'well')}</span>
+      {#if !corr.wells && nLoggedInFilter > MAX_DEFAULT}<span title="Choose others in Wells">· first {MAX_DEFAULT} of {nLoggedInFilter} logged wells</span>{/if}
+            {#if skippedWells.length}<span class="warn" title={skippedWells.join(', ')}><Icon name="info" size={12} /> skipped (no selected zone): {skippedWells.length <= 3 ? skippedWells.join(', ') : `${skippedWells.length} wells`}</span>{/if}
+      {#if nInferred}<span class="warn"><Icon name="warning" size={12} /> {nInferred} hung at an inferred datum (dashed amber line; hover the well name)</span>{/if}
+      {#if showFilter && intervalsQ.data}<span title="Samples of these wells used by the analyses under the global filter; the rest is dimmed">· {fmt.pct(intervalsQ.data.nTotal ? intervalsQ.data.nPass / intervalsQ.data.nTotal : NaN)} of samples pass the filter</span>{/if}
+      {#if [...data.values()].some((d) => d.decimated)}<span title="At most {fmt.int(MAX_SAMPLES)} rows per well are drawn; each depth bucket keeps its min and max">· decimated for display</span>{/if}
     </div>
-  {/if}
+  </div>
 </div>
 
 <style>
@@ -771,8 +770,8 @@
   .toolbar {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 16px;
+    gap: 8px;
+    padding: 6px 16px;
     border-bottom: 1px solid var(--border);
     flex-wrap: wrap;
   }
@@ -789,7 +788,8 @@
     gap: 6px;
     flex-wrap: wrap;
     align-items: center;
-    padding: 8px 16px 4px;
+    justify-content: flex-end;
+    margin-left: auto;
     font-size: var(--fs-sm);
   }
   .warn {
@@ -812,7 +812,7 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    margin: 4px 16px 0;
+    margin: 8px 16px 0;
   }
   .scroll {
     position: absolute;
@@ -933,10 +933,6 @@
   .hint {
     color: var(--ink-2);
   }
-  .chiprow {
-    padding: 6px 16px;
-    border-bottom: 1px solid var(--border);
-  }
   .legend {
     display: flex;
     align-items: center;
@@ -947,5 +943,15 @@
   }
   .legend .key {
     margin-left: 0;
+  }
+  /* the bar stays one row down to a 1100 px window */
+  @container view (max-width: 1080px) {
+    .toolbar {
+      gap: 5px;
+      padding: 6px 10px;
+    }
+    .sep {
+      display: none;
+    }
   }
 </style>

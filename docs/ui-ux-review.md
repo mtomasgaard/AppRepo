@@ -85,13 +85,13 @@ Found while fixing (both lose work):
 | L-4 | Simulation model, contacts | The two depth plots share an axis but start 17 px apart | Shared rows, so a level can be followed across | fixed |
 | L-5 | Assistant panel (off by default) | On a busy machine the Undo button of a view change can be missing | Reactive undo state | fixed |
 
-## Choices for you
+## Choices, done on the user's go-ahead (2026-12-22)
 
-Not changed, because they are a matter of taste or scope:
-
-1. **LogAtlas log viewer:** four rows of controls sit above the tracks. They could fold into one bar
-   with a menu, as the map already does. Gain: about 90 px more log.
-2. **LogAtlas overview:** the coverage matrix is nearly all full, so it says little. It could show only
-   the gaps.
-3. **Native selects** in SimAtlas and in DashAtlas "From apps" look different from the app's own.
-4. **Axis names** in DashAtlas are raw column names (`oil_rate`). They could use the dataset's labels.
+1. **LogAtlas log viewer:** the rows of controls above the tracks are one bar. What is drawn sits in a
+   *Show* menu, and *Pan / Mark / Exclude* says what a drag does. Measured gain in track height: 72 px at
+   1480x940, 45 px at 1280x800, 79 px at 1100x700.
+2. **LogAtlas overview:** the coverage card opens on *Gaps*: only curves that some wells lack or have in
+   part, with the wells named. *All* shows the full matrix.
+3. **Dropdowns** in SimAtlas and DashAtlas share one style (the `select` rule in each `app.css`).
+4. **Axis names** in DashAtlas are readable: "Oil rate (Sm3/d)" for `oil_rate`. Legends, tooltips, tables,
+   filters and the pickers follow. SimAtlas vectors come with their titles ("Cumulative oil" for `FOPT`).
