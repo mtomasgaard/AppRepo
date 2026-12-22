@@ -69,6 +69,13 @@ class DataStore {
     app.generation++;
   }
 
+  /** a dataset was read again: drop its columns so they load anew */
+  forget(id: string) {
+    this.cols.delete(id);
+    if (this.marking?.ds === id) this.marking = null;
+    this.version++;
+  }
+
   meta(id: string | undefined | null): DatasetMeta | undefined {
     return id ? this.metas.find((m) => m.id === id) : undefined;
   }

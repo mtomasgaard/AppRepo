@@ -28,7 +28,7 @@ package. FILE is your working dashboard; it is created on the first change. Ever
 | `batch '[{"op": ..., "args": {...}}, ...]'` | several operations in one call, all or nothing: at the first failure nothing is saved and the error names the step. `--keep-going` saves the steps that work |
 | `render out.png [--page N]` | screenshot the dashboard as the app draws it. Look at it. `empty_tiles` lists tiles that drew "No rows", "Bind ..." or "No dataset" instead of data. |
 | `new "Name"` | start a blank dashboard file |
-| `install` | save the dashboard into the app's dashboard list |
+| `install` | save the dashboard into the app's dashboard list; again after a change updates it |
 
 Arguments can be read from a file (`@args.json`) or stdin (`-`). An op's first required
 argument can also be given as a bare word: `describe_plot kpi`, `describe_dataset logs`,

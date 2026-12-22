@@ -85,8 +85,14 @@ def load(id: str) -> dict:
 def save(doc: dict, id: str | None = None) -> dict:
     if not isinstance(doc, dict) or not isinstance(doc.get("pages"), list):
         raise StoreError("a dashboard needs a list of pages")
-    id = _check_id(id) if id else slugify(doc.get("name", ""))
     folder = _user()
+    if id:
+        _check_id(id)
+    else:  # a new dashboard never replaces one that happens to have the same name
+        base = id = slugify(doc.get("name", ""))
+        k = 2
+        while (folder / f"{id}.json").exists():
+            id, k = f"{base}-{k}", k + 1
     folder.mkdir(parents=True, exist_ok=True)
     doc = {**doc, "format": FORMAT, "id": id, "saved": time.strftime("%Y-%m-%dT%H:%M:%S")}
     tmp = folder / f".{id}.json.tmp"

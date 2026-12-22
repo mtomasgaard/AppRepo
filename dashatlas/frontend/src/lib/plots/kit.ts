@@ -47,12 +47,18 @@ export function fmonth(ms: number): string {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
+/** a calendar year held as a number: written 2025, not 2,025 */
+export function isYear(c: { name: string; min?: number | null; max?: number | null }): boolean {
+  return /(^|[_\s])year$/i.test(c.name) && (c.min ?? 0) >= 1800 && (c.max ?? 9999) <= 2300;
+}
+
 /** format a value of a column for tooltips */
 export function fval(c: Column | undefined, row: number): string {
   if (!c) return '–';
   const v = c.data[row];
   if (c.kind === 'cat') return v >= 0 ? c.labels![v] : '–';
   if (c.kind === 'date') return fdate(v);
+  if (isYear(c) && isNum(v)) return String(Math.round(v));
   return fnum(v) + (c.unit ? ` ${c.unit}` : '');
 }
 

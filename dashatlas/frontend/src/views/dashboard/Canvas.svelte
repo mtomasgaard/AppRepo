@@ -139,8 +139,11 @@
     if (!raw || !d) return;
     e.preventDefault();
     const { plot, kind, preset, visual, source } = JSON.parse(raw) as { plot?: string; kind?: Widget['kind']; preset?: string; visual?: Visual; source?: Source };
-    const w = visual && source ? dash.addVisual(visual, source) : plot ? dash.addPlot(plot) : preset === 'heading' ? dash.addHeading() : preset === 'dyntext' ? dash.addDynamicText() : kind ? dash.addKind(kind) : undefined;
-    if (w) dash.place(w.id, d.x, d.y);
+    // adding and placing is one step to undo
+    dash.asOne(() => {
+      const w = visual && source ? dash.addVisual(visual, source) : plot ? dash.addPlot(plot) : preset === 'heading' ? dash.addHeading() : preset === 'dyntext' ? dash.addDynamicText() : kind ? dash.addKind(kind) : undefined;
+      if (w) dash.place(w.id, d.x, d.y);
+    });
   }
 
   // front-to-back: sections behind, then by z (layered) and page order; the dragged tiles on top

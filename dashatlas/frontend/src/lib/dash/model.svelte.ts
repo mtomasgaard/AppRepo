@@ -69,10 +69,14 @@ export interface Widget {
 }
 
 /** a LogAtlas / SimAtlas project whose data the dashboard uses */
+/** where a dashboard's data comes from: an app project, or an imported file (then with the
+ *  dataset id its tiles use and its name) */
 export interface Source {
-  app: 'simatlas' | 'logatlas';
+  app: 'simatlas' | 'logatlas' | 'file';
   sample?: string;
   path?: string;
+  id?: string;
+  name?: string;
 }
 
 /** a ready-made visual of a source: a plot spec on its datasets */
@@ -235,8 +239,8 @@ class Dash {
   maxed = $state<string | null>(null);
   list = $state.raw<DashEntry[]>([]);
   busy = $state(false);
-  private past: string[] = [];
-  private future: string[] = [];
+  private past = $state.raw<string[]>([]);
+  private future = $state.raw<string[]>([]);
 
   get selected(): string | null {
     return this.selection.length ? this.selection[this.selection.length - 1] : null;
@@ -265,27 +269,39 @@ class Dash {
 
   // -------------------------------------------------------------- history
   private snap() {
-    this.past.push(JSON.stringify({ doc: this.doc, page: this.page }));
-    if (this.past.length > 60) this.past.shift();
+    this.past = [...this.past.slice(-59), JSON.stringify({ doc: this.doc, page: this.page })];
     this.future = [];
     this.dirty = true;
   }
   get canUndo() {
     return this.past.length > 0;
   }
+  get canRedo() {
+    return this.future.length > 0;
+  }
+  /** several changes as one undo step */
+  asOne<T>(change: () => T): T {
+    const before = this.past;
+    const now = JSON.stringify({ doc: this.doc, page: this.page });
+    const r = change();
+    if (this.past !== before) this.past = [...before.slice(-59), now];
+    return r;
+  }
   undo() {
-    const s = this.past.pop();
+    const s = this.past.at(-1);
     if (!s) return;
-    this.future.push(JSON.stringify({ doc: this.doc, page: this.page }));
+    this.past = this.past.slice(0, -1);
+    this.future = [...this.future, JSON.stringify({ doc: this.doc, page: this.page })];
     const v = JSON.parse(s);
     this.doc = v.doc;
     this.page = v.page;
     data.setCalc(this.doc.calc ?? []);
   }
   redo() {
-    const s = this.future.pop();
+    const s = this.future.at(-1);
     if (!s) return;
-    this.past.push(JSON.stringify({ doc: this.doc, page: this.page }));
+    this.future = this.future.slice(0, -1);
+    this.past = [...this.past, JSON.stringify({ doc: this.doc, page: this.page })];
     const v = JSON.parse(s);
     this.doc = v.doc;
     this.page = v.page;
@@ -738,13 +754,27 @@ class Dash {
     this.edit = true;
   }
 
+  /** the document's sources with the imported files it uses now; a file that could not be
+   *  opened stays listed as long as a tile needs it */
+  private withFiles(doc: DashDoc): Source[] | undefined {
+    const apps = (doc.sources ?? []).filter((s) => s.app !== 'file');
+    const text = JSON.stringify({ ...doc, sources: undefined, missingSources: undefined });
+    const uses = (id?: string) => !!id && text.includes(JSON.stringify(id));
+    const files: Source[] = data.metas.filter((m) => m.source === 'import' && m.path && uses(m.id)).map((m) => ({ app: 'file', path: m.path, id: m.id, name: m.name }));
+    const lost = (doc.sources ?? []).filter((s) => s.app === 'file' && uses(s.id) && !files.some((f) => f.id === s.id));
+    const all = [...apps, ...files, ...lost];
+    return all.length ? all : undefined;
+  }
+
   async save(name?: string) {
     const doc = this.snapshot();
+    doc.sources = this.withFiles(doc);
     delete doc.missingSources;
     if (name) doc.name = name;
     const id = name && name !== this.doc.name ? undefined : doc.id;
     const r = await call<{ id: string }>('dashboard_save', { doc, id });
     this.doc.id = r.id;
+    this.doc.sources = doc.sources;
     if (name) this.doc.name = name;
     this.dirty = false;
     await this.refreshList();

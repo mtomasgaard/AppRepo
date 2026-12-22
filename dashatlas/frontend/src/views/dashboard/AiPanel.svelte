@@ -223,7 +223,7 @@
     border: 0;
     border-radius: var(--radius-sm);
     background: var(--accent);
-    color: white;
+    color: var(--on-accent);
     cursor: pointer;
     display: grid;
     place-items: center;

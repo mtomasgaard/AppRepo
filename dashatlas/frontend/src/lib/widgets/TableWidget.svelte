@@ -190,6 +190,8 @@
     all: unset;
     cursor: pointer;
     display: block;
+    box-sizing: border-box;
+    width: 100%;
     padding: 4px 8px;
     font-weight: 600;
     color: var(--ink);

@@ -12,6 +12,7 @@
   import NumberField from '$lib/ui/NumberField.svelte';
   import Toggle from '$lib/ui/Toggle.svelte';
   import Segmented from '$lib/ui/Segmented.svelte';
+  import RefsEditor from './RefsEditor.svelte';
   import { AGGS, names, readImage } from '$lib/widgets/common';
   import type { Spec } from '$lib/plots/custom';
 
@@ -132,8 +133,10 @@
             <Select label={o.label} value={String(optVal(o))} options={(o.options ?? []).map(([v, l]) => ({ value: v, label: l }))} onchange={(v) => dash.setOpt(w.id, o.key, v)} />
           {:else if o.type === 'column'}
             <Select label={o.label} value={String(optVal(o) ?? '')} options={[NONE, ...colsFor(w.dataset, 'cat')]} onchange={(v) => dash.setOpt(w.id, o.key, v || undefined)} />
+          {:else if o.key === 'refs'}
+            <RefsEditor value={optVal(o)} onchange={(v) => dash.setOpt(w.id, 'refs', v)} />
           {:else if o.type === 'json'}
-            <label class="f col"><span>{o.label}</span>
+            <label class="f"><span>{o.label}</span>
               <textarea class="json" rows="12" spellcheck="false" value={JSON.stringify(optVal(o) ?? {}, null, 1)} onchange={(e) => setJson(o, e.currentTarget.value)}></textarea>
             </label>
             {#if jsonErr}<p class="err">{jsonErr}</p>{/if}

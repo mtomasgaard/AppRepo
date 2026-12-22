@@ -32,6 +32,8 @@ export interface DatasetMeta {
   rows: number;
   grid: GridInfo | null;
   source: string;
+  /** an imported file's path */
+  path?: string;
   columns: ColumnMeta[];
 }
 

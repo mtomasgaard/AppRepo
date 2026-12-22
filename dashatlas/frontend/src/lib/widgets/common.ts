@@ -2,7 +2,7 @@
 import { untrack } from 'svelte';
 import { data, type Filter } from '$lib/data/store.svelte';
 import type { Column } from '$lib/data/types';
-import { fdate, fnum } from '$lib/plots/kit';
+import { fdate, fnum, isYear } from '$lib/plots/kit';
 import { fmt } from '$lib/charts/fmt';
 
 export const AGGS = ['sum', 'mean', 'max', 'min', 'count', 'distinct', 'median', 'last'] as const;
@@ -49,7 +49,7 @@ export function cell(c: Column | undefined, row: number): string {
   const v = c.data[row];
   if (c.kind === 'cat') return v >= 0 ? c.labels![v] : '';
   if (c.kind === 'date') return Number.isFinite(v) ? fdate(v) : '';
-  return Number.isFinite(v) ? fnum(v) : '';
+  return Number.isFinite(v) ? (isYear(c) ? String(Math.round(v)) : fnum(v)) : '';
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -245,7 +245,10 @@ def main(argv: list[str]) -> int:
             from .. import dashboards
 
             doc = json.loads(file.read_text(encoding="utf-8"))
-            r = dashboards.save(doc, None)
+            # the file keeps the id, so installing again updates the same dashboard
+            r = dashboards.save(doc, doc.get("id"))
+            if doc.get("id") != r["id"]:
+                file.write_text(json.dumps({**doc, "id": r["id"]}, indent=1), encoding="utf-8")
             return emit(True, {"installed": r, "home": str(dashboards.home())})
         cv = _canvas(file)
         before = json.dumps(cv.doc, sort_keys=True)

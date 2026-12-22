@@ -4,9 +4,11 @@
   properties panel on the right; view mode gives the whole width to the visuals.
 -->
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import { dash } from '$lib/dash/model.svelte';
   import { data } from '$lib/data/store.svelte';
   import { fmt } from '$lib/charts/fmt';
+  import Button from '$lib/ui/Button.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import IconButton from '$lib/ui/IconButton.svelte';
   import Canvas from './Canvas.svelte';
@@ -16,6 +18,7 @@
   import WidgetProps from './WidgetProps.svelte';
   import DashProps from './DashProps.svelte';
   import AiPanel from './AiPanel.svelte';
+  import { app } from '$lib/state/app.svelte';
   import { applyTint } from '$lib/charts/colors';
 
   // the dashboard's palette brings its neutral tint (page, ink, grid) before tiles draw
@@ -82,10 +85,42 @@
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0];
       dash.nudge(d[0], d[1], e.shiftKey);
     } else if (e.key === 'Escape') {
-      if (dash.maxed) dash.maxed = null;
+      if (leaving) leaving = null;
+      else if (openMenu) openMenu = false;
+      else if (dash.maxed) dash.maxed = null;
       else if (data.marking) data.clearMarking();
       else dash.selected = null;
     }
+  }
+  // opening another dashboard replaces this one: ask first when there are unsaved changes
+  let leaving = $state<(() => unknown) | null>(null);
+  function leave(go: () => unknown) {
+    openMenu = false;
+    if (dash.dirty) leaving = go;
+    else void go();
+  }
+  async function saveAndLeave() {
+    const go = leaving;
+    await save();
+    leaving = null;
+    if (!dash.dirty) void go?.(); // a failed save keeps the changes and says why
+  }
+
+  // a narrow window: the properties open with a selection, and the canvas keeps its width (it
+  // scrolls sideways) instead of squeezing every tile
+  let bodyW = $state(0);
+  const narrow = $derived(bodyW > 0 && bodyW < 1240);
+  let propsPref = $state<boolean | null>(null);
+  const propsShown = $derived(propsPref ?? (!narrow || dash.selection.length > 0));
+  const canvasMin = $derived(dash.edit && !dash.cur.fit ? (narrow ? Math.max(640, bodyW - 210 - 28) : 780) : 0);
+  $effect(() => {
+    const id = dash.selected;
+    if (!id || !untrack(() => narrow && dash.edit)) return;
+    void tick().then(() => document.querySelector(`[data-widget="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  });
+
+  function focusFirst(node: HTMLElement) {
+    node.querySelector('button')?.focus();
   }
   function focus(node: HTMLInputElement) {
     node.focus();
@@ -129,17 +164,18 @@
     {#if note}<span class="note">{note}</span>{/if}
     <div class="acts">
       {#if dash.edit}
+        <IconButton icon="panel" label={propsShown ? 'Hide properties' : 'Show properties'} pressed={propsShown} onclick={() => (propsPref = !propsShown)} />
         <IconButton icon="undo" label="Undo (Ctrl+Z)" disabled={!dash.canUndo} onclick={() => dash.undo()} />
-        <IconButton icon="redo" label="Redo (Ctrl+Y)" onclick={() => dash.redo()} />
+        <IconButton icon="redo" label="Redo (Ctrl+Y)" disabled={!dash.canRedo} onclick={() => dash.redo()} />
       {/if}
       <div class="menu">
         <IconButton icon="folder" label="Open a dashboard" pressed={openMenu} onclick={() => (openMenu = !openMenu)} />
         {#if openMenu}
           <div class="pop" role="menu">
-            <button role="menuitem" onclick={() => ((openMenu = false), dash.newBlank())}><Icon name="plus" size={14} /> New blank dashboard</button>
+            <button role="menuitem" onclick={() => leave(() => dash.newBlank())}><Icon name="plus" size={14} /> New blank dashboard</button>
             <hr />
             {#each dash.list as d (d.id)}
-              <button role="menuitem" class:on={d.id === dash.doc.id} onclick={() => ((openMenu = false), dash.load(d.id))}>
+              <button role="menuitem" class:on={d.id === dash.doc.id} onclick={() => leave(() => dash.load(d.id))}>
                 <span>{d.name}</span><small>{d.source === 'example' ? 'example' : fmt.plural(d.pages, 'page')}</small>
               </button>
             {/each}
@@ -158,7 +194,29 @@
     </div>
   </header>
 
-  <div class="body">
+  {#if leaving}
+    <div class="veil">
+      <div class="ask" role="alertdialog" aria-modal="true" aria-label="Unsaved changes" data-leaving>
+        <b>Save changes to “{dash.doc.name}”?</b>
+        <div class="row">
+          <Button onclick={() => (leaving = null)}>Cancel</Button>
+          <Button onclick={() => { const go = leaving; leaving = null; void go?.(); }}>Discard</Button>
+          <span use:focusFirst><Button variant="primary" onclick={saveAndLeave} disabled={saving}>Save</Button></span>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if dash.doc.missingSources?.length}
+    <div class="missing" role="status" data-missing>
+      <Icon name="warning" size={15} />
+      <span>Not found: {dash.doc.missingSources.map((s) => (s.app === 'file' ? s.path : (s.sample ?? s.path ?? s.app))).join(', ')}. Tiles that use it stay empty.</span>
+      <Button size="sm" onclick={() => (app.view = 'data')}>Open Data</Button>
+      <IconButton icon="x" size="sm" label="Hide" onclick={() => (dash.doc.missingSources = undefined)} />
+    </div>
+  {/if}
+
+  <div class="body" class:noprops={!propsShown} bind:clientWidth={bodyW}>
     {#if dash.edit}<Palette />{/if}
     <div class="stage">
       {#if maxed}
@@ -167,11 +225,11 @@
         </div>
       {:else}
         <div class="scroll" bind:clientHeight={scrollH}>
-          <Canvas viewH={scrollH - 24} />
+          <div class="hold" style:min-width="{canvasMin}px"><Canvas viewH={scrollH - 24} /></div>
         </div>
       {/if}
     </div>
-    {#if dash.edit}
+    {#if dash.edit && propsShown}
       <aside class="props" aria-label="Properties">
         <div class="ph">
           {#if many}
@@ -266,9 +324,16 @@
     box-shadow: var(--focus-ring);
   }
   .x {
-    opacity: 0.6;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin: 0 -6px 0 -2px;
+    border-radius: 4px;
+    opacity: 0.85;
   }
   .x:hover {
+    background: var(--surface-hover);
     opacity: 1;
   }
   .ren {
@@ -399,6 +464,54 @@
   }
   .edit.ai .body {
     grid-template-columns: 210px 1fr 290px 360px;
+  }
+  .edit .body.noprops {
+    grid-template-columns: 210px 1fr;
+  }
+  .edit.ai .body.noprops {
+    grid-template-columns: 210px 1fr 360px;
+  }
+  .hold {
+    min-height: 100%;
+  }
+  .veil {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--ink) 28%, transparent);
+  }
+  .ask {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-pop);
+    padding: 18px 20px;
+    min-width: 320px;
+  }
+  .ask .row {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .missing {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px 6px 16px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--status-warning) 14%, var(--surface));
+    font-size: var(--fs-sm);
+    color: var(--ink);
+  }
+  .missing span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .stage {
     min-width: 0;

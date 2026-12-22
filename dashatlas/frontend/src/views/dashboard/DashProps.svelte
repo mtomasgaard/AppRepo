@@ -88,7 +88,7 @@
         </button>
       {/each}
     </div>
-    <Toggle label="Domain colours (gas red, oil green, water blue; lithology)" checked={dash.doc.semantic !== false} onchange={(v) => dash.setDoc({ semantic: v ? undefined : false })} />
+    <span title="Oil green, water blue, gas red; sand yellow, shale grey-green"><Toggle label="Fluid and rock colours" checked={dash.doc.semantic !== false} onchange={(v) => dash.setDoc({ semantic: v ? undefined : false })} /></span>
   </fieldset>
 
   <fieldset>

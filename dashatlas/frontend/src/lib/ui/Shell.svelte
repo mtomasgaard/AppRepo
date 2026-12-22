@@ -39,13 +39,14 @@
 <style>
   .shell { display: grid; grid-template-columns: 52px 1fr; height: 100%; background: var(--page); }
   .rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-right: 1px solid var(--border); background: var(--surface); }
-  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; margin-bottom: 10px; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 700; display: grid; place-items: center; margin-bottom: 10px; }
   .nav { position: relative; width: 38px; height: 38px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
   .nav:hover { background: var(--surface-hover); color: var(--ink); }
   .nav.on { background: var(--accent-wash); color: var(--accent-ink); }
   .nav:focus-visible { outline: none; box-shadow: var(--focus-ring); }
   .tip { position: absolute; left: 46px; top: 50%; transform: translateY(-50%); white-space: nowrap; background: var(--ink); color: var(--surface); font-size: 12px; padding: 4px 8px; border-radius: 4px; opacity: 0; pointer-events: none; transition: opacity 0.1s; z-index: 50; }
   .nav:hover .tip, .nav:focus-visible .tip { opacity: 1; }
+  .nav.on:hover .tip { opacity: 0; } /* the open view needs no name, and the tip would cover its panel */
   .grow { flex: 1; }
   .busy { width: 14px; height: 14px; border: 2px solid var(--grid); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 6px; }
   .host { font-size: 10px; color: var(--ink-3); margin-top: 4px; }

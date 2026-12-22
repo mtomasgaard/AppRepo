@@ -65,6 +65,11 @@ second?, options?, interaction?, sample, build(ctx) -> Model}`. `Model` is
 prints after a panel's title). A plot never fetches data. It gets
 `ctx.col(role)`, `ctx.rows` (filtered rows) and `ctx.marked`.
 
+**File sources**: `doc.sources` also lists imported files as `{app: "file", path, id, name}`. The
+engine reads them under `id` when the dashboard opens (`ensure_file`); a dataset's `path` in its
+metadata marks an import. A C# engine has to do the same, and list what it cannot open in
+`missingSources`.
+
 **App sources** (`INTEGRATION.md`): a subapp offers `{datasets, visuals}`, where each visual is
 `{id, name, plot, dataset, bind, opts, w, h}`. For the WPF host this is planned as the endpoints
 `dash_manifest` and `dash_columns`.

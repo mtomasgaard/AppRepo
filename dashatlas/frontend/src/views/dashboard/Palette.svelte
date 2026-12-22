@@ -142,6 +142,8 @@
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     font-size: 11px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
     color: var(--ink-2);
   }
   .kinds button:hover,

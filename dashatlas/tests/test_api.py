@@ -89,6 +89,56 @@ def test_import_csv_infers_kinds(api, tmp_path):
     assert not env["ok"]
 
 
+def test_imported_file_travels_with_its_dashboard(api, tmp_path):
+    f = tmp_path / "Test wells.csv"
+    f.write_text("well,oil\nA,1\nB,2\n")
+    meta = call(api, "dataset_import", path=str(f))
+    assert meta["path"] == str(f.resolve())
+    src = {"app": "file", "path": meta["path"], "id": meta["id"], "name": meta["name"]}
+    doc = {"name": "With a file", "sources": [src], "pages": [{"id": "p1", "name": "One", "widgets": []}]}
+    saved = call(api, "dashboard_save", doc=doc)
+    # read again: the same dataset with the new rows
+    f.write_text("well,oil\nA,1\nB,2\nC,3\n")
+    again = call(api, "dataset_import", path=str(f))
+    assert again["id"] == meta["id"] and again["rows"] == 3
+    # another session: the dataset is gone, opening the dashboard brings it back under its id
+    call(api, "dataset_remove", id=meta["id"])
+    assert "missingSources" not in call(api, "dashboard_load", id=saved["id"])
+    back = next(m for m in call(api, "datasets") if m["id"] == meta["id"])
+    assert back["rows"] == 3 and back["name"] == "Test wells"
+    # the file is gone: said, not raised
+    call(api, "dataset_remove", id=meta["id"])
+    f.unlink()
+    missing = call(api, "dashboard_load", id=saved["id"])["missingSources"]
+    assert missing[0]["path"] == meta["path"] and "not found" in missing[0]["error"]
+    call(api, "dashboard_delete", id=saved["id"])
+
+
+def test_agent_canvas_reads_file_sources(api, tmp_path):
+    from dashatlas.ai.sources import canvas_for
+
+    f = tmp_path / "agentwells.csv"
+    f.write_text("well,oil\nA,1\nB,2\n")
+    doc = {"name": "x", "sources": [{"app": "file", "path": str(f), "id": "agentwells", "name": "Agent wells"}],
+           "pages": [{"id": "p1", "name": "One", "widgets": []}]}
+    warned: list[str] = []
+    cv = canvas_for(api, doc, warn=warned.append)
+    assert not warned and any(d["id"] == "agentwells" for d in cv.list_datasets())
+    call(api, "dataset_remove", id="agentwells")
+    f.unlink()
+    canvas_for(api, doc, warn=warned.append)
+    assert len(warned) == 1 and "agentwells.csv" in warned[0]
+
+
+def test_a_new_dashboard_never_replaces_another(api):
+    doc = {"name": "Untitled dashboard", "pages": [{"id": "p1", "name": "One", "widgets": []}]}
+    a, b = call(api, "dashboard_save", doc=doc), call(api, "dashboard_save", doc=doc)
+    assert a["id"] == "untitled-dashboard" and b["id"] == "untitled-dashboard-2"
+    assert call(api, "dashboard_save", doc=doc, id=a["id"])["id"] == a["id"]  # its own id writes over itself
+    for r in (a, b):
+        call(api, "dashboard_delete", id=r["id"])
+
+
 def test_dashboards_round_trip(api):
     examples = call(api, "dashboards_list")
     doc = {"name": "My field view", "pages": [{"id": "p1", "name": "Map", "widgets": []}]}
@@ -167,3 +217,17 @@ def test_simatlas_source(api):
     assert {"run", "date", "FOPR"} <= {c["name"] for c in field["columns"]}
     assert {"run", "well", "date", "WOPR"} <= {c["name"] for c in by["sim_synthetic_wells"]["columns"]}
     assert by["sim_synthetic_cells"]["rows"] > 100
+
+
+def test_cli_install_updates_its_own_dashboard(tmp_path, monkeypatch, capsys):
+    from dashatlas import dashboards
+    from dashatlas.ai.cli import main
+
+    monkeypatch.setenv("DASHATLAS_HOME", str(tmp_path / "home"))
+    f = tmp_path / "board.json"
+    for _ in range(2):
+        if not f.exists():
+            main([str(f), "new", "Board"])
+        main([str(f), "install"])
+    mine = [d["id"] for d in dashboards.list_all() if d["source"] == "user"]
+    assert mine == ["board"]

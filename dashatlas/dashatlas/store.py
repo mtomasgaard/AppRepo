@@ -153,6 +153,8 @@ class Dataset:
     def meta(self) -> dict:
         return {"id": self.id, "name": self.name, "description": self.description, "kind": self.kind,
                 "rows": self.rows, "grid": self.grid, "source": self.source,
+                # an imported file: dashboards record it, so it is read again when they open
+                **({"path": self.path} if self.source == "import" and self.path else {}),
                 "columns": [c.meta() for c in self.columns]}
 
     # ----------------------------------------------------------------- disk

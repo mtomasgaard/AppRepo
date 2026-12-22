@@ -69,18 +69,50 @@ def dataset_columns(api, id: str, columns: list | None = None):
 
 @endpoint(mutates=True)
 def dataset_import(api, path: str, name: str | None = None):
-    """Read a CSV / TSV / Parquet / Arrow / Excel file into a new dataset."""
-    p = Path(path)
+    """Read a CSV / TSV / Parquet / Arrow / Excel file into a dataset. A file that is already
+    imported is read again into the same dataset (its new rows replace the old ones)."""
+    p = Path(path).expanduser()
+    known = _imported(api, p)
+    ds = _read_file(p, known.id if known else slug(name or p.stem), name or (known.name if known else p.stem))
+    api.catalog.add(ds, replace=known is not None)
+    api.invalidate()
+    return ds.meta()
+
+
+def _imported(api, p: Path):
+    """the dataset an earlier import made from this file"""
+    return next((d for d in api.catalog.all() if d.source == "import" and d.path == str(p.resolve())), None)
+
+
+def _read_file(p: Path, id: str, name: str):
     try:
         df = read_table_file(p)
         if df.empty:
             raise ApiError(f"{p.name}: no rows")
-        ds = from_frame(df, slug(name or p.stem), name or p.stem, f"Imported from {p}", source="import")
+        ds = from_frame(df, id, name, f"Imported from {p}", source="import")
     except StoreError as exc:
         raise ApiError(str(exc)) from exc
-    api.catalog.add(ds, replace=False)
+    ds.path = str(p.resolve())
+    return ds
+
+
+def ensure_file(api, src: dict) -> None:
+    """Open a file source of a dashboard (``{app: "file", path, id, name}``) under the id its tiles
+    use; nothing to do when that dataset is open already."""
+    id, path = str(src.get("id") or ""), str(src.get("path") or "")
+    if not id or not path:
+        raise ApiError("a file source has an id and a path")
+    p = Path(path).expanduser()
+    try:
+        have = api.catalog.get(id)
+    except StoreError:
+        have = None
+    if have is not None:
+        if have.source == "import":
+            return  # the same data, or a newer import the user chose for it
+        raise ApiError(f"{p.name}: the id {id!r} belongs to another dataset")
+    api.catalog.add(_read_file(p, id, str(src.get("name") or p.stem)))
     api.invalidate()
-    return ds.meta()
 
 
 @endpoint(mutates=True)
@@ -102,8 +134,8 @@ def dashboards_list(api):
 
 @endpoint(mutates=True)
 def dashboard_load(api, id: str):
-    """A dashboard document; the app sources it uses (``doc.sources``) are opened first, and
-    those that cannot be (app not installed, project moved) are listed in ``missingSources``."""
+    """A dashboard document; the files and app sources it uses (``doc.sources``) are opened first,
+    and those that cannot be (app not installed, file or project moved) are listed in ``missingSources``."""
     from .endpoints_sources import ensure_source
 
     try:
@@ -113,7 +145,10 @@ def dashboard_load(api, id: str):
     missing = []
     for src in doc.get("sources") or []:
         try:
-            ensure_source(api, src.get("app", ""), src.get("sample"), src.get("path"))
+            if src.get("app") == "file":
+                ensure_file(api, src)
+            else:
+                ensure_source(api, src.get("app", ""), src.get("sample"), src.get("path"))
         except ApiError as exc:
             missing.append({**src, "error": str(exc)})
     if missing:

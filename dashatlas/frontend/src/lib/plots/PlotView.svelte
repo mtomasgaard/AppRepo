@@ -25,6 +25,8 @@
     bind2?: Binding;
     /** show only the marked rows (details-on-demand) */
     limit?: boolean;
+    /** a drag on a map or 3D view marks instead of moving the view (else Shift + drag) */
+    markDrag?: boolean;
     /** no interaction (thumbnails) */
     still?: boolean;
     /** the dashboard's palette theme and fixed category colours */
@@ -35,7 +37,7 @@
     /** the tile's own filters, on top of the shared ones */
     where?: Filter[];
   }
-  let { def, dataset, bind, opts = {}, dataset2, bind2 = {}, limit = false, still = false, palette = null, colors = null, semantic = true, where = undefined }: Props = $props();
+  let { def, dataset, bind, opts = {}, dataset2, bind2 = {}, limit = false, markDrag = false, still = false, palette = null, colors = null, semantic = true, where = undefined }: Props = $props();
 
   let canvas = $state<HTMLCanvasElement>();
   let w = $state(0);
@@ -163,7 +165,7 @@
   function down(e: PointerEvent) {
     if (still || e.button !== 0 || !model || model.empty) return;
     const [x, y] = pos(e);
-    const mode = def.interaction === 'map' ? (e.shiftKey ? 'lasso' : 'pan') : def.interaction === 'orbit' ? (e.shiftKey ? 'select' : 'orbit') : 'select';
+    const mode = def.interaction === 'map' ? (e.shiftKey || markDrag ? 'lasso' : 'pan') : def.interaction === 'orbit' ? (e.shiftKey || markDrag ? 'select' : 'orbit') : 'select';
     drag = { x0: x, y0: y, x, y, mode, pts: [[x, y]], v0: { ...view }, moved: false, ev: e };
     canvas!.setPointerCapture(e.pointerId);
   }

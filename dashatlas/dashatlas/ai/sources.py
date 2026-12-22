@@ -67,13 +67,23 @@ class ApiSources:
 
 def canvas_for(api, doc: dict | None, page: int = 0, warn: Callable[[str], None] | None = None) -> Canvas:
     from .. import dashboards
+    from ..api.endpoints_data import ensure_file
 
     sources = api.state.get("ai_sources")
     if sources is None:
         sources = api.state["ai_sources"] = ApiSources(api, dashboards.home() / "cache" / "sources")
+    files = [s for s in (doc or {}).get("sources", []) if s.get("app") == "file"]
+    for s in files:  # imported files are read under the ids the tiles use
+        try:
+            ensure_file(api, s)
+        except Exception as exc:  # noqa: BLE001 - say which file failed, keep going
+            if warn:
+                warn(f"file {s.get('path')} could not be read: {exc}")
     metas = {m["id"]: m for m in api.invoke("datasets")}
     known: list[tuple[dict, list[dict]]] = [(hit["source"], hit["metas"]) for hit in sources.opened()]
     for s in (doc or {}).get("sources", []):
+        if s in files:
+            continue
         try:
             r = sources.visuals(s.get("app"), s.get("sample"), s.get("path"))
             known.append((r["source"], r["metas"]))

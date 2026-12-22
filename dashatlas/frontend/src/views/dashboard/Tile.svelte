@@ -30,6 +30,11 @@
   const def = $derived(w.kind === 'plot' && w.plot ? PLOTS[w.plot] : undefined);
   const canLimit = $derived(w.kind === 'plot' || w.kind === 'table' || w.kind === 'kpi' || w.kind === 'crosstab');
   const section = $derived(w.kind === 'section');
+  /** maps and 3D views: a drag moves the view, so marking needs its own mode (or Shift) */
+  const views = $derived(def?.interaction === 'map' || def?.interaction === 'orbit');
+  let markDrag = $state(false);
+  /** a marked-only tile with nothing marked yet says how to mark */
+  const waiting = $derived(!!w.limit && !data.marking);
   /** the tile's own filters as short text: run = base, PHIE 0.1–0.3 */
   const whereText = $derived(
     (w.where ?? [])
@@ -60,6 +65,9 @@
     <span class="title" title={w.subtitle ? `${w.title ?? ''} · ${w.subtitle}` : w.title}>{w.title ?? ''}{#if w.subtitle}<span class="sub">{w.subtitle}</span>{/if}{#if w.limit}<em> · marked rows</em>{/if}{#if w.where?.length}<span class="own" title={'This tile only: ' + whereText} data-where-chip><Icon name="filter" size={11} /></span>{/if}</span>
     <span class="acts">
       {#if w.locked && dash.edit}<span class="lock" title="Locked in place"><Icon name="lock" size={13} /></span>{/if}
+      {#if views}
+        <IconButton icon="lasso" size="sm" label={markDrag ? 'Drag moves the view' : 'Mark by dragging (or Shift + drag)'} pressed={markDrag} onclick={() => (markDrag = !markDrag)} />
+      {/if}
       {#if canLimit}
         <IconButton icon="filter" size="sm" label={w.limit ? 'Show all rows' : 'Show only marked rows'} pressed={!!w.limit} onclick={() => dash.update(w.id, { limit: !w.limit })} />
       {/if}
@@ -75,7 +83,7 @@
   <div class="body">
     {#if w.kind === 'plot'}
       {#if def && w.dataset}
-        <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} palette={dash.doc.palette} colors={dash.doc.colors} semantic={dash.doc.semantic !== false} where={w.where} />
+        <PlotView {def} dataset={w.dataset} bind={w.bind ?? {}} opts={w.opts ?? {}} dataset2={w.dataset2} bind2={w.bind2 ?? {}} limit={!!w.limit} {markDrag} palette={dash.doc.palette} colors={dash.doc.colors} semantic={dash.doc.semantic !== false} where={w.where} />
       {:else}
         {@const m = !w.plot ? 'Choose a plot type' : !def ? `Unknown plot “${w.plot}”` : 'No dataset'}
         <div class="msg" data-msg={m}>{m}</div>
@@ -94,6 +102,9 @@
       <ImageWidget {w} />
     {:else if section && w.text}
       <div class="note">{w.text}</div>
+    {/if}
+    {#if waiting}
+      <div class="wait" data-waiting>Mark points in another tile to see them here. On a map, use Shift + drag.</div>
     {/if}
     {#if data.loading && w.kind === 'plot' && !data.metas.length}
       <div class="msg">Loading</div>
@@ -134,6 +145,7 @@
     border: 1px solid color-mix(in srgb, var(--mark) 55%, var(--border));
   }
   .bar {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -191,6 +203,21 @@
     gap: 2px;
     opacity: 0;
     transition: opacity 0.12s;
+    /* over the end of the title, so a name keeps the whole width until the tile is hovered */
+    position: absolute;
+    right: 4px;
+    top: 0;
+    bottom: 0;
+    padding-left: 18px;
+    background: linear-gradient(to right, transparent, var(--surface) 16px);
+  }
+  .section .acts {
+    background: none;
+  }
+  .limited .acts {
+    position: static;
+    background: none;
+    padding-left: 0;
   }
   .tile:hover .acts,
   .tile:focus-within .acts,
@@ -231,6 +258,17 @@
     padding: 0 12px;
     color: var(--ink-2);
     font-size: var(--fs-sm);
+  }
+  .wait {
+    position: absolute;
+    inset: 34px 0 0;
+    display: grid;
+    place-content: center;
+    padding: 0 16px;
+    text-align: center;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+    background: var(--surface);
   }
   .msg {
     position: absolute;
